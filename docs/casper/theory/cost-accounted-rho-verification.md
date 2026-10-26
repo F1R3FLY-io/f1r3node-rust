@@ -281,6 +281,8 @@ The typed input adapter uses the checkpoint field walker before encoding.
 Every successful clone budget permits inspection, and every inspection prefix fits its complete trace budget.
 Generated Rust tests check exact budgets, rejection below each required dimension, unchanged inputs, and prepaid worklist allocations.
 Session regressions exercise a single source through authority resolution, operation execution, rejection, and checkpoint restoration.
+The [replay fixture mapping](cost-accounting-impl/observed-funding-outcome.md#replay-fixture-epoch-correspondence) identifies all source-encoding declarations and their behavioral checks.
+It separates current epoch and identity laws from the historical reservation laws removed by DR-131.
 These checks do not bound arbitrary custom serializer work before output or establish complete native execution resource bounds.
 
 `NativeReplayAuthority.tla` checks concurrent authority reservations, publication, cancellation, capture, and restoration.

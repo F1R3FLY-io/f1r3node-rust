@@ -811,6 +811,75 @@ The trace proof does not establish a compiler-level correspondence between Rust 
 Source consumers, matching, and persistent export remain separate resource obligations.
 Native funded activation requires those obligations in addition to source identity compatibility.
 
+### Replay fixture epoch correspondence
+
+Replay fixtures use the same source encoding epoch as their live and replay sessions.
+The cost-bearing fixtures select `CostV1` for source construction, the live space, and the replay session.
+The historical hash fixtures select `Legacy` and retain their pinned bytes, hashes, and comparison assertions.
+The compatibility constructors still select `Legacy`.
+The runtime constructor requires the exact epoch bound to its runtime budget.
+
+[`NativeSourceEncoding.v`](../../../../formal/rocq/cost_accounted_rho/theories/NativeSourceEncoding.v) models source bytes and identity through an explicit epoch.
+Its serializer framing and hash functions are parameters.
+The proofs do not establish Rust serializer refinement or hash injectivity.
+DR-131 removed host-work metering, so the model's reservation limits do not describe current runtime admission.
+Semantic accounting limits remain separate from these removed host-work limits.
+
+The following references identify existing behavioral checks.
+The generated history and join properties exercise the actual play and replay adapters.
+The constructor tests exhaust the finite epoch and constructor choices.
+Produce equality compares its identity hash only. O separately compares the serialized Produce fields.
+
+| Reference | Existing test | Source |
+| --- | --- | --- |
+| E1 | `replay_constructors_preserve_selected_source_epoch_and_legacy_defaults` | [Operation tests](../../../../rholang/src/rust/interpreter/accounting/native_runtime/checked_operations/trace/replay/session/operations/tests.rs#L54) |
+| E2 | `runtime_replay_constructor_requires_the_exact_budget_execution_context` | [Operation tests](../../../../rholang/src/rust/interpreter/accounting/native_runtime/checked_operations/trace/replay/session/operations/tests.rs#L148) |
+| O | `actual_private_session_matches_play_for_every_outcome_and_persistence_pair` | [Operation tests](../../../../rholang/src/rust/interpreter/accounting/native_runtime/checked_operations/trace/replay/session/operations/tests.rs#L535) |
+| H | `generated_parallel_histories_preserve_exact_tuple_prefixes` | [History properties](../../../../rholang/src/rust/interpreter/accounting/native_runtime/checked_operations/trace/replay/session/operations/tests/histories.rs#L190) |
+| J | `generated_joined_replay_matches_play` | [Join properties](../../../../rholang/src/rust/interpreter/accounting/native_runtime/checked_operations/trace/replay/session/operations/tests/joins.rs#L280) |
+| G | `pre_cost_positional_codec_reproduces_committed_produce_and_consume_hashes` | [Historical fixtures](../../../../models/tests/epathmap_canonical_fixtures.rs#L603) |
+| D | `cost_v2_preserves_preexisting_event_constructors` | [Source properties](../../../../rspace++/src/rspace/hashing/native_source/tests.rs#L167) |
+
+Every theorem and example in `formal/rocq/cost_accounted_rho/theories/NativeSourceEncoding.v` has a scope below.
+Behavioral correspondence identifies observed implementation behavior, not a complete formal refinement of Rust.
+
+| Declaration | Correspondence and scope |
+| --- | --- |
+| `successful_encoding_preserves_bytes` | The byte-preservation conclusion supports the current binding laws. E1 compares source identities. O also compares serialized Produce fields for CostV1. H and J check source identity through successful play and replay. The chunk traversal and `used` counter remain proof-local. |
+| `successful_encoding_respects_limit` | Historical host-output reservation law. DR-131 removed the corresponding runtime limit. No current admission or resource-bound claim follows. |
+| `rejected_chunk_emits_no_result` | Historical host-output reservation law. It does not describe current runtime refusal. |
+| `equal_encodings_preserve_identity` | Proof-local hash congruence helper. E1, H, and J observe equal implementation source identities. The theorem does not establish hash injectivity. |
+| `growth_reserves_new_allocation_before_copy` | Historical allocation-reservation law. DR-131 removed the corresponding host-work accounting. |
+| `payload_only_budget_omits_framing` | Historical model counterexample. It has no current runtime requirement. |
+| `missing_authenticated_epoch_has_no_binding` | E2 rejects an absent runtime epoch and preserves the runtime context and accounting state. This law does not prohibit the intentional Legacy compatibility constructors in E1. |
+| `binding_retains_authenticated_epoch_and_preimage` | E1 checks the selected epoch, Produce identity, and Consume fields. O checks complete CostV1 Produce fields. E2 checks runtime epoch agreement and restoration. H and J check successful CostV1 play and replay with generated histories. These tests do not prove arbitrary serializer parameters. |
+| `binding_preserves_any_hash_identity` | E1, H, and J observe matching source identities. G adds independent historical byte and hash constants. The arbitrary-hash statement remains a mathematical consequence of byte equality. |
+| `independently_bounded_routes_preserve_source_binding` | H and J check matching source bindings across actual play and replay routes. E1 checks both explicit constructor routes. The two numeric host limits are historical model parameters. The current claim concerns successful routes with the same source and epoch. |
+| `registered_identity_lookup` | Proof-local finite-map helper. H and J register introduction authority before play and then complete replay. The tests exercise actual registration and lookup without claiming a direct refinement of the model's function-valued map. |
+| `authenticated_introduction_registration_preserves_lookup` | H and J exercise registration, source identity, and replay across generated histories. O adds both event kinds, all persistence combinations, denied outcomes, resolver-source comparison, and restoration. |
+| `authenticated_stack_receipt_preserves_raw_source_lookup` | This corollary follows from equal source identities. E1, H, and J check that identity premise. The fixture gate does not establish runtime stack-receipt publication. |
+| `unequal_source_identities_do_not_recover_receipt` | Proof-local lookup-separation helper. O supplies concrete wrong-source refusal controls through altered payloads and patterns. These controls do not prove the arbitrary-map theorem or infer unequal digests from all unequal payloads. |
+| `cost_epochs_reuse_the_same_domain` | D checks existing CostV1/CostV2 source constructors and encoded values. E1 checks both selected epochs. The model law compares domain framing for identical legs. It does not equate every possible CostV1 and CostV2 payload layout. |
+| `mismatched_epoch_preimage_can_lose_source_lookup` | Proof-local counterexample using length as the hash. G supplies concrete Legacy/CostV1 event-hash differences. Neither result states that every epoch change must change every digest. |
+| `mismatched_epoch_preimage_can_lose_introduction_lookup` | Proof-local counterexample for domain-wrapped identity. E2 rejects an actual runtime epoch mismatch. E2 does not implement the counterexample's artificial hash function. |
+| `different_preimages_do_not_imply_different_hashes` | Proof-local constant-hash counterexample. It prevents an invalid injectivity assumption and requires no additional implementation behavior. |
+
+The formal check compiles the model, queries assumptions for all 18 declarations, and checks the proof terms with `coqchk`.
+A separate query file can import the model and issue `Print Assumptions` for each theorem and example.
+This includes `registered_identity_lookup` and `cost_epochs_reuse_the_same_domain`, which the model's own query list omits.
+
+The following commands exercise the fixture behavior and its broader native regression boundary:
+
+```sh
+cargo test -p rholang --lib rust::interpreter::accounting::native_runtime:: -- --test-threads=1
+cargo test -p models --test epathmap_canonical_fixtures -- --test-threads=1
+cargo test -p rspace_plus_plus --lib rspace::hashing::native_source::tests:: -- --test-threads=1
+```
+
+These gates preserve the existing golden constants and failure assertions.
+The historical fixture gate must run without `EPATHMAP_CANONICAL_GOLDENS_BLESS`.
+The gates cover fixture epoch agreement and source identity. They do not establish complete protocol activation.
+
 ### Persistent replay export
 
 `NativeReplayEnvironment::export` consumes the evaluated environment.
