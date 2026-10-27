@@ -172,6 +172,64 @@ proptest! {
         let oracle = signature_recursive(signature, SubCtx::root(depth), EnvView::new(&env));
         prop_assert_eq!(machine, oracle);
     }
+
+    #[test]
+    fn generated_quote_ematches_preserves_target_and_pattern_scope(
+        depth in 0..5_i32,
+        shift in 0..5_i32,
+        target_offset in 0..3_i32,
+        pattern_offset in 0..3_i32,
+        value in any::<i64>(),
+    ) {
+        use models::rhoapi::connective::ConnectiveInstance::VarRefBody;
+        use models::rhoapi::expr::ExprInstance::EMatchesBody;
+        use models::rhoapi::{Connective, EMatches};
+
+        let reference = |reference_depth| models::par_from_default! {
+            connectives: vec![Connective {
+                connective_instance: Some(VarRefBody(VarRef {
+                    index: shift,
+                    depth: reference_depth,
+                })),
+            }],
+            ..Par::default()
+        };
+        let body = models::par_from_default! {
+            exprs: vec![Expr {
+                expr_instance: Some(EMatchesBody(EMatches {
+                    target: Some(reference(depth + target_offset)),
+                    pattern: Some(reference(depth + pattern_offset)),
+                })),
+            }],
+            ..Par::default()
+        };
+        let signature = CostSignature { value: Some(CostSignatureValue::Quote(body)) };
+        let replacement = new_gint_par(value, Vec::new(), false);
+        let env = Env::new().put(replacement.clone()).shift(shift);
+        let expected = signature_recursive(signature.clone(), SubCtx::root(depth), EnvView::new(&env));
+        let actual = substitute_instance().substitute_cost_signature(signature, depth, &env);
+        prop_assert_eq!(&actual, &expected);
+        let actual = actual.expect("quoted EMatches substitution succeeds");
+        let Some(CostSignatureValue::Quote(body)) = actual.value.as_ref() else {
+            return Err(TestCaseError::fail("substitution must preserve the quote"));
+        };
+        let Some(EMatchesBody(ematches)) = body.exprs[0].expr_instance.as_ref() else {
+            return Err(TestCaseError::fail("substitution must preserve EMatches"));
+        };
+        for (slot, reference_offset, admitted_offset) in [
+            (ematches.target.as_ref().unwrap(), target_offset, 0),
+            (ematches.pattern.as_ref().unwrap(), pattern_offset, 1),
+        ] {
+            if reference_offset == admitted_offset {
+                prop_assert_eq!(slot, &replacement);
+            } else {
+                prop_assert!(slot.exprs.is_empty());
+                prop_assert_eq!(slot.connectives.len(), 1);
+                prop_assert_eq!(slot.connectives[0].connective_instance.as_ref(),
+                    Some(&VarRefBody(VarRef { index: shift, depth: depth + reference_offset })));
+            }
+        }
+    }
 }
 
 #[test]

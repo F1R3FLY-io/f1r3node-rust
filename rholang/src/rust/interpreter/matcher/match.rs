@@ -432,8 +432,79 @@ mod tests {
     //! must still fail shut (a genuine mismatch, and an eval error).
 
     use models::rust::utils::{new_gint_par, new_gstring_par, new_wildcard_par};
+    use proptest::prelude::*;
 
     use super::*;
+
+    fn nested_oracle_send(depth: usize, mut body: Par) -> Par {
+        for _ in 0..depth {
+            let connective_used = body.connective_used;
+            body = models::par_from_default! {
+                sends: vec![models::rhoapi::Send {
+                    chan: Some(Par::default()),
+                    data: vec![body],
+                    connective_used,
+                    ..Default::default()
+                }],
+                connective_used,
+                ..Par::default()
+            };
+        }
+        body
+    }
+
+    fn recursive_oracle_verdict(target: &Par, pattern: &Par) -> bool {
+        super::super::recursive_oracle::spatial_matcher::SpatialMatcherContext::new()
+            .spatial_match_result(target.clone(), pattern.clone())
+            .is_some()
+    }
+
+    #[test]
+    fn ematches_deep_stack_256k() {
+        let shallow = nested_oracle_send(8, new_gint_par(7, Vec::new(), false));
+        let expected = [7, 8].map(|leaf| {
+            recursive_oracle_verdict(
+                &shallow,
+                &nested_oracle_send(8, new_gint_par(leaf, Vec::new(), false)),
+            )
+        });
+        assert_eq!(expected, [true, false]);
+        std::thread::Builder::new()
+            .stack_size(256 * 1024)
+            .spawn(move || {
+                let target = nested_oracle_send(128, new_gint_par(7, Vec::new(), false));
+                for (leaf, expected) in [7, 8].into_iter().zip(expected) {
+                    let pattern = nested_oracle_send(128, new_gint_par(leaf, Vec::new(), false));
+                    assert_eq!(SpatialMatcherOracle.matches(&target, &pattern), expected);
+                }
+            })
+            .expect("spawn the 256 KiB oracle thread")
+            .join()
+            .expect("the oracle and normal teardown stay within 256 KiB");
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(64))]
+
+        #[test]
+        fn generated_ematches_oracle_preserves_recursive_verdict_and_call_isolation(
+            depth in 0..13_usize,
+            leaf in any::<i64>(),
+        ) {
+            let target = nested_oracle_send(depth, new_gint_par(leaf, Vec::new(), false));
+            let patterns = [
+                new_gint_par(leaf, Vec::new(), false),
+                new_gint_par(leaf.wrapping_add(1), Vec::new(), false),
+                models::rust::utils::new_freevar_par(0, Vec::new()),
+                int_pattern(),
+            ].map(|body| nested_oracle_send(depth, body));
+            let expected = patterns.each_ref().map(|pattern| recursive_oracle_verdict(&target, pattern));
+            prop_assert_eq!(expected, [true, false, true, true]);
+            for index in [0, 1, 2, 3, 2, 1, 0] {
+                prop_assert_eq!(SpatialMatcherOracle.matches(&target, &patterns[index]), expected[index]);
+            }
+        }
+    }
 
     /// `BoundVar(0) matches <pattern>` — the shape a `for (x <- c) where
     /// (x matches P)` guard lowers to. `BoundVar(0)` is the first bound
