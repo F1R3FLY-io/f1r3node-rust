@@ -10,12 +10,14 @@ fn offered_rev_ceiling_includes_the_separate_fee() {
     assert!(offered(i64::MAX, i64::MAX).rev_ceiling(u128::MAX).is_err());
 }
 
-#[test]
-fn offered_processed_wire_preserves_signed_envelope_and_rejects_changed_cost() {
+fn offered_processed_fixture() -> (
+    crate::rust::casper::protocol::offered_processed_deploy::OfferedProcessedDeploy,
+    crate::rust::deploy_envelope::DeployEnvelopeLimits,
+    crate::rust::phlo_wire::PhloWireLimits,
+) {
     use std::num::NonZeroUsize;
 
     use crate::rhoapi::PCost;
-    use crate::rust::casper::protocol::casper_message::ProcessedUserDeploy;
     use crate::rust::casper::protocol::offered_processed_deploy::OfferedProcessedDeploy;
     use crate::rust::cost_protocol_limits::offered_funded_v6_limits;
     use crate::rust::deploy_envelope::{DeployEnvelope, DeployEnvelopeLimits};
@@ -122,6 +124,21 @@ fn offered_processed_wire_preserves_signed_envelope_and_rejects_changed_cost() {
         evidence_limits,
     )
     .unwrap();
+    (processed, envelope_limits, evidence_limits)
+}
+
+#[test]
+fn offered_processed_wire_preserves_signed_envelope_and_rejects_changed_cost() {
+    use crate::rhoapi::PCost;
+    use crate::rust::casper::protocol::casper_message::ProcessedUserDeploy;
+    use crate::rust::casper::protocol::offered_processed_deploy::OfferedProcessedDeploy;
+    use crate::rust::cost_protocol_limits::offered_funded_v6_limits;
+    use crate::rust::native_wallet_receipt::{
+        NativeWalletReceiptLimits, NativeWalletReceiptRow, NativeWalletReceiptV1,
+    };
+
+    let (processed, envelope_limits, evidence_limits) = offered_processed_fixture();
+    let evidence_record = processed.evidence(evidence_limits).unwrap();
     let proto = processed.to_proto(evidence_limits).unwrap();
     assert_eq!(
         OfferedProcessedDeploy::from_proto(proto.clone(), envelope_limits, evidence_limits)
@@ -175,6 +192,44 @@ fn offered_processed_wire_preserves_signed_envelope_and_rejects_changed_cost() {
     let mut changed = proto;
     changed.cost = Some(PCost { cost: 8 });
     assert!(OfferedProcessedDeploy::from_proto(changed, envelope_limits, evidence_limits).is_err());
+}
+
+proptest::proptest! {
+    #![proptest_config(proptest::test_runner::Config::with_cases(256))]
+
+    #[test]
+    fn offered_resting_wire_epoch_property(
+        event in crate::rust::casper::protocol::casper_message::resting_wire_tests::resting_event(),
+    ) {
+        use prost::Message;
+        use rspace_plus_plus::rspace::hashing::stable_hash_provider::EventCodecEpoch;
+        use crate::casper::ProcessedDeployProto;
+        use crate::rust::casper::protocol::casper_message::Event;
+        use crate::rust::casper::protocol::offered_processed_deploy::OfferedProcessedDeploy;
+
+        let (base, envelope_limits, evidence_limits) = offered_processed_fixture();
+        let resting = OfferedProcessedDeploy::new(
+            base.envelope().clone(),
+            base.cost().clone(),
+            vec![Event::RestingComm(event)],
+            base.is_failed(),
+            base.native_cost_evidence_bytes().to_vec(),
+            evidence_limits,
+        ).unwrap();
+        let bytes = resting.to_proto(evidence_limits).unwrap().encode_to_vec();
+        let decoded = OfferedProcessedDeploy::from_proto(
+            ProcessedDeployProto::decode(bytes.as_slice()).unwrap(),
+            envelope_limits,
+            evidence_limits,
+        ).unwrap();
+        proptest::prop_assert_eq!(&decoded, &resting);
+        for epoch in [EventCodecEpoch::Legacy, EventCodecEpoch::CostV1, EventCodecEpoch::CostV2] {
+            proptest::prop_assert!(base.validate_for_epoch(evidence_limits, epoch).is_ok());
+            let expected = epoch == EventCodecEpoch::CostV2;
+            proptest::prop_assert_eq!(resting.validate_for_epoch(evidence_limits, epoch).is_ok(), expected);
+            proptest::prop_assert_eq!(decoded.validate_for_epoch(evidence_limits, epoch).is_ok(), expected);
+        }
+    }
 }
 
 fn signed_offer(limit: i64, price: i64) -> Cosigned<OfferedFundedDeploy> {

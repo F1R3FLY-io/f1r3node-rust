@@ -711,6 +711,22 @@ The receipt identifies the request, node incarnation, source revision, boundary,
 **Preferred usage:** Use this term for boundary evidence that the external controller retains before process termination.
 An arm acknowledgment is not a reached receipt.
 
+### RestingCOMM
+
+A **RestingCOMM** records a rendezvous between a stored continuation and stored data, without an arriving produce or consume operation.
+Its address preserves producer order and store indices.
+
+**Preferred usage:** Use `RestingCOMM` for the native event and `RestingCommEvent` for its Casper representation.
+See the [wire contract](casper/theory/cost-accounting-impl/resting-event-wire.md).
+
+### Event codec epoch
+
+An **event codec epoch** selects the event representation permitted by an authenticated, adopted genesis policy.
+The current variants are `Legacy`, `CostV1`, and `CostV2`.
+
+**Preferred usage:** Name the adopted epoch when describing event authorization.
+The event payload cannot select its epoch.
+
 ## Maintenance
 
 - Update this file before merging code or documentation that introduces a

@@ -22,6 +22,10 @@ use crate::rust::phlo_wire::PhloWireLimits;
 // TODO: Use type ByteString from models crate
 type ByteString = prost::bytes::Bytes;
 
+#[cfg(test)]
+#[path = "resting_wire_tests.rs"]
+pub(crate) mod resting_wire_tests;
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum CasperMessage {
     BlockHashMessage(BlockHashMessage),

@@ -69,6 +69,7 @@ funding slots, lollipop delegation, exact settlement, replay, and finalization.
 35. [Economic failure observation](economic-failure-observation.md) — parallel failure summaries, legacy compatibility, bounded classification, and settlement proof boundaries.
 36. [Observed funding outcome](observed-funding-outcome.md) — exact resource matching, equivalent cases, ambiguous settlements, and native evidence requirements.
 37. [Raw byte observations](raw-byte-observations.md) — paired measurements, legacy charge preservation, retry identity, and evaluation boundaries.
+38. [RestingCOMM event wire](resting-event-wire.md) — ordered store addresses, historical byte compatibility, epoch authorization, and formal correspondence.
 
 This path follows the ingress envelope through normalization, admission,
 proposal, replay, atomic RevVault settlement, merge, fork choice, and finality.
