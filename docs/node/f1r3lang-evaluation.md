@@ -117,10 +117,10 @@ limit, not a change to server execution budgets.
 Non-standalone startup explicitly refuses. The generated source parser keeps
 its existing canonical generalized-LL and ambiguity-realization limits.
 Source-byte and import limits do not substitute for those parser limits.
-Installed-language parsers use the existing finite `RuntimePolicy` defaults;
-the host grants the existing native FLT rights, not publication or bridging
-authority. Compile-time guard discharge is disabled on this route so runtime
-guard evaluation remains visible.
+Installed-language parsers use the existing finite `RuntimePolicy` defaults.
+The host grants the existing native FLT rights without guest publication or bridging authority.
+The compiled host profile separately receives its required `Bridge` grant for checked guest/host projection.
+Compile-time guard discharge is disabled on this route so runtime guard evaluation remains visible.
 
 ## Versioned Registry startup
 
@@ -206,6 +206,30 @@ Focused tests cover explicit policy refusal, real registration collisions,
 single preparation without source reparse, and unconfigured-route refusal.
 The actual Regex application through the public service remains the decisive
 integration test.
+
+## Projection integration check
+
+The focused projection witness calls the actual `Repl::eval` service with an inline language declaration.
+It uses the production installation policy and the existing CostV2 runtime.
+Its `Flag` category has ordinary `On` and `Off` constructors without a native Boolean carrier.
+
+Two named projections use opposite Boolean tables.
+The test covers both Boolean values, both declaration orders, and both projection directions.
+It decodes the complete V3 replies and checks receipts against each installation's current image.
+Reverse results fill ordinary typed holes and must equal independently authored `box(on)` or `box(off)` terms.
+Raw host Boolean fills and missing relation names must refuse.
+An unknown projection name fails before the service has reply authority.
+The test sends this request in a separate evaluation and checks rollback of the stored handle and valid output.
+
+The same fixture tests the separate V2 named terminal-observation selector.
+True terminal evidence admits the original guest result with its complete receipts.
+In this single-result fixture, false terminal evidence leaves no accepted result and returns the existing observation refusal.
+
+The test is `prepared_route_tests::projection::actual_named_projections_and_reverse_typed_holes_use_public_route`.
+The companion Regex test covers the practical application, completed-computation projections, and actual guarded communication.
+The MeTTaIL evidence map at `docs/design/audits/flt-boolean-e2e-proof-property-map.json` records their execution status and source identities.
+It separately links the Boolean model laws, retained runtime properties, and failure and revocation controls.
+These checks do not establish consensus activation or arbitrary-host codec support.
 
 ## Run the focused application check
 

@@ -195,6 +195,8 @@ pub fn create_repl_grpc_service(runtime: RhoRuntimeImpl) -> impl Repl {
 
 #[cfg(all(test, feature = "mettail-frontend"))]
 mod prepared_route_tests {
+    mod projection;
+
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     use mettail_rholang_runtime::guard_par_substrate::SubstrateGuardMatcher;

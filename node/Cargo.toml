@@ -78,6 +78,8 @@ sysinfo = "0.28"
 tonic-reflection = "0.14"
 
 [dev-dependencies]
+mettail-grammar-core = { path = "../../mettail-module-dev/mettail-rust/grammar-core" }
+mettail-rholang-codegen = { package = "rholang-codegen", path = "../../mettail-module-dev/mettail-rust/rholang-codegen" }
 tokio = { workspace = true }
 rspace_plus_plus = { path = "../rspace++" }
 casper = { path = "../casper", features = ["test-utils"] }
