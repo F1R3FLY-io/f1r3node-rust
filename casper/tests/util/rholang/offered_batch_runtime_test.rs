@@ -3,16 +3,32 @@
 // canonical order, a member must execute from the settled root of the member
 // before it, the decision pass checks every member before the first runtime
 // entry, and dev's play budget stops a batch between members.
+//
+// Added by DR-136 (T0a, ncs-node-02): the H7 harness at the end of this file,
+// and the imports that it uses.
 
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use casper::rust::genesis::contracts::fs_genesis::{
+    fs_genesis_uri, BundleConsensusMode, BundleEntry, BundleEntryKind, BUNDLE_ROOT_PREFIX,
+};
+use casper::rust::genesis::contracts::standard_deploys::FS_GENERATOR_PUB_KEY;
 use casper::rust::util::rholang::costacc::genesis_resource_policy::AdoptedResourcePolicy;
 use casper::rust::util::rholang::costacc::offered_acceptance::{
     OfferedCheckRole, OfferedUsageKind,
 };
+use models::rhoapi::expr::ExprInstance;
+use models::rhoapi::g_unforgeable::UnfInstance;
+use models::rhoapi::{Expr, GDeployId, GUnforgeable, Par};
 use models::rust::casper::protocol::casper_message::ProcessedSystemDeploy;
+use rholang::rust::interpreter::io::path::identity::Root;
 
 use super::*;
+use crate::util::genesis_builder::GenesisBuilder;
+use crate::util::rholang::resources::{
+    mk_runtime_manager_with_history_at, mk_test_rnode_store_manager_from_genesis,
+};
 
 fn batch_block_data(genesis_context: &GenesisContext, time_stamp: i64) -> BlockData {
     BlockData {
@@ -544,4 +560,235 @@ async fn a_dropped_member_holding_a_shipped_owner_purse_reruns_the_prefix() {
     )
     .await
     .expect("the runtime manager of the test genesis starts")
+}
+
+// Added by DR-136 (T0a, ncs-node-02): the H7 harness. The genesis has one
+// bundle entry, the consensus `r+` directory "h7". The genesis term holds only
+// the logical root `/@bundle/h7`; the on-disk directory of the entry comes from
+// the root registry of the runtime manager. So one cached genesis serves every
+// H7 test, and each test registers a fresh directory under
+// `CARGO_TARGET_TMPDIR` as that root. User deploys cannot bind
+// `rho:io:fs:native:*` (`filter_fs_native_urns`), so the deploys reach the
+// directory through the Fs agent of the genesis, as a client does.
+
+/// The logical name of the H7 bundle entry.
+const H7_BUNDLE: &str = "h7";
+
+/// The 16 bytes of `seed.bin` in an H7 directory.
+const H7_SEED: &[u8; 16] = b"h7-seed-16-bytes";
+
+/// The H7 genesis, built once for each test process.
+static H7_GENESIS: tokio::sync::OnceCell<GenesisContext> = tokio::sync::OnceCell::const_new();
+
+/// Builds the H7 genesis. The entry needs an existing directory at genesis
+/// time; the tests do not use this placeholder, because each test registers
+/// its own directory as the root of the entry.
+async fn h7_genesis() -> &'static GenesisContext {
+    H7_GENESIS
+        .get_or_init(|| async {
+            let placeholder = Path::new(env!("CARGO_TARGET_TMPDIR")).join("h7-genesis-root");
+            std::fs::create_dir_all(&placeholder)
+                .expect("the placeholder directory of the H7 genesis is created");
+            let entry = BundleEntry::try_new(
+                H7_BUNDLE.to_string(),
+                placeholder
+                    .canonicalize()
+                    .expect("the placeholder directory of the H7 genesis canonicalizes"),
+                BundleEntryKind::Dir,
+                "r+".to_string(),
+                BundleConsensusMode::Consensus,
+            )
+            .expect("the H7 bundle entry is valid");
+            let mut parameters = GenesisBuilder::build_genesis_parameters_with_defaults(None, None);
+            parameters.2.fs_bundle = vec![entry];
+            GenesisBuilder::new()
+                .build_genesis_with_parameters(Some(parameters))
+                .await
+                .expect("the H7 genesis builds")
+        })
+        .await
+}
+
+/// A runtime manager on the H7 genesis, with the directory of its "h7" root.
+struct H7Run {
+    runtime_manager: RuntimeManager,
+    adopted: AdoptedResourcePolicy,
+    genesis_context: GenesisContext,
+    dir: PathBuf,
+}
+
+/// Runs `f` on a runtime manager of the H7 genesis. The root of "h7" is a
+/// fresh directory under `CARGO_TARGET_TMPDIR` (not `/tmp`) that holds
+/// `seeds`. The directory and the stores live until `f` completes.
+async fn with_h7_runtime_manager<F, Fut, R>(seeds: &[(&str, &[u8])], f: F) -> R
+where
+    F: FnOnce(H7Run) -> Fut,
+    Fut: std::future::Future<Output = R>,
+{
+    crate::init_logger();
+    let genesis_context = h7_genesis().await.clone();
+    let bundle_dir = tempfile::Builder::new()
+        .prefix("h7-bundle-")
+        .tempdir_in(env!("CARGO_TARGET_TMPDIR"))
+        .expect("the H7 directory is created under CARGO_TARGET_TMPDIR");
+    let dir = bundle_dir
+        .path()
+        .canonicalize()
+        .expect("the H7 directory canonicalizes");
+    for &(name, bytes) in seeds {
+        std::fs::write(dir.join(name), bytes).expect("an H7 seed file is written");
+    }
+    let mut kvm = mk_test_rnode_store_manager_from_genesis(&genesis_context);
+    let (runtime_manager, _history_repo) = mk_runtime_manager_with_history_at(&mut *kvm).await;
+    runtime_manager.root_registry.register(
+        PathBuf::from(format!("{BUNDLE_ROOT_PREFIX}/{H7_BUNDLE}")),
+        Root::capture(&dir).expect("the H7 directory is captured as a root"),
+    );
+    let adopted = adopted_policy(&runtime_manager, &genesis_context.genesis_block).await;
+    let result = f(H7Run {
+        runtime_manager,
+        adopted,
+        genesis_context,
+        dir,
+    })
+    .await;
+    drop(bundle_dir);
+    result
+}
+
+/// A deploy that opens the H7 directory with `dir_mode` through the Fs agent of
+/// the genesis, then runs `body` with `dir` bound to the directory. A failed
+/// open sends `["openDir", reply]` on the deploy id.
+fn h7_term(dir_mode: &str, body: &str) -> String {
+    let fs_uri = fs_genesis_uri(&FS_GENERATOR_PUB_KEY);
+    format!(
+        r#"new deployId(`rho:system:deployId`), rl(`rho:registry:lookup`), fsCh in {{
+  rl!(`{fs_uri}`, *fsCh) |
+  for (@(_, fs) <- fsCh) {{
+    for (@opened <- @fs!?("openDir", "{H7_BUNDLE}", {{"mode": "{dir_mode}"}})) {{
+      match opened {{
+        [true, dir] => {{
+{body}
+        }}
+        _ => {{ deployId!(["openDir", opened]) }}
+      }}
+    }}
+  }}
+}}"#
+    )
+}
+
+/// A body for [`h7_term`] that opens `name` with `r`, reads its length in
+/// bytes and closes it. It sends `true` on the deploy id when the file holds
+/// `expected` and the close succeeds. A failed open sends
+/// `["openFile", reply]`.
+fn h7_read_body(name: &str, expected: &[u8]) -> String {
+    let expected_hex = hex::encode(expected);
+    let length = expected.len();
+    format!(
+        r#"for (@reply <- @dir!?("openFile", "{name}", {{"mode": "r"}})) {{
+  match reply {{
+    [true, file] => {{
+      for (@readReply <- @file!?("readN", {length})) {{
+        for (@closeReply <- @file!?("close")) {{
+          deployId!((readReply == [true, "{expected_hex}".hexToBytes()]) and (closeReply == [true]))
+        }}
+      }}
+    }}
+    _ => {{ deployId!(["openFile", reply]) }}
+  }}
+}}"#
+    )
+}
+
+/// The data that `user` sent on its deploy id in `state`.
+async fn h7_reply(
+    runtime_manager: &RuntimeManager,
+    state: &StateHash,
+    user: &ProcessedUserDeploy,
+) -> Vec<Par> {
+    let deploy_id = Par {
+        unforgeables: vec![GUnforgeable {
+            unf_instance: Some(UnfInstance::GDeployIdBody(GDeployId {
+                sig: user.identity_bytes().to_vec(),
+            })),
+        }],
+        ..Default::default()
+    };
+    runtime_manager
+        .get_data(state.clone(), &deploy_id)
+        .await
+        .expect("the data at the deploy id is read")
+}
+
+/// `data` is the single Rholang value `true`.
+fn h7_is_true(data: &[Par]) -> bool {
+    matches!(
+        data,
+        [par] if matches!(
+            par.exprs.as_slice(),
+            [Expr {
+                expr_instance: Some(ExprInstance::GBool(true)),
+                ..
+            }]
+        )
+    )
+}
+
+/// Added by DR-136 (T0a, ncs-node-02): the smoke test of the H7 harness on the
+/// unchanged production code. An offered deploy reads `seed.bin` through the
+/// Fs agent. The play ships the deploy, the reply is `true`, the file is
+/// unchanged, and the full replay of the block, as a validator runs it,
+/// reaches the post-state of the play.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn h7_harness_reads_a_seeded_file() {
+    with_h7_runtime_manager(&[("seed.bin", H7_SEED.as_slice())], |run| async move {
+        let start = run
+            .genesis_context
+            .genesis_block
+            .body
+            .state
+            .post_state_hash
+            .clone();
+        let read = member(&h7_term("r", &h7_read_body("seed.bin", H7_SEED)), 1, None);
+        let block_data = batch_block_data(&run.genesis_context, 1);
+        let (state, users, systems) = play_batch(
+            &run.runtime_manager,
+            &run.adopted,
+            &start,
+            std::slice::from_ref(&read),
+            block_data.clone(),
+            None,
+        )
+        .await
+        .expect("the read plays");
+        assert_eq!(users.len(), 1, "the read ships");
+        assert!(!users[0].is_failed(), "the read does not fail");
+        let reply = h7_reply(&run.runtime_manager, &state, &users[0]).await;
+        assert!(h7_is_true(&reply), "the read returns the seed: {reply:?}");
+        assert_eq!(
+            std::fs::read(run.dir.join("seed.bin")).expect("seed.bin is read"),
+            H7_SEED,
+            "a read leaves seed.bin unchanged"
+        );
+        // Dev's replay cache answers a replay of the same block on the node
+        // that played it. Without the mergeable entry the cache falls back to
+        // the full replay, as for a validator.
+        run.runtime_manager
+            .delete_mergeable_channels(&state, block_data.sender.bytes.clone(), block_data.seq_num)
+            .expect("the mergeable entry of the play is deleted");
+        let replayed = replay_batch(
+            &run.runtime_manager,
+            &run.adopted,
+            &start,
+            users,
+            systems,
+            &block_data,
+            &state,
+        )
+        .await
+        .expect("validators replay the read");
+        assert_eq!(replayed, state);
+    })
+    .await
 }
