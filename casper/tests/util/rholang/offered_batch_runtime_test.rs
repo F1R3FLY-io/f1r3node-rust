@@ -792,3 +792,207 @@ async fn h7_harness_reads_a_seeded_file() {
     })
     .await
 }
+
+// Added by DR-136 (T0a, ncs-node-03): the five H7 cases that the experiments
+// observed (E3 and the gate ncs-fdr-12). Each test plays one member alone on
+// the unchanged production code. H8 predicts that the self-replay of the
+// producer rejects the member with a native replay error, and that the change
+// of the play stays on disk.
+
+/// A body for [`h7_term`] that opens `name` with `file_mode`, writes `bytes`
+/// at the start of the file unless `bytes` is empty, and closes the file. It
+/// sends `[writeReply, closeReply]` on the deploy id, or
+/// `["opened", closeReply]` when there is no write. A failed open sends
+/// `["openFile", reply]`.
+fn h7_change_body(name: &str, file_mode: &str, bytes: &[u8]) -> String {
+    let write_and_close = match bytes {
+        [] => r#"for (@closeReply <- @file!?("close")) { deployId!(["opened", closeReply]) }"#
+            .to_string(),
+        _ => format!(
+            r#"for (@writeReply <- @file!?("writeByteArray", "{}".hexToBytes())) {{
+        for (@closeReply <- @file!?("close")) {{ deployId!([writeReply, closeReply]) }}
+      }}"#,
+            hex::encode(bytes)
+        ),
+    };
+    format!(
+        r#"for (@reply <- @dir!?("openFile", "{name}", {{"mode": "{file_mode}"}})) {{
+  match reply {{
+    [true, file] => {{
+      {write_and_close}
+    }}
+    _ => {{ deployId!(["openFile", reply]) }}
+  }}
+}}"#
+    )
+}
+
+/// One H7 member, played alone from the post-state of the genesis.
+struct H7Play {
+    offered: OfferedDeploy,
+    start: StateHash,
+    result: Result<
+        (
+            StateHash,
+            Vec<ProcessedUserDeploy>,
+            Vec<ProcessedSystemDeploy>,
+        ),
+        CasperError,
+    >,
+}
+
+/// Plays `term` as the only member of a block on the H7 genesis.
+async fn h7_play_alone(run: &H7Run, term: &str) -> H7Play {
+    let start = run
+        .genesis_context
+        .genesis_block
+        .body
+        .state
+        .post_state_hash
+        .clone();
+    let offered = member(term, 1, None);
+    let result = play_batch(
+        &run.runtime_manager,
+        &run.adopted,
+        &start,
+        std::slice::from_ref(&offered),
+        batch_block_data(&run.genesis_context, 1),
+        None,
+    )
+    .await;
+    H7Play {
+        offered,
+        start,
+        result,
+    }
+}
+
+/// H8: the self-replay of the producer rejects the member alone, at the
+/// pre-state of the block, with a native replay error. The reason is printed
+/// for the record.
+fn h7_assert_rejected_by_native_replay(case: &str, play: H7Play) {
+    match play.result {
+        Err(CasperError::OfferedCandidateRejected(rejection)) => {
+            println!("H7 {case}: rejected: {}", rejection.reason);
+            assert_eq!(
+                rejection.deploy_id.as_array().as_slice(),
+                play.offered.envelope.identity().as_bytes(),
+                "H7 {case}: the rejection names the member"
+            );
+            assert_eq!(
+                rejection.pre_state_root, play.start,
+                "H7 {case}: the rejection is at the pre-state of the block"
+            );
+            assert!(
+                rejection.group.is_empty(),
+                "H7 {case}: a member alone has no group"
+            );
+            assert!(
+                rejection.reason.contains("native replay"),
+                "H7 {case}: the self-replay rejects the member: {}",
+                rejection.reason
+            );
+        }
+        Err(error) => panic!("H7 {case}: expected a native replay rejection, got: {error}"),
+        Ok((_, users, _)) => panic!(
+            "H7 {case}: expected a native replay rejection, but {} member(s) shipped (failed: {:?})",
+            users.len(),
+            users
+                .iter()
+                .map(ProcessedUserDeploy::is_failed)
+                .collect::<Vec<_>>()
+        ),
+    }
+}
+
+/// Added by DR-136 (T0a, ncs-node-03): case 1, `w+` on a new file, then
+/// close. E3: rejected, "incomplete operations"; a new file of 0 bytes.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn h7_observed_create_is_rejected_and_stays_on_disk() {
+    with_h7_runtime_manager(&[], |run| async move {
+        let term = h7_term("r+", &h7_change_body("create.bin", "w+", &[]));
+        h7_assert_rejected_by_native_replay("create", h7_play_alone(&run, &term).await);
+        assert_eq!(
+            std::fs::read(run.dir.join("create.bin")).expect("the created file is on disk"),
+            b"",
+            "the create of the play stays on disk"
+        );
+    })
+    .await
+}
+
+/// Added by DR-136 (T0a, ncs-node-03): case 2, `w+` on a 16-byte seed, then
+/// close. E3: rejected, "incomplete operations"; the file has 0 bytes.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn h7_observed_truncate_is_rejected_and_stays_on_disk() {
+    with_h7_runtime_manager(&[("truncate.bin", H7_SEED.as_slice())], |run| async move {
+        let term = h7_term("r+", &h7_change_body("truncate.bin", "w+", &[]));
+        h7_assert_rejected_by_native_replay("truncate", h7_play_alone(&run, &term).await);
+        assert_eq!(
+            std::fs::read(run.dir.join("truncate.bin")).expect("the truncated file is on disk"),
+            b"",
+            "the truncation of the play stays on disk"
+        );
+    })
+    .await
+}
+
+/// Added by DR-136 (T0a, ncs-node-03): case 3, `w+` on a new file, a write of
+/// 4 bytes, then close. E3: rejected, "native replay stalled"; a new file of
+/// 4 bytes.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn h7_observed_create_and_write_4_bytes_is_rejected_and_stays_on_disk() {
+    with_h7_runtime_manager(&[], |run| async move {
+        let term = h7_term("r+", &h7_change_body("create-write-4.bin", "w+", b"ABCD"));
+        h7_assert_rejected_by_native_replay(
+            "create and write 4 bytes",
+            h7_play_alone(&run, &term).await,
+        );
+        assert_eq!(
+            std::fs::read(run.dir.join("create-write-4.bin")).expect("the created file is on disk"),
+            b"ABCD",
+            "the create and the write of the play stay on disk"
+        );
+    })
+    .await
+}
+
+/// Added by DR-136 (T0a, ncs-node-03): case 4, `r+` on a 16-byte seed and a
+/// write of 32 bytes at offset 0, then close. E3: rejected, "incomplete
+/// operations"; the file has 32 bytes.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn h7_observed_extend_is_rejected_and_stays_on_disk() {
+    const EXTENSION: [u8; 32] = [b'G'; 32];
+    with_h7_runtime_manager(&[("extend.bin", H7_SEED.as_slice())], |run| async move {
+        let term = h7_term("r+", &h7_change_body("extend.bin", "r+", &EXTENSION));
+        h7_assert_rejected_by_native_replay("extend", h7_play_alone(&run, &term).await);
+        assert_eq!(
+            std::fs::read(run.dir.join("extend.bin")).expect("the extended file is on disk"),
+            EXTENSION,
+            "the extension of the play stays on disk"
+        );
+    })
+    .await
+}
+
+/// Added by DR-136 (T0a, ncs-node-03): case 5, `w+` on a new file, a write of
+/// 272 bytes, then close. The gate ncs-fdr-12: rejected, "incomplete
+/// operations"; a new file of 272 bytes.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn h7_observed_create_and_write_272_bytes_is_rejected_and_stays_on_disk() {
+    let bytes: Vec<u8> = (0..=u8::MAX).cycle().take(272).collect();
+    with_h7_runtime_manager(&[], |run| async move {
+        let term = h7_term("r+", &h7_change_body("create-write-272.bin", "w+", &bytes));
+        h7_assert_rejected_by_native_replay(
+            "create and write 272 bytes",
+            h7_play_alone(&run, &term).await,
+        );
+        assert_eq!(
+            std::fs::read(run.dir.join("create-write-272.bin"))
+                .expect("the created file is on disk"),
+            bytes,
+            "the create and the write of the play stay on disk"
+        );
+    })
+    .await
+}
