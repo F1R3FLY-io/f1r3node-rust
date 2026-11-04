@@ -1175,8 +1175,9 @@ EXPECTED_REFUTATION_WRAPPER[MCV6MergeSerializationPinnedNotFirstUnsafe]=MCV6Merg
 EXPECTED_REFUTATION_INVARIANT[MCV6MergeSerializationPinnedNotFirstUnsafe]=SettledKept
 EXPECTED_REFUTATION_WRAPPER[MCV6MergeSerializationLossesNotFirstUnsafe]=MCV6MergeSerialization
 EXPECTED_REFUTATION_INVARIANT[MCV6MergeSerializationLossesNotFirstUnsafe]=HighestLossKeptQualified
-# DR-136 (H7): the proposer's undo journal for consensus file changes. Each
-# control turns off one design rule of FsUndo.tla.
+# DR-136 (H7), a proposed design that the node does not implement: the
+# proposer's undo journal for consensus file changes. Each control turns off
+# one design rule of FsUndo.tla.
 EXPECTED_REFUTATION_WRAPPER[FsUndoNoRestoreUnsafe]=FsUndo
 EXPECTED_REFUTATION_INVARIANT[FsUndoNoRestoreUnsafe]=SelfReplayPre
 EXPECTED_REFUTATION_WRAPPER[FsUndoDedupPerProposalUnsafe]=FsUndo

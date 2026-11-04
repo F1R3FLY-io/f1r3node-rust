@@ -1,6 +1,8 @@
 ------------------------------ MODULE FsUndo ------------------------------
 (***************************************************************************)
-(* DR-136: the proposer's undo journal for consensus file changes.         *)
+(* DR-136: a model of a proposed design, the proposer's undo journal for   *)
+(* consensus file changes. The node does not implement this journal; the   *)
+(* branch fixes H7 with the self-replay echo instead (2026-11-03).         *)
 (* One proposal: the plays, the R2 restore, the self-replays, a discard,   *)
 (* the seal, the store (the DAG insert), the settle's DAG read, which can  *)
 (* fail, and crashes. The model leaves out renames; the unit test U3       *)
