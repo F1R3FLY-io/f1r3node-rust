@@ -402,6 +402,10 @@ impl RuntimeManager {
         invalid_blocks: &HashMap<BlockHash, Validator>,
         adopted: &AdoptedResourcePolicy,
         user_run_logger: Option<rholang::rust::interpreter::rho_runtime::RhoSpaceLogger>,
+        // Added by DR-136 (H7): true only for the proposer's own
+        // self-replay (`play_offered_member`); see
+        // `FileHandleTable::self_replay_echo`.
+        self_replay_echo: bool,
     ) -> Result<CertifiedOfferedDraft, CasperError> {
         if !adopted.offered_funded_v6_active() {
             return Err(CasperError::RuntimeError(
@@ -604,6 +608,8 @@ impl RuntimeManager {
                 offered_funded_v6_replay_limits(),
                 // Added by DR-134 (DR-70).
                 user_run_logger,
+                // Added by DR-136 (H7).
+                self_replay_echo,
             )
             .await?;
         // Changed by DR-134 (DR-65 item 5): the settlement uses the settlement

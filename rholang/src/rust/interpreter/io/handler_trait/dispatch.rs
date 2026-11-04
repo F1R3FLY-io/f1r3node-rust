@@ -208,8 +208,20 @@ pub async fn dispatch_via_trait<H: FsHandler>(
     // Step 6: dispatch — runs on the leader path AND on the
     // Consensus-follower verifying-replay path (the point of
     // "re-execute + verify").
-    let fresh_reply = H::dispatch(SyscallCtx::from_fs_processes(fs, &ack), parsed).await;
-    let fresh_par = fresh_reply.into_par();
+    //
+    // Changed by DR-136 (H7): the proposer's own self-replay takes the
+    // recorded reply.  The play has already run this call on the bundle
+    // directory, so a second run would see the changed directory
+    // (`FileHandleTable::self_replay_echo`).  Validators still run the
+    // call again.
+    // let fresh_reply = H::dispatch(SyscallCtx::from_fs_processes(fs, &ack), parsed).await;
+    // let fresh_par = fresh_reply.into_par();
+    let fresh_par = match (is_replay && fs.handles.self_replay_echo(), previous.first()) {
+        (true, Some(recorded)) => recorded.clone(),
+        _ => H::dispatch(SyscallCtx::from_fs_processes(fs, &ack), parsed)
+            .await
+            .into_par(),
+    };
 
     // Step 7: verify (Consensus follower only) + journal + produce.
     if is_replay {

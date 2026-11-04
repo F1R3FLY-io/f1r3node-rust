@@ -197,7 +197,7 @@ impl FsProcesses {
                     };
                     let rel_owned = rel.to_string();
                     let lock_registry = self.handles.lock_registry.clone();
-                    let fresh_reply = spawn_blocking_par(move || -> Par {
+                    let re_execute = move || -> Par {
                         let parent = match safe_descend_verified(
                             &on_disk_root_pb,
                             &rel_owned,
@@ -224,8 +224,16 @@ impl FsProcesses {
                             Ok(()) => ok_with_count(1),
                             Err(e) => err_with_count(io_err_code(&e), io_msg_scrub(&e), 0),
                         }
-                    })
-                    .await;
+                    };
+                    // Changed by DR-136 (H7): the proposer's own self-replay
+                    // takes the recorded reply; the play has already removed
+                    // the directory (`FileHandleTable::self_replay_echo`).
+                    // let fresh_reply = spawn_blocking_par(move || -> Par { .. })
+                    //     .await;
+                    let fresh_reply = match (self.handles.self_replay_echo(), previous.first()) {
+                        (true, Some(recorded)) => recorded.clone(),
+                        _ => spawn_blocking_par(re_execute).await,
+                    };
                     let supp_n =
                         fs_remove_dir_supplement_count_from_previous(&parsed, cmode, &previous);
                     self.metering.reserve_incremental_primitive(
@@ -323,7 +331,7 @@ impl FsProcesses {
                     let lock_registry = self.handles.lock_registry.clone();
                     let wal_handle = self.handles.wal.clone();
                     let ack_clone = ack.clone();
-                    let fresh_reply = spawn_blocking_par(move || -> Par {
+                    let re_execute = move || -> Par {
                         let parent = match safe_descend_verified(
                             &on_disk_root_pb,
                             &rel_owned,
@@ -352,8 +360,16 @@ impl FsProcesses {
                             &ack_clone,
                             &wal_handle,
                         )
-                    })
-                    .await;
+                    };
+                    // Changed by DR-136 (H7): the proposer's own self-replay
+                    // takes the recorded reply; the play has already removed
+                    // the tree (`FileHandleTable::self_replay_echo`).
+                    // let fresh_reply = spawn_blocking_par(move || -> Par { .. })
+                    //     .await;
+                    let fresh_reply = match (self.handles.self_replay_echo(), previous.first()) {
+                        (true, Some(recorded)) => recorded.clone(),
+                        _ => spawn_blocking_par(re_execute).await,
+                    };
                     let supp_n = fs_remove_dir_supplement_count(&parsed, cmode, &fresh_reply);
                     self.metering.reserve_incremental_primitive(
                         costs::fs_remove_dir_per_entry_supplement_cost(supp_n),

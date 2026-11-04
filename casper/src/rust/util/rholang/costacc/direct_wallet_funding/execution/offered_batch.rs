@@ -581,6 +581,9 @@ impl RuntimeManager {
                 invalid_blocks,
                 adopted,
                 None,
+                // Added by DR-136 (H7): the proposer's own self-replay; the
+                // play has already changed the bundle directory.
+                true,
             )
             .await?;
         let _publication = prepared.authorize_publication_after_replay(
@@ -650,6 +653,9 @@ impl RuntimeManager {
                     invalid_blocks,
                     adopted,
                     logger,
+                    // Added by DR-136 (H7): validators and block reports run
+                    // each `Fs` call again on their own directory.
+                    false,
                 )
                 .await?;
             execution_root = certificate.settled_root();

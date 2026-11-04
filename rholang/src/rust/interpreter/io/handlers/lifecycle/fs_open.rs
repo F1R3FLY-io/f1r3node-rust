@@ -168,7 +168,15 @@ impl FsHandler for FsOpenHandler {
             // any other combination (Oracular, or Consensus +
             // append — rejected leader-side), the shadow's
             // `file` slot stays None.
-            let file: Option<std::sync::Arc<std::fs::File>> = if cmode == ConsensusMode::Consensus {
+            //
+            // Changed by DR-136 (H7): the proposer's own self-replay opens
+            // no file.  The play has already opened it, `w` and `w+` would
+            // create or truncate it again, and every replayed call there
+            // takes the recorded reply (`FileHandleTable::self_replay_echo`).
+            let opens_real_file =
+                cmode == ConsensusMode::Consensus && !ctx.handles.self_replay_echo();
+            // let file: Option<std::sync::Arc<std::fs::File>> = if cmode == ConsensusMode::Consensus {
+            let file: Option<std::sync::Arc<std::fs::File>> = if opens_real_file {
                 match intent {
                     Some(intent) if intent.policy != ExistPolicy::CreateOrAppend => {
                         let root_pb = std::path::PathBuf::from(&root);

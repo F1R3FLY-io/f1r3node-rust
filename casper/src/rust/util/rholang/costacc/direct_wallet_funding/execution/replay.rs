@@ -1929,6 +1929,9 @@ impl RuntimeManager {
         // Added by DR-134 (DR-70): the logger of a block report; play and
         // validation pass none.
         user_run_logger: Option<rholang::rust::interpreter::rho_runtime::RhoSpaceLogger>,
+        // Added by DR-136 (H7): true only for the proposer's own
+        // self-replay; see `FileHandleTable::self_replay_echo`.
+        self_replay_echo: bool,
     ) -> Result<NativeOfferedAttempt<'preflight, 'a>, CasperError> {
         let protocol = offered_funded_v6_limits();
         let wire_limits = protocol.evidence;
@@ -2106,6 +2109,13 @@ impl RuntimeManager {
             vec![grant_issue_definition(offered_grant_issue_call_limits())];
         // Changed by DR-134 (DR-70): the replay takes the optional logger.
         runtime.begin_native_fs_scope(&identity);
+        // Added by DR-136 (H7): this runtime was spawned for this replay
+        // (`spawn_offered_runtime` above), so the cell covers this replay
+        // only.
+        runtime
+            .runtime
+            .fs_handles
+            .set_self_replay_echo(self_replay_echo);
         let mut replay =
             rholang::rust::interpreter::rho_runtime::create_native_replay_env_with_logger(
                 trace,

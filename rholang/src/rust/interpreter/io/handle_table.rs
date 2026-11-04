@@ -79,7 +79,7 @@
 use std::collections::HashMap;
 use std::fs::File;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 
 // `tokio::sync::RwLock` rather than `std::sync::RwLock` — the
@@ -453,6 +453,18 @@ pub struct FileHandleTable {
     /// Private field — accessors below route through
     /// `poison_abort`.
     payload_source_recorder: Arc<std::sync::RwLock<Option<Arc<dyn PayloadSourceRecorder>>>>,
+    /// Added by DR-136 (H7): set only on the runtime of the proposer's
+    /// own self-replay (`replay_native_offered_witness`, called from
+    /// `play_offered_member`).  The play has already run each
+    /// Consensus `Fs` call on the bundle directory, so a second run
+    /// sees the changed directory and its reply differs.  When set, a
+    /// replayed Consensus call takes the recorded reply
+    /// (`previous[0]`) and does not touch the disk.  Validators never
+    /// set it: they run each call again on their own directory and
+    /// verify the reply hash.  Each runtime gets its own cell
+    /// (`FileHandleTable::new`); `broadcast_fs_slots` does not share
+    /// it.
+    self_replay_echo: Arc<AtomicBool>,
 }
 
 /// Bundled `(scope, sig)` for the current deploy.  Private —
@@ -730,6 +742,16 @@ impl FileHandleTable {
     pub fn payload_store(&self) -> Option<Arc<dyn PayloadPersistence>> {
         poison_abort(self.payload_store.read(), "FileHandleTable.payload_store").clone()
     }
+
+    /// Added by DR-136 (H7): marks this runtime as the proposer's own
+    /// self-replay.  See the `self_replay_echo` field.
+    pub fn set_self_replay_echo(&self, echo: bool) {
+        self.self_replay_echo.store(echo, Ordering::Release);
+    }
+
+    /// Added by DR-136 (H7): true on the runtime of the proposer's own
+    /// self-replay.  See the `self_replay_echo` field.
+    pub fn self_replay_echo(&self) -> bool { self.self_replay_echo.load(Ordering::Acquire) }
 
     /// Attach (or clear, with `None`) the manager-shared payload-
     /// source recorder — the second tier of the joiner-side

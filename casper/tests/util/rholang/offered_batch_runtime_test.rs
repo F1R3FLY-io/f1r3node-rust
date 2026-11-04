@@ -6,6 +6,9 @@
 //
 // Added by DR-136 (T0a, ncs-node-02): the H7 harness at the end of this file,
 // and the imports that it uses.
+//
+// Changed by DR-136 (H7, ncs-node-45): the T0 test replaces the smoke test and
+// the control, and the helpers and imports that only they used are removed.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -18,9 +21,6 @@ use casper::rust::util::rholang::costacc::genesis_resource_policy::AdoptedResour
 use casper::rust::util::rholang::costacc::offered_acceptance::{
     OfferedCheckRole, OfferedUsageKind,
 };
-use models::rhoapi::expr::ExprInstance;
-use models::rhoapi::g_unforgeable::UnfInstance;
-use models::rhoapi::{Expr, GDeployId, GUnforgeable, Par};
 use models::rust::casper::protocol::casper_message::ProcessedSystemDeploy;
 use rholang::rust::interpreter::io::path::identity::Root;
 
@@ -574,9 +574,6 @@ async fn a_dropped_member_holding_a_shipped_owner_purse_reruns_the_prefix() {
 /// The logical name of the H7 bundle entry.
 const H7_BUNDLE: &str = "h7";
 
-/// The 16 bytes of `seed.bin` in an H7 directory.
-const H7_SEED: &[u8; 16] = b"h7-seed-16-bytes";
-
 /// The H7 genesis, built once for each test process.
 static H7_GENESIS: tokio::sync::OnceCell<GenesisContext> = tokio::sync::OnceCell::const_new();
 
@@ -678,127 +675,13 @@ fn h7_term(dir_mode: &str, body: &str) -> String {
     )
 }
 
-/// A body for [`h7_term`] that opens `name` with `r`, reads its length in
-/// bytes and closes it. It sends `true` on the deploy id when the file holds
-/// `expected` and the close succeeds. A failed open sends
-/// `["openFile", reply]`.
-fn h7_read_body(name: &str, expected: &[u8]) -> String {
-    let expected_hex = hex::encode(expected);
-    let length = expected.len();
-    format!(
-        r#"for (@reply <- @dir!?("openFile", "{name}", {{"mode": "r"}})) {{
-  match reply {{
-    [true, file] => {{
-      for (@readReply <- @file!?("readN", {length})) {{
-        for (@closeReply <- @file!?("close")) {{
-          deployId!((readReply == [true, "{expected_hex}".hexToBytes()]) and (closeReply == [true]))
-        }}
-      }}
-    }}
-    _ => {{ deployId!(["openFile", reply]) }}
-  }}
-}}"#
-    )
-}
-
-/// The data that `user` sent on its deploy id in `state`.
-async fn h7_reply(
-    runtime_manager: &RuntimeManager,
-    state: &StateHash,
-    user: &ProcessedUserDeploy,
-) -> Vec<Par> {
-    let deploy_id = Par {
-        unforgeables: vec![GUnforgeable {
-            unf_instance: Some(UnfInstance::GDeployIdBody(GDeployId {
-                sig: user.identity_bytes().to_vec(),
-            })),
-        }],
-        ..Default::default()
-    };
-    runtime_manager
-        .get_data(state.clone(), &deploy_id)
-        .await
-        .expect("the data at the deploy id is read")
-}
-
-/// `data` is the single Rholang value `true`.
-fn h7_is_true(data: &[Par]) -> bool {
-    matches!(
-        data,
-        [par] if matches!(
-            par.exprs.as_slice(),
-            [Expr {
-                expr_instance: Some(ExprInstance::GBool(true)),
-                ..
-            }]
-        )
-    )
-}
-
-/// Added by DR-136 (T0a, ncs-node-02): the smoke test of the H7 harness on the
-/// unchanged production code. An offered deploy reads `seed.bin` through the
-/// Fs agent. The play ships the deploy, the reply is `true`, the file is
-/// unchanged, and the full replay of the block, as a validator runs it,
-/// reaches the post-state of the play.
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn h7_harness_reads_a_seeded_file() {
-    with_h7_runtime_manager(&[("seed.bin", H7_SEED.as_slice())], |run| async move {
-        let start = run
-            .genesis_context
-            .genesis_block
-            .body
-            .state
-            .post_state_hash
-            .clone();
-        let read = member(&h7_term("r", &h7_read_body("seed.bin", H7_SEED)), 1, None);
-        let block_data = batch_block_data(&run.genesis_context, 1);
-        let (state, users, systems) = play_batch(
-            &run.runtime_manager,
-            &run.adopted,
-            &start,
-            std::slice::from_ref(&read),
-            block_data.clone(),
-            None,
-        )
-        .await
-        .expect("the read plays");
-        assert_eq!(users.len(), 1, "the read ships");
-        assert!(!users[0].is_failed(), "the read does not fail");
-        let reply = h7_reply(&run.runtime_manager, &state, &users[0]).await;
-        assert!(h7_is_true(&reply), "the read returns the seed: {reply:?}");
-        assert_eq!(
-            std::fs::read(run.dir.join("seed.bin")).expect("seed.bin is read"),
-            H7_SEED,
-            "a read leaves seed.bin unchanged"
-        );
-        // Dev's replay cache answers a replay of the same block on the node
-        // that played it. Without the mergeable entry the cache falls back to
-        // the full replay, as for a validator.
-        run.runtime_manager
-            .delete_mergeable_channels(&state, block_data.sender.bytes.clone(), block_data.seq_num)
-            .expect("the mergeable entry of the play is deleted");
-        let replayed = replay_batch(
-            &run.runtime_manager,
-            &run.adopted,
-            &start,
-            users,
-            systems,
-            &block_data,
-            &state,
-        )
-        .await
-        .expect("validators replay the read");
-        assert_eq!(replayed, state);
-    })
-    .await
-}
-
-// Added by DR-136 (T0a, ncs-node-03): the H7 case of the gate ncs-fdr-12, one
-// of the five cases that the experiments observed (E3 and the gate). The test
-// plays one member alone on a runtime manager without the journal. H8 predicts
-// that the self-replay of the producer rejects the member with a native replay
-// error, and that the change of the play stays on disk. DR-136 records the
-// results of the other four cases; the fix needs no test of them.
+// Added by DR-136 (T0a, ncs-node-03); changed by DR-136 (H7, ncs-node-45): the
+// H7 case of the gate ncs-fdr-12. Before the fix, the self-replay of the
+// proposer ran the `Fs` calls of the member again, on the directory that the
+// play had already changed, and rejected the member. With the self-replay
+// echo (`FileHandleTable::self_replay_echo`), that self-replay takes the
+// recorded replies, so the member ships. A validator still runs each `Fs`
+// call again, on its own directory.
 
 /// A body for [`h7_term`] that opens `name` with `file_mode`, writes `bytes`
 /// at the start of the file unless `bytes` is empty, and closes the file. It
@@ -868,62 +751,74 @@ async fn h7_play_alone(run: &H7Run, term: &str) -> H7Play {
     }
 }
 
-/// H8: the self-replay of the producer rejects the member alone, at the
-/// pre-state of the block, with a native replay error. The reason is printed
-/// for the record.
-fn h7_assert_rejected_by_native_replay(case: &str, play: H7Play) {
-    match play.result {
-        Err(CasperError::OfferedCandidateRejected(rejection)) => {
-            println!("H7 {case}: rejected: {}", rejection.reason);
-            assert_eq!(
-                rejection.deploy_id.as_array().as_slice(),
-                play.offered.envelope.identity().as_bytes(),
-                "H7 {case}: the rejection names the member"
-            );
-            assert_eq!(
-                rejection.pre_state_root, play.start,
-                "H7 {case}: the rejection is at the pre-state of the block"
-            );
-            assert!(
-                rejection.group.is_empty(),
-                "H7 {case}: a member alone has no group"
-            );
-            assert!(
-                rejection.reason.contains("native replay"),
-                "H7 {case}: the self-replay rejects the member: {}",
-                rejection.reason
-            );
-        }
-        Err(error) => panic!("H7 {case}: expected a native replay rejection, got: {error}"),
-        Ok((_, users, _)) => panic!(
-            "H7 {case}: expected a native replay rejection, but {} member(s) shipped (failed: {:?})",
-            users.len(),
-            users
-                .iter()
-                .map(ProcessedUserDeploy::is_failed)
-                .collect::<Vec<_>>()
-        ),
-    }
-}
-
-/// Added by DR-136 (T0a, ncs-node-03): case 5, `w+` on a new file, a write of
-/// 272 bytes, then close. The gate ncs-fdr-12: rejected, "incomplete
-/// operations"; a new file of 272 bytes.
+/// Changed by DR-136 (H7, ncs-node-45): case 5, `w+` on a new file, a write of
+/// 272 bytes, then close, as in the gate ncs-fdr-12. The play ships the
+/// member and writes the file. The full replay of the block, as a validator
+/// runs it on its own empty directory, reaches the post-state of the play and
+/// writes the same file.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn h7_observed_create_and_write_272_bytes_is_rejected_and_stays_on_disk() {
+async fn h7_create_and_write_272_bytes_ships_and_a_validator_replay_agrees() {
     let bytes: Vec<u8> = (0..=u8::MAX).cycle().take(272).collect();
     with_h7_runtime_manager(&[], |run| async move {
         let term = h7_term("r+", &h7_change_body("create-write-272.bin", "w+", &bytes));
-        h7_assert_rejected_by_native_replay(
-            "create and write 272 bytes",
-            h7_play_alone(&run, &term).await,
+        let play = h7_play_alone(&run, &term).await;
+        let (state, users, systems) = play
+            .result
+            .expect("the self-replay of the proposer accepts the create and the write");
+        assert_eq!(users.len(), 1, "the member ships");
+        assert_eq!(
+            users[0].identity_bytes(),
+            play.offered.envelope.identity().as_bytes(),
+            "the shipped deploy is the member"
         );
+        assert!(!users[0].is_failed(), "the member does not fail");
         assert_eq!(
             std::fs::read(run.dir.join("create-write-272.bin"))
                 .expect("the created file is on disk"),
             bytes,
-            "the create and the write of the play stay on disk"
+            "the play writes the file"
         );
+        // A validator replays the block on its own empty directory: the entry
+        // of "h7" in the registry of the manager now names a fresh directory,
+        // and every runtime of the manager reads that registry.
+        let validator_dir = tempfile::Builder::new()
+            .prefix("h7-validator-")
+            .tempdir_in(env!("CARGO_TARGET_TMPDIR"))
+            .expect("the validator directory is created under CARGO_TARGET_TMPDIR");
+        let validator_path = validator_dir
+            .path()
+            .canonicalize()
+            .expect("the validator directory canonicalizes");
+        run.runtime_manager.root_registry.register(
+            PathBuf::from(format!("{BUNDLE_ROOT_PREFIX}/{H7_BUNDLE}")),
+            Root::capture(&validator_path).expect("the validator directory is captured as a root"),
+        );
+        // Dev's replay cache answers a replay of the same block on the node
+        // that played it. Without the mergeable entry the cache falls back to
+        // the full replay, as for a validator.
+        let block_data = batch_block_data(&run.genesis_context, 1);
+        run.runtime_manager
+            .delete_mergeable_channels(&state, block_data.sender.bytes.clone(), block_data.seq_num)
+            .expect("the mergeable entry of the play is deleted");
+        let replayed = replay_batch(
+            &run.runtime_manager,
+            &run.adopted,
+            &play.start,
+            users,
+            systems,
+            &block_data,
+            &state,
+        )
+        .await
+        .expect("validators replay the create and the write");
+        assert_eq!(replayed, state);
+        assert_eq!(
+            std::fs::read(validator_path.join("create-write-272.bin"))
+                .expect("the replay creates the file in the validator directory"),
+            bytes,
+            "the replay of a validator writes the same file"
+        );
+        drop(validator_dir);
     })
     .await
 }
