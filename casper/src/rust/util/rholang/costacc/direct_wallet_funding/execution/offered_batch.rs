@@ -612,6 +612,9 @@ impl RuntimeManager {
     /// canonical order. The decision pass at R0 must accept every member, and
     /// each member is certified from the settled root of the member before it.
     /// `loggers` holds the logger of each member for block reports (DR-70).
+    /// Added by DR-136 (F-aa, ncs-node-49): `self_replay_echo` is true for a
+    /// block report, which replays a block that this node has already applied,
+    /// and false for validation; see `FileHandleTable::self_replay_echo`.
     pub(crate) async fn certify_offered_batch(
         &self,
         start_hash: &StateHash,
@@ -620,6 +623,9 @@ impl RuntimeManager {
         invalid_blocks: &HashMap<BlockHash, Validator>,
         adopted: &AdoptedResourcePolicy,
         mut loggers: Vec<Option<rholang::rust::interpreter::rho_runtime::RhoSpaceLogger>>,
+        // Added by DR-136 (F-aa, ncs-node-49): true for a block report, false
+        // for validation.
+        self_replay_echo: bool,
     ) -> Result<Vec<CertifiedOfferedDraft>, CasperError> {
         let envelopes: Vec<&DeployEnvelope> =
             members.iter().map(|member| member.envelope()).collect();
@@ -653,9 +659,15 @@ impl RuntimeManager {
                     invalid_blocks,
                     adopted,
                     logger,
+                    // Changed by DR-136 (F-aa, ncs-node-49): a block report
+                    // replays a block that this node has already applied, on
+                    // the live bundle directory, so it takes the recorded `Fs`
+                    // replies. Validation still runs each call again on its
+                    // own directory.
                     // Added by DR-136 (H7): validators and block reports run
                     // each `Fs` call again on their own directory.
-                    false,
+                    // false,
+                    self_replay_echo,
                 )
                 .await?;
             execution_root = certificate.settled_root();

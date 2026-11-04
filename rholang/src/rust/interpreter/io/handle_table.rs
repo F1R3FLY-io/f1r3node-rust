@@ -453,17 +453,19 @@ pub struct FileHandleTable {
     /// Private field — accessors below route through
     /// `poison_abort`.
     payload_source_recorder: Arc<std::sync::RwLock<Option<Arc<dyn PayloadSourceRecorder>>>>,
-    /// Added by DR-136 (H7): set only on the runtime of the proposer's
-    /// own self-replay (`replay_native_offered_witness`, called from
-    /// `play_offered_member`).  The play has already run each
-    /// Consensus `Fs` call on the bundle directory, so a second run
-    /// sees the changed directory and its reply differs.  When set, a
-    /// replayed Consensus call takes the recorded reply
-    /// (`previous[0]`) and does not touch the disk.  Validators never
-    /// set it: they run each call again on their own directory and
-    /// verify the reply hash.  Each runtime gets its own cell
-    /// (`FileHandleTable::new`); `broadcast_fs_slots` does not share
-    /// it.
+    /// Added by DR-136 (H7); changed by DR-136 (F-aa, ncs-node-49):
+    /// set only on the runtime of a replay of a block whose `Fs` calls
+    /// this node has already applied (`replay_native_offered_witness`):
+    /// the proposer's own self-replay (`play_offered_member`) and a
+    /// block report (`trace_offered`).  The bundle directory is already
+    /// at the post-state of the block or later, so a second run of a
+    /// Consensus `Fs` call sees the changed directory: its reply
+    /// differs, or it changes the live files.  When set, a replayed
+    /// Consensus call takes the recorded reply (`previous[0]`) and does
+    /// not touch the disk.  Validators never set it: they run each call
+    /// again on their own directory and verify the reply hash.  Each
+    /// runtime gets its own cell (`FileHandleTable::new`);
+    /// `broadcast_fs_slots` does not share it.
     self_replay_echo: Arc<AtomicBool>,
 }
 
@@ -743,14 +745,16 @@ impl FileHandleTable {
         poison_abort(self.payload_store.read(), "FileHandleTable.payload_store").clone()
     }
 
-    /// Added by DR-136 (H7): marks this runtime as the proposer's own
-    /// self-replay.  See the `self_replay_echo` field.
+    /// Added by DR-136 (H7); changed by DR-136 (F-aa, ncs-node-49):
+    /// marks this runtime as a replay of a block that this node has
+    /// already applied.  See the `self_replay_echo` field.
     pub fn set_self_replay_echo(&self, echo: bool) {
         self.self_replay_echo.store(echo, Ordering::Release);
     }
 
-    /// Added by DR-136 (H7): true on the runtime of the proposer's own
-    /// self-replay.  See the `self_replay_echo` field.
+    /// Added by DR-136 (H7); changed by DR-136 (F-aa, ncs-node-49):
+    /// true on the runtime of a replay of a block that this node has
+    /// already applied.  See the `self_replay_echo` field.
     pub fn self_replay_echo(&self) -> bool { self.self_replay_echo.load(Ordering::Acquire) }
 
     /// Attach (or clear, with `None`) the manager-shared payload-

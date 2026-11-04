@@ -209,11 +209,12 @@ pub async fn dispatch_via_trait<H: FsHandler>(
     // Consensus-follower verifying-replay path (the point of
     // "re-execute + verify").
     //
-    // Changed by DR-136 (H7): the proposer's own self-replay takes the
-    // recorded reply.  The play has already run this call on the bundle
-    // directory, so a second run would see the changed directory
-    // (`FileHandleTable::self_replay_echo`).  Validators still run the
-    // call again.
+    // Changed by DR-136 (H7; F-aa, ncs-node-49): a replay of a block that
+    // this node has already applied (the proposer's own self-replay, a
+    // block report) takes the recorded reply.  This node has already run
+    // this call on the bundle directory, so a second run would see the
+    // changed directory (`FileHandleTable::self_replay_echo`).
+    // Validators still run the call again.
     // let fresh_reply = H::dispatch(SyscallCtx::from_fs_processes(fs, &ack), parsed).await;
     // let fresh_par = fresh_reply.into_par();
     let fresh_par = match (is_replay && fs.handles.self_replay_echo(), previous.first()) {

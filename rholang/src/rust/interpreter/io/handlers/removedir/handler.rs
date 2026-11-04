@@ -225,9 +225,11 @@ impl FsProcesses {
                             Err(e) => err_with_count(io_err_code(&e), io_msg_scrub(&e), 0),
                         }
                     };
-                    // Changed by DR-136 (H7): the proposer's own self-replay
-                    // takes the recorded reply; the play has already removed
-                    // the directory (`FileHandleTable::self_replay_echo`).
+                    // Changed by DR-136 (H7; F-aa, ncs-node-49): a replay of a
+                    // block that this node has already applied (the proposer's
+                    // own self-replay, a block report) takes the recorded
+                    // reply; this node has already removed the directory
+                    // (`FileHandleTable::self_replay_echo`).
                     // let fresh_reply = spawn_blocking_par(move || -> Par { .. })
                     //     .await;
                     let fresh_reply = match (self.handles.self_replay_echo(), previous.first()) {
@@ -361,9 +363,11 @@ impl FsProcesses {
                             &wal_handle,
                         )
                     };
-                    // Changed by DR-136 (H7): the proposer's own self-replay
-                    // takes the recorded reply; the play has already removed
-                    // the tree (`FileHandleTable::self_replay_echo`).
+                    // Changed by DR-136 (H7; F-aa, ncs-node-49): a replay of a
+                    // block that this node has already applied (the proposer's
+                    // own self-replay, a block report) takes the recorded
+                    // reply; this node has already removed the tree
+                    // (`FileHandleTable::self_replay_echo`).
                     // let fresh_reply = spawn_blocking_par(move || -> Par { .. })
                     //     .await;
                     let fresh_reply = match (self.handles.self_replay_echo(), previous.first()) {

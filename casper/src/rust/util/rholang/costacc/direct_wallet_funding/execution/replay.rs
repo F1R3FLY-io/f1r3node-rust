@@ -1929,8 +1929,9 @@ impl RuntimeManager {
         // Added by DR-134 (DR-70): the logger of a block report; play and
         // validation pass none.
         user_run_logger: Option<rholang::rust::interpreter::rho_runtime::RhoSpaceLogger>,
-        // Added by DR-136 (H7): true only for the proposer's own
-        // self-replay; see `FileHandleTable::self_replay_echo`.
+        // Added by DR-136 (H7); changed by DR-136 (F-aa, ncs-node-49): true
+        // for the proposer's own self-replay and for a block report; see
+        // `FileHandleTable::self_replay_echo`.
         self_replay_echo: bool,
     ) -> Result<NativeOfferedAttempt<'preflight, 'a>, CasperError> {
         let protocol = offered_funded_v6_limits();

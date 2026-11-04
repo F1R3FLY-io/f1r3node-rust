@@ -9,6 +9,10 @@
 //
 // Changed by DR-136 (H7, ncs-node-45): the T0 test replaces the smoke test and
 // the control, and the helpers and imports that only they used are removed.
+//
+// Added by DR-136 (F-aa, ncs-node-49): the block report test at the end of this
+// file, and the imports that it uses (`reporting_casper`, `ReportContext`,
+// `ExternalServices`, `TestNode` and `mk_test_rnode_store_manager_shared`).
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -17,17 +21,21 @@ use casper::rust::genesis::contracts::fs_genesis::{
     fs_genesis_uri, BundleConsensusMode, BundleEntry, BundleEntryKind, BUNDLE_ROOT_PREFIX,
 };
 use casper::rust::genesis::contracts::standard_deploys::FS_GENERATOR_PUB_KEY;
+use casper::rust::reporting_casper::{self, ReportContext};
 use casper::rust::util::rholang::costacc::genesis_resource_policy::AdoptedResourcePolicy;
 use casper::rust::util::rholang::costacc::offered_acceptance::{
     OfferedCheckRole, OfferedUsageKind,
 };
 use models::rust::casper::protocol::casper_message::ProcessedSystemDeploy;
+use rholang::rust::interpreter::external_services::ExternalServices;
 use rholang::rust::interpreter::io::path::identity::Root;
 
 use super::*;
+use crate::helper::test_node::TestNode;
 use crate::util::genesis_builder::GenesisBuilder;
 use crate::util::rholang::resources::{
     mk_runtime_manager_with_history_at, mk_test_rnode_store_manager_from_genesis,
+    mk_test_rnode_store_manager_shared,
 };
 
 fn batch_block_data(genesis_context: &GenesisContext, time_stamp: i64) -> BlockData {
@@ -821,4 +829,105 @@ async fn h7_create_and_write_272_bytes_ships_and_a_validator_replay_agrees() {
         drop(validator_dir);
     })
     .await
+}
+
+// Added by DR-136 (F-aa, ncs-node-49): a block report replays a block that this
+// node has already applied. Before the fix, the report ran each `Fs` call of the
+// block again on the live bundle directory, which is at the post-state of the
+// block or later. So a report of an old block removed a file that a later block
+// wrote, or wrote the old bytes to it again (H9). With the echo on the report
+// path (`FileHandleTable::self_replay_echo`), the report takes the recorded
+// replies and touches no file.
+
+/// A body for [`h7_term`] that removes `name` and sends
+/// `["removeFile", reply]` on the deploy id.
+fn h7_remove_body(name: &str) -> String {
+    format!(
+        r#"for (@reply <- @dir!?("removeFile", "{name}")) {{ deployId!(["removeFile", reply]) }}"#
+    )
+}
+
+/// Added by DR-136 (F-aa, ncs-node-49): block 1 creates x with "AAAA", and
+/// block 2 removes x. Then a write gives x "BBBB", as a later block does. The
+/// report of block 2 and then the report of block 1 each reach the post-state
+/// of their block, and x holds "BBBB" after each report.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn h7_a_block_report_leaves_the_live_directory_unchanged() {
+    crate::init_logger();
+    let genesis_context = h7_genesis().await.clone();
+    let bundle_dir = tempfile::Builder::new()
+        .prefix("h7-report-")
+        .tempdir_in(env!("CARGO_TARGET_TMPDIR"))
+        .expect("the H7 directory is created under CARGO_TARGET_TMPDIR");
+    let dir = bundle_dir
+        .path()
+        .canonicalize()
+        .expect("the H7 directory canonicalizes");
+    let x = dir.join("x");
+    let mut node = TestNode::standalone(genesis_context.clone())
+        .await
+        .expect("a standalone node starts on the H7 genesis");
+    node.runtime_manager.root_registry.register(
+        PathBuf::from(format!("{BUNDLE_ROOT_PREFIX}/{H7_BUNDLE}")),
+        Root::capture(&dir).expect("the H7 directory is captured as a root"),
+    );
+    let shard_id = Some(genesis_context.genesis_block.shard_id.clone());
+    let create = offered_deploy::source_deploy_now(
+        h7_term("r+", &h7_change_body("x", "w+", b"AAAA")),
+        None,
+        None,
+        shard_id.clone(),
+    )
+    .expect("the deploy that creates x builds");
+    let block_1 = node
+        .add_block_from_deploys(&[create])
+        .await
+        .expect("block 1 is created and valid");
+    assert_eq!(std::fs::read(&x).expect("block 1 creates x"), b"AAAA");
+    let remove = offered_deploy::source_deploy_now(
+        h7_term("r+", &h7_remove_body("x")),
+        None,
+        None,
+        shard_id,
+    )
+    .expect("the deploy that removes x builds");
+    let block_2 = node
+        .add_block_from_deploys(&[remove])
+        .await
+        .expect("block 2 is created and valid");
+    assert!(!x.exists(), "block 2 removes x");
+    std::fs::write(&x, b"BBBB").expect("a later write gives x \"BBBB\"");
+    let mut rspace_kvm =
+        mk_test_rnode_store_manager_shared(genesis_context.rspace_scope_id.clone());
+    let rspace_store = rspace_kvm
+        .r_space_stores()
+        .await
+        .expect("the shared RSpace stores open");
+    let reporter = reporting_casper::rho_reporter(
+        &rspace_store,
+        &node.block_dag_storage,
+        node.runtime_manager.replay_lock(),
+        ExternalServices::noop(),
+    );
+    for (name, block) in [("block 2", &block_2), ("block 1", &block_1)] {
+        let report = reporter
+            .trace_in(block, ReportContext {
+                runtime_manager: &node.runtime_manager,
+                adopted: node.casper.adopted_resource_policy.as_ref(),
+            })
+            .await
+            .unwrap_or_else(|error| panic!("the report of {name} succeeds: {error}"));
+        assert_eq!(
+            report.post_state_hash,
+            block.body.state.post_state_hash.to_vec(),
+            "the report of {name} reaches the post-state of {name}"
+        );
+        assert_eq!(
+            std::fs::read(&x)
+                .unwrap_or_else(|error| panic!("x exists after the report of {name}: {error}")),
+            b"BBBB",
+            "the report of {name} leaves x unchanged"
+        );
+    }
+    drop(bundle_dir);
 }

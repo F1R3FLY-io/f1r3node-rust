@@ -462,6 +462,10 @@ impl RhoReporterCasper {
                 &invalid_blocks,
                 adopted,
                 loggers,
+                // Added by DR-136 (F-aa, ncs-node-49): this node has already
+                // applied the block, so the report takes the recorded `Fs`
+                // replies and touches no file of the live bundle directory.
+                true,
             )
             .await
             .map_err(|error| {

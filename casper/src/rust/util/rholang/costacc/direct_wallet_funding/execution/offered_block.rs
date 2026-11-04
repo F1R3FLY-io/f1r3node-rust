@@ -402,8 +402,10 @@ impl RuntimeManager {
         invalid_blocks: &HashMap<BlockHash, Validator>,
         adopted: &AdoptedResourcePolicy,
         user_run_logger: Option<rholang::rust::interpreter::rho_runtime::RhoSpaceLogger>,
-        // Added by DR-136 (H7): true only for the proposer's own
-        // self-replay (`play_offered_member`); see
+        // Added by DR-136 (H7); changed by DR-136 (F-aa, ncs-node-49): true
+        // when this node has already applied the `Fs` calls of the member: the
+        // proposer's own self-replay (`play_offered_member`) and a block report
+        // (`certify_offered_batch` from `trace_offered`); see
         // `FileHandleTable::self_replay_echo`.
         self_replay_echo: bool,
     ) -> Result<CertifiedOfferedDraft, CasperError> {
@@ -803,6 +805,10 @@ impl RuntimeManager {
                     invalid_blocks.as_ref().unwrap_or(&no_invalid_blocks),
                     adopted,
                     Vec::new(),
+                    // Added by DR-136 (F-aa, ncs-node-49): validation runs each
+                    // `Fs` call again on the directory of this node and verifies
+                    // its reply.
+                    false,
                 )
                 .await?;
             let last = certificates.last().ok_or_else(|| {
