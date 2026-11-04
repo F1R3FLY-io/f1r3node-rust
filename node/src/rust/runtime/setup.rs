@@ -530,37 +530,6 @@ pub async fn setup_node_program<T: TransportLayer + Send + Sync + Clone + 'stati
         result
     };
 
-    // Merge the static provisioning once.  The root registration
-    // below and the genesis bundle (`project_bundle` in the
-    // CasperLaunch arguments) use this one value, so a CLI
-    // `--consensus-static-dir` root is registered exactly as a
-    // config-file root is.  Combines config-file entries with CLI
-    // `--*-static-*` flags (threaded through `conf.storage.cli_*` by
-    // `ConfigMapper::override_config_values`) and runs boot-time
-    // invariants (canonicity, mode whitelist, PB-M-16 bucket
-    // disjointness, forbidden chars, cross-source name conflicts).
-    // On validation failure we panic: an invalid provisioning would
-    // yield a genesis block no validator could accept, so failing
-    // loud at boot is the correct outcome.
-    let file_io_provisioning = crate::rust::configuration::provisioning_merge::merge_and_validate(
-        conf.storage.file_io_provisioning.clone(),
-        conf.storage.cli_oracle_static_files.clone(),
-        conf.storage.cli_oracle_static_dirs.clone(),
-        conf.storage.cli_consensus_static_files.clone(),
-        conf.storage.cli_consensus_static_dirs.clone(),
-    )
-    .unwrap_or_else(|errs| {
-        let msg = errs
-            .iter()
-            .map(|e| format!("  - {e}"))
-            .collect::<Vec<_>>()
-            .join("\n");
-        panic!(
-            "static-provisioning validation failed at boot; refusing \
-                 to proceed to genesis:\n{msg}"
-        );
-    });
-
     // Populate the RootIdentityRegistry from the operator's
     // consensus-mode static-provisioning entries BEFORE anything that
     // spawns a runtime (CasperLaunch below spawns via spawn_runtime,
@@ -570,7 +539,7 @@ pub async fn setup_node_program<T: TransportLayer + Send + Sync + Clone + 'stati
     // the empty-input branch of the helper.
     register_consensus_bundle_roots(
         &runtime_manager,
-        &file_io_provisioning,
+        &conf.storage.file_io_provisioning,
         &data_dir_for_bundle_staging,
     )
     .await?;
@@ -895,10 +864,38 @@ pub async fn setup_node_program<T: TransportLayer + Send + Sync + Clone + 'stati
             conf.protocol_server.disable_state_exporter,
             heartbeat_signal_ref.clone(),
             conf.standalone,
-            // Project the merged FileIoProvisioning (computed before
-            // the root registration, above) into the bundle format
-            // `fs_generator` consumes.
-            crate::rust::configuration::provisioning_merge::project_bundle(&file_io_provisioning),
+            {
+                // Project the merged FileIoProvisioning into the
+                // bundle format `fs_generator` consumes.  Combines
+                // config-file entries with CLI `--*-static-*` flags
+                // (threaded through `conf.storage.cli_*` by
+                // `ConfigMapper::override_config_values`) and runs
+                // boot-time invariants (canonicity, mode whitelist,
+                // PB-M-16 bucket disjointness, forbidden chars,
+                // cross-source name conflicts).  On validation
+                // failure we panic: an invalid provisioning would
+                // yield a genesis block no validator could accept,
+                // so failing loud at boot is the correct outcome.
+                let merged = crate::rust::configuration::provisioning_merge::merge_and_validate(
+                    conf.storage.file_io_provisioning.clone(),
+                    conf.storage.cli_oracle_static_files.clone(),
+                    conf.storage.cli_oracle_static_dirs.clone(),
+                    conf.storage.cli_consensus_static_files.clone(),
+                    conf.storage.cli_consensus_static_dirs.clone(),
+                )
+                .unwrap_or_else(|errs| {
+                    let msg = errs
+                        .iter()
+                        .map(|e| format!("  - {e}"))
+                        .collect::<Vec<_>>()
+                        .join("\n");
+                    panic!(
+                        "static-provisioning validation failed at boot; refusing \
+                             to proceed to genesis:\n{msg}"
+                    );
+                });
+                crate::rust::configuration::provisioning_merge::project_bundle(&merged)
+            },
             Some(state_requester_handles.items_tx.clone()),
         )) as Arc<dyn CasperLaunch>
     };
