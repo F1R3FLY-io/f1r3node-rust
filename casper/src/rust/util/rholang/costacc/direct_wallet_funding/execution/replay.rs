@@ -2253,10 +2253,25 @@ impl RuntimeManager {
                 .cloned()
                 .map(event_converter::to_casper_event),
         );
-        if processed.deploy_log().get(user_events..grant_end) != Some(grant_casper.as_slice()) {
-            return Err(invalid(
-                "native offered witness grant log differs from commitment",
-            ));
+        // Changed by ncs-node-51: since DR-129, play picks among equal grant
+        // issue requests at random. This replay runs the drain again on a play
+        // space, so it does not follow the recorded pick. Every drain step is
+        // one equal consume, and the drain sorts the verified grants, so only
+        // the order of the COMM events can differ. The logs must hold equal
+        // events with equal counts, and the settlement root below still binds
+        // the state.
+        // if processed.deploy_log().get(user_events..grant_end) != Some(grant_casper.as_slice()) {
+        //     return Err(invalid(
+        //         "native offered witness grant log differs from commitment",
+        //     ));
+        // }
+        match processed.deploy_log().get(user_events..grant_end) {
+            Some(committed) if same_events_in_any_order(committed, &grant_casper) => {}
+            _ => {
+                return Err(invalid(
+                    "native offered witness grant log differs from commitment",
+                ));
+            }
         }
         let reached = runtime.runtime.create_checkpoint().await.root.bytes();
         if reached != evidence.settlement_runtime_root {
@@ -2401,12 +2416,117 @@ impl RuntimeManager {
     }
 }
 
+// Added by ncs-node-51: true when the two logs hold equal events with equal
+// counts, in any order. Each committed event takes the first unused equal
+// replayed event. The equality of events is an equivalence, so this greedy
+// match fails only when some event occurs more often in one log. A grant
+// segment has at most two events per funding source, so the quadratic scan
+// stays small.
+fn same_events_in_any_order<T: PartialEq>(committed: &[T], replayed: &[T]) -> bool {
+    if committed.len() != replayed.len() {
+        return false;
+    }
+    let mut taken = vec![false; replayed.len()];
+    committed.iter().all(|event| {
+        match replayed
+            .iter()
+            .zip(taken.iter_mut())
+            .find(|(candidate, used)| !**used && *candidate == event)
+        {
+            Some((_, used)) => {
+                *used = true;
+                true
+            }
+            None => false,
+        }
+    })
+}
+
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
+
     use models::rust::casper::protocol::casper_message::ProduceEvent;
     use proptest::prelude::*;
+    // Added by ncs-node-51: the events of a grant drain.
+    use rspace_plus_plus::rspace::trace::event::{Consume, IOEvent, Produce, COMM};
 
     use super::*;
+
+    // Added by ncs-node-51: one drain step logs its consume and then its COMM
+    // (`ops_consume.rs`). The produce counter of the drain is empty, so each
+    // COMM counts its request zero times.
+    fn grant_drain_log(consume: &Consume, requests: &[&Produce]) -> Vec<CasperEvent> {
+        let mut log = Vec::with_capacity(requests.len() * 2);
+        for request in requests {
+            log.push(event_converter::to_casper_event(Event::IoEvent(
+                IOEvent::Consume(consume.clone()),
+            )));
+            log.push(event_converter::to_casper_event(Event::Comm(COMM {
+                consume: consume.clone(),
+                produces: vec![(*request).clone()],
+                peeks: BTreeSet::new(),
+                times_repeated: BTreeMap::from([((*request).clone(), 0)]),
+            })));
+        }
+        log
+    }
+
+    // Added by ncs-node-51: the drain's consume and two of its requests.
+    fn grant_journal() -> (Consume, Produce, Produce) {
+        let channel = "grant issue journal".to_string();
+        (
+            Consume::create(
+                &vec![channel.clone()],
+                &vec!["any request".to_string()],
+                &"drain".to_string(),
+                false,
+            ),
+            Produce::create(&channel, &"request one".to_string(), false),
+            Produce::create(&channel, &"request two".to_string(), false),
+        )
+    }
+
+    /// Added by ncs-node-51: the case of emb-13 run 6. Play drained the
+    /// requests in one order, and the witness replay drained them in the
+    /// other order.
+    #[test]
+    fn a_permuted_grant_drain_matches_its_commitment() {
+        let (consume, one, two) = grant_journal();
+        let committed = grant_drain_log(&consume, &[&one, &two]);
+        let replayed = grant_drain_log(&consume, &[&two, &one]);
+        // Negative control: the ordered comparison before ncs-node-51
+        // refuses this pair.
+        assert!(
+            committed.get(0..replayed.len()) != Some(replayed.as_slice()),
+            "the ordered comparison must refuse the permuted drain",
+        );
+        assert!(same_events_in_any_order(&committed, &replayed));
+        assert!(same_events_in_any_order(&replayed, &committed));
+    }
+
+    /// Added by ncs-node-51: a log that drains other requests, or another
+    /// number of them, still differs from the commitment.
+    #[test]
+    fn a_grant_drain_of_other_requests_differs_from_its_commitment() {
+        let (consume, one, two) = grant_journal();
+        let committed = grant_drain_log(&consume, &[&one, &two]);
+        assert!(!same_events_in_any_order(
+            &committed,
+            &grant_drain_log(&consume, &[&one, &one]),
+        ));
+        assert!(!same_events_in_any_order(
+            &committed,
+            &grant_drain_log(&consume, &[&two]),
+        ));
+        assert!(!same_events_in_any_order(
+            &committed,
+            &grant_drain_log(&consume, &[&two, &one, &one]),
+        ));
+        let mut one_event_short = grant_drain_log(&consume, &[&two, &one]);
+        one_event_short.pop();
+        assert!(!same_events_in_any_order(&committed, &one_event_short));
+    }
 
     /// Changed by DR-131: the check that the rejection reserved no payload
     /// copy went with host work. The test keeps its check of the item limit.
@@ -2453,6 +2573,37 @@ mod tests {
             prop_assert!(super::super::check_execution_root(&selected, &selected[..31]).is_err());
             if !failed && before != after {
                 prop_assert!(super::super::check_execution_root(&selected, &before).is_err());
+            }
+        }
+    }
+
+    proptest! {
+        /// Added by ncs-node-51: the check accepts every permutation of a log,
+        /// and a log in which one event changes value or one event is added
+        /// differs from it.
+        #[test]
+        fn grant_logs_match_exactly_as_multisets(
+            (events, permuted) in proptest::collection::vec(0u8..8, 0..32)
+                .prop_flat_map(|events| (Just(events.clone()), Just(events).prop_shuffle())),
+            position in any::<prop::sample::Index>(),
+            replacement in 0u8..8,
+        ) {
+            prop_assert!(same_events_in_any_order(&events, &permuted));
+            prop_assert!(same_events_in_any_order(&permuted, &events));
+            let mut longer = permuted.clone();
+            longer.push(replacement);
+            prop_assert!(!same_events_in_any_order(&events, &longer));
+            match permuted.len() {
+                0 => {}
+                len => {
+                    let slot = position.index(len);
+                    let mut changed = permuted.clone();
+                    changed[slot] = replacement;
+                    prop_assert_eq!(
+                        same_events_in_any_order(&events, &changed),
+                        replacement == permuted[slot],
+                    );
+                }
             }
         }
     }

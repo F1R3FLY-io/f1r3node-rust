@@ -16374,6 +16374,38 @@ boundary:
 
 Without an owner binding, the rules of this record apply as before.
 
+**Amendment (ncs-node-51, 2026-11-09).** The Context item "every replay
+role follows the recorded pick" is false for one role: the witness replay of
+the grant drain (`replay_native_offered_witness` in
+`direct_wallet_funding/execution/replay.rs`).
+
+- The grant drain (`drain_grant_issue_requests` in `offered_grants.rs`)
+  takes each waiting grant issue request with one wildcard consume. All of
+  these consumes are equal: one channel, one pattern, the default
+  continuation, no peeks and no persist. The drain takes every request and
+  sorts the verified grants, so its result does not depend on the pick.
+- The witness replay runs the drain again on a play space
+  (`spawn_offered_runtime`). It therefore picks at random as play does. With
+  two or more waiting requests, it records the COMM events of the drain in
+  another order. The produce counter is empty in both runs, so the events
+  are otherwise equal.
+- The replay compared its grant segment with the committed segment in order.
+  With $`N`$ waiting requests, one replay failed with probability
+  $`1 - 1/N!`$. Live run 6 of `ncs-emb-13` showed the result. The proposer
+  refused its own candidates, and another validator marked a block invalid
+  with "native offered witness grant log differs from commitment".
+- Decision: the witness replay requires that the two grant segments hold
+  equal events with equal counts, in any order
+  (`same_events_in_any_order`). The settlement root check after the drain
+  does not change, so the state after the drain stays bound. The DR-84 test
+  of this record compares two plays in the same way when a term meets a
+  choice.
+- Nothing after the check reads the order of the replayed segment. The
+  settlement reads only its length, and the certificate keeps the committed
+  deploy.
+- `replay_native_funded_user_from_processed` has the same ordered
+  comparison, but no code calls it. It does not change.
+
 **Cross-refs.** DR-6, DR-34, DR-66, DR-75, DR-79, DR-88, DR-100, DR-102,
 DR-107. [The canonical candidate order diagram](diagrams/canonical-candidate-order.svg).
 
