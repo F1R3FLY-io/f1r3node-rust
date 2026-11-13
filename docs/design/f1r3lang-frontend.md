@@ -77,6 +77,37 @@ The two paragraphs above, about the fixed engine revision and the MeTTaIL
 development snapshot, describe the retired gate. The fixture keeps its snapshot
 and ABI entries, because `check_contract` still validates their shape.
 
+## Shared installed parser integration
+
+The node uses the live MeTTaIL checkout through the `mettail-frontend` feature.
+`F1r3langComposition::new` creates one language runtime for its service definitions, matcher, and lookahead engine.
+The language installer selects `SharedWpdaRuntimeFactory`.
+The installed text and template routes therefore use the original shared walker.
+
+The public evaluation route prepares the application source once.
+It passes the resulting `PreparedProgram` to the existing funded evaluator.
+Registry bootstrap remains a separate trusted startup operation.
+
+The [integration manifest](../../formal/evidence/installed-shared-route/20261113-r1/acceptance-map.json)
+records the existing public test selectors and reused proof boundaries.
+The build record identifies the exact node and MeTTaIL revisions, toolchain, features, and source hashes.
+This record qualifies a tested revision pair without restoring the retired snapshot gate.
+
+The public Regex test uses the unchanged declaration and application fixtures.
+Its assertions cover complete match, search, replacement, and guarded communication results.
+The companion checks cover funding exhaustion, rollback, authority refusal, preparation failure, projections, and clean subsequent requests.
+The startup checks cover provider registration and reuse of committed registry state.
+
+The [retained test results](../../formal/evidence/installed-shared-route/20261113-r1/result.json)
+record eight passing public-route checks and ten passing startup checks.
+The projection tests require `SemanticProjectionEvidence::Rule` for their authored rule relations.
+They preserve exact rule and source-occurrence membership and the original empty-premise check.
+Carrier evidence cannot satisfy these assertions.
+The existing carrier-evidence and wire proofs cover this test consumer update.
+
+These checks establish behavior through the public evaluation service.
+They do not establish a deployed node demonstration or qualify a remote checkout.
+
 ## Existing execution boundary
 
 The current public evaluation route is

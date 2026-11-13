@@ -1,0 +1,228 @@
+{
+  "state": "removed",
+  "reason": "Completed8539and12013test binaries. Retain all source, formal evidence, reusable libraries, and the new node test harness.",
+  "files": {
+    "/home/dylon/Workspace/f1r3fly.io/mettail-module-dev/mettail-rust/target/debug/build/languages/55a9a3cbcf0bd9d2/out/acdemo_ac_firing_report-55a9a3cbcf0bd9d2": {
+      "bytes": 75164392,
+      "allocated_bytes": 75169792
+    },
+    "/home/dylon/Workspace/f1r3fly.io/mettail-module-dev/mettail-rust/target/debug/build/languages/18549232435c72be/out/inout_dovetail_report-18549232435c72be": {
+      "bytes": 70928568,
+      "allocated_bytes": 70934528
+    },
+    "/home/dylon/Workspace/f1r3fly.io/mettail-module-dev/mettail-rust/target/debug/build/languages/36ace55d8e6d247b/out/lambda_dovetail_synthetic-36ace55d8e6d247b": {
+      "bytes": 67984136,
+      "allocated_bytes": 67989504
+    },
+    "/home/dylon/Workspace/f1r3fly.io/mettail-module-dev/mettail-rust/target/debug/build/languages/54b557e216c5b74b/out/acbagdemo-54b557e216c5b74b": {
+      "bytes": 68220736,
+      "allocated_bytes": 68227072
+    },
+    "/home/dylon/Workspace/f1r3fly.io/mettail-module-dev/mettail-rust/target/debug/build/languages/b4c90b11ca34b733/out/ambdemo-b4c90b11ca34b733": {
+      "bytes": 67993792,
+      "allocated_bytes": 68001792
+    },
+    "/home/dylon/Workspace/f1r3fly.io/mettail-module-dev/mettail-rust/target/debug/build/languages/bc6d5775cea480db/out/ambnewdemo-bc6d5775cea480db": {
+      "bytes": 69289016,
+      "allocated_bytes": 69296128
+    },
+    "/home/dylon/Workspace/f1r3fly.io/mettail-module-dev/mettail-rust/target/debug/build/languages/0e470f6bd99d5802/out/bicongdemo-0e470f6bd99d5802": {
+      "bytes": 64642552,
+      "allocated_bytes": 64647168
+    },
+    "/home/dylon/Workspace/f1r3fly.io/mettail-module-dev/mettail-rust/target/debug/build/languages/d226a64590254013/out/class2_binder_with_collection_smoke-d226a64590254013": {
+      "bytes": 61652000,
+      "allocated_bytes": 61657088
+    },
+    "/home/dylon/Workspace/f1r3fly.io/mettail-module-dev/mettail-rust/target/debug/build/languages/98e23199f1a06426/out/class2_multi_collection_smoke-98e23199f1a06426": {
+      "bytes": 61424064,
+      "allocated_bytes": 61431808
+    },
+    "/home/dylon/Workspace/f1r3fly.io/mettail-module-dev/mettail-rust/target/debug/build/languages/303c6b9770b7392a/out/class2_opt_collection_smoke-303c6b9770b7392a": {
+      "bytes": 61481488,
+      "allocated_bytes": 61489152
+    },
+    "/home/dylon/Workspace/f1r3fly.io/mettail-module-dev/mettail-rust/target/debug/build/languages/4f1841ff4f6f27e7/out/class2hashmapsmoke-4f1841ff4f6f27e7": {
+      "bytes": 62751872,
+      "allocated_bytes": 62758912
+    },
+    "/home/dylon/Workspace/f1r3fly.io/mettail-module-dev/mettail-rust/target/debug/build/languages/52d6d50aa7111105/out/class3_multi_collection_smoke-52d6d50aa7111105": {
+      "bytes": 63212400,
+      "allocated_bytes": 63221760
+    },
+    "/home/dylon/Workspace/f1r3fly.io/mettail-module-dev/mettail-rust/target/debug/build/languages/d64ff76729509f03/out/class3_opt_smoke-d64ff76729509f03": {
+      "bytes": 63131744,
+      "allocated_bytes": 63139840
+    },
+    "/home/dylon/Workspace/f1r3fly.io/mettail-module-dev/mettail-rust/target/debug/build/languages/7b05c1494aef8272/out/commdemo-7b05c1494aef8272": {
+      "bytes": 69172960,
+      "allocated_bytes": 69177344
+    },
+    "/home/dylon/Workspace/f1r3fly.io/mettail-module-dev/mettail-rust/target/debug/build/languages/e96747372b6151c3/out/ctxdemo-e96747372b6151c3": {
+      "bytes": 64530760,
+      "allocated_bytes": 64544768
+    },
+    "/home/dylon/Workspace/f1r3fly.io/mettail-module-dev/mettail-rust/target/debug/build/languages/6650ff2bb2d9a0ba/out/gen_ambient_prop-6650ff2bb2d9a0ba": {
+      "bytes": 93447184,
+      "allocated_bytes": 93454336
+    },
+    "/home/dylon/Workspace/f1r3fly.io/mettail-module-dev/mettail-rust/target/debug/build/languages/01d01e5760527a77/out/gen_ambient_unit-01d01e5760527a77": {
+      "bytes": 85636984,
+      "allocated_bytes": 85643264
+    },
+    "/home/dylon/Workspace/f1r3fly.io/mettail-module-dev/mettail-rust/target/debug/build/languages/1f33fee6df035f72/out/gen_basemath_prop-1f33fee6df035f72": {
+      "bytes": 88735392,
+      "allocated_bytes": 88739840
+    },
+    "/home/dylon/Workspace/f1r3fly.io/mettail-module-dev/mettail-rust/target/debug/build/languages/ab4685c5b82d92dd/out/gen_basemath_unit-ab4685c5b82d92dd": {
+      "bytes": 84408272,
+      "allocated_bytes": 84422656
+    },
+    "/home/dylon/Workspace/f1r3fly.io/mettail-module-dev/mettail-rust/target/debug/build/languages/de57cc56711d2ac6/out/gen_calculator_prop-de57cc56711d2ac6": {
+      "bytes": 117096352,
+      "allocated_bytes": 117100544
+    },
+    "/home/dylon/Workspace/f1r3fly.io/mettail-module-dev/mettail-rust/target/debug/build/languages/d7b633b8a4cd711e/out/gen_calculator_unit-d7b633b8a4cd711e": {
+      "bytes": 94667856,
+      "allocated_bytes": 94674944
+    },
+    "/home/dylon/Workspace/f1r3fly.io/mettail-module-dev/mettail-rust/target/debug/build/languages/e7e1b3c91e069faf/out/gen_extmath_prop-e7e1b3c91e069faf": {
+      "bytes": 88765024,
+      "allocated_bytes": 88772608
+    },
+    "/home/dylon/Workspace/f1r3fly.io/mettail-module-dev/mettail-rust/target/debug/build/languages/2b28668dbca3c9e6/out/gen_extmath_unit-2b28668dbca3c9e6": {
+      "bytes": 84429192,
+      "allocated_bytes": 84434944
+    },
+    "/home/dylon/Workspace/f1r3fly.io/mettail-module-dev/mettail-rust/target/debug/build/languages/3d010803eb663156/out/gen_fortran_model_prop-3d010803eb663156": {
+      "bytes": 60331672,
+      "allocated_bytes": 60338176
+    },
+    "/home/dylon/Workspace/f1r3fly.io/mettail-module-dev/mettail-rust/target/debug/build/languages/c145a8d42598a2ce/out/gen_importedmath_prop-c145a8d42598a2ce": {
+      "bytes": 88878760,
+      "allocated_bytes": 88883200
+    },
+    "/home/dylon/Workspace/f1r3fly.io/mettail-module-dev/mettail-rust/target/debug/build/languages/d540cb6b3ac142f7/out/gen_importedmath_unit-d540cb6b3ac142f7": {
+      "bytes": 84498216,
+      "allocated_bytes": 84512768
+    },
+    "/home/dylon/Workspace/f1r3fly.io/mettail-module-dev/mettail-rust/target/debug/build/languages/6ef644b2b45f6a16/out/gen_lambda_prop-6ef644b2b45f6a16": {
+      "bytes": 88906448,
+      "allocated_bytes": 88911872
+    },
+    "/home/dylon/Workspace/f1r3fly.io/mettail-module-dev/mettail-rust/target/debug/build/languages/1ce2097e5b8d6be4/out/gen_lambda_unit-1ce2097e5b8d6be4": {
+      "bytes": 84409216,
+      "allocated_bytes": 84414464
+    },
+    "/home/dylon/Workspace/f1r3fly.io/mettail-module-dev/mettail-rust/target/debug/build/languages/9c3d80b9495b0731/out/gen_mixedmath_prop-9c3d80b9495b0731": {
+      "bytes": 91735344,
+      "allocated_bytes": 91750400
+    },
+    "/home/dylon/Workspace/f1r3fly.io/mettail-module-dev/mettail-rust/target/debug/build/languages/a81616cd45886acb/out/gen_mixedmath_unit-a81616cd45886acb": {
+      "bytes": 84834616,
+      "allocated_bytes": 84840448
+    },
+    "/home/dylon/Workspace/f1r3fly.io/mettail-module-dev/mettail-rust/target/debug/build/languages/c299c18fa0ec5fba/out/guarded_rho_tests-c299c18fa0ec5fba": {
+      "bytes": 67657160,
+      "allocated_bytes": 67670016
+    },
+    "/home/dylon/Workspace/f1r3fly.io/mettail-module-dev/mettail-rust/target/debug/build/languages/440647b29c6e0692/out/guardopt_smoke-440647b29c6e0692": {
+      "bytes": 62601896,
+      "allocated_bytes": 62615552
+    },
+    "/home/dylon/Workspace/f1r3fly.io/mettail-module-dev/mettail-rust/target/debug/build/languages/9e0f6d6c2b860cd9/out/lambdademo-9e0f6d6c2b860cd9": {
+      "bytes": 65034184,
+      "allocated_bytes": 65040384
+    },
+    "/home/dylon/Workspace/f1r3fly.io/mettail-module-dev/mettail-rust/target/debug/build/languages/c0ce2950777ccacf/out/led_delegation_tests-c0ce2950777ccacf": {
+      "bytes": 69952792,
+      "allocated_bytes": 69959680
+    },
+    "/home/dylon/Workspace/f1r3fly.io/mettail-module-dev/mettail-rust/target/debug/build/languages/e147f532aebce3f5/out/nativedemo-e147f532aebce3f5": {
+      "bytes": 61157616,
+      "allocated_bytes": 61165568
+    },
+    "/home/dylon/Workspace/f1r3fly.io/mettail-module-dev/mettail-rust/target/debug/build/languages/01ab985e2e8f298e/out/nativefolddemo-01ab985e2e8f298e": {
+      "bytes": 61227560,
+      "allocated_bytes": 61235200
+    },
+    "/home/dylon/Workspace/f1r3fly.io/mettail-module-dev/mettail-rust/target/debug/build/languages/cc63b8bca1e585d3/out/nlacdemo-cc63b8bca1e585d3": {
+      "bytes": 68169744,
+      "allocated_bytes": 68177920
+    },
+    "/home/dylon/Workspace/f1r3fly.io/mettail-module-dev/mettail-rust/target/debug/build/languages/fd32965341882f19/out/optsmoke-fd32965341882f19": {
+      "bytes": 67497400,
+      "allocated_bytes": 67502080
+    },
+    "/home/dylon/Workspace/f1r3fly.io/mettail-module-dev/mettail-rust/target/debug/build/languages/d34dcebc457fd7a4/out/ranked_prefix_facade-d34dcebc457fd7a4": {
+      "bytes": 64739680,
+      "allocated_bytes": 64745472
+    },
+    "/home/dylon/Workspace/f1r3fly.io/mettail-module-dev/mettail-rust/target/debug/build/languages/61c09ed8b501765d/out/recovery_accumulation-61c09ed8b501765d": {
+      "bytes": 90290464,
+      "allocated_bytes": 90304512
+    },
+    "/home/dylon/Workspace/f1r3fly.io/mettail-module-dev/mettail-rust/target/debug/build/languages/02fe077ce4c7ada6/out/refinement_smoke-02fe077ce4c7ada6": {
+      "bytes": 62515592,
+      "allocated_bytes": 62521344
+    },
+    "/home/dylon/Workspace/f1r3fly.io/mettail-module-dev/mettail-rust/target/debug/build/languages/1a3fc1f287d11afb/out/swapdemo-1a3fc1f287d11afb": {
+      "bytes": 64525872,
+      "allocated_bytes": 64540672
+    },
+    "/home/dylon/Workspace/f1r3fly.io/mettail-module-dev/mettail-rust/target/debug/build/macros/48cc824810e74bbb/out/mettail_macros-48cc824810e74bbb": {
+      "bytes": 266069952,
+      "allocated_bytes": 266076160
+    },
+    "/home/dylon/Workspace/f1r3fly.io/mettail-module-dev/mettail-rust/target/debug/build/macros/041d0b6506639bf6/out/cross_category_prefix_display-041d0b6506639bf6": {
+      "bytes": 59386880,
+      "allocated_bytes": 59392000
+    },
+    "/home/dylon/Workspace/f1r3fly.io/mettail-module-dev/mettail-rust/target/debug/build/macros/002ece11358a73f7/out/cross_category_prefix_frame-002ece11358a73f7": {
+      "bytes": 69116296,
+      "allocated_bytes": 69124096
+    },
+    "/home/dylon/Workspace/f1r3fly.io/mettail-module-dev/mettail-rust/target/debug/build/macros/ba934f54bf859888/out/owned_engine_parity-ba934f54bf859888": {
+      "bytes": 100862384,
+      "allocated_bytes": 100868096
+    },
+    "/home/dylon/Workspace/f1r3fly.io/mettail-module-dev/mettail-rust/target/debug/build/macros/aa538eff831cf04c/out/prefix_opener_union-aa538eff831cf04c": {
+      "bytes": 92310672,
+      "allocated_bytes": 92315648
+    },
+    "/home/dylon/Workspace/f1r3fly.io/mettail-module-dev/mettail-rust/target/debug/build/macros/be0a3618a3a2a7f9/out/prefix_postfix_operand-be0a3618a3a2a7f9": {
+      "bytes": 63215352,
+      "allocated_bytes": 63221760
+    },
+    "/home/dylon/Workspace/f1r3fly.io/mettail-module-dev/mettail-rust/target/debug/build/prattail/9315fc32641b6c89/out/mettail_prattail-9315fc32641b6c89": {
+      "bytes": 211424816,
+      "allocated_bytes": 211431424
+    },
+    "/home/dylon/Workspace/f1r3fly.io/mettail-module-dev/mettail-rust/target/debug/build/languages/6cb9386c07723ab2/out/mettail_languages-6cb9386c07723ab2": {
+      "bytes": 249796520,
+      "allocated_bytes": 249802752
+    },
+    "/home/dylon/Workspace/f1r3fly.io/mettail-module-dev/mettail-rust/target/debug/build/languages/53fa0d1e7c1c8857/out/gen_rholang_prop-53fa0d1e7c1c8857": {
+      "bytes": 406843416,
+      "allocated_bytes": 406851584
+    },
+    "/home/dylon/Workspace/f1r3fly.io/mettail-module-dev/mettail-rust/target/debug/build/languages/7d7b851afb2542e7/out/gen_rholang_unit-7d7b851afb2542e7": {
+      "bytes": 264705832,
+      "allocated_bytes": 264712192
+    },
+    "/home/dylon/Workspace/f1r3fly.io/mettail-module-dev/mettail-rust/target/debug/build/languages/249a6a0e0fa2edec/out/rholang_tests-249a6a0e0fa2edec": {
+      "bytes": 349207856,
+      "allocated_bytes": 349212672
+    },
+    "/home/dylon/Workspace/f1r3fly.io/mettail-module-dev/mettail-rust/target/debug/build/rholang-runtime/bf816061575c1269/out/mettail_rholang_runtime-bf816061575c1269": {
+      "bytes": 2401375336,
+      "allocated_bytes": 2401419264
+    }
+  },
+  "removed_files": 54,
+  "removed_bytes": 7652046280,
+  "unlinked_allocated_bytes": 7652487168,
+  "available_bytes_before": 71116943360,
+  "available_bytes_after": 78753349632,
+  "completed_at": "2026-11-13T20:36:40Z"
+}

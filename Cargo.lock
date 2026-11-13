@@ -4033,6 +4033,7 @@ dependencies = [
  "comm",
  "crypto",
  "dashmap",
+ "dovetail-runtime",
  "eyre",
  "futures",
  "futures-util",

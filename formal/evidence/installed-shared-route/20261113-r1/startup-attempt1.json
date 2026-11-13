@@ -1,0 +1,47 @@
+{
+  "task": 12014,
+  "state": "finished",
+  "selector": "rust::runtime::f1r3lang::tests",
+  "executable": "/home/dylon/Workspace/f1r3fly.io/f1r3node-rust-f1r3lang/target/debug/build/node/82eb1f9c27fbc51a/out/node-82eb1f9c27fbc51a",
+  "runtime_library_path": "/home/dylon/.rustup/toolchains/nightly-2026-09-03-x86_64-unknown-linux-gnu/lib/rustlib/x86_64-unknown-linux-gnu/lib:/home/dylon/Workspace/f1r3fly.io/f1r3node-rust-f1r3lang/target/debug/build/node/82eb1f9c27fbc51a/out:/home/dylon/Workspace/f1r3fly.io/f1r3node-rust-f1r3lang/target/debug/deps",
+  "tmpdir": "/home/dylon/Workspace/f1r3fly.io/f1r3node-rust-f1r3lang/target/tmp",
+  "discovered": [
+    "rust::runtime::f1r3lang::tests::eval_registry_installs_once_and_reuses_committed_state_after_restart",
+    "rust::runtime::f1r3lang::tests::eval_registry_recovers_complete_bootstrap_without_duplicating_forwarders",
+    "rust::runtime::f1r3lang::tests::eval_registry_startup_classification_refuses_partial_states",
+    "rust::runtime::f1r3lang::tests::host_funding_and_preparation_limits_are_retained_exactly",
+    "rust::runtime::f1r3lang::tests::host_policy_requires_no_host_work_budget",
+    "rust::runtime::f1r3lang::tests::missing_negative_zero_overflow_and_unlimited_funding_refuse",
+    "rust::runtime::f1r3lang::tests::network_mode_is_rejected_before_node_setup",
+    "rust::runtime::f1r3lang::tests::peer_packets_refuse_without_decoding_or_legacy_execution",
+    "rust::runtime::f1r3lang::tests::provider_definitions_pass_real_node_registration_checks",
+    "rust::runtime::f1r3lang::tests::trusted_node_frontend_preserves_cost_name_and_hash_principals"
+  ],
+  "memory_max": 6442450944,
+  "memory_swap_max": 0,
+  "timeout_seconds": 3600,
+  "command": [
+    "/home/dylon/Workspace/f1r3fly.io/f1r3node-rust-f1r3lang/target/debug/build/node/82eb1f9c27fbc51a/out/node-82eb1f9c27fbc51a",
+    "rust::runtime::f1r3lang::tests",
+    "--test-threads=1"
+  ],
+  "exit_code": 0,
+  "seconds": 0,
+  "passed": [
+    "rust::runtime::f1r3lang::tests::eval_registry_installs_once_and_reuses_committed_state_after_restart",
+    "rust::runtime::f1r3lang::tests::eval_registry_recovers_complete_bootstrap_without_duplicating_forwarders",
+    "rust::runtime::f1r3lang::tests::eval_registry_startup_classification_refuses_partial_states",
+    "rust::runtime::f1r3lang::tests::host_funding_and_preparation_limits_are_retained_exactly",
+    "rust::runtime::f1r3lang::tests::host_policy_requires_no_host_work_budget",
+    "rust::runtime::f1r3lang::tests::missing_negative_zero_overflow_and_unlimited_funding_refuse",
+    "rust::runtime::f1r3lang::tests::network_mode_is_rejected_before_node_setup",
+    "rust::runtime::f1r3lang::tests::peer_packets_refuse_without_decoding_or_legacy_execution",
+    "rust::runtime::f1r3lang::tests::provider_definitions_pass_real_node_registration_checks",
+    "rust::runtime::f1r3lang::tests::trusted_node_frontend_preserves_cost_name_and_hash_principals"
+  ],
+  "exact_test_roster": true,
+  "source_unchanged": true,
+  "memory_peak": "920358912",
+  "memory_events": "low 0\nhigh 0\nmax 0\noom 0\noom_kill 0\noom_group_kill 0\nsock_throttled 0",
+  "log_sha256": "7538e4167baaf2b76e3ee77e3a005f527e2325382a9362e52c2a40ad7d7a56dc"
+}

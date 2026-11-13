@@ -1,0 +1,35 @@
+ M casper/proptest-regressions/rust/util/rholang/costacc/prepaid_receipts/physical.txt
+ M rholang/proptest-regressions/rust/interpreter/accounting/lexical/stack_safety_tests.txt
+?? .ri
+?? casper/proptest-regressions/rust/util/rholang/costacc/prepaid_receipts/births/
+?? casper/proptest-regressions/rust/util/rholang/costacc/prepaid_receipts/snapshot/
+?? docs/work-logs/m1-status-20261105-2018.txt
+?? docs/work-logs/m1-status-20261105-2031.txt
+?? docs/work-logs/m1-status-20261105-2116.txt
+?? docs/work-logs/m1-status-20261106-1140.txt
+?? docs/work-logs/m1-status-20261106-1213.txt
+?? docs/work-logs/m1-status-20261110-1743.txt
+?? docs/work-logs/m1-status-20261110-1855.txt
+?? docs/work-logs/m1-status-20261110-1910.txt
+?? docs/work-logs/m1-status-20261110-2225.txt
+?? docs/work-logs/m1-status-20261111-1052.txt
+?? docs/work-logs/m1-status-20261111-1222.txt
+?? docs/work-logs/m1-status-20261111-1234.txt
+?? docs/work-logs/m1-status-20261111-1824.txt
+?? docs/work-logs/m1-status-20261111-2211.txt
+?? docs/work-logs/m1-status-20261112-1213.txt
+?? docs/work-logs/m1-status-20261112-1723.txt
+?? docs/work-logs/m1-status-20261112-2032.txt
+?? docs/work-logs/m1-status-20261112-2153.txt
+?? docs/work-logs/m1-status-20261112-2308.txt
+?? docs/work-logs/m1-status-20261112-2342.txt
+?? docs/work-logs/m1-status-20261113-0026.txt
+?? docs/work-logs/m1-status-20261113-0133.txt
+?? docs/work-logs/m1-status-20261113-0956.txt
+?? docs/work-logs/m1-status-20261113-1118.txt
+?? formal/evidence/
+?? rholang/proptest-regressions/rust/interpreter/accounting/delta_sigma/estimate/stack_safety_tests.txt
+?? rholang/proptest-regressions/rust/interpreter/accounting/delta_sigma/stack_safety_tests.txt
+?? rholang/proptest-regressions/rust/interpreter/accounting/native_runtime/checked_operations/trace/replay/session/execution/tests/recorded_calls.txt
+?? rholang/proptest-regressions/rust/interpreter/matcher/has_locally_free.txt
+?? rholang/proptest-regressions/rust/interpreter/matcher/spatial_matcher_pda.txt

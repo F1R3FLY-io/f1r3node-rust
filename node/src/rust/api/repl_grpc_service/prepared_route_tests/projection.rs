@@ -1,3 +1,4 @@
+use mettail_dovetail_runtime::SemanticProjectionEvidence;
 use mettail_grammar_core::{ProjectionDirectionV1, ProjectionRelationBodyImageV1};
 use mettail_rholang_codegen::ReflectedCodecBudget;
 use mettail_rholang_runtime::guard_discharge::LoweringOptions;
@@ -221,9 +222,16 @@ async fn actual_named_projections_and_reverse_typed_holes_use_public_route() {
                     let ProjectionRelationBodyImageV1::Rules(rows) = &relation.body else {
                         panic!("expected named observation rule rows");
                     };
+                    let SemanticProjectionEvidence::Rule {
+                        source_occurrence,
+                        rule,
+                        ..
+                    } = &receipt.evidence
+                    else {
+                        panic!("expected named observation rule evidence");
+                    };
                     assert!(rows.iter().any(|row| {
-                        row.program == receipt.rule
-                            && row.source_occurrence == receipt.source_occurrence
+                        row.program == *rule && row.source_occurrence == *source_occurrence
                     }));
                 } else {
                     assert_eq!(decode_u64(&fields[1], &mut budget), Ok(1));
@@ -299,13 +307,21 @@ async fn actual_named_projections_and_reverse_typed_holes_use_public_route() {
                     let ProjectionRelationBodyImageV1::Rules(rows) = &relation.body else {
                         panic!("expected authored projection rows");
                     };
+                    let SemanticProjectionEvidence::Rule {
+                        source_occurrence,
+                        rule,
+                        premises,
+                        ..
+                    } = &receipt.evidence
+                    else {
+                        panic!("expected authored projection rule evidence");
+                    };
                     assert!(rows.iter().any(|row| {
-                        row.program == receipt.rule
-                            && row.source_occurrence == receipt.source_occurrence
+                        row.program == *rule && row.source_occurrence == *source_occurrence
                     }));
                     assert!(!receipt.input.is_empty());
                     assert!(!receipt.output.is_empty());
-                    assert!(receipt.premises.is_empty());
+                    assert!(premises.is_empty());
                     let usage = decode_usage_v1(&fields[3], &mut budget).expect("public usage");
                     assert_eq!(usage.kernel_work, Some(receipt.work));
                     assert!(usage.work >= receipt.work);

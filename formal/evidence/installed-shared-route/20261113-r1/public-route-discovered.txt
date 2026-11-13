@@ -1,0 +1,8 @@
+rust::api::repl_grpc_service::prepared_route_tests::actual_regex_application_uses_shared_provider_public_route
+rust::api::repl_grpc_service::prepared_route_tests::configured_route_prepares_once_and_never_reparses_the_source
+rust::api::repl_grpc_service::prepared_route_tests::finite_public_funding_exhaustion_rolls_back_and_next_request_is_clean
+rust::api::repl_grpc_service::prepared_route_tests::nonactivated_public_source_routes_fail_closed
+rust::api::repl_grpc_service::prepared_route_tests::projection::actual_named_projections_and_reverse_typed_holes_use_public_route
+rust::api::repl_grpc_service::prepared_route_tests::public_native_lookahead_refuses_forged_owner_without_reply
+rust::api::repl_grpc_service::prepared_route_tests::public_preparation_refusal_preserves_storage_and_next_request_runs
+rust::api::repl_grpc_service::prepared_route_tests::unconfigured_route_refuses_before_any_legacy_parse

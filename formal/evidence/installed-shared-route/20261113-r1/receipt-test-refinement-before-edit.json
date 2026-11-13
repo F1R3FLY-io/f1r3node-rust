@@ -1,0 +1,26 @@
+{
+  "task": 12014,
+  "plan_progress": 29098,
+  "recorded_before_test_edit": "2026-11-13T19:17:57Z",
+  "existing_test_sha256": "782ceb5116792f75813268750d2a746517acc27f539081c2ca10c2f8af63c5f5",
+  "verification_map": "docs/design/audits/carrier-projection-proof-property-map.json",
+  "verification_map_sha256": "50a0c904f82238a39e815927bc951cc160cd38180990f2fcb33e791e1001e543",
+  "models": [
+    {
+      "path": "formal/rocq/runtime_grammar/theories/CarrierProjection.v",
+      "sha256": "2b682e4e60254c865e27827467ebb032512d122fa14d48373edf111db81c0b8f"
+    },
+    {
+      "path": "formal/rocq/runtime_grammar/theories/CarrierRelationWire.v",
+      "sha256": "56ca8c2b87960519d9ac2f55ce43f61fb0a38325954b6e603a06bcbeef8c9cb6"
+    }
+  ],
+  "new_theorems": 0,
+  "obligations": [
+    "Require Rule evidence from the same selected receipt.",
+    "Preserve exact rule and source-occurrence membership in the selected relation.",
+    "Preserve empty premises on that Rule payload.",
+    "Refuse Carrier evidence in these authored-rule fixtures."
+  ],
+  "scope": "Node test consumer migration only. Reuse verified evidence separation and complete wire payload preservation."
+}

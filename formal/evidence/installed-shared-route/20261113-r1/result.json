@@ -1,0 +1,20 @@
+{
+  "task": 12014,
+  "result": "pass",
+  "status": "commit_pending",
+  "node_revision": "f54a49b08720e30866c18e539559f4ee50bda925",
+  "mettail_revision": "d0af7e2ace9676c51b8472b74c40afedbd3512d3",
+  "node_test_patch": "node-test-consumer.patch",
+  "checks": 18,
+  "selectors": 2,
+  "build": "build-attempt2.json",
+  "reports": [
+    "public-route-attempt1.json",
+    "startup-attempt1.json"
+  ],
+  "executable_sha256": "5b5462b54ebd85e1933556fa42a240d1c2caa7d6520694f8316659d0790673e2",
+  "acceptance_map_sha256": "95686826e1e20c48428bab0d5d2c725b3469207aaa27b0d7c8e783f247639db0",
+  "source_unchanged": true,
+  "peak_test_memory_bytes": "920358912",
+  "scope": "Exact public evaluation-service and startup corpus. The deployed node demonstration and independent final gates retain their separate scope."
+}

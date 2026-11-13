@@ -78,6 +78,7 @@ sysinfo = "0.28"
 tonic-reflection = "0.14"
 
 [dev-dependencies]
+mettail-dovetail-runtime = { package = "dovetail-runtime", path = "../../mettail-module-dev/mettail-rust/dovetail-runtime" }
 mettail-grammar-core = { path = "../../mettail-module-dev/mettail-rust/grammar-core" }
 mettail-rholang-codegen = { package = "rholang-codegen", path = "../../mettail-module-dev/mettail-rust/rholang-codegen" }
 tokio = { workspace = true }

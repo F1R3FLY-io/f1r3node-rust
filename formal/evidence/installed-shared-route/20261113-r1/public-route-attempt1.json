@@ -1,0 +1,43 @@
+{
+  "task": 12014,
+  "state": "finished",
+  "selector": "rust::api::repl_grpc_service::prepared_route_tests",
+  "executable": "/home/dylon/Workspace/f1r3fly.io/f1r3node-rust-f1r3lang/target/debug/build/node/82eb1f9c27fbc51a/out/node-82eb1f9c27fbc51a",
+  "runtime_library_path": "/home/dylon/.rustup/toolchains/nightly-2026-09-03-x86_64-unknown-linux-gnu/lib/rustlib/x86_64-unknown-linux-gnu/lib:/home/dylon/Workspace/f1r3fly.io/f1r3node-rust-f1r3lang/target/debug/build/node/82eb1f9c27fbc51a/out:/home/dylon/Workspace/f1r3fly.io/f1r3node-rust-f1r3lang/target/debug/deps",
+  "tmpdir": "/home/dylon/Workspace/f1r3fly.io/f1r3node-rust-f1r3lang/target/tmp",
+  "discovered": [
+    "rust::api::repl_grpc_service::prepared_route_tests::actual_regex_application_uses_shared_provider_public_route",
+    "rust::api::repl_grpc_service::prepared_route_tests::configured_route_prepares_once_and_never_reparses_the_source",
+    "rust::api::repl_grpc_service::prepared_route_tests::finite_public_funding_exhaustion_rolls_back_and_next_request_is_clean",
+    "rust::api::repl_grpc_service::prepared_route_tests::nonactivated_public_source_routes_fail_closed",
+    "rust::api::repl_grpc_service::prepared_route_tests::projection::actual_named_projections_and_reverse_typed_holes_use_public_route",
+    "rust::api::repl_grpc_service::prepared_route_tests::public_native_lookahead_refuses_forged_owner_without_reply",
+    "rust::api::repl_grpc_service::prepared_route_tests::public_preparation_refusal_preserves_storage_and_next_request_runs",
+    "rust::api::repl_grpc_service::prepared_route_tests::unconfigured_route_refuses_before_any_legacy_parse"
+  ],
+  "memory_max": 6442450944,
+  "memory_swap_max": 0,
+  "timeout_seconds": 3600,
+  "command": [
+    "/home/dylon/Workspace/f1r3fly.io/f1r3node-rust-f1r3lang/target/debug/build/node/82eb1f9c27fbc51a/out/node-82eb1f9c27fbc51a",
+    "rust::api::repl_grpc_service::prepared_route_tests",
+    "--test-threads=1"
+  ],
+  "exit_code": 0,
+  "seconds": 195,
+  "passed": [
+    "rust::api::repl_grpc_service::prepared_route_tests::actual_regex_application_uses_shared_provider_public_route",
+    "rust::api::repl_grpc_service::prepared_route_tests::configured_route_prepares_once_and_never_reparses_the_source",
+    "rust::api::repl_grpc_service::prepared_route_tests::finite_public_funding_exhaustion_rolls_back_and_next_request_is_clean",
+    "rust::api::repl_grpc_service::prepared_route_tests::nonactivated_public_source_routes_fail_closed",
+    "rust::api::repl_grpc_service::prepared_route_tests::projection::actual_named_projections_and_reverse_typed_holes_use_public_route",
+    "rust::api::repl_grpc_service::prepared_route_tests::public_native_lookahead_refuses_forged_owner_without_reply",
+    "rust::api::repl_grpc_service::prepared_route_tests::public_preparation_refusal_preserves_storage_and_next_request_runs",
+    "rust::api::repl_grpc_service::prepared_route_tests::unconfigured_route_refuses_before_any_legacy_parse"
+  ],
+  "exact_test_roster": true,
+  "source_unchanged": true,
+  "memory_peak": "920358912",
+  "memory_events": "low 0\nhigh 0\nmax 0\noom 0\noom_kill 0\noom_group_kill 0\nsock_throttled 0",
+  "log_sha256": "d7810c2e1aca821ffb73d7749b2924382e84d2a7cf65f16d05708b68f344c254"
+}

@@ -1,0 +1,39 @@
+{
+  "task": 12014,
+  "state": "finished",
+  "node_revision": "f54a49b08720e30866c18e539559f4ee50bda925",
+  "mettail_revision": "d0af7e2ace9676c51b8472b74c40afedbd3512d3",
+  "command": [
+    "cargo",
+    "+nightly-2026-09-03",
+    "test",
+    "--locked",
+    "--offline",
+    "-p",
+    "node",
+    "--features",
+    "mettail-frontend",
+    "--lib",
+    "--no-run",
+    "--message-format=json"
+  ],
+  "environment": {
+    "CARGO_BUILD_JOBS": 1,
+    "CARGO_INCREMENTAL": 0,
+    "CARGO_PROFILE_DEV_DEBUG": 0,
+    "CARGO_PROFILE_TEST_DEBUG": 0,
+    "TMPDIR": "/home/dylon/Workspace/f1r3fly.io/f1r3node-rust-f1r3lang/target/tmp"
+  },
+  "memory_max": 12884901888,
+  "memory_swap_max": 0,
+  "cgroup": "/user.slice/user-1000.slice/user@1000.service/app.slice/run-p474019-i92713105.scope",
+  "exit_code": 0,
+  "seconds": 28,
+  "source_unchanged": true,
+  "memory_peak": "5251801088",
+  "memory_events": "low 0\nhigh 0\nmax 0\noom 0\noom_kill 0\noom_group_kill 0\nsock_throttled 0",
+  "node_source_manifest": "node-source-inputs-attempt2.sha256",
+  "mettail_source_manifest": "mettail-source-inputs.sha256",
+  "node_changes": "node-test-consumer.patch",
+  "plan_progress": 29098
+}
