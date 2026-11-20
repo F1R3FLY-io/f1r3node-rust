@@ -70,7 +70,27 @@ Legacy processed deploy decoding also rejects tag 4.
 `to_proto` and `from_proto` provide structural conversion.
 Successful conversion alone does not authorize execution.
 Callers must retain the epoch check at the authenticated boundary.
-The native conversion and replay integration belong to tasks 10791 and 10792.
+The native converter requires the supplied epoch in both directions.
+Settlement propagation and replay integration remain separate tasks.
+
+## Native event conversion
+
+[`event_converter.rs`](../../../../casper/src/rust/util/event_converter.rs) converts between native RSpace events and typed Casper events.
+Its `to_casper_event_for_epoch` and `to_rspace_event_for_epoch` functions accept the adopted event epoch.
+The compatibility wrappers select `Legacy` and therefore reject resting events.
+
+The encoder checks each signed native index before conversion to `u64`.
+The decoder validates the typed event before conversion to native indices.
+Both functions preserve producer order, repeated records, data-index order, and canonical peek indices.
+Neither function maps a resting event to the historical `COMM` alternative.
+
+Native identity excludes producer determinism, output bytes, and failure flags.
+The conversion must preserve these payload fields in addition to the native identity.
+The generated properties compare those fields separately after the native and protobuf round trip.
+
+Historical `COMM` decoding retains its existing producer sorting and repetition handling.
+Its compatibility property compares that behavior across epochs.
+The property does not apply resting-event ordering rules to historical `COMM` events.
 
 ## Formal correspondence and property tests
 
@@ -99,6 +119,22 @@ It checks missing consume fields, all arity mismatches, both index overflows, al
 Peek mutations cover negative, out-of-range, duplicate, and descending indices.
 Each property runs 256 cases by default.
 
+The native converter extracts the same four conversion laws:
+
+| Formal law | Native property | Behavior checked |
+|---|---|---|
+| `old_epoch_refuses_resting_conversion_and_decode` | `resting_conversion_refuses_old_epochs` | Both old epochs and both compatibility wrappers reject resting events. |
+| `cost_v2_resting_roundtrip_preserves_exact_ordered_address` | `resting_conversion_preserves_full_payload_and_identity` | Native and protobuf transport preserve the address, identity, and producer payload. |
+| `resting_never_aliases_historical_comm` | `resting_conversion_preserves_full_payload_and_identity` | Both typed representations retain their resting alternative. |
+| `v1_v6_and_v7_preserve_old_event_identity` | `historical_conversion_is_identical_across_epochs` | Historical conversion and normalization remain equal across all three epochs. |
+
+`resting_conversion_preserves_duplicate_rows_and_index_order` keeps every producer record equal and exchanges two distinct data indices.
+The encoded events must differ, and decoding must preserve the exchanged order.
+`resting_conversion_rejects_invalid_native_and_wire_addresses` checks negative native indices and excessive wire indices at the converter boundary.
+It also checks invalid arity, negative or duplicate peeks, malformed hashes, and repetition metadata.
+The empty-roster example uses the maximum native continuation index.
+The native properties run 256 cases with 2 through 12 producer rows.
+
 `historical_event_wire_goldens` pins independent byte fixtures for all three historical tags.
 The fixtures include persistence, repetition, determinism, output, failure, duplicate producers, repeated channels, and peek fields.
 `resting_wire_accepts_empty_roster_and_maximum_store_address` covers the empty roster and the maximum continuation index.
@@ -125,6 +161,12 @@ cargo test --locked -p models --lib historical_wire_roundtrip_preserves_every_fi
 cargo test --locked -p models --lib offered_processed_wire_preserves_signed_envelope_and_rejects_changed_cost
 cargo test --locked -p models --lib resting_event
 cargo test --locked -p models --lib legacy_processed_deploy_refuses_cost_v2_resting_event
+```
+
+Run the native converter examples and generated properties:
+
+```bash
+cargo test --locked -p casper --lib rust::util::event_converter::tests:: -- --nocapture
 ```
 
 Run the existing authenticated-version property when its source or policy implementation changes:
