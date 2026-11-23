@@ -1,0 +1,45 @@
+{
+  "source_sha256": {
+    "formal/rocq/cost_accounted_rho/theories/MergerEmptyConsume.v": "6fd246a6b688ef27322903fa92b313e1e03124f57e994b1a190d653aaebf39c8"
+  },
+  "checks": [
+    {
+      "name": "MergerEmptyConsume",
+      "command": [
+        "coqc",
+        "-Q",
+        "/home/dylon/Workspace/f1r3fly.io/f1r3node-rust-f1r3lang/target/scratch/empty-consume-proof",
+        "CostAccountedRho",
+        "/home/dylon/Workspace/f1r3fly.io/f1r3node-rust-f1r3lang/target/scratch/empty-consume-proof/MergerEmptyConsume.v"
+      ],
+      "exit_code": 0,
+      "seconds": 0.16421698598423973,
+      "log": "formal/rocq/cost_accounted_rho/evidence/20261123-empty-consume-r1/MergerEmptyConsume.log",
+      "log_sha256": "f0532d0e8a885018e887fe9f2fc1415078fabe8f12825919a931ee3c625a3996"
+    },
+    {
+      "name": "kernel",
+      "command": [
+        "coqchk",
+        "-Q",
+        "/home/dylon/Workspace/f1r3fly.io/f1r3node-rust-f1r3lang/target/scratch/empty-consume-proof",
+        "CostAccountedRho",
+        "CostAccountedRho.MergerEmptyConsume"
+      ],
+      "exit_code": 0,
+      "seconds": 6.7265890470007434,
+      "log": "formal/rocq/cost_accounted_rho/evidence/20261123-empty-consume-r1/kernel.log",
+      "log_sha256": "14780f4cb4d4d681a812c7f8ab71200ccc714cbdda5579dbf75fd326d24992e0"
+    }
+  ],
+  "closed_declarations": 4,
+  "pre_edit_production_sha256": {
+    "rspace++/src/rspace/merger/state_change.rs": "513b5be3ca7b78d1635660896eb8455478dbb1457cd067c62378428c6b98a551"
+  },
+  "resource_limit": {
+    "memory_gib": 2,
+    "swap_bytes": 0,
+    "tmpdir": "/home/dylon/Workspace/f1r3fly.io/f1r3node-rust-f1r3lang/target/scratch/empty-consume-proof/tmp"
+  },
+  "rust_tests": "pending_shared_batch"
+}

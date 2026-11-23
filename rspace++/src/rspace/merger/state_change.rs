@@ -225,6 +225,12 @@ impl StateChange {
         let channels_of_consumes_affected: Vec<Vec<Blake2b256Hash>> =
             unique_consume_channels.into_iter().collect();
 
+        if channels_of_consumes_affected.iter().any(Vec::is_empty) {
+            return Err(HistoryError::MergeError(
+                "affected consume channels cannot be empty".into(),
+            ));
+        }
+
         tracing::debug!(
             target: "f1r3fly.merge.step",
             step = "StateChange::new.ENTER",

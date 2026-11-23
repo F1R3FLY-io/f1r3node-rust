@@ -1,0 +1,116 @@
+{
+  "work_item": "mettail-m1-merger-empty-consume-refusal",
+  "model": "formal/rocq/cost_accounted_rho/theories/MergerEmptyConsume.v",
+  "model_sha256": "6fd246a6b688ef27322903fa92b313e1e03124f57e994b1a190d653aaebf39c8",
+  "receipt": "formal/rocq/cost_accounted_rho/evidence/20261123-empty-consume-r1/proof-before-rust.json",
+  "status": {
+    "formal": "passed_before_rust",
+    "implementation": "scoped_complete",
+    "rust": "two_guard_properties_passed"
+  },
+  "premises": [
+    "The input is the existing complete affected-consume roster. The guard does not change EventLogIndex set algebra.",
+    "The worker includes every history read after group extraction. Empty groups return the fixed typed error before this worker.",
+    "For nonempty groups, the existing epoch/raw-row worker is unchanged.",
+    "This guard does not change event encoding or establish replay-state equality."
+  ],
+  "invariants": [
+    {
+      "law": "MergerEmptyConsume.has_empty_exact",
+      "property": "generated_empty_resting_consume_refuses_before_history_reads"
+    },
+    {
+      "law": "MergerEmptyConsume.empty_group_refuses_without_worker",
+      "property": "generated_empty_resting_consume_refuses_before_history_reads"
+    },
+    {
+      "law": "MergerEmptyConsume.nonempty_groups_preserve_worker",
+      "property": "generated_nonempty_resting_consume_preserves_state_change"
+    },
+    {
+      "law": "MergerEmptyConsume.successful_guard_has_no_empty_group",
+      "property": "generated_nonempty_resting_consume_preserves_state_change"
+    }
+  ],
+  "implementation": {
+    "file": "rspace++/src/rspace/merger/state_change.rs",
+    "function": "StateChange::new",
+    "guard": "channels_of_consumes_affected.iter().any(Vec::is_empty)",
+    "error": "HistoryError::MergeError(\"affected consume channels cannot be empty\")",
+    "position": "After complete affected-group extraction and before every history read."
+  },
+  "reused": [
+    {
+      "model": "MergerEpochJoinRows.v",
+      "sha256": "89a591a9c0e4c3c2e3dfcc1db5822ff9c83e7109a876a0377d6a64670cb72c6a",
+      "receipt": "formal/rocq/cost_accounted_rho/evidence/20261123-merger-epoch-joins-r1/proof-before-rust.json",
+      "scope": "The unchanged worker is reused only after successful nonempty admission."
+    }
+  ],
+  "properties": {
+    "source": "models/tests/event_codec_epoch_cold_store/merger_epoch_join_tests.rs",
+    "cases": 64,
+    "tests": [
+      "generated_empty_resting_consume_refuses_before_history_reads",
+      "generated_nonempty_resting_consume_preserves_state_change"
+    ],
+    "source_flow": "RestingCOMM -> EventLogIndex::new -> consumes_affected -> StateChange::new",
+    "controls": [
+      "Varied malformed-event positions",
+      "Actual nonempty decoder failure before adding the empty group",
+      "Exact typed empty-group refusal",
+      "Empty event log",
+      "Distinct and repeated nonempty channel identities",
+      "Ordinary and cost-bearing CostV2 channels",
+      "Existing nonempty no-op behavior"
+    ]
+  },
+  "commands": [
+    "cargo test --locked -p models --test event_codec_epoch_cold_store generated_empty_resting_consume_refuses_before_history_reads -- --nocapture",
+    "cargo test --locked -p models --test event_codec_epoch_cold_store generated_nonempty_resting_consume_preserves_state_change -- --nocapture"
+  ],
+  "rust_evidence": {
+    "own_task_distinct_passes": 2,
+    "shared_receipt_test_total": 7,
+    "receipts": [
+      {
+        "receipt": "formal/rocq/cost_accounted_rho/evidence/20261123-merger-epoch-joins-r1/rust-r1-check-2.json",
+        "receipt_sha256": "10b935ad370ee84887b60f2bf9c4f9fd11f3d7765f58eb353d1a22e73467988a",
+        "log": "formal/rocq/cost_accounted_rho/evidence/20261123-merger-epoch-joins-r1/rust-r1-check-2.log",
+        "log_sha256": "2e6e742964c5a4febd9d6ba1e2449473dfde06ce088fac385415289803c879f6",
+        "passed": 7,
+        "failed": 0,
+        "command": [
+          "/usr/bin/time",
+          "-v",
+          "cargo",
+          "test",
+          "--locked",
+          "-p",
+          "models",
+          "--test",
+          "event_codec_epoch_cold_store",
+          "merger_epoch_join_tests::",
+          "--",
+          "--test-threads=1"
+        ]
+      }
+    ],
+    "final_acceptance_audit": "deferred"
+  },
+  "commit_support": {
+    "order": [
+      14587,
+      14589,
+      14582
+    ],
+    "tested_tree": "Receipts retain hashes of the complete tested tree. They are not rewritten as isolated commit receipts.",
+    "dependency": "The14582 historical API controls require14587 epoch-selected join extraction. The14589 guard preserves the14587 worker on nonempty groups."
+  },
+  "separate_regression_owner": {
+    "task": 14588,
+    "public_id": "mettail-m1-resting-consumer-replay-checks",
+    "progress": 30450,
+    "scope": "Preexisting mergeable-key producer mismatch and subsequent numeric reader/codec epoch connections. The four merge-number regressions remain failed."
+  }
+}

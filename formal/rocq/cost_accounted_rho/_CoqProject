@@ -689,3 +689,4 @@ theories/RegistryLibValueAdmission.v
 theories/ScoredTermTieOrder.v
 
 theories/MergerEpochJoinRows.v
+theories/MergerEmptyConsume.v

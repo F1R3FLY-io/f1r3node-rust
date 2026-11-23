@@ -1,0 +1,48 @@
+{
+  "work_item": "mettail-m1-merger-empty-consume-refusal",
+  "status": "scoped_complete_separate_regression_linked",
+  "source_sha256": {
+    "formal/rocq/cost_accounted_rho/theories/MergerEmptyConsume.v": "6fd246a6b688ef27322903fa92b313e1e03124f57e994b1a190d653aaebf39c8",
+    "formal/rocq/cost_accounted_rho/_CoqProject": "8e2a3387eeaa68300024f1d454ef356d01502e6c7556a3a9367d9dd22e3153bc",
+    "rspace++/src/rspace/merger/state_change.rs": "14f3e222b1ad641fb60c51db554d0d72db56736f2489e2e73f52f27142875180",
+    "models/tests/event_codec_epoch_cold_store/merger_epoch_join_tests.rs": "6eea5e04082f219f6bb9da0ab6cd8334ec93db575aa64c7989877d5a47af7999",
+    "formal/rocq/cost_accounted_rho/property-maps/MergerEmptyConsume.json": "e929fb90d925188534261d8426ea5fe0751ddad55ab77ee6a4bced3535e66409",
+    "docs/work-logs/2026-11-23-task-14589-empty-consume.md": "56f3d72240efafbb35e559a0bf5afb7b581f3442e9dd23ebe90fdcdb2934f7ab",
+    "formal/rocq/cost_accounted_rho/evidence/20261123-empty-consume-r1/check-proof.py": "300aa6fcce2ec88e502119625c30b6d688f30e17a556e59dd3ae603b563af708",
+    "formal/rocq/cost_accounted_rho/evidence/20261123-empty-consume-r1/proof-before-rust.json": "9126e58b1e763e589f5ec8cd7a7ff3a42c1e44af93a39c29616389e50e37e69f"
+  },
+  "commands": [
+    "cargo test --locked -p models --test event_codec_epoch_cold_store generated_empty_resting_consume_refuses_before_history_reads -- --nocapture",
+    "cargo test --locked -p models --test event_codec_epoch_cold_store generated_nonempty_resting_consume_preserves_state_change -- --nocapture"
+  ],
+  "rust_evidence": [
+    {
+      "receipt": "formal/rocq/cost_accounted_rho/evidence/20261123-merger-epoch-joins-r1/rust-r1-check-2.json",
+      "receipt_sha256": "10b935ad370ee84887b60f2bf9c4f9fd11f3d7765f58eb353d1a22e73467988a",
+      "log": "formal/rocq/cost_accounted_rho/evidence/20261123-merger-epoch-joins-r1/rust-r1-check-2.log",
+      "log_sha256": "2e6e742964c5a4febd9d6ba1e2449473dfde06ce088fac385415289803c879f6",
+      "passed": 7,
+      "failed": 0,
+      "command": [
+        "/usr/bin/time",
+        "-v",
+        "cargo",
+        "test",
+        "--locked",
+        "-p",
+        "models",
+        "--test",
+        "event_codec_epoch_cold_store",
+        "merger_epoch_join_tests::",
+        "--",
+        "--test-threads=1"
+      ]
+    }
+  ],
+  "separate_regression_owner": {
+    "task": 14588,
+    "public_id": "mettail-m1-resting-consumer-replay-checks",
+    "progress": 30450,
+    "scope": "Preexisting mergeable-key producer mismatch and subsequent numeric reader/codec epoch connections. The four merge-number regressions remain failed."
+  }
+}

@@ -235,3 +235,85 @@ proptest! {
         prop_assert_eq!(&raw[8..8 + legacy_value.len()], legacy_value.as_slice());
     }
 }
+
+fn resting_event(values: &[Par], identity: usize) -> rspace_plus_plus::rspace::trace::event::Event {
+    use rspace_plus_plus::rspace::trace::event::{Event, Produce, RestingCOMM};
+    let epoch = EventCodecEpoch::CostV2;
+    let body = format!("resting-{identity}");
+    let patterns = vec!["pattern".to_owned(); values.len()];
+    let consume = Consume::create_for_epoch(epoch, values, &patterns, &body, false).unwrap();
+    let resting = RestingCOMM {
+        consume,
+        continuation_index: identity as i32,
+        ordered_produces: values
+            .iter()
+            .map(|value| Produce::create_for_epoch(epoch, value, &body, false).unwrap())
+            .collect(),
+        ordered_data_indices: (0..values.len() as i32).collect(),
+        peeks: Default::default(),
+    };
+    resting.cost_v2_identity().unwrap();
+    Event::RestingComm(Arc::new(resting))
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(64))]
+
+    #[test]
+    fn generated_empty_resting_consume_refuses_before_history_reads(
+        value in -1000i64..1000,
+        count in 1usize..6,
+        position in 0usize..8,
+        cost in any::<bool>(),
+    ) {
+        let epoch = EventCodecEpoch::CostV2;
+        let values = channels(epoch, value, 1, cost);
+        let key = channel_hashes_for_epoch(epoch, &values).unwrap().remove(0);
+        let repo = repository().do_checkpoint(vec![join_action(&key, vec![vec![255]])]);
+        let valid_log = (0..count).map(|index| resting_event(&values, index)).collect::<Vec<_>>();
+        let valid_index = EventLogIndex::new(valid_log.clone(), |_| false, |_| false, NumberChannelsDiff::default());
+        let valid = StateChange::new(
+            repo.get_history_reader_struct(&repo.root()).unwrap(),
+            repo.get_history_reader_struct(&repo.root()).unwrap(),
+            &valid_index, epoch,
+        );
+        prop_assert!(matches!(valid, Err(HistoryError::DecodeError(_))), "nonempty path retains its actual decoder refusal");
+        let mut log = valid_log;
+        log.insert(position % (count + 1), resting_event(&[], count));
+        let index = EventLogIndex::new(log, |_| false, |_| false, NumberChannelsDiff::default());
+        let affected = rspace_plus_plus::rspace::merger::merging_logic::consumes_affected(&index);
+        prop_assert!(affected.0.iter().any(|consume| consume.channel_hashes.is_empty()));
+        let result = StateChange::new(
+            repo.get_history_reader_struct(&repo.root()).unwrap(),
+            repo.get_history_reader_struct(&repo.root()).unwrap(),
+            &index, epoch,
+        );
+        prop_assert_eq!(result.unwrap_err(), HistoryError::MergeError("affected consume channels cannot be empty".into()));
+    }
+
+    #[test]
+    fn generated_nonempty_resting_consume_preserves_state_change(
+        value in -1000i64..1000,
+        count in 0usize..6,
+        width in 1usize..5,
+        cost in any::<bool>(),
+        duplicate in any::<bool>(),
+    ) {
+        let epoch = EventCodecEpoch::CostV2;
+        let mut values = channels(epoch, value, width, cost);
+        if duplicate { values.push(values[0].clone()); }
+        let log = (0..count).map(|index| resting_event(&values, index)).collect::<Vec<_>>();
+        let index = EventLogIndex::new(log, |_| false, |_| false, NumberChannelsDiff::default());
+        let affected = rspace_plus_plus::rspace::merger::merging_logic::consumes_affected(&index);
+        prop_assert!(affected.0.iter().all(|consume| !consume.channel_hashes.is_empty()));
+        let repo = repository();
+        let result = StateChange::new(
+            repo.get_history_reader_struct(&repo.root()).unwrap(),
+            repo.get_history_reader_struct(&repo.root()).unwrap(),
+            &index, epoch,
+        ).unwrap();
+        prop_assert!(result.datums_changes.is_empty());
+        prop_assert!(result.cont_changes.is_empty());
+        prop_assert!(result.consume_channels_to_join_serialized_map.is_empty());
+    }
+}
