@@ -1,0 +1,156 @@
+{
+  "work_item": "mettail-m1-merger-epoch-join-rows",
+  "status": "scoped_complete_separate_regression_linked",
+  "source_sha256": {
+    "formal/rocq/cost_accounted_rho/theories/MergerEpochJoinRows.v": "89a591a9c0e4c3c2e3dfcc1db5822ff9c83e7109a876a0377d6a64670cb72c6a",
+    "formal/rocq/cost_accounted_rho/theories/EpochBoundHistoryIndex.v": "66f8af74b123cfefd7073d3f0625c604593a98d994c32546a025ba043149bb07",
+    "formal/rocq/cost_accounted_rho/_CoqProject": "8e2a3387eeaa68300024f1d454ef356d01502e6c7556a3a9367d9dd22e3153bc",
+    "rspace++/src/rspace/merger/state_change.rs": "14f3e222b1ad641fb60c51db554d0d72db56736f2489e2e73f52f27142875180",
+    "rspace++/src/rspace/merger/state_change/epoch_join_tests.rs": "2bbd747f2c97538d526d21acd40ae53e32cbdddc735bf85560d232309e55b508",
+    "rspace++/tests/merger/state_change_tests.rs": "445a8fbd73aa1fffa6fec1d263708a424fe56b67acc58631fdbf4385fbd2ec62",
+    "casper/src/rust/merging/deploy_chain_index.rs": "d90273f56e4f792a6bc3adf4abcd26b330baef682079e5742e1105a18588e8f9",
+    "casper/src/rust/merging/block_index.rs": "7efb1607704a4d20b05a3248581f8ed132f7997092cfccc0efa9bc766962f80b",
+    "casper/tests/merging/merge_number_channel_spec.rs": "25c19d8340fa1fd44d6cb54d4afe353c90e563b8406ade2d91282afe52c31dd5",
+    "models/tests/event_codec_epoch_cold_store.rs": "b734d880ffd6ac841fa08ae61c13464c7e19583a361757e3f7cd4de71463d1ef",
+    "models/tests/event_codec_epoch_cold_store/merger_epoch_join_tests.rs": "6eea5e04082f219f6bb9da0ab6cd8334ec93db575aa64c7989877d5a47af7999",
+    "formal/rocq/cost_accounted_rho/property-maps/MergerEpochJoinRows.json": "2fcb1d14c23f59e6c00c6619adf3727c0184bca2086a2a82e6499f338f09124c",
+    "docs/work-logs/2026-11-23-task-14587-merger-epoch-joins.md": "e86729b5d370bdd6dcf9805f361d6f848008e24a2e3c906f29f3b6449831d4ec",
+    "formal/rocq/cost_accounted_rho/evidence/20261123-merger-epoch-joins-r1/check-proof.py": "b92dbb09bb7eb23a87ded30fb8a0b009797e3b2402311cc5e1c122c55d6c9636",
+    "formal/rocq/cost_accounted_rho/evidence/20261123-merger-epoch-joins-r1/proof-before-rust.json": "e01f2f807af4882a6ef3ade3ac048a18528cfdb4dc47e87a724b50d65b522df7",
+    "formal/rocq/cost_accounted_rho/evidence/20261123-merger-epoch-joins-r1/merge-number-diagnosis.json": "9b68084e9c83bb8ab8d19a3be5b6d53da2efd9e67b0a5f6f82a8cbca3efb4358"
+  },
+  "commands": [
+    "cargo test --locked -p rspace_plus_plus --lib rspace::merger::state_change::epoch_join_tests:: -- --nocapture",
+    "cargo test --locked -p models --test event_codec_epoch_cold_store merger_epoch_join_tests:: -- --nocapture",
+    "cargo test --locked -p rspace_plus_plus --test mod merger::state_change_tests:: -- --nocapture",
+    "cargo test --locked -p casper --test mod merging::merge_number_channel_spec:: -- --nocapture",
+    "cargo test --locked -p casper --test mod api::listening_name_api_test:: -- --nocapture"
+  ],
+  "prior_receipts_preserved": true,
+  "composed_guard": {
+    "task": 14589,
+    "model": "formal/rocq/cost_accounted_rho/theories/MergerEmptyConsume.v",
+    "receipt": "formal/rocq/cost_accounted_rho/evidence/20261123-empty-consume-r1/proof-before-rust.json",
+    "boundary": "The guard runs before all history reads. It preserves the entire14587 worker for nonempty groups."
+  },
+  "rust_evidence": [
+    {
+      "receipt": "formal/rocq/cost_accounted_rho/evidence/20261123-merger-epoch-joins-r1/rust-r1-check-1.json",
+      "receipt_sha256": "5bd5eacebccfabae467e8a00d77275920b9c8d725da294bedb056f31c58bd689",
+      "log": "formal/rocq/cost_accounted_rho/evidence/20261123-merger-epoch-joins-r1/rust-r1-check-1.log",
+      "log_sha256": "8c2c36a89930ca4deeb25aafbca741e13cdf6f0555251f9c6bcbc591a318afbc",
+      "passed": 2,
+      "failed": 0,
+      "command": [
+        "/usr/bin/time",
+        "-v",
+        "cargo",
+        "test",
+        "--locked",
+        "-p",
+        "rspace_plus_plus",
+        "--lib",
+        "rspace::merger::state_change::epoch_join_tests::",
+        "--",
+        "--test-threads=1"
+      ]
+    },
+    {
+      "receipt": "formal/rocq/cost_accounted_rho/evidence/20261123-merger-epoch-joins-r1/rust-r1-check-2.json",
+      "receipt_sha256": "10b935ad370ee84887b60f2bf9c4f9fd11f3d7765f58eb353d1a22e73467988a",
+      "log": "formal/rocq/cost_accounted_rho/evidence/20261123-merger-epoch-joins-r1/rust-r1-check-2.log",
+      "log_sha256": "2e6e742964c5a4febd9d6ba1e2449473dfde06ce088fac385415289803c879f6",
+      "passed": 7,
+      "failed": 0,
+      "command": [
+        "/usr/bin/time",
+        "-v",
+        "cargo",
+        "test",
+        "--locked",
+        "-p",
+        "models",
+        "--test",
+        "event_codec_epoch_cold_store",
+        "merger_epoch_join_tests::",
+        "--",
+        "--test-threads=1"
+      ]
+    },
+    {
+      "receipt": "formal/rocq/cost_accounted_rho/evidence/20261123-merger-epoch-joins-r1/rust-r1-check-3.json",
+      "receipt_sha256": "670e12e0e43724a678f05e4241e98a93060ee953f2b17058a6d7998f28133427",
+      "log": "formal/rocq/cost_accounted_rho/evidence/20261123-merger-epoch-joins-r1/rust-r1-check-3.log",
+      "log_sha256": "784eae5a1df20391f4bc092caa0fa9fc320962436126effbdc3d3c11bb1d2c25",
+      "passed": 4,
+      "failed": 0,
+      "command": [
+        "/usr/bin/time",
+        "-v",
+        "cargo",
+        "test",
+        "--locked",
+        "-p",
+        "rspace_plus_plus",
+        "--test",
+        "mod",
+        "merger::state_change_tests::",
+        "--",
+        "--test-threads=1"
+      ]
+    }
+  ],
+  "historical_api_support": {
+    "receipt": "formal/rocq/cost_accounted_rho/evidence/20261123-resting-listening-r1/rust-r3-check-2.json",
+    "receipt_sha256": "755e372d17cb4a7f50c928218daf58f6bf329f0d09c0cc0cb586048f958779fa",
+    "log": "formal/rocq/cost_accounted_rho/evidence/20261123-resting-listening-r1/rust-r3-check-2.log",
+    "log_sha256": "c2bb7d59a778f2c950e9574c832b27fa5ca8f532b4a25a4fd3d76d7f9d3dcd81",
+    "passed": 3,
+    "failed": 0,
+    "command": [
+      "/usr/bin/time",
+      "-v",
+      "cargo",
+      "test",
+      "--locked",
+      "-p",
+      "casper",
+      "--test",
+      "mod",
+      "api::listening_name_api_test::",
+      "--",
+      "--test-threads=1"
+    ],
+    "scope": "Historical listening API integration only. This does not establish CostV2 replay-state equality."
+  },
+  "merge_number_regression": {
+    "receipt": "formal/rocq/cost_accounted_rho/evidence/20261123-merger-epoch-joins-r1/rust-r1-check-4.json",
+    "receipt_sha256": "018514f25dde8d3d6424f39189297581403530efc1e440557669158aaffa9f25",
+    "log": "formal/rocq/cost_accounted_rho/evidence/20261123-merger-epoch-joins-r1/rust-r1-check-4.log",
+    "log_sha256": "c16de5c341d1f2634c021ccf814611ef37b64e0dd31ef5c7ee7ef8b8638ada31",
+    "passed": 0,
+    "failed": 4,
+    "command": [
+      "/usr/bin/time",
+      "-v",
+      "cargo",
+      "test",
+      "--locked",
+      "-p",
+      "casper",
+      "--test",
+      "mod",
+      "merging::merge_number_channel_spec::",
+      "--",
+      "--test-threads=1"
+    ],
+    "scope": "Rejected-set regression. Source diagnosis identifies a preexisting mergeable-key mismatch before row extraction. No baseline run is claimed."
+  },
+  "diagnosis": "formal/rocq/cost_accounted_rho/evidence/20261123-merger-epoch-joins-r1/merge-number-diagnosis.json",
+  "separate_regression_owner": {
+    "task": 14588,
+    "public_id": "mettail-m1-resting-consumer-replay-checks",
+    "progress": 30450,
+    "scope": "Preexisting mergeable-key producer mismatch and subsequent numeric reader/codec epoch connections. The four merge-number regressions remain failed."
+  }
+}

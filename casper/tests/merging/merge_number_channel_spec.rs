@@ -253,6 +253,7 @@ async fn test_case(
                     .iter()
                     .map(|d| (d.deploy_id.clone(), 0))
                     .collect(),
+                EventCodecEpoch::Legacy,
             )
             .unwrap()
         })
@@ -274,6 +275,7 @@ async fn test_case(
                     .iter()
                     .map(|d| (d.deploy_id.clone(), 0))
                     .collect(),
+                EventCodecEpoch::Legacy,
             )
             .unwrap()
         })

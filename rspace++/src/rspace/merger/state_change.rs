@@ -10,13 +10,17 @@ use rayon::prelude::*;
 use super::channel_change::ChannelChange;
 use super::event_log_index::EventLogIndex;
 use super::merging_logic::{consumes_affected, produces_affected};
-use crate::rspace::errors::HistoryError;
+use crate::rspace::errors::{HistoryError, RSpaceError};
 use crate::rspace::hashing::blake2b256_hash::Blake2b256Hash;
 use crate::rspace::hashing::stable_hash_provider;
-use crate::rspace::hashing::stable_hash_provider::StableHashSerialize;
+use crate::rspace::hashing::stable_hash_provider::{
+    EventCodecEpoch, StableHashSerialize, channel_hashes_for_epoch,
+};
 use crate::rspace::history::history_reader::HistoryReader;
 use crate::rspace::history::instances::rspace_history_reader_impl::RSpaceHistoryReaderImpl;
-use crate::rspace::serializers::cold_store_decode::ColdStoreDecode;
+use crate::rspace::serializers::cold_store_decode::{
+    ColdStoreDecode, cold_decode_vec_prefix_for_epoch,
+};
 
 #[derive(Debug, Clone)]
 pub struct FrozenMap<K, V>(Arc<BTreeMap<K, V>>);
@@ -149,10 +153,41 @@ impl Ord for StateChange {
 }
 
 impl StateChange {
+    fn decode_join_rows<C: ColdStoreDecode>(
+        epoch: EventCodecEpoch,
+        rows: Vec<Vec<u8>>,
+    ) -> Result<Vec<(Vec<u8>, Vec<C>)>, HistoryError> {
+        rows.into_iter()
+            .map(|raw| {
+                let (channels, _) = cold_decode_vec_prefix_for_epoch::<C>(epoch, &raw)
+                    .map_err(|error| HistoryError::DecodeError(error.to_string()))?;
+                Ok((raw, channels))
+            })
+            .collect()
+    }
+
+    fn select_join_row<C: StableHashSerialize>(
+        epoch: EventCodecEpoch,
+        expected: &[Blake2b256Hash],
+        rows: impl IntoIterator<Item = (Vec<u8>, Vec<C>)>,
+    ) -> Result<Option<Vec<u8>>, HistoryError> {
+        for (raw, channels) in rows {
+            let keys = channel_hashes_for_epoch(epoch, &channels).map_err(|error| match error {
+                RSpaceError::HistoryError(error) => error,
+                error => HistoryError::MergeError(error.to_string()),
+            })?;
+            if keys == expected {
+                return Ok(Some(raw));
+            }
+        }
+        Ok(None)
+    }
+
     pub fn new<C, P, A, K>(
         pre_state_reader: RSpaceHistoryReaderImpl<C, P, A, K>,
         post_state_reader: RSpaceHistoryReaderImpl<C, P, A, K>,
         event_log_index: &EventLogIndex,
+        epoch: EventCodecEpoch,
     ) -> Result<Self, HistoryError>
     where
         C: Clone + ColdStoreDecode + StableHashSerialize + 'static + Sync + Send,
@@ -243,23 +278,20 @@ impl StateChange {
             .try_for_each(|consume_channels| {
                 let mut consume_channels = consume_channels.clone();
                 let history_pointer = consume_channels[0].clone();
-                let pre = pre_state_reader.get_joins(&history_pointer)?;
-                let post = post_state_reader.get_joins(&history_pointer)?;
-
-                // find join which match channels
-                let join_opt = pre.into_iter().chain(post).find(|join| {
-                    let mut join_channels = join
-                        .iter()
-                        .map(|item| stable_hash_provider::hash(item))
-                        .collect::<Vec<_>>();
-                    // sorting is required because channels of a consume in
-                    // event log and channels of a join in
-                    // history might not be ordered the same
-                    // way
-                    consume_channels.sort();
-                    join_channels.sort();
-                    *consume_channels == join_channels
-                });
+                let pre = Self::decode_join_rows::<C>(
+                    epoch,
+                    pre_state_reader.get_joins_proj_binary(&history_pointer)?,
+                )?;
+                let post = Self::decode_join_rows::<C>(
+                    epoch,
+                    post_state_reader.get_joins_proj_binary(&history_pointer)?,
+                )?;
+                consume_channels.sort();
+                let join_opt = Self::select_join_row(
+                    epoch,
+                    &consume_channels,
+                    pre.into_iter().chain(post),
+                )?;
 
                 // A consume can be "affected" by the event-log set algebra yet
                 // have ZERO net tuple-space effect
@@ -281,8 +313,7 @@ impl StateChange {
                 // downstream merger degrades to a deterministic
                 // `HistoryError::MergeError` rather than a silent wrong state.
                 match join_opt {
-                    Some(join) => {
-                        let raw_join = bincode::serialize(&join).expect("Unable to serialize join");
+                    Some(raw_join) => {
                         joins_map.insert(consume_channels, raw_join);
                     }
                     None => {
@@ -957,3 +988,6 @@ mod behavior_tests {
         assert_eq!(small.cmp(&small.clone()), std::cmp::Ordering::Equal);
     }
 }
+
+#[cfg(test)]
+mod epoch_join_tests;

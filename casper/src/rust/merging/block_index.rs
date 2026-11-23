@@ -305,6 +305,7 @@ pub fn new<D: ProcessedIndexDeploy>(
             block_hash.clone(),
             block_number,
             deploy_windows.clone(),
+            epoch,
         )
         .map_err(|e| CasperError::HistoryError(e))?;
         deploy_chain_indices.push(chain_index);

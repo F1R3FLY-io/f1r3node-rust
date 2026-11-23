@@ -1,0 +1,17 @@
+{
+  "head": "db0ea930a9271194f1372cedf68c685cde69cd9c",
+  "unchanged_head_sources": {
+    "casper/src/rust/rholang/runtime.rs": "d33c2b5ccd250d813885eb5a771f219081a777cdb40f1a113fd1312059a91c87",
+    "casper/src/rust/merging/conflict_set_merger.rs": "a095e8b61022a607e482715543952b3c855bed3e0b108ed2e0de6ca4b14b9108",
+    "rspace++/src/rspace/merger/event_log_index.rs": "a4b74a6d3413a361b20ccee39e25d5199937cdad95931ca4dea7ee112f2d0e7b",
+    "rspace++/src/rspace/merger/merging_logic.rs": "1af55a7d1e6247b0ce81448e99eda1a9e08c8efdf8d98caf136466f72e2bf67e",
+    "rspace++/src/rspace/hashing/stable_hash_provider.rs": "e8d8cf06243bfec56451930185ea3385eb29f4564347e64bc9848c178452d5a5"
+  },
+  "rejection_data_flow": [
+    "conflict_set_merger::merge -> resolve_conflicts uses event indexes, number-channel maps, base reads and DeployChainIndex identity/order.",
+    "DeployChainIndex Eq/Hash/Ord do not inspect StateChange.",
+    "compute_merged_state consumes StateChange only after resolve_conflicts returns. It does not modify the rejected set."
+  ],
+  "mismatch": "RuntimeOps::get_number_channel uses hash(current Par bytes). Live ordinary event/history keys use channel_hash_for_epoch(epoch), which hashes legacy bytes. EventLogIndex mergeable membership compares exact keys.",
+  "execution_limit": "The failed receipt is retained. No baseline or repaired execution is claimed."
+}

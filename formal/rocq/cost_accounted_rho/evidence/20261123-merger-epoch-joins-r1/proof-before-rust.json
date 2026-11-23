@@ -1,0 +1,60 @@
+{
+  "source_sha256": {
+    "formal/rocq/cost_accounted_rho/theories/EpochBoundHistoryIndex.v": "66f8af74b123cfefd7073d3f0625c604593a98d994c32546a025ba043149bb07",
+    "formal/rocq/cost_accounted_rho/theories/MergerEpochJoinRows.v": "89a591a9c0e4c3c2e3dfcc1db5822ff9c83e7109a876a0377d6a64670cb72c6a"
+  },
+  "checks": [
+    {
+      "name": "EpochBoundHistoryIndex",
+      "command": [
+        "coqc",
+        "-Q",
+        "/home/dylon/Workspace/f1r3fly.io/f1r3node-rust-f1r3lang/target/scratch/merger-epoch-joins-proof",
+        "CostAccountedRho",
+        "/home/dylon/Workspace/f1r3fly.io/f1r3node-rust-f1r3lang/target/scratch/merger-epoch-joins-proof/EpochBoundHistoryIndex.v"
+      ],
+      "exit_code": 0,
+      "seconds": 0.16430081403814256,
+      "log": "formal/rocq/cost_accounted_rho/evidence/20261123-merger-epoch-joins-r1/EpochBoundHistoryIndex.log",
+      "log_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "name": "MergerEpochJoinRows",
+      "command": [
+        "coqc",
+        "-Q",
+        "/home/dylon/Workspace/f1r3fly.io/f1r3node-rust-f1r3lang/target/scratch/merger-epoch-joins-proof",
+        "CostAccountedRho",
+        "/home/dylon/Workspace/f1r3fly.io/f1r3node-rust-f1r3lang/target/scratch/merger-epoch-joins-proof/MergerEpochJoinRows.v"
+      ],
+      "exit_code": 0,
+      "seconds": 0.31454874196788296,
+      "log": "formal/rocq/cost_accounted_rho/evidence/20261123-merger-epoch-joins-r1/MergerEpochJoinRows.log",
+      "log_sha256": "7c97b18da34e49eb514d1cad5901f51c328894ece2ffd401a7bec2d34c3040ac"
+    },
+    {
+      "name": "kernel",
+      "command": [
+        "coqchk",
+        "-Q",
+        "/home/dylon/Workspace/f1r3fly.io/f1r3node-rust-f1r3lang/target/scratch/merger-epoch-joins-proof",
+        "CostAccountedRho",
+        "CostAccountedRho.MergerEpochJoinRows"
+      ],
+      "exit_code": 0,
+      "seconds": 6.727023168001324,
+      "log": "formal/rocq/cost_accounted_rho/evidence/20261123-merger-epoch-joins-r1/kernel.log",
+      "log_sha256": "19b655d9e368dc234e9eaf7f56973f96a049e3cd047d9848f2a951d60e455ff7"
+    }
+  ],
+  "closed_declarations": 8,
+  "pre_edit_production_sha256": {
+    "rspace++/src/rspace/merger/state_change.rs": "b14f5af85470e3ca96ee520d7efd8eef973e94c3f782ace98da5ae89f7848242"
+  },
+  "resource_limit": {
+    "memory_gib": 2,
+    "swap_bytes": 0,
+    "tmpdir": "/home/dylon/Workspace/f1r3fly.io/f1r3node-rust-f1r3lang/target/scratch/merger-epoch-joins-proof/tmp"
+  },
+  "rust_tests": "pending_shared_batch"
+}

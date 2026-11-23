@@ -380,3 +380,6 @@ fn continuation_and_join_prefixes_select_the_authenticated_layout() {
         bincode_encoder::encode_legacy(&channel)
     );
 }
+
+#[path = "event_codec_epoch_cold_store/merger_epoch_join_tests.rs"]
+mod merger_epoch_join_tests;

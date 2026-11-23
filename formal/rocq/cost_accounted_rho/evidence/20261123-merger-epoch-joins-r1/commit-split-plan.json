@@ -1,0 +1,72 @@
+{
+  "order": [
+    14587,
+    14589,
+    14582
+  ],
+  "staging_performed": false,
+  "working_tree_changed_for_split": false,
+  "14587": {
+    "files": [
+      "casper/src/rust/merging/block_index.rs",
+      "casper/src/rust/merging/deploy_chain_index.rs",
+      "casper/tests/merging/merge_number_channel_spec.rs",
+      "rspace++/src/rspace/merger/state_change.rs",
+      "rspace++/src/rspace/merger/state_change/epoch_join_tests.rs",
+      "rspace++/tests/merger/state_change_tests.rs",
+      "models/tests/event_codec_epoch_cold_store.rs",
+      "models/tests/event_codec_epoch_cold_store/merger_epoch_join_tests.rs",
+      "formal/rocq/cost_accounted_rho/_CoqProject",
+      "formal/rocq/cost_accounted_rho/theories/MergerEpochJoinRows.v",
+      "formal/rocq/cost_accounted_rho/property-maps/MergerEpochJoinRows.json",
+      "docs/work-logs/2026-11-23-task-14587-merger-epoch-joins.md",
+      "formal/rocq/cost_accounted_rho/evidence/20261123-merger-epoch-joins-r1"
+    ],
+    "index_only_snapshots_sha256": {
+      "rspace++/src/rspace/merger/state_change.rs": "513b5be3ca7b78d1635660896eb8455478dbb1457cd067c62378428c6b98a551",
+      "models/tests/event_codec_epoch_cold_store/merger_epoch_join_tests.rs": "00f88d3ff4e4dc432a1f8af3d50839b655d1d2a37d4a903b1d36d0f487b9c2c9",
+      "formal/rocq/cost_accounted_rho/_CoqProject": "dc0bf8ccbbde4f2727b1130d946273c1c1b54cf49d1670dc25eb937e236dcd1d"
+    },
+    "snapshot_rule": "Omit the guard, the tail beginning fn resting_event, and both later model registration lines. Keep all other14587 source unchanged."
+  },
+  "14589": {
+    "files": [
+      "rspace++/src/rspace/merger/state_change.rs",
+      "models/tests/event_codec_epoch_cold_store/merger_epoch_join_tests.rs",
+      "formal/rocq/cost_accounted_rho/_CoqProject",
+      "formal/rocq/cost_accounted_rho/theories/MergerEmptyConsume.v",
+      "formal/rocq/cost_accounted_rho/property-maps/MergerEmptyConsume.json",
+      "docs/work-logs/2026-11-23-task-14589-empty-consume.md",
+      "formal/rocq/cost_accounted_rho/evidence/20261123-empty-consume-r1"
+    ],
+    "index_only_snapshots_sha256": {
+      "formal/rocq/cost_accounted_rho/_CoqProject": "315c8a63656361f7e32cdb35daa805d26b53ddca851011e92c0f1902f51cf49e"
+    },
+    "snapshot_rule": "Add the guard, test tail, complete four-law proof/receipt/map/docs, and only the MergerEmptyConsume registration."
+  },
+  "14582": {
+    "registry_sha256": "8e2a3387eeaa68300024f1d454ef356d01502e6c7556a3a9367d9dd22e3153bc",
+    "snapshot_rule": "Add the RestingListeningQuery registration with its query component files. Root owns its exact file roster.",
+    "files": [
+      "casper/src/rust/api/block_api.rs",
+      "casper/src/rust/api/block_api/resting_listening_tests.rs",
+      "casper/src/rust/casper.rs",
+      "casper/src/rust/util/rholang/costacc/v6_merge/mod.rs",
+      "casper/src/rust/util/rholang/costacc/v6_merge/tests.rs",
+      "casper/src/rust/util/rholang/runtime_manager.rs",
+      "models/src/rust/event_hash_bytes.rs",
+      "casper/proptest-regressions/rust/api/block_api/resting_listening_tests.txt",
+      "docs/casper/theory/cost-accounting-impl/resting-event-wire.md",
+      "formal/rocq/cost_accounted_rho/_CoqProject",
+      "formal/rocq/cost_accounted_rho/theories/RestingListeningQuery.v",
+      "formal/rocq/cost_accounted_rho/property-maps/RestingListeningQuery.json",
+      "formal/rocq/cost_accounted_rho/evidence/20261123-resting-listening-r1"
+    ]
+  },
+  "evidence_policy": "Keep immutable proof/test receipts unchanged. Those receipts bind the complete tested tree. Retained pre-guard snapshots and the nonempty preservation theorem justify the component split.",
+  "titles": {
+    "14587": "Preserve epoch-selected merger join rows",
+    "14589": "Reject empty affected consume groups before history reads",
+    "14582": "Route listening queries and history reads through the adopted epoch"
+  }
+}

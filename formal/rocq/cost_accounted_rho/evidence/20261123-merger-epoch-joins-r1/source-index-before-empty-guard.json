@@ -1,0 +1,29 @@
+{
+  "work_item": "mettail-m1-merger-epoch-join-rows",
+  "status": "rust_tests_pending",
+  "source_sha256": {
+    "formal/rocq/cost_accounted_rho/theories/MergerEpochJoinRows.v": "89a591a9c0e4c3c2e3dfcc1db5822ff9c83e7109a876a0377d6a64670cb72c6a",
+    "formal/rocq/cost_accounted_rho/theories/EpochBoundHistoryIndex.v": "66f8af74b123cfefd7073d3f0625c604593a98d994c32546a025ba043149bb07",
+    "formal/rocq/cost_accounted_rho/_CoqProject": "25a27a96ffb0fbb331221a2da66c2ddc293842caee38b1f63dc0a366b9ae908f",
+    "rspace++/src/rspace/merger/state_change.rs": "513b5be3ca7b78d1635660896eb8455478dbb1457cd067c62378428c6b98a551",
+    "rspace++/src/rspace/merger/state_change/epoch_join_tests.rs": "2bbd747f2c97538d526d21acd40ae53e32cbdddc735bf85560d232309e55b508",
+    "rspace++/tests/merger/state_change_tests.rs": "445a8fbd73aa1fffa6fec1d263708a424fe56b67acc58631fdbf4385fbd2ec62",
+    "casper/src/rust/merging/deploy_chain_index.rs": "d90273f56e4f792a6bc3adf4abcd26b330baef682079e5742e1105a18588e8f9",
+    "casper/src/rust/merging/block_index.rs": "7efb1607704a4d20b05a3248581f8ed132f7997092cfccc0efa9bc766962f80b",
+    "casper/tests/merging/merge_number_channel_spec.rs": "25c19d8340fa1fd44d6cb54d4afe353c90e563b8406ade2d91282afe52c31dd5",
+    "models/tests/event_codec_epoch_cold_store.rs": "b734d880ffd6ac841fa08ae61c13464c7e19583a361757e3f7cd4de71463d1ef",
+    "models/tests/event_codec_epoch_cold_store/merger_epoch_join_tests.rs": "00f88d3ff4e4dc432a1f8af3d50839b655d1d2a37d4a903b1d36d0f487b9c2c9",
+    "formal/rocq/cost_accounted_rho/property-maps/MergerEpochJoinRows.json": "f3439f0fd3b4bab5e2fe5254c545aaed77df12db5f84c968bedc9d8cb8184b2f",
+    "docs/work-logs/2026-11-23-task-14587-merger-epoch-joins.md": "02058505aa52224744cdfe6a214c28b842914c2c4f35c6f02c897a4ed4f3a73b",
+    "formal/rocq/cost_accounted_rho/evidence/20261123-merger-epoch-joins-r1/check-proof.py": "b92dbb09bb7eb23a87ded30fb8a0b009797e3b2402311cc5e1c122c55d6c9636",
+    "formal/rocq/cost_accounted_rho/evidence/20261123-merger-epoch-joins-r1/proof-before-rust.json": "e01f2f807af4882a6ef3ade3ac048a18528cfdb4dc47e87a724b50d65b522df7"
+  },
+  "commands": [
+    "cargo test --locked -p rspace_plus_plus --lib rspace::merger::state_change::epoch_join_tests:: -- --nocapture",
+    "cargo test --locked -p models --test event_codec_epoch_cold_store merger_epoch_join_tests:: -- --nocapture",
+    "cargo test --locked -p rspace_plus_plus --test mod merger::state_change_tests:: -- --nocapture",
+    "cargo test --locked -p casper --test mod merging::merge_number_channel_spec:: -- --nocapture",
+    "cargo test --locked -p casper --test mod api::listening_name_api_test:: -- --nocapture"
+  ],
+  "prior_receipts_preserved": true
+}

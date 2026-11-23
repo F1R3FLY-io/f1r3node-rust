@@ -1,0 +1,30 @@
+[
+  {
+    "name": "EpochBoundHistoryIndex",
+    "command": [
+      "coqc",
+      "-Q",
+      "/home/dylon/Workspace/f1r3fly.io/f1r3node-rust-f1r3lang/target/scratch/merger-epoch-joins-proof",
+      "CostAccountedRho",
+      "/home/dylon/Workspace/f1r3fly.io/f1r3node-rust-f1r3lang/target/scratch/merger-epoch-joins-proof/EpochBoundHistoryIndex.v"
+    ],
+    "exit_code": 0,
+    "seconds": 0.16423192399088293,
+    "log": "formal/rocq/cost_accounted_rho/evidence/20261123-merger-epoch-joins-r1/EpochBoundHistoryIndex.log",
+    "log_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  {
+    "name": "MergerEpochJoinRows",
+    "command": [
+      "coqc",
+      "-Q",
+      "/home/dylon/Workspace/f1r3fly.io/f1r3node-rust-f1r3lang/target/scratch/merger-epoch-joins-proof",
+      "CostAccountedRho",
+      "/home/dylon/Workspace/f1r3fly.io/f1r3node-rust-f1r3lang/target/scratch/merger-epoch-joins-proof/MergerEpochJoinRows.v"
+    ],
+    "exit_code": 1,
+    "seconds": 0.2646695949952118,
+    "log": "formal/rocq/cost_accounted_rho/evidence/20261123-merger-epoch-joins-r1/proof-attempt-1.log",
+    "log_sha256": "2ef0927e8af31927d1f8af7aa86d6c3bdaae2cb05dd6cd5a622ffe69f8fb59bf"
+  }
+]

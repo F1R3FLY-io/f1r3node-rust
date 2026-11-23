@@ -1,5 +1,5 @@
 use rspace_plus_plus::rspace::hashing::blake2b256_hash::Blake2b256Hash;
-use rspace_plus_plus::rspace::hashing::stable_hash_provider::hash;
+use rspace_plus_plus::rspace::hashing::stable_hash_provider::{EventCodecEpoch, hash};
 use rspace_plus_plus::rspace::history::history_repository::HistoryRepository;
 use rspace_plus_plus::rspace::hot_store_action::{
     DeleteAction, DeleteContinuations, HotStoreAction, InsertAction, InsertContinuations,
@@ -29,7 +29,9 @@ async fn state_change_from_empty_event_log_is_empty() {
     let reader_pre = repo.get_history_reader_struct(&repo.root()).unwrap();
     let reader_post = repo.get_history_reader_struct(&repo.root()).unwrap();
 
-    let change = StateChange::new(reader_pre, reader_post, &EventLogIndex::empty()).unwrap();
+    let change =
+        StateChange::new(reader_pre, reader_post, &EventLogIndex::empty(), EventCodecEpoch::Legacy)
+            .unwrap();
 
     assert!(change.datums_changes.is_empty());
     assert!(change.cont_changes.is_empty());
@@ -62,6 +64,7 @@ async fn state_change_computes_datum_diff_between_pre_and_post_state() {
         post.get_history_reader_struct(&pre_root).unwrap(),
         post.get_history_reader_struct(&post_root).unwrap(),
         &event_log_index,
+        EventCodecEpoch::Legacy,
     )
     .unwrap();
 
@@ -95,6 +98,7 @@ async fn state_change_drops_channels_whose_pre_and_post_values_are_identical() {
         pre.get_history_reader_struct(&root).unwrap(),
         pre.get_history_reader_struct(&root).unwrap(),
         &event_log_index,
+        EventCodecEpoch::Legacy,
     )
     .unwrap();
 
@@ -137,6 +141,7 @@ async fn state_change_computes_cont_diff_and_join_for_removed_continuation() {
         post.get_history_reader_struct(&pre_root).unwrap(),
         post.get_history_reader_struct(&post_root).unwrap(),
         &event_log_index,
+        EventCodecEpoch::Legacy,
     )
     .unwrap();
 

@@ -9,6 +9,7 @@ use models::rust::block_hash::BlockHash;
 use prost::bytes::Bytes;
 use rspace_plus_plus::rspace::errors::HistoryError;
 use rspace_plus_plus::rspace::hashing::blake2b256_hash::Blake2b256Hash;
+use rspace_plus_plus::rspace::hashing::stable_hash_provider::EventCodecEpoch;
 use rspace_plus_plus::rspace::history::history_repository::HistoryRepository;
 use rspace_plus_plus::rspace::merger::event_log_index::EventLogIndex;
 use rspace_plus_plus::rspace::merger::state_change::StateChange;
@@ -57,6 +58,7 @@ impl DeployChainIndex {
         source_block_hash: BlockHash,
         source_block_number: i64,
         deploy_windows: std::collections::HashMap<Bytes, i64>,
+        epoch: EventCodecEpoch,
     ) -> Result<Self, HistoryError>
     where
         C: std::clone::Clone
@@ -117,8 +119,12 @@ impl DeployChainIndex {
         let pre_history_reader = history_repository.get_history_reader_struct(pre_state_hash)?;
         let post_history_reader = history_repository.get_history_reader_struct(post_state_hash)?;
 
-        let state_changes =
-            StateChange::new(pre_history_reader, post_history_reader, &event_log_index)?;
+        let state_changes = StateChange::new(
+            pre_history_reader,
+            post_history_reader,
+            &event_log_index,
+            epoch,
+        )?;
 
         let deploy_windows = deploy_windows
             .into_iter()

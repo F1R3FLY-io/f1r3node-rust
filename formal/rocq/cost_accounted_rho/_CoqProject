@@ -687,3 +687,5 @@ theories/MatcherRemainderClosure.v
 # F1R3Lang modules that the checkpoint merge aed9f4427 left unregistered.
 theories/RegistryLibValueAdmission.v
 theories/ScoredTermTieOrder.v
+
+theories/MergerEpochJoinRows.v
