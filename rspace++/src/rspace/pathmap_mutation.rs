@@ -3,8 +3,7 @@ use std::marker::PhantomData;
 use pathmap::PathMap;
 use pathmap::utils::BitMask;
 use pathmap::zipper::{
-    TrieRefBorrowed, WriteZipperUntracked, Zipper, ZipperForking, ZipperMoving,
-    ZipperReadOnlySubtries, ZipperValues, ZipperWriting,
+    WriteZipperUntracked, Zipper, ZipperMoving, ZipperPathBuffer, ZipperValues, ZipperWriting,
 };
 
 use super::guarded_pathmap::{GuardedPathMap, ValueFreeDisposer};
@@ -145,6 +144,47 @@ where
     }
 }
 
+fn descend_to_existing_prefix<V>(
+    writer: &mut WriteZipperUntracked<'_, '_, V>,
+    target: &[u8],
+) -> usize
+where
+    V: Clone + Send + Sync + Unpin + 'static,
+{
+    let end = target.len();
+    if end == 0 {
+        return 0;
+    }
+    writer.descend_to(target);
+    if writer.path_exists() {
+        return end;
+    }
+    let (mut existing, mut missing, mut focus, mut stride) = (0, end, end, 1);
+    while missing - existing > 1 {
+        let probe = if stride < end - existing {
+            end - stride
+        } else {
+            existing + (missing - existing) / 2
+        };
+        if probe < focus {
+            writer.ascend(focus - probe);
+        } else {
+            writer.descend_to(&target[focus..probe]);
+        }
+        focus = probe;
+        if writer.path_exists() {
+            existing = probe;
+        } else {
+            missing = probe;
+            stride *= 2;
+        }
+    }
+    if focus != existing {
+        writer.ascend(focus - existing);
+    }
+    existing
+}
+
 pub struct NativePathCursor<'map, 'path, V, D, B>
 where
     V: Clone + Send + Sync + Unpin + 'static,
@@ -234,20 +274,13 @@ where
         } else {
             (&relative[overlap - prefix.len()..], &[][..])
         };
-        let (first_count, second_count) = {
-            let origin = self.inner.fork_read_zipper();
-            let focus: TrieRefBorrowed<'_, V> = origin.trie_ref_at_path([]);
-            let mut read = focus.fork_read_zipper();
-            let first_count = read.descend_to_existing(first);
-            let second_count = if first_count == first.len() {
-                read.descend_to_existing(second)
-            } else {
-                0
-            };
-            (first_count, second_count)
+        self.inner.prepare_buffers();
+        let first_count = descend_to_existing_prefix(&mut self.inner, first);
+        let second_count = if first_count == first.len() {
+            descend_to_existing_prefix(&mut self.inner, second)
+        } else {
+            0
         };
-        self.inner.descend_to(&first[..first_count]);
-        self.inner.descend_to(&second[..second_count]);
         self.missing = first_count != first.len() || second_count != second.len();
         self.pending.clear();
         if self.missing {

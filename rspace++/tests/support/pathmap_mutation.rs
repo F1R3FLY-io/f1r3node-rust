@@ -1,10 +1,15 @@
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
+use std::ops::Bound;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use pathmap::zipper::{Zipper, ZipperMoving, ZipperValues};
+use pathmap::arena_compact::ArenaCompactTree;
+use pathmap::zipper::{
+    TrieRefBorrowed, Zipper, ZipperForking, ZipperMoving, ZipperReadOnlySubtries, ZipperValues,
+};
 use proptest::prelude::*;
+use proptest::test_runner::{RngAlgorithm, TestRng, TestRunner};
 
 use super::*;
 
@@ -1015,6 +1020,68 @@ fn raw_four_operation_create_history_creates_the_final_path() {
     }
 }
 
+#[test]
+fn raw_write_zipper_descent_past_dangling_leaves_keeps_the_trie_and_its_snapshots() {
+    let cases: [(&[&[u8]], &[&[u8]]); 5] = [
+        (&[&[0x10]], &[&[0x20]]),
+        (&[&[0x30]], &[&[0x20]]),
+        (&[&[0], &[178], &[1]], &[&[0x40, 0x41]]),
+        (&[&[1], &[2], &[3]], &[&[9, 9]]),
+        (&[&[7, 7, 1], &[7, 7, 2], &[7, 7, 3]], &[&[7, 9]]),
+    ];
+    let beyond: &[u8] = &[0x55, 0x66];
+    for (dangling, valued) in cases {
+        for (leaf, written) in dangling
+            .iter()
+            .flat_map(|leaf| [(leaf, false), (leaf, true)])
+        {
+            let mut map = PathMap::<u64>::new();
+            for path in dangling {
+                assert!(map.create_path(path));
+            }
+            for (ordinal, path) in valued.iter().enumerate() {
+                assert_eq!(map.set_val_at(path, ordinal as u64 + 100), None);
+            }
+            let snapshot = map.clone();
+            let target = [*leaf, beyond].concat();
+            {
+                let mut zipper = map.write_zipper();
+                zipper.descend_to(&target);
+                assert!(!zipper.path_exists(), "past the dangling leaf {leaf:?}");
+                assert!(zipper.ascend_byte());
+                assert!(!zipper.path_exists(), "one byte past the dangling leaf {leaf:?}");
+                assert!(zipper.ascend_byte());
+                assert_eq!(zipper.path(), *leaf);
+                assert!(zipper.path_exists());
+                assert_eq!(zipper.child_count(), 0);
+                assert!(!zipper.is_val());
+                zipper.descend_to(beyond);
+                assert!(!zipper.path_exists());
+                if written {
+                    assert_eq!(zipper.set_val(7), None);
+                } else {
+                    assert!(zipper.create_path());
+                }
+                assert!(zipper.path_exists());
+            }
+            assert!(map.path_exists_at(&target));
+            assert_eq!(map.get_val_at(&target), written.then_some(&7));
+            assert!(!snapshot.path_exists_at(&target));
+            for path in dangling {
+                assert!(map.path_exists_at(path));
+                assert!(snapshot.path_exists_at(path));
+                assert_eq!(snapshot.get_val_at(path), None);
+            }
+            for (ordinal, path) in valued.iter().enumerate() {
+                assert_eq!(map.get_val_at(path), Some(&(ordinal as u64 + 100)));
+                assert_eq!(snapshot.get_val_at(path), Some(&(ordinal as u64 + 100)));
+            }
+            assert_eq!(map.val_count(), valued.len() + usize::from(written));
+            assert_eq!(snapshot.val_count(), valued.len());
+        }
+    }
+}
+
 // Disabled with the move to PathMap 0.3.4: this child reproduced the 0.2.2
 // empty-sentinel panic (PMU-006), which 0.3.4 fixes.
 // raw_four_operation_create_history_creates_the_final_path now checks the same
@@ -1362,4 +1429,1105 @@ proptest! {
             }
         }
     }
+}
+
+fn read_zipper_fork_move_to_path<V, D, B>(
+    cursor: &mut NativePathCursor<'_, '_, V, D, B>,
+    relative: &[u8],
+) where
+    V: Clone + Send + Sync + Unpin + 'static,
+    D: DisposeValue<V>,
+    B: TeardownBarrier<V> + 'static,
+{
+    let prefix = cursor.prefix;
+    let overlap = cursor
+        .inner
+        .path()
+        .iter()
+        .copied()
+        .zip(prefix.iter().chain(relative).copied())
+        .take_while(|(old, new)| old == new)
+        .count();
+    cursor.inner.ascend(cursor.inner.path().len() - overlap);
+    let (first, second) = if overlap < prefix.len() {
+        (&prefix[overlap..], relative)
+    } else {
+        (&relative[overlap - prefix.len()..], &[][..])
+    };
+    let (first_count, second_count) = {
+        let origin = cursor.inner.fork_read_zipper();
+        let focus: TrieRefBorrowed<'_, V> = origin.trie_ref_at_path([]);
+        let mut read = focus.fork_read_zipper();
+        let first_count = read.descend_to_existing(first);
+        let second_count = if first_count == first.len() {
+            read.descend_to_existing(second)
+        } else {
+            0
+        };
+        (first_count, second_count)
+    };
+    cursor.inner.descend_to(&first[..first_count]);
+    cursor.inner.descend_to(&second[..second_count]);
+    cursor.missing = first_count != first.len() || second_count != second.len();
+    cursor.pending.clear();
+    if cursor.missing {
+        cursor.pending.extend_from_slice(prefix);
+        cursor.pending.extend_from_slice(relative);
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Probe {
+    ReadZipperFork,
+    WriteZipper,
+}
+
+fn assemble_cursor<'map, 'path>(
+    map: &'map mut PathMap<u64>,
+    prefix: &'path [u8],
+    value_count: &'map mut usize,
+) -> Cursor<'map, 'path> {
+    if map.is_empty() {
+        *map = PathMap::new();
+    }
+    Cursor {
+        inner: map.write_zipper(),
+        prefix,
+        pending: Vec::new(),
+        missing: false,
+        dispose: &TestDispose,
+        endpoints: EndpointAuthority::Counted(value_count),
+        barrier: PhantomData,
+    }
+}
+
+impl Probe {
+    fn open<'map, 'path>(
+        self,
+        map: &'map mut PathMap<u64>,
+        prefix: &'path [u8],
+        value_count: &'map mut usize,
+        positioned: bool,
+    ) -> Cursor<'map, 'path> {
+        match (self, positioned) {
+            (Self::WriteZipper, true) => {
+                Cursor::new_counted(map, prefix, &TestDispose, value_count)
+            }
+            (Self::ReadZipperFork, true) => {
+                let mut cursor = assemble_cursor(map, prefix, value_count);
+                read_zipper_fork_move_to_path(&mut cursor, &[]);
+                cursor
+            }
+            (_, false) => assemble_cursor(map, prefix, value_count),
+        }
+    }
+
+    fn move_to_path(self, cursor: &mut Cursor<'_, '_>, relative: &[u8]) {
+        match self {
+            Self::ReadZipperFork => read_zipper_fork_move_to_path(cursor, relative),
+            Self::WriteZipper => cursor.move_to_path(relative),
+        }
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct FocusView {
+    exists: bool,
+    value: Option<u64>,
+    child_mask: [u64; 4],
+    child_bytes: Vec<u8>,
+    child_count: usize,
+    cursor_value: Option<u64>,
+    cursor_at_root: bool,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct ProbeView {
+    existing_prefix_length: usize,
+    focus: Vec<u8>,
+    missing: bool,
+    pending: Vec<u8>,
+    path: Vec<u8>,
+    path_exists: bool,
+    focus_view: Option<FocusView>,
+}
+
+fn probe_view(cursor: &Cursor<'_, '_>, inspect: bool) -> ProbeView {
+    let focus_view = inspect.then(|| {
+        let child_mask = cursor.inner.child_mask();
+        FocusView {
+            exists: cursor.inner.path_exists(),
+            value: cursor.inner.val().copied(),
+            child_mask: child_mask.0,
+            child_bytes: child_mask.iter().collect(),
+            child_count: cursor.inner.child_count(),
+            cursor_value: cursor.val().copied(),
+            cursor_at_root: cursor.at_root(),
+        }
+    });
+    ProbeView {
+        existing_prefix_length: cursor.inner.path().len(),
+        focus: cursor.inner.path().to_vec(),
+        missing: cursor.missing,
+        pending: cursor.pending.clone(),
+        path: cursor.path().to_vec(),
+        path_exists: cursor.path_exists(),
+        focus_view,
+    }
+}
+
+fn compact_image(map: &PathMap<u64>) -> Vec<u8> {
+    ArenaCompactTree::from_zipper(map.read_zipper(), |value| *value)
+        .get_data()
+        .to_vec()
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CursorAction {
+    Nothing,
+    CreatePath,
+    SetValue(u64),
+    RemoveValue,
+    RemoveValueAndPrune,
+    DescendFirstByte,
+    DescendUntil,
+    ToNextSiblingByte,
+    AscendByte,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ActionOutcome {
+    Idle,
+    Created(bool),
+    Replaced(Option<u64>),
+    Removed(Option<u64>),
+    Pruned(bool),
+    Moved(bool),
+}
+
+impl CursorAction {
+    fn apply(self, cursor: &mut Cursor<'_, '_>) -> ActionOutcome {
+        match self {
+            Self::Nothing => ActionOutcome::Idle,
+            Self::CreatePath => ActionOutcome::Created(cursor.create_path()),
+            Self::SetValue(value) => ActionOutcome::Replaced(cursor.set_val(value)),
+            Self::RemoveValue => ActionOutcome::Removed(cursor.remove_val()),
+            Self::RemoveValueAndPrune => ActionOutcome::Pruned(cursor.remove_val_and_prune()),
+            Self::DescendFirstByte => ActionOutcome::Moved(cursor.descend_first_byte()),
+            Self::DescendUntil => ActionOutcome::Moved(cursor.descend_until()),
+            Self::ToNextSiblingByte => ActionOutcome::Moved(cursor.to_next_sibling_byte()),
+            Self::AscendByte => ActionOutcome::Moved(cursor.ascend_byte()),
+        }
+    }
+}
+
+impl Observation {
+    fn existing_prefix_length(&self, path: &[u8]) -> usize {
+        (0..=path.len())
+            .take_while(|length| self.prefixes.contains(&path[..*length]))
+            .last()
+            .expect("the model always holds the root")
+    }
+
+    fn child_bytes(&self, path: &[u8]) -> Vec<u8> {
+        let mut children = Vec::new();
+        let mut lower = Vec::with_capacity(path.len() + 1);
+        lower.extend_from_slice(path);
+        lower.push(0);
+        while let Some(descendant) = self
+            .prefixes
+            .range::<[u8], _>((Bound::Included(lower.as_slice()), Bound::Unbounded))
+            .next()
+            .filter(|descendant| descendant.starts_with(path))
+        {
+            let byte = descendant[path.len()];
+            children.push(byte);
+            match byte.checked_add(1) {
+                Some(successor) => lower[path.len()] = successor,
+                None => break,
+            }
+        }
+        children
+    }
+
+    fn holds_dangling_leaf(&self) -> bool {
+        self.prefixes.iter().any(|prefix| {
+            !prefix.is_empty() &&
+                !self.values.contains_key(prefix) &&
+                self.child_bytes(prefix).is_empty()
+        })
+    }
+
+    fn holds_key_that_prefixes_another_key(&self) -> bool {
+        self.values
+            .keys()
+            .zip(self.values.keys().skip(1))
+            .any(|(key, successor)| successor.starts_with(key))
+    }
+
+    fn predict(
+        &mut self,
+        target: &[u8],
+        floor: usize,
+        action: CursorAction,
+    ) -> Option<ActionOutcome> {
+        match action {
+            CursorAction::Nothing => Some(ActionOutcome::Idle),
+            CursorAction::CreatePath => Some(ActionOutcome::Created(self.create(target))),
+            CursorAction::SetValue(value) => Some(ActionOutcome::Replaced(self.set(target, value))),
+            CursorAction::RemoveValue => Some(ActionOutcome::Removed(self.values.remove(target))),
+            CursorAction::RemoveValueAndPrune => {
+                let removed = self.values.remove(target).is_some();
+                if removed && target.len() > floor && self.child_bytes(target).is_empty() {
+                    let mut leaf = target.to_vec();
+                    loop {
+                        self.prefixes.remove(&leaf);
+                        leaf.pop();
+                        if leaf.len() == floor ||
+                            self.values.contains_key(&leaf) ||
+                            !self.child_bytes(&leaf).is_empty()
+                        {
+                            break;
+                        }
+                    }
+                }
+                Some(ActionOutcome::Pruned(removed))
+            }
+            CursorAction::DescendFirstByte |
+            CursorAction::DescendUntil |
+            CursorAction::ToNextSiblingByte |
+            CursorAction::AscendByte => None,
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+enum TrieSeed {
+    Value(Vec<u8>, u64),
+    DanglingPath(Vec<u8>),
+    Fan {
+        stem: Vec<u8>,
+        width: u8,
+        valued: bool,
+    },
+}
+
+impl TrieSeed {
+    fn endpoints(&self) -> Vec<(Vec<u8>, Option<u64>)> {
+        match self {
+            Self::Value(path, value) => vec![(path.clone(), Some(*value))],
+            Self::DanglingPath(path) => vec![(path.clone(), None)],
+            Self::Fan {
+                stem,
+                width,
+                valued,
+            } => (0..*width)
+                .map(|ordinal| {
+                    let child = [stem.as_slice(), &[ordinal * 4 + 1][..]].concat();
+                    (child, valued.then_some(u64::from(ordinal)))
+                })
+                .collect(),
+        }
+    }
+
+    fn plant(
+        &self,
+        oracle_map: &mut PathMap<u64>,
+        subject_map: &mut PathMap<u64>,
+        model: &mut Observation,
+    ) {
+        for (path, value) in self.endpoints() {
+            match value {
+                Some(value) => {
+                    oracle_map.set_val_at(&path, value);
+                    subject_map.set_val_at(&path, value);
+                    model.set(&path, value);
+                }
+                None => {
+                    oracle_map.create_path(&path);
+                    subject_map.create_path(&path);
+                    model.create(&path);
+                }
+            }
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+struct ProbeStep {
+    relative: Vec<u8>,
+    inspect: bool,
+    action: CursorAction,
+}
+
+#[derive(Clone, Debug)]
+struct ProbeSession {
+    authority: Vec<u8>,
+    shared: bool,
+    positioned: bool,
+    steps: Vec<ProbeStep>,
+}
+
+#[derive(Clone, Debug)]
+struct ProbeCase {
+    seeds: Vec<TrieSeed>,
+    sessions: Vec<ProbeSession>,
+}
+
+struct ProbeSnapshot {
+    oracle: PathMap<u64>,
+    subject: PathMap<u64>,
+    model: Observation,
+    image: Vec<u8>,
+}
+
+macro_rules! probe_shapes {
+    ($($shape:ident),+ $(,)?) => {
+        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+        enum ProbeShape {
+            $($shape),+
+        }
+
+        const PROBE_SHAPES: &[ProbeShape] = &[$(ProbeShape::$shape),+];
+    };
+}
+
+probe_shapes! {
+    EmptyTrie,
+    RootValue,
+    DanglingLeaf,
+    KeyThatPrefixesAnotherKey,
+    TargetIsTheRoot,
+    TargetEndsInsideAnEdge,
+    TargetEndsAtAValuedLeaf,
+    TargetEndsAtADanglingLeaf,
+    TargetEndsAtABranch,
+    TargetEndsAtAKeyThatPrefixesAnotherKey,
+    TargetLeavesTheTrieAtTheRoot,
+    TargetRunsBeyondAValuedLeaf,
+    TargetRunsBeyondADanglingLeaf,
+    TargetLeavesInsideAnEdge,
+    TargetLeavesAtABranch,
+    TargetLeavesAtAKeyThatPrefixesAnotherKey,
+    WideRootProbed,
+    WideInteriorNodeProbed,
+    NarrowNodeProbed,
+    TwoChildNodeProbed,
+    ExistingStretchLongerThanANode,
+    NothingLeftToProbe,
+    MissingSuffixOfOneByte,
+    MissingSuffixOfTwoBytes,
+    MissingSuffixOfThreeOrMoreBytesBelowAnExistingStretch,
+    RemainingTargetMissingEntirely,
+    MissingSuffixLongerThanANode,
+    SecondPartProbed,
+    RootSharedWithASnapshot,
+    NoSnapshotOfTheTrie,
+    EmptyAuthority,
+    ExistingAuthority,
+    MissingAuthority,
+    UnpositionedCursor,
+    MoveSplitsTheAuthority,
+    MoveFromAMissingPosition,
+    MoveAscendsFirst,
+    MoveFromTheZipperRoot,
+    InspectedMove,
+    UninspectedMove,
+    SharedRootProbedWithoutInspectionThenWritten,
+    SharedRootProbedWithoutInspectionThenLeft,
+    PathCreated,
+    ValueSetOnAMissingPath,
+    ValueSetOnAnExistingPath,
+    ValueReplaced,
+    ValueRemoved,
+    ValuedLeafPruned,
+    ValueRemovedWithoutPruning,
+    DescendedToTheFirstByte,
+    DescendedUntilABranchOrValue,
+    MovedToTheNextSibling,
+    AscendedOneByte,
+}
+
+const LONGEST_NODE_KEY_BYTES: usize = 48;
+
+struct ProbeCensus {
+    classifies: bool,
+    cases: usize,
+    sessions: usize,
+    compared_moves: usize,
+    shapes: Vec<usize>,
+}
+
+impl ProbeCensus {
+    fn new(classifies: bool) -> Self {
+        Self {
+            classifies,
+            cases: 0,
+            sessions: 0,
+            compared_moves: 0,
+            shapes: vec![0; PROBE_SHAPES.len()],
+        }
+    }
+
+    fn count(&self, shape: ProbeShape) -> usize { self.shapes[shape as usize] }
+
+    fn record_all(&mut self, observed: &[(bool, ProbeShape)]) {
+        for (occurred, shape) in observed {
+            if *occurred {
+                self.shapes[*shape as usize] += 1;
+            }
+        }
+    }
+
+    fn record_move(
+        &mut self,
+        model: &Observation,
+        session: &ProbeSession,
+        step_index: usize,
+        snapshots: usize,
+        start: &[u8],
+        start_missing: bool,
+    ) {
+        self.compared_moves += 1;
+        if !self.classifies {
+            return;
+        }
+        let step = &session.steps[step_index];
+        let authority = session.authority.as_slice();
+        let target = [authority, step.relative.as_slice()].concat();
+        let overlap = start
+            .iter()
+            .zip(&target)
+            .take_while(|(old, new)| old == new)
+            .count();
+        let boundary = model.existing_prefix_length(&target);
+        let exists = boundary == target.len();
+        let interior = boundary > 0;
+        let children = model.child_bytes(&target[..boundary]).len();
+        let valued = model.values.contains_key(&target[..boundary]);
+        let remaining = target.len() - overlap;
+        let existing_stretch = boundary.saturating_sub(overlap);
+        let root: &[u8] = &[];
+        let split = overlap < authority.len();
+        let first_end = if split { authority.len() } else { target.len() };
+        let first_exists = boundary >= first_end;
+        let missing_suffix = target.len() - boundary;
+        let probed = (overlap..=boundary)
+            .map(|length| {
+                let position = &target[..length];
+                (length, model.child_bytes(position).len(), model.values.contains_key(position))
+            })
+            .collect::<Vec<_>>();
+        let first_step = step_index == 0;
+        let corner = first_step &&
+            session.shared &&
+            start.is_empty() &&
+            remaining > 0 &&
+            existing_stretch <= 1 &&
+            !step.inspect;
+        self.record_all(&[
+            (
+                first_step && model.prefixes.len() == 1 && model.values.is_empty(),
+                ProbeShape::EmptyTrie,
+            ),
+            (first_step && model.values.contains_key(root), ProbeShape::RootValue),
+            (first_step && model.holds_dangling_leaf(), ProbeShape::DanglingLeaf),
+            (
+                first_step && model.holds_key_that_prefixes_another_key(),
+                ProbeShape::KeyThatPrefixesAnotherKey,
+            ),
+            (target.is_empty(), ProbeShape::TargetIsTheRoot),
+            (exists && interior && children == 1 && !valued, ProbeShape::TargetEndsInsideAnEdge),
+            (exists && interior && children == 0 && valued, ProbeShape::TargetEndsAtAValuedLeaf),
+            (exists && interior && children == 0 && !valued, ProbeShape::TargetEndsAtADanglingLeaf),
+            (exists && interior && children >= 2, ProbeShape::TargetEndsAtABranch),
+            (
+                exists && interior && valued && children >= 1,
+                ProbeShape::TargetEndsAtAKeyThatPrefixesAnotherKey,
+            ),
+            (!exists && !interior, ProbeShape::TargetLeavesTheTrieAtTheRoot),
+            (
+                !exists && interior && children == 0 && valued,
+                ProbeShape::TargetRunsBeyondAValuedLeaf,
+            ),
+            (
+                !exists && interior && children == 0 && !valued,
+                ProbeShape::TargetRunsBeyondADanglingLeaf,
+            ),
+            (!exists && interior && children == 1 && !valued, ProbeShape::TargetLeavesInsideAnEdge),
+            (!exists && interior && children >= 2, ProbeShape::TargetLeavesAtABranch),
+            (
+                !exists && interior && children == 1 && valued,
+                ProbeShape::TargetLeavesAtAKeyThatPrefixesAnotherKey,
+            ),
+            (
+                remaining > 0 && overlap == 0 && model.child_bytes(root).len() >= 3,
+                ProbeShape::WideRootProbed,
+            ),
+            (
+                remaining > 0 &&
+                    probed
+                        .iter()
+                        .any(|(length, width, _)| *length > 0 && *width >= 3),
+                ProbeShape::WideInteriorNodeProbed,
+            ),
+            (
+                remaining > 0 &&
+                    probed
+                        .iter()
+                        .any(|(_, width, holds_value)| *width == 1 && !holds_value),
+                ProbeShape::NarrowNodeProbed,
+            ),
+            (
+                remaining > 0 && probed.iter().any(|(_, width, _)| *width == 2),
+                ProbeShape::TwoChildNodeProbed,
+            ),
+            (existing_stretch > LONGEST_NODE_KEY_BYTES, ProbeShape::ExistingStretchLongerThanANode),
+            (remaining == 0, ProbeShape::NothingLeftToProbe),
+            (!exists && missing_suffix == 1, ProbeShape::MissingSuffixOfOneByte),
+            (!exists && missing_suffix == 2, ProbeShape::MissingSuffixOfTwoBytes),
+            (
+                !exists && missing_suffix >= 3 && boundary > overlap,
+                ProbeShape::MissingSuffixOfThreeOrMoreBytesBelowAnExistingStretch,
+            ),
+            (
+                !exists && boundary == overlap && remaining >= 2,
+                ProbeShape::RemainingTargetMissingEntirely,
+            ),
+            (
+                !exists && missing_suffix > LONGEST_NODE_KEY_BYTES,
+                ProbeShape::MissingSuffixLongerThanANode,
+            ),
+            (split && first_exists && !step.relative.is_empty(), ProbeShape::SecondPartProbed),
+            (first_step && session.shared, ProbeShape::RootSharedWithASnapshot),
+            (first_step && snapshots == 0, ProbeShape::NoSnapshotOfTheTrie),
+            (first_step && authority.is_empty(), ProbeShape::EmptyAuthority),
+            (
+                first_step && !authority.is_empty() && model.prefixes.contains(authority),
+                ProbeShape::ExistingAuthority,
+            ),
+            (
+                first_step && !authority.is_empty() && !model.prefixes.contains(authority),
+                ProbeShape::MissingAuthority,
+            ),
+            (first_step && !session.positioned, ProbeShape::UnpositionedCursor),
+            (split, ProbeShape::MoveSplitsTheAuthority),
+            (start_missing, ProbeShape::MoveFromAMissingPosition),
+            (overlap < start.len(), ProbeShape::MoveAscendsFirst),
+            (start.is_empty() && remaining > 0, ProbeShape::MoveFromTheZipperRoot),
+            (step.inspect, ProbeShape::InspectedMove),
+            (!step.inspect, ProbeShape::UninspectedMove),
+            (
+                corner &&
+                    matches!(step.action, CursorAction::SetValue(_) | CursorAction::CreatePath),
+                ProbeShape::SharedRootProbedWithoutInspectionThenWritten,
+            ),
+            (
+                corner && step.action == CursorAction::Nothing,
+                ProbeShape::SharedRootProbedWithoutInspectionThenLeft,
+            ),
+        ]);
+    }
+
+    fn record_outcome(
+        &mut self,
+        action: CursorAction,
+        outcome: ActionOutcome,
+        missing_before: bool,
+        pruned: bool,
+    ) {
+        if !self.classifies {
+            return;
+        }
+        let inserted =
+            matches!((action, outcome), (CursorAction::SetValue(_), ActionOutcome::Replaced(None)));
+        let removed_by_prune = outcome == ActionOutcome::Pruned(true);
+        self.record_all(&[
+            (outcome == ActionOutcome::Created(true), ProbeShape::PathCreated),
+            (inserted && missing_before, ProbeShape::ValueSetOnAMissingPath),
+            (inserted && !missing_before, ProbeShape::ValueSetOnAnExistingPath),
+            (matches!(outcome, ActionOutcome::Replaced(Some(_))), ProbeShape::ValueReplaced),
+            (matches!(outcome, ActionOutcome::Removed(Some(_))), ProbeShape::ValueRemoved),
+            (removed_by_prune && pruned, ProbeShape::ValuedLeafPruned),
+            (removed_by_prune && !pruned, ProbeShape::ValueRemovedWithoutPruning),
+            (
+                action == CursorAction::DescendFirstByte && outcome == ActionOutcome::Moved(true),
+                ProbeShape::DescendedToTheFirstByte,
+            ),
+            (
+                action == CursorAction::DescendUntil && outcome == ActionOutcome::Moved(true),
+                ProbeShape::DescendedUntilABranchOrValue,
+            ),
+            (
+                action == CursorAction::ToNextSiblingByte && outcome == ActionOutcome::Moved(true),
+                ProbeShape::MovedToTheNextSibling,
+            ),
+            (
+                action == CursorAction::AscendByte && outcome == ActionOutcome::Moved(true),
+                ProbeShape::AscendedOneByte,
+            ),
+        ]);
+    }
+
+    fn report(&self) {
+        println!("PROBECENSUS\tcases\t{}", self.cases);
+        println!("PROBECENSUS\tsessions\t{}", self.sessions);
+        println!("PROBECENSUS\tcompared moves\t{}", self.compared_moves);
+        for shape in PROBE_SHAPES {
+            println!("PROBESHAPE\t{shape:?}\t{}", self.count(*shape));
+        }
+    }
+
+    fn require_every_shape(&self) {
+        for shape in PROBE_SHAPES {
+            assert!(self.count(*shape) > 0, "the generator never produced {shape:?}");
+        }
+    }
+}
+
+fn compare_probes_in_session(
+    session: &ProbeSession,
+    snapshots: usize,
+    oracle_map: &mut PathMap<u64>,
+    subject_map: &mut PathMap<u64>,
+    model: &mut Observation,
+    census: &RefCell<ProbeCensus>,
+) -> Result<(), TestCaseError> {
+    let authority = session.authority.as_slice();
+    let mut oracle_count = model.values.len();
+    let mut subject_count = model.values.len();
+    {
+        let mut oracle = Probe::ReadZipperFork.open(
+            oracle_map,
+            authority,
+            &mut oracle_count,
+            session.positioned,
+        );
+        let mut subject =
+            Probe::WriteZipper.open(subject_map, authority, &mut subject_count, session.positioned);
+        for (step_index, step) in session.steps.iter().enumerate() {
+            let target = [authority, step.relative.as_slice()].concat();
+            census.borrow_mut().record_move(
+                model,
+                session,
+                step_index,
+                snapshots,
+                oracle.inner.path(),
+                oracle.missing,
+            );
+            Probe::ReadZipperFork.move_to_path(&mut oracle, &step.relative);
+            Probe::WriteZipper.move_to_path(&mut subject, &step.relative);
+            let oracle_view = probe_view(&oracle, step.inspect);
+            let subject_view = probe_view(&subject, step.inspect);
+            prop_assert_eq!(
+                &subject_view,
+                &oracle_view,
+                "the write-zipper probe (left) and the read-zipper fork probe (right) disagree \
+                 after the move of step {} to {:?}",
+                step_index,
+                target
+            );
+            let boundary = model.existing_prefix_length(&target);
+            prop_assert_eq!(
+                oracle_view.focus.as_slice(),
+                &target[..boundary],
+                "the focus after the move of step {} is not the longest existing prefix of {:?}",
+                step_index,
+                target
+            );
+            prop_assert_eq!(oracle_view.existing_prefix_length, boundary);
+            prop_assert_eq!(oracle_view.missing, boundary != target.len());
+            prop_assert_eq!(oracle_view.path_exists, boundary == target.len());
+            prop_assert_eq!(oracle_view.path.as_slice(), step.relative.as_slice());
+            if oracle_view.missing {
+                prop_assert_eq!(oracle_view.pending.as_slice(), target.as_slice());
+            } else {
+                prop_assert!(oracle_view.pending.is_empty());
+            }
+            if let Some(focus_view) = &oracle_view.focus_view {
+                prop_assert!(focus_view.exists);
+                prop_assert_eq!(focus_view.value, model.values.get(&target[..boundary]).copied());
+                prop_assert_eq!(&focus_view.child_bytes, &model.child_bytes(&target[..boundary]));
+                prop_assert_eq!(focus_view.child_count, focus_view.child_bytes.len());
+            }
+            let prefixes_before = model.prefixes.len();
+            let expected = model.predict(&target, authority.len(), step.action);
+            let oracle_outcome = step.action.apply(&mut oracle);
+            let subject_outcome = step.action.apply(&mut subject);
+            prop_assert_eq!(
+                subject_outcome,
+                oracle_outcome,
+                "{:?} after the move of step {} to {:?} gave different results with the \
+                 write-zipper probe (left) and the read-zipper fork probe (right)",
+                step.action,
+                step_index,
+                target
+            );
+            if let Some(expected) = expected {
+                prop_assert_eq!(
+                    oracle_outcome,
+                    expected,
+                    "{:?} after the move of step {} to {:?} against the model",
+                    step.action,
+                    step_index,
+                    target
+                );
+            }
+            census.borrow_mut().record_outcome(
+                step.action,
+                oracle_outcome,
+                oracle_view.missing,
+                model.prefixes.len() < prefixes_before,
+            );
+            prop_assert_eq!(
+                probe_view(&subject, step.inspect),
+                probe_view(&oracle, step.inspect),
+                "the cursors disagree after {:?} at step {} on {:?}: write-zipper probe (left), \
+                 read-zipper fork probe (right)",
+                step.action,
+                step_index,
+                target
+            );
+        }
+    }
+    prop_assert_eq!(oracle_count, model.values.len());
+    prop_assert_eq!(subject_count, model.values.len());
+    census.borrow_mut().sessions += 1;
+    Ok(())
+}
+
+fn compare_probes_on_case(
+    case: &ProbeCase,
+    census: &RefCell<ProbeCensus>,
+) -> Result<(), TestCaseError> {
+    let mut model = Observation::default();
+    let mut oracle_map = PathMap::<u64>::new();
+    let mut subject_map = PathMap::<u64>::new();
+    for seed in &case.seeds {
+        seed.plant(&mut oracle_map, &mut subject_map, &mut model);
+    }
+    prop_assert_eq!(&observe(&oracle_map), &model, "the planted trie against its model");
+    prop_assert_eq!(compact_image(&subject_map), compact_image(&oracle_map));
+    let mut snapshots = Vec::with_capacity(case.sessions.len());
+    for (session_index, session) in case.sessions.iter().enumerate() {
+        if session.shared {
+            snapshots.push(ProbeSnapshot {
+                oracle: oracle_map.clone(),
+                subject: subject_map.clone(),
+                model: model.clone(),
+                image: compact_image(&oracle_map),
+            });
+        }
+        compare_probes_in_session(
+            session,
+            snapshots.len(),
+            &mut oracle_map,
+            &mut subject_map,
+            &mut model,
+            census,
+        )?;
+        let oracle_observation = observe(&oracle_map);
+        prop_assert_eq!(
+            &observe(&subject_map),
+            &oracle_observation,
+            "the maps differ after session {}: write-zipper probe (left), read-zipper fork probe \
+             (right)",
+            session_index
+        );
+        prop_assert_eq!(
+            &oracle_observation,
+            &model,
+            "the map after session {} against the model",
+            session_index
+        );
+        prop_assert_eq!(subject_map.val_count(), oracle_map.val_count());
+        prop_assert_eq!(
+            compact_image(&subject_map),
+            compact_image(&oracle_map),
+            "the compact images differ after session {}: write-zipper probe (left), read-zipper \
+             fork probe (right)",
+            session_index
+        );
+    }
+    for snapshot in &snapshots {
+        prop_assert_eq!(&observe(&snapshot.oracle), &snapshot.model);
+        prop_assert_eq!(&observe(&snapshot.subject), &snapshot.model);
+        prop_assert_eq!(&compact_image(&snapshot.oracle), &snapshot.image);
+        prop_assert_eq!(&compact_image(&snapshot.subject), &snapshot.image);
+    }
+    census.borrow_mut().cases += 1;
+    Ok(())
+}
+
+fn probe_key_segment() -> impl Strategy<Value = Vec<u8>> {
+    prop_oneof![
+        3 => (prop::sample::select(vec![0x11_u8, 0x22]), 1_usize..=6)
+            .prop_map(|(byte, length)| vec![byte; length]),
+        2 => (50_usize..=70).prop_map(|length| vec![0x33; length]),
+        2 => any::<u8>().prop_map(|byte| vec![byte]),
+        2 => any::<u8>().prop_map(|byte| vec![0x44, byte]),
+        3 => prop::collection::vec(0_u8..4, 1..=3),
+    ]
+}
+
+fn probe_key() -> impl Strategy<Value = Vec<u8>> {
+    prop::collection::vec(probe_key_segment(), 0..=4).prop_map(|segments| segments.concat())
+}
+
+fn probe_tail() -> impl Strategy<Value = Vec<u8>> {
+    prop_oneof![
+        5 => Just(Vec::new()),
+        2 => prop::collection::vec(any::<u8>(), 1..=3),
+        2 => prop::collection::vec(0_u8..4, 1..=6),
+        1 => (1_usize..=60).prop_map(|length| vec![0x33; length]),
+    ]
+}
+
+#[derive(Clone, Debug)]
+struct PathRecipe {
+    key: prop::sample::Index,
+    cut: Option<prop::sample::Index>,
+    tail: Vec<u8>,
+}
+
+impl PathRecipe {
+    fn resolve(&self, pool: &[Vec<u8>]) -> Vec<u8> {
+        let key = &pool[self.key.index(pool.len())];
+        let kept = self.cut.map_or(key.len(), |cut| cut.index(key.len() + 1));
+        [&key[..kept], self.tail.as_slice()].concat()
+    }
+}
+
+fn path_recipe() -> impl Strategy<Value = PathRecipe> {
+    (
+        any::<prop::sample::Index>(),
+        prop::option::weighted(0.6, any::<prop::sample::Index>()),
+        probe_tail(),
+    )
+        .prop_map(|(key, cut, tail)| PathRecipe { key, cut, tail })
+}
+
+fn authority_recipe() -> impl Strategy<Value = Option<PathRecipe>> {
+    prop_oneof![
+        5 => Just(None),
+        3 => path_recipe().prop_map(|recipe| Some(PathRecipe { tail: Vec::new(), ..recipe })),
+        2 => path_recipe().prop_map(Some),
+    ]
+}
+
+#[derive(Clone, Debug)]
+enum SeedRecipe {
+    Value(PathRecipe, u64),
+    DanglingPath(PathRecipe),
+    Fan(PathRecipe, u8, bool),
+}
+
+impl SeedRecipe {
+    fn resolve(&self, pool: &[Vec<u8>]) -> TrieSeed {
+        match self {
+            Self::Value(path, value) => TrieSeed::Value(path.resolve(pool), *value),
+            Self::DanglingPath(path) => TrieSeed::DanglingPath(path.resolve(pool)),
+            Self::Fan(stem, width, valued) => TrieSeed::Fan {
+                stem: stem.resolve(pool),
+                width: *width,
+                valued: *valued,
+            },
+        }
+    }
+}
+
+fn seed_recipe() -> impl Strategy<Value = SeedRecipe> {
+    prop_oneof![
+        6 => (path_recipe(), any::<u64>()).prop_map(|(path, value)| SeedRecipe::Value(path, value)),
+        2 => path_recipe().prop_map(SeedRecipe::DanglingPath),
+        2 => (path_recipe(), 3_u8..=64, any::<bool>())
+            .prop_map(|(stem, width, valued)| SeedRecipe::Fan(stem, width, valued)),
+    ]
+}
+
+fn cursor_action() -> impl Strategy<Value = CursorAction> {
+    prop_oneof![
+        4 => Just(CursorAction::Nothing),
+        4 => any::<u64>().prop_map(CursorAction::SetValue),
+        2 => Just(CursorAction::CreatePath),
+        2 => Just(CursorAction::RemoveValue),
+        2 => Just(CursorAction::RemoveValueAndPrune),
+        1 => Just(CursorAction::DescendFirstByte),
+        1 => Just(CursorAction::DescendUntil),
+        1 => Just(CursorAction::ToNextSiblingByte),
+        1 => Just(CursorAction::AscendByte),
+    ]
+}
+
+fn probe_case() -> impl Strategy<Value = ProbeCase> {
+    let step = (path_recipe(), any::<bool>(), cursor_action());
+    let session = (
+        authority_recipe(),
+        any::<bool>(),
+        prop::bool::weighted(0.8),
+        prop::collection::vec(step, 1..=6),
+    );
+    (
+        prop::collection::vec(probe_key(), 1..=6),
+        prop::collection::vec(seed_recipe(), 0..=10),
+        prop::collection::vec(session, 1..=3),
+    )
+        .prop_map(|(pool, seeds, sessions)| ProbeCase {
+            seeds: seeds.iter().map(|seed| seed.resolve(&pool)).collect(),
+            sessions: sessions
+                .into_iter()
+                .map(|(authority, shared, positioned, steps)| {
+                    let authority = authority.map_or_else(Vec::new, |recipe| recipe.resolve(&pool));
+                    let steps = steps
+                        .into_iter()
+                        .map(|(target, inspect, action)| {
+                            let absolute = target.resolve(&pool);
+                            let relative = absolute
+                                .strip_prefix(authority.as_slice())
+                                .map_or_else(|| absolute.clone(), <[u8]>::to_vec);
+                            ProbeStep {
+                                relative,
+                                inspect,
+                                action,
+                            }
+                        })
+                        .collect();
+                    ProbeSession {
+                        authority,
+                        shared,
+                        positioned,
+                        steps,
+                    }
+                })
+                .collect(),
+        })
+}
+
+fn run_probe_equivalence(cases: u32) {
+    let census = RefCell::new(ProbeCensus::new(true));
+    let config = ProptestConfig {
+        cases,
+        failure_persistence: None,
+        max_shrink_iters: 4096,
+        rng_algorithm: RngAlgorithm::ChaCha,
+        ..ProptestConfig::default()
+    };
+    let mut runner =
+        TestRunner::new_with_rng(config, TestRng::deterministic_rng(RngAlgorithm::ChaCha));
+    if let Err(failure) = runner.run(&probe_case(), |case| compare_probes_on_case(&case, &census)) {
+        panic!("{failure}");
+    }
+    let census = census.into_inner();
+    census.report();
+    assert_eq!(census.cases, usize::try_from(cases).expect("the case count fits usize"));
+    census.require_every_shape();
+}
+
+#[test]
+fn write_zipper_probe_matches_the_read_zipper_fork_probe_on_generated_tries() {
+    run_probe_equivalence(1024);
+}
+
+#[test]
+#[ignore = "long soak of the probe equivalence property; run on demand"]
+fn write_zipper_probe_matches_the_read_zipper_fork_probe_soak() { run_probe_equivalence(65_536); }
+
+#[test]
+fn write_zipper_probe_matches_the_read_zipper_fork_probe_on_every_cut_of_long_edges() {
+    const LONG_EDGE_BYTES: usize = 150;
+    let long_edge = vec![0x33_u8; LONG_EDGE_BYTES];
+    let branch = [&long_edge[..100], &[0x77][..]].concat();
+    let tries = [
+        vec![TrieSeed::Value(long_edge.clone(), 1)],
+        vec![TrieSeed::DanglingPath(long_edge.clone())],
+        vec![TrieSeed::Value(long_edge[..60].to_vec(), 1), TrieSeed::Value(long_edge.clone(), 2)],
+        vec![TrieSeed::Value(long_edge.clone(), 1), TrieSeed::Value(branch, 2)],
+        vec![
+            TrieSeed::Fan {
+                stem: Vec::new(),
+                width: 8,
+                valued: true,
+            },
+            TrieSeed::Value(long_edge.clone(), 1),
+        ],
+    ];
+    let tails: [&[u8]; 3] = [&[], &[0x99], &[0x99; 6]];
+    let starts: [&[u8]; 2] = [&[], &long_edge[..LONG_EDGE_BYTES / 2]];
+    let census = RefCell::new(ProbeCensus::new(false));
+    let mut expected_cases = 0;
+    let mut expected_moves = 0;
+    let check = |case: ProbeCase| {
+        if let Err(failure) = compare_probes_on_case(&case, &census) {
+            let sessions = case
+                .sessions
+                .iter()
+                .map(|session| (session.shared, session.steps.len()))
+                .collect::<Vec<_>>();
+            panic!(
+                "{failure}\nthe trie was planted from {:?}; (shared, steps) of each session: \
+                 {sessions:?}",
+                case.seeds
+            );
+        }
+    };
+    for seeds in &tries {
+        let mut steps = Vec::with_capacity(2 * starts.len() * tails.len() * (LONG_EDGE_BYTES + 1));
+        for cut in 0..=LONG_EDGE_BYTES {
+            for tail in tails {
+                for start in starts {
+                    steps.push(ProbeStep {
+                        relative: start.to_vec(),
+                        inspect: true,
+                        action: CursorAction::Nothing,
+                    });
+                    steps.push(ProbeStep {
+                        relative: [&long_edge[..cut], tail].concat(),
+                        inspect: true,
+                        action: CursorAction::Nothing,
+                    });
+                }
+            }
+        }
+        expected_cases += 1;
+        expected_moves += steps.len();
+        check(ProbeCase {
+            seeds: seeds.clone(),
+            sessions: vec![ProbeSession {
+                authority: Vec::new(),
+                shared: false,
+                positioned: true,
+                steps,
+            }],
+        });
+        for cut in 0..=LONG_EDGE_BYTES {
+            for tail in &tails[..2] {
+                expected_cases += 1;
+                expected_moves += 2;
+                check(ProbeCase {
+                    seeds: seeds.clone(),
+                    sessions: vec![ProbeSession {
+                        authority: Vec::new(),
+                        shared: true,
+                        positioned: true,
+                        steps: vec![
+                            ProbeStep {
+                                relative: [&long_edge[..cut], *tail].concat(),
+                                inspect: false,
+                                action: CursorAction::SetValue(7),
+                            },
+                            ProbeStep {
+                                relative: Vec::new(),
+                                inspect: true,
+                                action: CursorAction::Nothing,
+                            },
+                        ],
+                    }],
+                });
+            }
+        }
+    }
+    let census = census.into_inner();
+    assert_eq!(census.cases, expected_cases);
+    assert_eq!(census.compared_moves, expected_moves);
+    assert_eq!(expected_moves, tries.len() * (LONG_EDGE_BYTES + 1) * (12 + 4));
 }

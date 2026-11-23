@@ -14,11 +14,14 @@ use std::hint::black_box;
 use std::sync::Arc;
 use std::time::Instant;
 
+use pathmap::PathMap;
+use pathmap::zipper::{WriteZipperUntracked, Zipper, ZipperMoving, ZipperPathBuffer};
 use rspace_plus_plus::rspace::bag::{Bag, BagDelta, Multiplicity, SortedUniqueBagError};
 use rspace_plus_plus::rspace::data_index::{CandidatePool, RSpaceDataIndex, RSpaceDataStore};
 use rspace_plus_plus::rspace::hashing::blake2b256_hash::Blake2b256Hash;
 use rspace_plus_plus::rspace::hashing::stable_hash_provider::StableHashSerialize;
 use rspace_plus_plus::rspace::internal::{Datum, DatumAddress};
+use rspace_plus_plus::rspace::pathmap_mutation::{DisposeValue, NativePathCursor, TeardownBarrier};
 use rspace_plus_plus::rspace::rho_path::RhoPathEncode;
 use rspace_plus_plus::rspace::serializers::cold_store_decode::{
     ColdStoreDecode, ColdStoreDecodeError, legacy_prefix,
@@ -1174,5 +1177,386 @@ fn one_channel_delta_allocates_independently_of_loaded_channel_count() {
         "one-channel delta allocations grew with the loaded channel count: (calls, bytes) of \
          apply_delta for adding a new datum, removing the resident datum and adding a second copy \
          of it, at 4,097 loaded channels, then at 17"
+    );
+}
+
+#[derive(Clone, Copy)]
+struct CursorFixturePolicy;
+
+impl DisposeValue<u64> for CursorFixturePolicy {
+    fn dispose(&self, _value: u64) {}
+}
+
+impl TeardownBarrier<u64> for CursorFixturePolicy {
+    fn make_barrier() -> u64 { 0 }
+}
+
+type FixtureCursor<'map> =
+    NativePathCursor<'map, 'static, u64, CursorFixturePolicy, CursorFixturePolicy>;
+
+const CURSOR_FIXTURE_ENDPOINTS: usize = 256;
+
+fn cursor_fixture_map() -> PathMap<u64> {
+    let mut map = PathMap::new();
+    let mut cursor = FixtureCursor::new(&mut map, &[], &CursorFixturePolicy);
+    for ordinal in 0..CURSOR_FIXTURE_ENDPOINTS {
+        cursor.move_to_path(&delta_path(ordinal));
+        cursor.set_val(ordinal as u64);
+    }
+    drop(cursor);
+    map
+}
+
+fn shared_cursor_move(target: &[u8]) -> (usize, usize, bool) {
+    let mut map = cursor_fixture_map();
+    let snapshot = map.clone();
+    let mut cursor = FixtureCursor::new(&mut map, &[], &CursorFixturePolicy);
+    let ((), calls, bytes) = measure(|| cursor.move_to_path(target));
+    let exists = cursor.path_exists();
+    drop(cursor);
+    assert_eq!(snapshot.val_count(), CURSOR_FIXTURE_ENDPOINTS);
+    (calls, bytes, exists)
+}
+
+fn shared_zipper_walk(
+    walk: impl FnOnce(&mut WriteZipperUntracked<'_, 'static, u64>),
+    pending: &[u8],
+) -> (usize, usize) {
+    let mut map = cursor_fixture_map();
+    let snapshot = map.clone();
+    let mut zipper = map.write_zipper();
+    zipper.prepare_buffers();
+    let (pending_copy, calls, bytes) = measure(|| {
+        walk(&mut zipper);
+        let mut pending_copy = Vec::new();
+        pending_copy.extend_from_slice(pending);
+        pending_copy
+    });
+    assert_eq!(pending_copy, pending);
+    drop(zipper);
+    assert_eq!(snapshot.val_count(), CURSOR_FIXTURE_ENDPOINTS);
+    (calls, bytes)
+}
+
+#[test]
+fn one_cursor_move_allocates_nothing_of_its_own() {
+    let resident = delta_path(7);
+    let sibling = delta_path(8);
+    let distant = delta_path(9);
+    let absent_sibling = delta_path(DELTA_TARGET_ENDPOINTS + 7);
+    let absent_first_byte = [0x00, 0x01];
+    let absent_second_byte = [0xA5, 0x00];
+    let ancestor = &resident[..20];
+    let shared_prefix = absent_sibling
+        .iter()
+        .zip(&resident)
+        .take_while(|(absent, present)| absent == present)
+        .count();
+    assert_eq!(shared_prefix, DELTA_PATH_BYTES - 2);
+
+    let mut owned = cursor_fixture_map();
+    let mut cursor = FixtureCursor::new(&mut owned, &[], &CursorFixturePolicy);
+    let ((), first_missing_calls, first_missing_bytes) =
+        measure(|| cursor.move_to_path(&absent_sibling));
+    let mut owned_move = |from: &[u8], to: &[u8]| {
+        cursor.move_to_path(from);
+        let ((), calls, bytes) = measure(|| cursor.move_to_path(to));
+        (calls, bytes, cursor.path_exists())
+    };
+    let owned_moves = [
+        ("existing sibling", owned_move(&resident, &sibling)),
+        ("missing sibling", owned_move(&resident, &absent_sibling)),
+        ("same endpoint", owned_move(&resident, &resident)),
+        ("ancestor", owned_move(&resident, ancestor)),
+        ("descendant", owned_move(ancestor, &distant)),
+        ("root to endpoint", owned_move(&[], &distant)),
+        ("root to absent first byte", owned_move(&[], &absent_first_byte)),
+        ("root to root", owned_move(&[], &[])),
+    ];
+    drop(cursor);
+    let (pending_buffer, pending_calls, pending_bytes) = measure(|| {
+        let mut pending_buffer = Vec::new();
+        pending_buffer.extend_from_slice(&absent_sibling);
+        pending_buffer
+    });
+    assert_eq!(pending_buffer, absent_sibling);
+
+    let root_copy = shared_zipper_walk(
+        |zipper| {
+            black_box(zipper.child_mask());
+        },
+        &[],
+    );
+    let shared_moves = [
+        (
+            "shared, root to endpoint",
+            shared_cursor_move(&distant),
+            shared_zipper_walk(|zipper| zipper.descend_to(&distant[..]), &[]),
+            true,
+        ),
+        (
+            "shared, root to missing sibling",
+            shared_cursor_move(&absent_sibling),
+            shared_zipper_walk(
+                |zipper| zipper.descend_to(&absent_sibling[..shared_prefix]),
+                &absent_sibling,
+            ),
+            false,
+        ),
+        (
+            "shared, root to absent first byte",
+            shared_cursor_move(&absent_first_byte),
+            shared_zipper_walk(
+                |zipper| {
+                    black_box(zipper.child_mask());
+                },
+                &absent_first_byte,
+            ),
+            false,
+        ),
+        (
+            "shared, root to absent second byte",
+            shared_cursor_move(&absent_second_byte),
+            shared_zipper_walk(
+                |zipper| {
+                    black_box(zipper.child_mask());
+                },
+                &absent_second_byte,
+            ),
+            false,
+        ),
+        ("shared, root to root", shared_cursor_move(&[]), (0, 0), true),
+    ];
+
+    let move_then_write = |shared: bool| {
+        let mut map = cursor_fixture_map();
+        let snapshot = shared.then(|| map.clone());
+        let mut cursor = FixtureCursor::new(&mut map, &[], &CursorFixturePolicy);
+        let (replaced, calls, bytes) = measure(|| {
+            cursor.move_to_path(&absent_first_byte);
+            cursor.set_val(1)
+        });
+        assert_eq!(replaced, None);
+        drop(cursor);
+        drop(snapshot);
+        (calls, bytes)
+    };
+    let owned_write = move_then_write(false);
+    let shared_write = move_then_write(true);
+
+    println!(
+        "CURSORMOVE\tfirst missing move of a cursor\t{first_missing_calls}\t{first_missing_bytes}"
+    );
+    println!("CURSORMOVE\tpending path buffer alone\t{pending_calls}\t{pending_bytes}");
+    for (name, (calls, bytes, exists)) in owned_moves {
+        println!("CURSORMOVE\t{name}\t{calls}\t{bytes}\texists={exists}");
+    }
+    println!("CURSORMOVE\tone private root copy\t{}\t{}", root_copy.0, root_copy.1);
+    for (name, (calls, bytes, exists), reference, _) in shared_moves {
+        println!(
+            "CURSORMOVE\t{name}\t{calls}\t{bytes}\texists={exists}\treference={}/{}",
+            reference.0, reference.1
+        );
+    }
+    println!("CURSORMOVE\tmove then write, owned\t{}\t{}", owned_write.0, owned_write.1);
+    println!("CURSORMOVE\tmove then write, shared\t{}\t{}", shared_write.0, shared_write.1);
+
+    assert_eq!(
+        owned_moves,
+        [
+            ("existing sibling", (0, 0, true)),
+            ("missing sibling", (0, 0, false)),
+            ("same endpoint", (0, 0, true)),
+            ("ancestor", (0, 0, true)),
+            ("descendant", (0, 0, true)),
+            ("root to endpoint", (0, 0, true)),
+            ("root to absent first byte", (0, 0, false)),
+            ("root to root", (0, 0, true)),
+        ],
+        "a cursor move on a map that owns its nodes allocated: (calls, bytes, target exists)"
+    );
+    assert_eq!(
+        (first_missing_calls, first_missing_bytes),
+        (pending_calls, pending_bytes),
+        "the first move of a cursor to a missing path allocated more than its pending path buffer"
+    );
+    for (name, (calls, bytes, exists), reference, expected_exists) in shared_moves {
+        assert_eq!(exists, expected_exists, "{name}");
+        assert_eq!(
+            (calls, bytes),
+            reference,
+            "a cursor move on a shared map allocated more or less than the private node copies of \
+             its walk and its pending path buffer: {name}"
+        );
+    }
+    assert_eq!(
+        shared_write,
+        (owned_write.0 + root_copy.0, owned_write.1 + root_copy.1),
+        "a move and a write on a shared map cost more than the same on an owned map plus one \
+         private root copy"
+    );
+}
+
+const CURSOR_PROFILE_WARMUP_BATCHES: usize = 3;
+const CURSOR_PROFILE_TIMED_BATCHES: usize = 21;
+const HASH_LIKE_KEY_BYTES: usize = 32;
+
+fn cursor_profile_stride(index: usize) -> usize { (index * 1657) % DELTA_TARGET_ENDPOINTS }
+
+fn hash_like_key(ordinal: u64) -> Vec<u8> {
+    let mut key = Vec::with_capacity(HASH_LIKE_KEY_BYTES);
+    for chunk in 0..(HASH_LIKE_KEY_BYTES / 8) as u64 {
+        let mut mixed = (ordinal * 4 + chunk).wrapping_add(0x9E37_79B9_7F4A_7C15);
+        mixed = (mixed ^ (mixed >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        mixed = (mixed ^ (mixed >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        key.extend_from_slice(&(mixed ^ (mixed >> 31)).to_be_bytes());
+    }
+    key
+}
+
+fn with_absent_first_byte(keys: &[Vec<u8>]) -> Vec<Vec<u8>> {
+    keys.iter()
+        .map(|key| {
+            let mut fresh = key.clone();
+            fresh[0] = 0x00;
+            fresh
+        })
+        .collect()
+}
+
+const _: () = assert!(DELTA_TARGET_ENDPOINTS.is_power_of_two());
+
+fn report_cursor_profile_workload(name: &str, operations: usize, mut batch: impl FnMut() -> u128) {
+    let (_, calls, bytes) = measure(&mut batch);
+    println!("CURSORPROBE\tallocations\t{name}\t{operations}\t{calls}\t{bytes}");
+    for sample in 0..CURSOR_PROFILE_WARMUP_BATCHES + CURSOR_PROFILE_TIMED_BATCHES {
+        let nanos = batch();
+        if sample >= CURSOR_PROFILE_WARMUP_BATCHES {
+            println!(
+                "CURSORPROBE\ttime\t{name}\t{operations}\t{}\t{nanos}",
+                sample - CURSOR_PROFILE_WARMUP_BATCHES
+            );
+        }
+    }
+}
+
+fn report_delta_apply_workload(name: &str, delta: &BagDelta, applications: usize) {
+    let pristine = delta_target();
+    report_cursor_profile_workload(name, applications, || {
+        let mut nanos = 0;
+        for _ in 0..applications {
+            let mut target = pristine.clone();
+            let start = Instant::now();
+            delta
+                .apply_to(&mut target)
+                .expect("the profile delta applies to the profile target");
+            nanos += start.elapsed().as_nanos();
+            drop(black_box(target));
+        }
+        nanos
+    });
+}
+
+fn report_resident_insert_workload(name: &str, mut bag: Bag, keys: &[Vec<u8>]) {
+    report_cursor_profile_workload(name, keys.len(), || {
+        let start = Instant::now();
+        for key in keys {
+            bag.insert_many(black_box(key), Multiplicity::ONE)
+                .expect("the profile multiplicities stay in the multiplicity domain");
+        }
+        start.elapsed().as_nanos()
+    });
+    assert_eq!(bag.distinct_len(), keys.len());
+}
+
+fn report_new_key_round_trip_workload(name: &str, mut bag: Bag, keys: &[Vec<u8>]) {
+    let residents = bag.distinct_len();
+    report_cursor_profile_workload(name, keys.len(), || {
+        let start = Instant::now();
+        for key in keys {
+            bag.insert_many(black_box(key), Multiplicity::ONE)
+                .expect("a new profile key enters the Bag");
+            assert_eq!(bag.remove(black_box(key)), None);
+        }
+        start.elapsed().as_nanos()
+    });
+    assert_eq!(bag.distinct_len(), residents);
+}
+
+#[test]
+#[ignore = "isolated cursor probe timing profile; pin the process to one core"]
+fn cursor_probe_caller_timing_profile() {
+    println!();
+    report_delta_apply_workload("structural_delta_apply_64", &structural_delta(64), 128);
+    report_delta_apply_workload("structural_delta_apply_1024", &structural_delta(1024), 8);
+    report_delta_apply_workload("value_only_delta_apply_1024", &value_only_delta(1024), 32);
+
+    let short_keys = (0..DELTA_TARGET_ENDPOINTS)
+        .map(|index| delta_path(cursor_profile_stride(index)).to_vec())
+        .collect::<Vec<_>>();
+    report_resident_insert_workload("insert_existing_41", delta_target(), &short_keys);
+
+    let long_keys = (0..DELTA_TARGET_ENDPOINTS)
+        .map(|index| exhaustion_population_key(cursor_profile_stride(index)))
+        .collect::<Vec<_>>();
+    report_resident_insert_workload(
+        "insert_existing_137",
+        exhaustion_bag(DELTA_TARGET_ENDPOINTS, false),
+        &long_keys,
+    );
+
+    let new_short_keys = (0..1024)
+        .map(|index| delta_path(2 * DELTA_TARGET_ENDPOINTS + cursor_profile_stride(index)).to_vec())
+        .collect::<Vec<_>>();
+    report_new_key_round_trip_workload("insert_remove_new_41", delta_target(), &new_short_keys);
+
+    let new_long_keys = (0..1024)
+        .map(|index| {
+            exhaustion_population_key(2 * DELTA_TARGET_ENDPOINTS + cursor_profile_stride(index))
+        })
+        .collect::<Vec<_>>();
+    report_new_key_round_trip_workload(
+        "insert_remove_new_137",
+        exhaustion_bag(DELTA_TARGET_ENDPOINTS, false),
+        &new_long_keys,
+    );
+
+    report_cursor_profile_workload("sorted_unique_build_1024", 1, || {
+        let start = Instant::now();
+        let built = Bag::try_from_sorted_unique(|writer| {
+            for ordinal in 0..1024 {
+                writer.push(&delta_path(ordinal), Multiplicity::ONE)?;
+            }
+            Ok::<(), SortedUniqueBagError>(())
+        })
+        .expect("ascending profile paths build a Bag");
+        let nanos = start.elapsed().as_nanos();
+        assert_eq!(black_box(built).distinct_len(), 1024);
+        nanos
+    });
+
+    report_new_key_round_trip_workload(
+        "insert_remove_fresh_41",
+        delta_target(),
+        &with_absent_first_byte(&new_short_keys),
+    );
+    report_new_key_round_trip_workload(
+        "insert_remove_fresh_137",
+        exhaustion_bag(DELTA_TARGET_ENDPOINTS, false),
+        &with_absent_first_byte(&new_long_keys),
+    );
+    let mut hash_like_bag = Bag::new();
+    for ordinal in 0..DELTA_TARGET_ENDPOINTS as u64 {
+        hash_like_bag
+            .insert_many(&hash_like_key(ordinal), Multiplicity::ONE)
+            .expect("a hash-like resident enters the Bag");
+    }
+    let new_hash_like_keys = (0..1024_u64)
+        .map(|index| hash_like_key((1 << 32) + index))
+        .collect::<Vec<_>>();
+    report_new_key_round_trip_workload(
+        "insert_remove_new_hash_32",
+        hash_like_bag,
+        &new_hash_like_keys,
     );
 }

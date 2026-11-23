@@ -11159,6 +11159,34 @@ counts and kernel acceptance. Its log is
 `1dd348e108480ea9c7b4035e2db1f2cc3a89032d31f0033f7ae82e24867cd55c`.
 The integrated native gate remains unqualified.
 
+Amendment — 2026-11-16 (J-261): two sentences of this entry name the mechanism
+by which the adapter learns the boundary, and J-261 replaces that mechanism.
+"The read-side boundary decision must precede mutable descent" still holds as
+an ordering, but the decision is no longer taken on a read zipper: the adapter
+takes it by reads on its write zipper itself (`val_at` and `child_mask`), each
+before the step that it permits. "A borrowed read cursor selects the deepest
+existing prefix before mutable descent" no longer describes the code: no read
+zipper is forked. The adapter finds the deepest existing prefix on its own
+write zipper, by a value lookup or by testing the child mask before each byte
+step, and mutable descent still never enters a missing edge. The requirements
+table, the formal checkpoint and the obligations `ReadSelectionExact` and
+`MutableFocusBeforeMissingEdge` are unchanged.
+
+Amendment — 2026-11-18 (J-262): the owner's decision 32 retires the rule that
+mutable descent never enters a missing edge. PathMap 0.3.4 fixes PMU-006: its
+mutable descent stops before the empty sentinel of a dangling leaf in both node
+kinds. The adapter therefore descends over the whole target first and finds the
+deepest existing prefix afterwards, with `path_exists()` checks at positions
+that a galloping search chooses; inside a move the write zipper may stand on a
+missing path.
+"The read-side boundary decision must precede mutable descent" no longer holds
+inside a move. At the end of every move the write zipper stands on the existing
+prefix again, which is where `ReadSelectionExact` and
+`MutableFocusBeforeMissingEdge` are observed, and the regression test
+`raw_write_zipper_descent_past_dangling_leaves_keeps_the_trie_and_its_snapshots`
+fails if the defect returns. The rest of this entry's adapter, the value-free
+donor and its borrowed graft among it, is unchanged.
+
 ### J-150 — 2026-09-12 Native mutation observations and descendant-supported removal
 
 **QUESTION.** Do the native cursor and its observers preserve the formal
@@ -23462,6 +23490,1076 @@ persistent", *Journal of Computer and System Sciences* 38(1):86–124, 1989,
 [doi:10.1016/0022-0000(89)90034-2](https://doi.org/10.1016/0022-0000%2889%2990034-2), for the path
 copying that a write through a shared copy-on-write root performs.
 
+### J-261 — 2026-11-16: the mutation cursor finds its existing prefix on the write zipper itself (task 14511)
+
+**QUESTION.** RSpace's shared *mutation cursor* is `NativePathCursor` in
+`rspace++/src/rspace/pathmap_mutation.rs`, the adapter of J-149. The guarded map's
+`GuardedWriteCursor` wraps it, and every PathMap write of the Bag (RSpace's multiset over PathMap)
+and of the EPathMap of `models` goes through it. The cursor never moves its write zipper onto a path
+that does not exist (J-149), so every move must first learn how much of its target exists. Since
+J-149 it asked a second zipper for that. At commit `ffc4a1e22` it forked a read zipper at the write
+focus, borrowed that focus as a trie reference, forked a second read zipper from the reference and
+called `descend_to_existing` on it. While task 14277 (`rspace-bag-delta-borrowed-cursor-apply`) was
+being closed, the allocation harness showed what that costs: two allocations, 576 bytes together, on
+every move that has a byte left to look at, freed again when the move returns. The owner decided on
+2026-11-16 to remove them. Can the cursor learn the same thing from its own write zipper, with
+PathMap 0.3.4 unchanged, with the same result on every trie and every path, and without becoming
+slower?
+
+The entry uses these words.
+
+- A *zipper* is a cursor into a tree that holds a focus and the path from the root to it (Huet,
+  1997). PathMap's *read zipper* only navigates. Its *write zipper* also changes the trie at its
+  focus.
+- PathMap is a path-compressed trie in the manner of PATRICIA (Morrison, 1968): the bytes between
+  two branch points are stored together. Such a run of bytes is an *edge*. A movement is *node-wise*
+  when it crosses an edge in one step and *byte-wise* when it takes one step per byte.
+- The *authority prefix* of a cursor is the fixed path below which the cursor is confined. The
+  *target* $`t`$ of a move is the authority prefix followed by the relative path of the move, and
+  $`\lvert t \rvert`$ is its length in bytes.
+- A path *exists* in a trie when it is a prefix of a key of the trie or of one of its dangling
+  paths. A *dangling path* is a path that the trie holds although no value lies at or below its end.
+  The empty path always exists.
+- The *existing prefix* of $`t`$ is the longest prefix of $`t`$ that exists, and $`e(t)`$ is its
+  length, so $`0 \le e(t) \le \lvert t \rvert`$. The *probe* is the part of a move that computes
+  $`e(t)`$.
+- The *child mask* of a focus is the set of bytes $`b`$ for which the focus followed by $`b`$
+  exists.
+- When $`e(t) < \lvert t \rvert`$, the write zipper stays on the existing prefix and the cursor
+  keeps $`t`$ as a *virtual focus* (its fields `missing` and `pending`). No trie node is created
+  until a write.
+- A *snapshot* is a clone of a map. It shares the map's nodes, and a shared node is copied before
+  the first write through it (copy-on-write). A root node that a snapshot still holds is a *shared
+  root*.
+- A move is *cold* when it starts at the root of a cursor that was just opened, and *warm* when it
+  starts from a nearby focus of a cursor that is being reused.
+
+**MEASURED — what the removed probe cost.** The counting global allocator of
+`rspace++/tests/bag_allocation_spec.rs` counts every `alloc`, `alloc_zeroed` and `realloc` call and
+the bytes it requests; these are the *allocation calls* and *bytes* of this entry. At commit
+`ffc4a1e22`, one move with at least one byte left to probe made 2 calls and 576 bytes, and a move
+with nothing left to probe made none. The two calls are the buffers that a read zipper reserves on
+its first movement (`reserve_buffers` of `ReadZipperCore` in PathMap's `zipper.rs`): a path buffer
+of `EXPECTED_PATH_LEN` = 64 bytes and an ancestor stack of `EXPECTED_DEPTH` = 16 entries, 512 bytes.
+Forking allocates nothing, and the first of the two read zippers never moved. A target longer than
+64 bytes cost more. `ReadZipperCore::descend_to_existing` copies its argument into the path buffer
+in chunks of 64 bytes and the buffer grows by doubling, so the probe of a 137-byte key reallocated
+twice more, to 128 and to 256 bytes: 4 calls and 960 bytes.
+
+**DERIVED — what the write zipper of PathMap 0.3.4 can answer.** Three facts of the released source
+decide the design.
+
+1. `ZipperMoving` in `zipper.rs` declares the movements of every zipper and gives most of them a
+   default body. `WriteZipperCore` in `write_zipper.rs` overrides eight of its methods: `at_root`,
+   `reset`, `path`, `val_count`, `descend_to`, `ascend`, `ascend_until` and `ascend_until_branch`.
+   Every other movement of a write zipper is the trait's default, and the default of the movement
+   that the removed probe called on its read zipper is this:
+
+   ```rust
+   fn descend_to_existing<K: AsRef<[u8]>>(&mut self, k: K) -> usize {
+       let k = k.as_ref();
+       let mut i = 0;
+       while i < k.len() {
+           self.descend_to_byte(k[i]);
+           if !self.path_exists() {
+               self.ascend_byte();
+               return i
+           }
+           i += 1
+       }
+       i
+   }
+   ```
+
+   On a write zipper, `descend_to_existing` is therefore byte-wise, and it steps onto the first
+   missing byte before it steps back. The read zipper has a body of its own, which is node-wise.
+2. Two queries read through a write zipper without moving it. `Zipper::child_mask` returns the child
+   mask of the focus. `ZipperValues::val_at(path)` returns the value at the focus followed by
+   `path`; it follows the path with a borrowed trie reference and is node-wise.
+3. None of `Zipper`, `ZipperMoving` and `ZipperValues` gives a write zipper a query that tells,
+   without moving it, whether a path that holds no value exists. A trie reference has one
+   (`trie_ref_at_path`), and a write zipper lends a trie reference of its focus through
+   `ZipperSubtries::trie_ref` and `ZipperInfallibleSubtries::get_trie_ref`. Those two belong to the
+   subtrie capabilities that the
+   [integration matrix](../rspace/pathmap-bag-rspace-integration.md#operation-by-operation-decision-matrix)
+   rules ineligible, so the probe may not use them.
+
+A probe that forks no read zipper, uses no ineligible capability and never puts the write zipper on
+a missing path can therefore skip existing bytes node-wise only when the target holds a value. For a
+target without a value it has one-byte answers only.
+
+**MEASURED — six candidate probes.** Before any production line changed, a scratch test target,
+which is not part of the change, timed six probes on raw write zippers over maps of 4,096 keys: keys
+of 41 bytes that share their first 39 bytes, and keys of 137 bytes that share their first 135. Each
+probe had to report the same $`e(t)`$ as the others and leave the zipper on the existing prefix, or
+the run failed.
+
+| Probe | What it does | Keeps the rule of J-149? |
+|---|---|---|
+| `read_zipper_fork` | the removed probe, as the control | yes |
+| `child_mask` | tests `child_mask` before each `descend_to_byte` | yes |
+| `val_at_then_child_mask` | `val_at(t)`; if it finds a value `descend_to(t)`, otherwise `child_mask` | yes |
+| `descend_to_existing` | the trait default quoted above | no: it steps onto the first missing byte |
+| `descend_then_ascend` | `descend_to(t)`, then `ascend_byte` while the path does not exist | no: it stands on the whole missing suffix |
+| `trie_ref_bisect` | one read zipper fork that never moves; `trie_ref_at_path` lookups by bisection | yes, but it keeps one fork |
+
+A cold move is one new write zipper, `prepare_buffers`, the probe with its descent, and the two
+checks. The table gives the minimum of 15 batch means in nanoseconds per cold move, after 3 warm-up
+batches; each batch makes 4,096 moves, and the medians are within 3% of the minima. The process was
+pinned to one core of an AMD Threadripper PRO 5975WX (SMT off) while the 1-minute load average of
+the host was 6.9.
+
+| Probe | resident 41-byte key | new key, 39 of 41 bytes exist | first byte absent | resident 137-byte key | new key, 135 of 137 bytes exist | first byte absent |
+|---|---:|---:|---:|---:|---:|---:|
+| `read_zipper_fork` | 149.5 | 130.9 | 95.4 | 375.6 | 312.0 | 97.2 |
+| `child_mask` | 1,121.5 | 1,080.8 | 34.3 | 3,532.0 | 3,433.0 | 34.5 |
+| `val_at_then_child_mask` | 111.0 | 1,099.4 | 53.7 | 269.7 | 3,435.0 | 51.2 |
+| `descend_to_existing` | 1,076.1 | 1,066.3 | 43.5 | 3,375.7 | 3,312.0 | 43.7 |
+| `descend_then_ascend` | 77.4 | 115.6 | 547.2 | 213.9 | 184.4 | 1,633.6 |
+| `trie_ref_bisect` | 118.8 | 275.5 | 112.2 | 276.3 | 443.6 | 129.2 |
+
+A second measurement timed warm moves: one write zipper walked its targets, ascending to the common
+prefix before each probe. It ran twice with the same binary. The first run, on which the decision
+below was taken, shared its core with another process: the core was 58% idle in the sample before
+the run and 33% after it, at a load average of 23.0. The second run, the table below, had a quiet
+core, 98% idle before and 99% after, at a load average of 12.2. Its minima are within 1% of the
+first run's for the removed probe and up to 8% higher for the other two probes, and every
+comparison that the decision uses comes out the same in both runs. The medians are within 8% of the
+minima, and both runs are in the measurement file. In the first row the targets are 4,096
+consecutive keys of which every second one is absent, so that a move ascends at most a byte or two
+and probes one byte, and the figure is per move. In the other rows a move up to an ancestor $`k`$
+bytes above is followed by a move down $`k`$ bytes, to a key ("to a value") or to the path one byte
+above a key ("to an interior path"), and the figure is per pair of moves.
+
+| Warm moves | `read_zipper_fork` | `child_mask` | `val_at_then_child_mask` |
+|---|---:|---:|---:|
+| siblings, one byte | 114.7 | 40.1 | 69.4 |
+| to a value, $`k = 1`$ | 198.6 | 71.9 | 128.1 |
+| to a value, $`k = 2`$ | 201.6 | 99.4 | 134.1 |
+| to a value, $`k = 4`$ | 292.6 | 170.4 | 160.1 |
+| to a value, $`k = 8`$ | 283.1 | 301.7 | 152.0 |
+| to a value, $`k = 16`$ | 260.6 | 550.7 | 140.4 |
+| to a value, $`k = 32`$ | 217.6 | 903.0 | 116.4 |
+| to an interior path, $`k = 1`$ | 176.0 | 72.7 | 103.1 |
+| to an interior path, $`k = 2`$ | 272.2 | 109.0 | 172.3 |
+| to an interior path, $`k = 4`$ | 266.6 | 175.7 | 240.1 |
+| to an interior path, $`k = 8`$ | 254.5 | 311.2 | 370.2 |
+| to an interior path, $`k = 16`$ | 237.3 | 554.5 | 608.4 |
+| to an interior path, $`k = 32`$ | 195.2 | 902.9 | 951.3 |
+
+Three things follow.
+
+- A byte step through `child_mask` and `descend_to_byte` costs about 26 ns per existing byte: 27 ns
+  in the warm table (903.0 ns at 32 bytes against 71.9 ns at one), and 27 and 26 ns in the cold
+  table (1,121.5 ns for the 41 bytes of a resident key, 3,532.0 ns for 137). The trait default costs
+  the same (1,076.1 ns for 41 bytes).
+- A value lookup that finds nothing adds 30 to 64 ns to a move (the last column against the middle
+  one in the interior rows). A lookup that finds a value makes the move independent of its length:
+  116 to 160 ns per pair from 1 to 32 bytes.
+- The byte loop beats the removed probe only while fewer than about 8 bytes remain.
+
+**DECISION.** The probe of a part of the target is a value lookup when the part is longer than 4
+bytes, and otherwise, or when the lookup finds no value, a byte loop that tests the child mask
+before every step. The bound is the measured break-even: at 4 remaining bytes the two orders cost
+about the same for a target with a value (160.1 against 170.4 ns) and the lookup is wasted on a
+target without one (240.1 against 175.7 ns); below 4 bytes the loop alone is the fastest probe
+measured. The bound was chosen on the first warm run (158.7 against 166.7 ns, and 233.5 against
+173.6 ns), and the second run confirmed it. The result of a move does not depend on the bound, and
+the property below requires targets on both sides of it; a different bound would change the cost of
+a short move by some tens of nanoseconds and nothing else. Three alternatives were not adopted.
+
+- `descend_to_existing` and `descend_then_ascend` put the write zipper on a missing path during the
+  move. The cursor's rule against that is the local adapter of PMU-006 in the
+  [upstream register](#upstream-pathmap-integration-request-register), the register's row for the
+  PathMap 0.2.2 defect of J-149, and J-260 records that removing the adapter is a user decision.
+- `trie_ref_bisect` keeps one `fork_read_zipper`, which the task excludes.
+- Keeping the removed probe for long targets without a value keeps its allocations for those moves.
+
+**HYPOTHESIS.** Three consequences were written into the task's ledger before the production code
+changed.
+
+- **P1.** Every move with a byte left to probe makes exactly 2 allocation calls and 576 bytes fewer.
+- **P2.** On a shared root, a move from the root to a target that is absent within its first two
+  bytes copies the root node inside the move, because the first read at the focus of a write zipper
+  makes the root private. The removed probe left that copy to the next read or write through the
+  zipper. A move followed by a write costs the same in both.
+- **P3.** Warm moves of at most about 8 bytes and every move to a path that holds a value become
+  faster. A cold move over a long existing prefix to a path without a value becomes slower, by about
+  26 ns per existing byte: about 1 µs at 39 bytes and 3 µs at 135. The first move of
+  `Bag::insert_many` of a new key is such a move.
+
+**ALGORITHM.** One move, in literate form. `⧺` is concatenation, `ε` the empty path and `|x|` the
+length of `x`; a name in angle brackets is a chunk that is defined below its first use.
+
+```text
+⟨Move the cursor to prefix ⧺ relative⟩ ≡                    ── NativePathCursor::move_to_path
+    t ← prefix ⧺ relative                                    ── the target; it is never copied
+    ⟨Step 1: ascend to what the zipper's path shares with t⟩
+    ⟨Step 2: split the rest of t into two parts⟩
+    ⟨Step 3: probe the parts⟩
+    ⟨Step 4: keep a virtual focus if a byte of t was not reached⟩
+
+⟨Step 1: ascend to what the zipper's path shares with t⟩ ≡
+    c ← the length of the longest common prefix of zipper.path and t
+    zipper.ascend(|zipper.path| − c)
+
+⟨Step 2: split the rest of t into two parts⟩ ≡
+    if c < |prefix| then (first, second) ← (prefix[c..], relative)
+    else                 (first, second) ← (relative[c − |prefix| ..], ε)
+
+⟨Step 3: probe the parts⟩ ≡
+    zipper.prepare_buffers()                                 ── once per move, as before
+    e₁ ← probe(first)
+    e₂ ← if e₁ = |first| then probe(second) else 0
+
+probe(part) ≡                                                ── descend_existing_prefix
+    ⟨Value lookup: a value at the end proves the whole part⟩
+    ⟨Byte loop: look before every step⟩
+
+⟨Value lookup: a value at the end proves the whole part⟩ ≡
+    if |part| > 4 and zipper.val_at(part) is a value then    ── a read; the zipper does not move
+        zipper.descend_to(part)                              ── node-wise
+        return |part|
+
+⟨Byte loop: look before every step⟩ ≡
+    e ← 0
+    for each byte b of part, in order
+        if b ∉ zipper.child_mask() then return e             ── the zipper stays on an existing path
+        zipper.descend_to_byte(b)
+        e ← e + 1
+    return e
+
+⟨Step 4: keep a virtual focus if a byte of t was not reached⟩ ≡
+    missing ← (e₁ ≠ |first|) ∨ (e₂ ≠ |second|)
+    pending ← if missing then t else ε                       ── the pending buffer is reused
+```
+
+Steps 1, 2 and 4 are unchanged. Step 3 used to fork the two read zippers, ask the second one for
+`descend_to_existing(first)` and `descend_to_existing(second)`, and then move the write zipper with
+`descend_to` over the bytes that the read zipper had found.
+
+The figure of the move was redrawn for J-262, whose probe replaced the one of this entry, and it is
+embedded there.
+
+An example with letters for bytes shows the four outcomes. The trie holds the keys "romane" and
+"romanus", and every move starts at the root of a cursor whose authority prefix is empty.
+
+```text
+ the trie      ●  a value at the end of a key;  the five bytes "roman" are one edge
+
+   (root) ─ r ─ o ─ m ─ a ─ n ─┬─ e ●            key "romane"
+                               └─ u ─ s ●        key "romanus"
+
+ target       what the probe does                              where the move ends
+ ──────────   ──────────────────────────────────────────────   ─────────────────────────────────
+ "romanus"    ◆  then one descent over 7 bytes                 e = 7: the focus is "romanus"
+ "rom"        r ✓  o ✓  m ✓            (3 bytes: no lookup)    e = 3: the focus is "rom"
+ "romulus"    ◇  r ✓  o ✓  m ✓  u ✗                            e = 3: the zipper stays on "rom";
+                                                               "romulus" is the virtual focus
+ "romanum"    ◇  r ✓  o ✓  m ✓  a ✓  n ✓  u ✓  m ✗             e = 6: the zipper stays on "romanu";
+                                                               "romanum" is the virtual focus
+
+ legend
+   ◆  the value lookup finds a value: every byte of the target exists
+   ◇  the value lookup finds no value: the byte loop decides
+   ✓  the child mask at the focus holds the byte, and the zipper steps onto it
+   ✗  the child mask does not hold the byte: the probe stops, and the zipper does not move
+   e  the length of the existing prefix that the probe reports
+```
+
+The last row is the costly one. The lookup fails because "romanum" holds no value, and the loop then
+pays one mask test and one step for each of the 6 existing bytes, where a read zipper crossed the
+edge "roman" in one step.
+
+**DERIVED — why the result is the same.** The claim is that after the move the write zipper stands
+on the existing prefix of $`t`$ and that `missing` holds exactly when
+$`e(t) < \lvert t \rvert`$, which is what the removed probe established. It rests on four steps.
+Each is read from PathMap's source and documentation, and none is machine-checked.
+
+1. *The loop.* The zipper's focus exists before every iteration: it exists when the probe starts,
+   and the loop steps only onto a byte of the child mask. At an existing focus $`p`$, the mask holds
+   a byte $`b`$ exactly when $`p`$ followed by $`b`$ exists. The loop therefore stops at the first
+   byte of the part that does not continue the focus, or at the end of the part, and its result is
+   the length of the longest existing prefix of the part.
+2. *The lookup.* `val_at(part)` returns a value only when the focus followed by the whole part holds
+   one. A path that holds a value exists, and so does each of its prefixes. The result
+   $`\lvert \mathit{part} \rvert`$ is then correct, and `descend_to(part)` moves over existing bytes
+   only.
+3. *No value.* When the lookup finds none, the zipper has not moved, and step 1 applies from the
+   same focus.
+4. *Two parts.* The second part is probed only when every byte of the first was reached, so the
+   zipper stands on the end of the first part when the second probe starts, and
+   $`e(t) = c + e_1 + e_2`$, where $`c`$ is the length that Step 1 of the algorithm keeps.
+
+The argument says nothing about what a write zipper holds internally after $`n`$ one-byte steps as
+against one step of $`n`$ bytes. The property below compares every observation of it instead.
+
+**EVIDENCE — the equivalence property.** The removed probe was moved verbatim into the test module
+of the cursor (`rspace++/tests/support/pathmap_mutation.rs`) as the oracle
+`read_zipper_fork_move_to_path`. The property
+`write_zipper_probe_matches_the_read_zipper_fork_probe_on_generated_tries` plants two maps from the
+same generated seeds (values, dangling paths, and fans of 3 to 64 children) and runs the same
+sessions on both: one map is moved only by the oracle and the other only by the production cursor.
+
+- After every move it compares the existing-prefix length, the focus path, `missing`, `pending`,
+  `path()` and `path_exists()`, and on inspected moves also the value at the focus, the child mask
+  and the child count.
+- After every action that follows a move (`create_path`, `set_val`, `remove_val`,
+  `remove_val_and_prune`, and four navigation steps) it compares the action's result and the same
+  view again.
+- After every session it compares the two maps, their value counts and their `ArenaCompactTree`
+  bytes, and at the end it checks that every snapshot taken before a session still holds its old
+  contents and bytes.
+- An independent model of the trie, a set of prefixes with values, gives the ground truth: after
+  every move the focus must be the longest prefix of the target that the model holds, and every
+  mutation must return what the model predicts. This is the comparison that obligation
+  `ReadSelectionExact` of `PathMapLeafExtension.v` asks of a native binding, and the comparison of
+  the focus path observes, at the end of every move, what `MutableFocusBeforeMissingEdge` asks.
+  This entry registers no new binding and changes no formal file.
+
+Half of the moves are not inspected, so that a read through the zipper cannot hide a difference in
+what a later write does to a shared root. The generator must produce 54 named shapes, and the test
+fails when one of them did not occur. With its 1,024 cases it made 2,049 sessions and 7,170 compared
+moves, among them these.
+
+| Required shape | Occurrences in 1,024 cases |
+|---|---:|
+| the empty trie | 138 |
+| a root value | 581 |
+| a dangling path | 1,358 |
+| a key that is a prefix of another key | 1,195 |
+| a wide node probed: the root, an interior node | 1,733 and 655 |
+| a narrow node probed (one child, no value) | 3,481 |
+| a target that ends inside an existing edge | 891 |
+| a target that ends at a valued leaf, a dangling leaf, a branch | 156, 79 and 361 |
+| a target that runs beyond a valued leaf, beyond a dangling leaf | 554 and 200 |
+| a target that leaves the trie inside an edge, at a branch, at the root | 1,724, 574 and 1,662 |
+| the value lookup: a hit, a miss on an existing path, a miss on a missing path | 116, 496 and 2,884 |
+| a shared root | 1,073 |
+
+A second test, `write_zipper_probe_matches_the_read_zipper_fork_probe_on_every_cut_of_long_edges`,
+sweeps every cut of a 150-byte edge in five tries, with three tails and from two starting points,
+and repeats each cut on a shared root with a write after an uninspected move: 1,515 cases and 12,080
+compared moves. An ignored soak runs the property with 65,536 cases; it was run once and made
+457,522 compared moves, with every shape present. No run found a disagreement.
+
+**RED CONTROL.** With the byte loop made to stop one byte early (a local edit that is not
+committed), both tests fail. The sweep fails at its third move, where the 75-byte prefix of the edge
+exists without a value and the faulted loop reports 74 bytes; the generated test shrinks to a
+12-byte interior path, 11 bytes against 12.
+
+**RESULT — allocations.** One move with 41-byte keys, in calls and bytes; the gate is
+`one_cursor_move_allocates_nothing_of_its_own`, which fails at `ffc4a1e22`.
+
+| Move | Before | After |
+|---|---:|---:|
+| to a resident sibling; to a missing sibling; to a descendant; from the root to a key; from the root to an absent first byte | 2 and 576 | 0 and 0 |
+| to the same key; to an ancestor; from the root to the root | 0 and 0 | 0 and 0 |
+| the first move of a cursor to a missing path (the 41-byte pending buffer remains) | 3 and 617 | 1 and 41 |
+| shared root: from the root to a key (three private node copies remain) | 5 and 6,848 | 3 and 6,272 |
+| shared root: from the root to a missing sibling | 4 and 681 | 2 and 105 |
+| shared root: from the root to an absent first byte; to an absent second byte | 3 and 584 | 2 and 72 |
+| a move to an absent path and the write that follows it, owned root | 3 and 584 | 1 and 8 |
+| the same on a shared root | 4 and 648 | 2 and 72 |
+
+P1 is confirmed for every move on a map that owns its nodes. It is exceeded for long keys, which P1
+had not predicted: an insert of a resident 137-byte key makes 4 calls and 960 bytes fewer, and the
+growth of the read zipper's path buffer described above was found only when the profile's allocation
+lines disagreed with P1. P2 is confirmed, and it is the one shape that misses the task's wording of
+exactly two calls fewer and no new one: on a shared root, a move from the root to a target that is
+absent within its first two bytes saves one call and 512 bytes, because the 64-byte copy of the root
+node now happens inside the move. The last two rows show that a move with its write saves exactly 2
+calls and 576 bytes on both kinds of root.
+
+**RESULT — time.** The caller profile `cursor_probe_caller_timing_profile` ran 40 rounds. A round
+holds one process of the build at `ffc4a1e22` and one of the changed build, in alternating order,
+pinned to the same core; each process times 21 batches per workload after 3 warm-up batches. A
+`BagDelta` is a batch of additions and removals that is applied to a Bag with one cursor. The
+figures are the medians over the rounds of each process's median batch, in nanoseconds per
+operation, and the ratio is taken within each round.
+
+| Workload and its operation | Before | After | Ratio: median (smallest to largest) | Rounds faster |
+|---|---:|---:|---:|---:|
+| one `BagDelta` of 64 endpoints applied; half of them add a key | 13,214.2 | 11,436.6 | 0.866 (0.838 to 0.913) | 40 of 40 |
+| one `BagDelta` of 1,024 endpoints applied; half of them add a key | 195,936.5 | 151,744.0 | 0.775 (0.753 to 0.794) | 40 of 40 |
+| one `BagDelta` that lowers 1,024 counts: the control | 142,080.4 | 140,511.2 | 0.990 (0.944 to 1.151) | 36 of 40 |
+| `Bag::insert_many` of a resident 41-byte key | 292.1 | 205.9 | 0.705 (0.687 to 0.728) | 40 of 40 |
+| `Bag::insert_many` of a resident 137-byte key | 560.2 | 377.4 | 0.674 (0.652 to 0.689) | 40 of 40 |
+| insert and remove a **new** 41-byte key below 39 existing bytes | 1,058.3 | 1,946.7 | 1.847 (1.768 to 1.899) | 0 of 40 |
+| insert and remove a **new** 137-byte key below 135 existing bytes | 1,429.0 | 4,377.6 | 3.060 (2.760 to 3.187) | 0 of 40 |
+| one `Bag::try_from_sorted_unique` of 1,024 keys | 221,926.0 | 139,514.5 | 0.629 (0.612 to 0.652) | 40 of 40 |
+
+The two-sided exact sign test (Dixon and Mood, 1946) asks how probable so uneven a split of the
+rounds is when the changed build is as often faster as slower. It gives
+$`p = 1.8 \times 10^{-12}`$ for each row with 40 or 0 of 40 rounds and
+$`p = 1.9 \times 10^{-7}`$ for the control. The control's cursor never probes (it moves with
+`move_to_existing_value`), and its allocation counts are the same in both builds, yet it is 1%
+faster in 36 of 40 rounds. Two builds differ by that much for reasons other than the probe's work;
+the cause was not investigated, and no difference below about 2% is interpreted. The host was busy
+with other builds throughout: its 1-minute load average was between 6.3 and 18.9 during the series,
+while the measured core was 95% idle before the series and 90% idle after it.
+
+P3 is confirmed in both directions. A delta application, a sorted build and an insert of a resident
+key save 56 to 183 ns per probing move. For the two resident inserts that is more than the design
+table gives for the move alone (38.5 and 105.9 ns): the cursor's constructor makes a move of its own
+to the authority root, which forked the two read zippers although it had nothing to probe. The
+constructor's share was not measured separately. An insert of a new key below a long existing prefix
+costs 888 ns more at 39 shared bytes and 2,949 ns more at 135, because each `Bag::insert_many` opens
+a cursor of its own and its first move is cold. A delta application adds new keys too and is faster,
+because its one cursor reaches each of them by a warm move of a byte or two.
+
+**NOT MET — a new key below a long existing prefix.** The task required that the timing show no
+regression. It shows one, for the cold move to a path that holds no value below many existing bytes:
+1.85 times the former time of an insert-and-remove pair at 39 shared bytes and 3.06 times at 135.
+The cause is fact 3 above, and no probe within the task's wording avoids it. The profile's keys were
+chosen to expose the case. No node workload was measured, so how often a new key shares a long
+prefix with the keys of its Bag is not known here. Five options are recorded, and none of them is
+implemented.
+
+- **O1.** Keep the removed probe for a part that is long and holds no value. This removes the
+  regression and keeps the two allocations for exactly those moves. It is not measured.
+- **O2.** Descend first and check afterwards (`descend_then_ascend`). It is node-wise where the
+  target or most of it exists (115.6 and 184.4 ns for the two new keys of the table) and slow where
+  the first byte is absent (547.2 and 1,633.6 ns). It puts the write zipper on missing paths, which
+  retires the rule of J-149 and relies on PathMap 0.3.4's own fix of PMU-006: a user decision.
+- **O3.** One read zipper fork that never moves, with trie-reference lookups by bisection
+  (`trie_ref_bisect`). It allocates nothing and costs 275.5 and 443.6 ns for the two new keys,
+  against 130.9 and 312.0 ns before and 1,099.4 and 3,435.0 ns now. It keeps `fork_read_zipper`. The
+  same lookups through the write zipper's own trie reference would need no fork, but that reference
+  is the ineligible capability of fact 3; this variant was not measured.
+- **O4.** Ask PathMap for a node-wise existing-prefix movement on write zippers, for example a body
+  of `descend_to_existing` in `WriteZipperCore` like the one that `ReadZipperCore` has. `val_at`
+  already follows a path with a borrowed trie reference inside the write zipper. No row is added to
+  the upstream register here: a request needs the owner's decision.
+- **O5.** Return to the removed probe and its allocations.
+
+**NEGATIVE RESULT — a slow test run that was the host's.** The first debug run of the library test
+target on the changed tree took 169.86 s where the base had taken 34.82 s, and nine tests ran for
+over 60 seconds, among them the copy-on-write publication tests, which use 939-byte keys and a
+65,536-byte key. The hypothesis that the byte loop slows such tests fivefold was refuted. Run one
+after the other, the two debug binaries took 33.58 s and 36.10 s. Alone on a pinned core in release,
+the four copy-on-write tests were 4 to 7% slower with the change, and the other five between 1%
+faster and 3% slower. A wall time taken under a different host load is not evidence about a change.
+
+**CORRECTION.** Two sentences of J-149 describe the removed probe, and a dated amendment at the end
+of J-149 corrects them. "The read-side boundary decision must precede mutable descent" still holds
+as an ordering; the decision is now taken by reads on the write zipper itself. "A borrowed read
+cursor selects the deepest existing prefix before mutable descent" is replaced: the adapter finds
+the deepest existing prefix on its own write zipper, by a value lookup or by testing the child mask
+before each byte step, and mutable descent still never enters a missing edge. The teardown
+navigation of J-146 is a different probe. `descend_to_rightmost_leaf` in `guarded_pathmap.rs` still
+forks its two read zippers to select the greatest leaf below the focus, with the read zipper's
+`descend_last_path`, which `WriteZipperUntracked` does not implement. Neither that function nor its
+description changes; its allocations are the subject of the
+[teardown allocation remedy study](../stack-safety/guarded-pathmap-teardown-allocation-remedy-study.md).
+
+**STATUS OF THE CLAIMS.** Nothing is proved by this entry: no theorem is added, and
+`PathMapLeafExtension.v` and its obligations are as before. Tested are the equivalence of the two
+probes (the two property tests and the soak named above), the allocation counts of one move
+(`one_cursor_move_allocates_nothing_of_its_own`) and the unchanged bytes (the targets of the
+verification table). Measured are the times of the design tables and of the caller profile, on a
+busy host. Derived by reading PathMap's source, and not checked by a machine, are the three facts
+about the write zipper and the four steps of the argument.
+
+**PATHMAP LEARNING.**
+
+- In PathMap 0.3.4 a write zipper moves node-wise only through `descend_to`, `ascend`,
+  `ascend_until` and `ascend_until_branch`. Its other movements, `descend_to_existing` among them,
+  are byte-wise trait defaults, and one existing byte costs about 26 ns.
+- `val_at` on a write zipper is a node-wise read that does not move it. When the path holds a value
+  it is the cheapest proof that the whole path exists.
+- A read zipper forked from a write zipper allocates nothing until it moves. Its first movement
+  reserves 576 bytes in two allocations, and a path longer than 64 bytes makes its path buffer grow
+  by doubling.
+- The first read at the focus of a write zipper (`child_mask`, `child_count`) makes a shared root
+  private. A read through a write zipper is not free of copy-on-write.
+- An allocation count is deterministic and can be compared between two runs. A time can be compared
+  only within one run, pair by pair, with a control workload that the change cannot touch.
+
+**VERIFICATION BOUNDARY.** The checks ran on the tree of this entry, built on `ffc4a1e22`, and on
+`ffc4a1e22` itself where a row says "base"; none ran on an export through the landing gate. Four
+rows of the changed tree ran binaries built before the last edit of its Rust code, an edit of the
+cursor's test module that changed only a failure message of the sweep test. The allocation and time
+rows ran a test binary that is byte-identical to the one that the release row of the focused run
+built from the tree of this entry (the same SHA-256). The soak ran the library test binary built
+before that edit. The release row of `models` was built before it too, and the test module is not
+compiled into `models`.
+
+| Check | Scope | Result | Log | SHA-256 |
+|---|---|---|---|---|
+| the equivalence property | changed tree, debug, `--lib -- write_zipper_probe_matches` | 2 passed, 0 failed, 1 ignored (the soak); 1,024 cases, 7,170 compared moves, 54 of 54 shapes | `34-final-debug-probe-equivalence.log` | `b1d2860e31656074dfa652558e8cec2c8dbb70ab8c26ae67b51761b30923cefe` |
+| the soak of the property | changed tree, release, 65,536 cases | 1 passed; 130,905 sessions, 457,522 compared moves, 54 of 54 shapes | `30-candidate-release-probe-soak.log` | `90ca861f47720a1c5d9e0f06429a50a3510363e1ae52327f73847d7fb9670977` |
+| the red control | changed tree with the byte loop stopping one byte early, debug | 0 passed, 2 failed (the two property tests), 1 ignored | `25-red-control-debug.log` | `0868a655d02b1bc7fcf0fc4e079025827d758d28f25c3a751416aa99a28b3970` |
+| the focused run of `rspace_plus_plus` | changed tree, debug: `--lib`, `bag_spec`, `bag_allocation_spec`, `serializer_byte_goldens`, `bag_native_algebra_corpus` | 1,129 passed, 0 failed, 17 ignored | `31-final-debug-g1.log` | `35b70f00cfa458fb1846ed614d3e34bd39048e55b7582c803c5bd67318dbf35b` |
+| the same | changed tree, release | 1,129 passed, 0 failed, 17 ignored | `32-final-release-g1.log` | `0fa24513bfd10441a288caff7c29509f45965dfac1cb6589d10c283c24e9b14d` |
+| the same | base, debug | 1,126 passed, 0 failed, 15 ignored | `02-base-debug-g1.log` | `4d1ef365a53a3bd54702c3910cfe5b3e60f734151cb6ea375d917d35964485c3` |
+| the same | base, release | 1,126 passed, 0 failed, 15 ignored | `03-base-release-g1.log` | `46a89e8287d69c259c69700d07a945549725c7ee63081c9ffa6bf7478995513b` |
+| the allocations of one move | base, release | the base column of the allocation table; the test fails, as it must at the base | `17b-base-release-cursor-move-allocations.log` | `9b9103e21ca5dfb5b8b2857b4a0f9009607047d3091c67b54484d627145a3937` |
+| the same | changed tree, release | 1 passed; the changed column of the allocation table | `17-candidate-release-cursor-move-allocations.log` | `79acc09d50c2e9c938af491d0fdf93a7c591805094f8fef41ff5136b83e01006` |
+| the paired caller profile | both builds, release, 40 rounds on one pinned core | the time table | `24-paired-profile-series.log` | `c26e14aba42929c8c73cad027d03ff8e5a1ade1fb5ef22096fdbf4e4d8ad1228` |
+| the cold design table | base, release, scratch harness on one pinned core | the first design table | `09-base-design-profile.log` | `fb07657272e7ae75954c4be7f96b005a7f101458e78074ab76adcb7eba016d4b` |
+| the warm design table, first run | base, release, scratch harness on a disturbed core | the basis of the decision | `10-base-design-profile-warm.log` | `ab5cbf168583e35b0ca3254d1f35f12b3442e62e697abc31a8c35627be3f86cb` |
+| the warm design table, second run | base, release, the same binary on a quiet core | the second design table | `10b-base-design-profile-warm-idle-core.log` | `615874e379a8c65e4ae4cc97313e79b5966b0ae07918f5071a8ba4550731d0b2` |
+| 14 PathMap test targets of `models` | changed tree, release | 202 passed, 0 failed, 1 ignored | `27-candidate-release-models.log` | `139d8091d8bc21698a64fff11ece9432c24f6d43b947a6fcdf0019619709a5c5` |
+| the same | base, release | 202 passed, 0 failed, 1 ignored | `29-base-tree-release-models.log` | `9a3eca3b31d9f6b14c8b0e3828aa287ac25e09411759b4db6bdb811f8cf46835` |
+| 13 of those targets | changed tree, debug | 184 passed, 0 failed, 1 ignored | `28-candidate-debug-models.log` | `05e2c1ca1e9b814c7060185be8e7c83e41d84a07fcf2466f622b71ac456a2322` |
+| three of those targets: the canonical fixtures, the goldens, the differential corpus | base, debug | 21 passed, 0 failed, 1 ignored | `04-base-debug-models.log` | `0718b01e74f58f920ef8b35cea44403c248e22886b2d06e68914c4399e03e0e4` |
+| clippy, `--all-targets` | changed tree | 120 diagnostics, the same as at the base; none in an added line | `12c-final-clippy.log` | `2d02595ce4300376d7bf2b9634795b9372a2d4fca62519e05b79a97576381db0` |
+| the same | base | 120 diagnostics | `13b-base-tree-clippy.log` | `7881f0f2a481cf1a4870223ac872f0e9b284965620997bcfaeff3b3b5a7d03d5` |
+| the hand-written recursion census of `rholang` | changed tree, debug | 13 passed, 0 failed, 0 ignored | `33-final-debug-rholang-recursion-census.log` | `02a418636f9c22a2e686e8276ce285cff2949fc1fac9eab6afd416e3f2a0db24` |
+
+These are agent-run results; independent review and the approved pgmcp verification recipe remain
+required.
+
+**BOUNDARY.** No persisted byte, wire message, physical format or consensus identity changes: the
+probe decides only how the cursor learns $`e(t)`$, and the EPathMap canonical fixtures, the
+serializer goldens and the PathMap 0.3.4 differential corpora pass unchanged. The cursor's virtual
+focus, its materialization of a missing suffix, its removals and the teardown are unchanged, and
+PathMap is neither patched nor forked. Two things are not as the task asked: the timing regression
+recorded above, and the shared-root moves that save one allocation call instead of two. The raw
+figures of every table are in
+[`pathmap-cursor-probe-write-zipper-2026-11-16.tsv`](../stack-safety/measurements/pathmap-cursor-probe-write-zipper-2026-11-16.tsv).
+
+Cited works: G. Huet, "The Zipper", *Journal of Functional Programming* 7(5):549–554, 1997,
+[doi:10.1017/S0956796897002864](https://doi.org/10.1017/S0956796897002864), for the cursor that
+holds a focus and its path; D. R. Morrison, "PATRICIA—Practical Algorithm To Retrieve Information
+Coded in Alphanumeric", *Journal of the ACM* 15(4):514–534, 1968,
+[doi:10.1145/321479.321481](https://doi.org/10.1145/321479.321481), for the path-compressed trie;
+W. J. Dixon and A. M. Mood, "The Statistical Sign Test", *Journal of the American Statistical
+Association* 41(236):557–566, 1946,
+[doi:10.1080/01621459.1946.10501898](https://doi.org/10.1080/01621459.1946.10501898), for the test
+of the paired rounds.
+
+Amendment — 2026-11-18 (J-262): the owner's decision 32 chose option O2. J-262 replaces this entry's
+probe, the value lookup and the byte loop that tests the child mask, with a descent over the whole
+target followed by a galloping search, and it resolves the regression recorded under **NOT MET**.
+The tables of this entry stay valid for the probe that they measured.
+
+### J-262 — 2026-11-18: the mutation cursor descends first and checks afterwards (decision 32, task 14511)
+
+**QUESTION.** J-261 took the two read zippers out of the probe of `NativePathCursor`, but it kept
+the rule of J-149 that the cursor's write zipper never stands on a path that does not exist. Its
+probe could therefore cross an existing prefix node-wise only when a value at the end of the target
+proved that the whole target exists; otherwise it tested the child mask before every byte. That made
+the insert of a new key below a long existing prefix 1.85 and 3.06 times slower than before (J-261,
+**NOT MET**), and J-261 recorded five options without implementing one. Its option O2 was put to the
+owner as option (C) of question 32, whose text was:
+
+> Descend first and check afterwards. For the two slowed classes it takes 115.6 and 184.4 ns against
+> 130.9 and 312.0 ns with the old probe, with no allocation. It retires the PMU-006 protection of
+> J-149, which is yours to decide (J-260), after PMU-006's removal gates pass.
+
+The owner's decision 32 (2026-11-17), verbatim:
+
+> If upstream PathMap has fixed the PMU-006 bug then go with option (C) if it is the faster choice.
+> There is no need to retain that protection if the bug has been fixed (the more logic we can
+> eliminate safely, the better), but you should definitely add a regression test to ensure the bug
+> does not return in the future.
+
+The decision leaves four questions to this entry. Does PathMap 0.3.4 fix PMU-006 for the descent
+that option C makes? Is option C the faster choice on the workloads that J-261 measured? Which test
+fails if the defect returns? Which part of J-149's protection retires, and which part stays?
+
+The entry uses the words of J-261 and these.
+
+- A *dangling leaf* is the end of a dangling path below which the trie holds nothing. PathMap marks
+  it with an *empty sentinel*: a child node that holds nothing and must not be changed. A write
+  zipper calls `make_unique` on every node that it enters for writing, and `make_unique` refuses the
+  sentinel with the panic "Attempted to make_unique on an empty sentinel node".
+- To *descend first* is to move the write zipper with `descend_to` over a whole part of the target
+  before the cursor knows how much of the part exists. Afterwards the zipper's path holds the whole
+  part, and its focus node is the deepest node that the descent could enter.
+- The *missing suffix* of a part is the part's bytes beyond its existing prefix, and $`m`$ is its
+  length.
+- A *probe position* is a length $`k`$ at which the search below asks `path_exists()` while the
+  zipper's path holds the first $`k`$ bytes of the part. Asking is a *check*.
+
+**DERIVED — PMU-006 and PathMap 0.3.4.** Read in the released sources of both versions; neither is
+changed.
+
+1. A write zipper's `descend_to` follows its key node by node in `descend_step_internal`
+   (`write_zipper.rs:2621` in 0.3.4). At each node it asks `get_child_mut` for the child that the
+   next bytes select, and it enters that child, through `make_mut`, only when bytes of the key
+   remain after the child's edge. When no child is returned the descent stops: the focus stays on
+   the deepest node entered, and the rest of the key stays in the zipper's path as a path that does
+   not exist. The descent creates no node.
+2. In PathMap 0.2.2, `DenseByteNode::get_child_mut` (`dense_byte_node.rs:288–290`) returned the
+   sentinel of a dangling leaf like any other child. A descent through a byte node past a dangling
+   leaf therefore handed the sentinel to `make_mut` and panicked: PMU-006, the failure that J-057
+   found. The line node of 0.2.2 already returned no child for an empty one
+   (`line_list_node.rs:474–504`).
+3. PathMap 0.3.4 (upstream commit `06d10991a3`) adds `.filter(|child| !child.is_empty())` to
+   `DenseByteNode::get_child_mut` (`dense_byte_node.rs:297–298`), and its line node returns `None`
+   for an empty child in both of its slots (`line_list_node.rs:498` and `:512`). The assertion of
+   `make_unique` is unchanged (`trie_node.rs:3227`).
+
+So in 0.3.4 a descent stops before the sentinel of a dangling leaf in both node kinds, and option C
+may descend over a target that runs past a dangling leaf. The regression test below fails if either
+half of that repair is undone.
+
+**DERIVED — finding the existing prefix after the descent.** Let $`n`$ be the length of a part, and
+let $`E(k)`$ hold when the first $`k`$ bytes of the part exist, for $`0 \le k \le n`$. $`E(0)`$
+holds, because the part starts at the zipper's focus, which exists. Existence is closed under
+prefixes: a path exists when it is a prefix of a key or of a dangling path (J-261), and every prefix
+of such a prefix is one too. Hence
+
+```math
+E(k) \;\Longrightarrow\; E(j) \qquad \text{for all } 0 \le j \le k \le n,
+```
+
+and there is exactly one $`e`$ with $`E(k) \Leftrightarrow k \le e`$: the length of the part's
+existing prefix. When `path_exists()` holds after the descent, $`e = n`$. Otherwise the search keeps
+two probe positions that satisfy
+
+```math
+0 \le \mathit{existing} < \mathit{missing} \le n, \qquad E(\mathit{existing}), \qquad \neg E(\mathit{missing}),
+```
+
+starting from $`\mathit{existing} = 0`$ and $`\mathit{missing} = n`$. It chooses every new probe
+position strictly between the two, so the interval shrinks at every check, and when
+$`\mathit{missing} = \mathit{existing} + 1`$ the invariant gives $`e = \mathit{existing}`$. The
+positions are chosen by *galloping*, the exponential search of Bentley and Yao (1976), from the end
+of the part: $`n - 1, n - 2, n - 4, \ldots`$ until a check finds an existing position or the next
+distance would reach the deepest existing position, and then by bisection. For a missing suffix of
+$`m \ge 2`$ bytes that takes at most $`2 \lceil \log_2 m \rceil`$ checks after the first one, and
+one check for $`m = 1`$: galloping needs $`\lceil \log_2 m \rceil + 1`$ checks to reach a distance
+of at least $`m`$, and bisection then halves the remaining $`2^{\lceil \log_2 m \rceil - 1}`$
+positions in $`\lceil \log_2 m \rceil - 1`$ more. A missing suffix of 2 bytes takes the same two
+checks as stepping back byte by byte. A 41-byte part whose first byte is absent takes 9 checks and a
+137-byte one 11, where stepping back would take 41 and 137.
+
+Two physical effects on shared tries follow from fact 1; neither changes a logical result.
+
+- As with J-261's probe, the first check at the focus makes a shared root private inside the move
+  (J-261's P2).
+- When the existing prefix ends exactly where a child node begins and the part continues, the
+  descent enters that child through `make_mut`, and on a shared trie it copies it. The removed probe
+  of J-261's base did not, because its write zipper descended only over the existing prefix. A write
+  that follows the move copies the child in both. This is derived and was not measured: no move of
+  the allocation fixture has that shape.
+
+**MEASURED — five forms of option C.** All five descend first; none forks a zipper or allocates.
+
+- **P** is the prototype whose times question 32 quoted (J-261's `descend_then_ascend`): after the
+  descent it steps back one byte at a time until `path_exists()` holds. Its cost is linear in
+  $`m`$.
+- **G** is the galloping and bisection derived above, ending with an ascent to the deepest existing
+  probe position.
+- **G2** is G with that final ascent skipped when the zipper already stands on the position.
+- **H** takes P's steps for the first two bytes, then G's galloping from distance 4.
+- **G+F** is G after a test of the first byte in the child mask, which answers $`e = 0`$ without a
+  descent when the first byte is absent.
+
+A scratch harness, not delivered, timed each form and J-261's base probe (`read_zipper_fork`) on nine
+classes of cold move. It ran in a release build of the base, pinned to one idle core, two rounds in
+one process; each figure is the median of 15 batches of 4,096 moves, each move on a fresh write
+zipper. The harness asserted the existing-prefix length and the focus of every move. Medians in ns
+per move, rounds 1 and 2 of the run that held all five forms:
+
+| Class of move | $`m`$ | base probe | P | G | G2 | H | G+F |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| a resident 41-byte key | 0 | 140.3 / 140.8 | 77.0 / 77.6 | 78.5 / 78.2 | 78.4 / 78.1 | 78.2 / 78.1 | 89.7 / 89.9 |
+| a new 41-byte key below 39 existing bytes | 2 | 119.8 / 121.8 | 95.3 / 93.8 | 111.1 / 110.8 | 96.7 / 97.1 | 96.5 / 96.0 | 121.0 / 118.7 |
+| a new 41-byte key that leaves the trie after 34 bytes | 7 | 126.2 / 128.4 | 223.0 / 206.3 | 214.5 / 215.6 | 203.0 / 203.4 | 198.4 / 197.7 | 227.8 / 228.3 |
+| a 41-byte key whose first byte is absent | 41 | 85.6 / 87.4 | 555.4 / 555.4 | 170.2 / 171.9 | 169.3 / 169.5 | 170.5 / 170.9 | 34.9 / 35.0 |
+| a resident 137-byte key | 0 | 367.7 / 370.1 | 221.7 / 220.9 | 217.0 / 216.9 | 218.5 / 218.2 | 217.0 / 217.0 | 227.8 / 228.4 |
+| a new 137-byte key below 135 existing bytes | 2 | 303.3 / 307.0 | 192.0 / 193.0 | 189.9 / 189.4 | 186.6 / 186.4 | 189.1 / 190.3 | 201.1 / 201.0 |
+| a new 137-byte key that leaves the trie after 64 bytes | 73 | 191.6 / 203.9 | 939.5 / 939.6 | 376.3 / 372.7 | 366.8 / 368.9 | 345.9 / 345.7 | 382.5 / 378.1 |
+| a 137-byte key whose first byte is absent | 137 | 86.4 / 88.1 | 1,662.9 / 1,695.2 | 240.6 / 240.5 | 233.4 / 233.6 | 229.3 / 229.1 | 35.0 / 35.0 |
+| a new 32-byte hash key in a map of 4,096 such keys | 30.9 on average | 104.5 / 104.9 | 314.1 / 313.5 | 151.1 / 151.6 | 150.1 / 150.7 | 140.5 / 140.8 | 161.1 / 161.2 |
+
+An earlier run of the base probe, P, G and G+F on the same classes agreed with this one within 10%
+in every cell (at most 9.2%, for the base probe on the 41-byte key whose first byte is absent). It
+refuted the prediction, written before it, that P and G cost the same where
+$`m \le 2`$ (their checks are the same there): G was 7.3% and 4.1% slower than P, and 16.6% in the
+run above, so the cost of G's unconditional final `ascend` depends on code layout. G2 and H were
+added to test that explanation.
+
+The decision rule was fixed before the first measurement: "among the candidates whose m <= 2 class
+times are within 5 per cent of P's, choose the one with the smallest largest ratio to the old probe
+over all design classes; if two are within 5 per cent of each other on that ratio, choose the one
+with fewer source lines". P is the reference because its times are the ones the owner saw.
+
+**DECISION.** G2. On the two classes with $`m = 2`$, P, G2 and H are within 5% of P; G and G+F are
+not. The largest ratio to the base probe over the nine classes is 19.2 for P, 2.70 for G2 and 2.65
+for H, each on the 137-byte key whose first byte is absent. G2 and H are within 5% of each other on
+that ratio, and G2 has fewer source lines.
+
+The table shows what question 32 did not: G2 is slower than the base probe wherever the target
+leaves the trie early inside a long node key. Per move, taking the larger of each class's two rounds'
+ratios, it takes 1.61 times the base probe's time for
+the 41-byte key that leaves after 34 bytes, 1.98 for the 41-byte key whose first byte is absent,
+1.91 for the 137-byte key that leaves after 64 bytes, 2.70 for the 137-byte key whose first byte is
+absent and 1.44 for the hash keys. Where the target exists, or misses only in its last two bytes, it
+is 1.24 to 1.80 times faster. The cause, read in the source: inside a long node key every check is a
+`starts_with` over the rest of that key, up to 34 or 64 bytes on these line nodes, while the base
+probe paid a fixed cost of about 80 ns for its two forks and then stepped over the few existing bytes
+cheaply. G+F would avoid the absent-first-byte classes; the rule excluded it because it was 17% and
+27% slower than P on the new 41-byte key in the two runs.
+
+**ALGORITHM.** One move, in literate form, with the notation of J-261: `⧺` is concatenation and
+`|x|` the length of `x`; a name in angle brackets is a chunk that is defined below its first use.
+Steps 1, 2 and 4 of J-261 are unchanged; step 3 calls a different probe.
+
+```text
+⟨Step 3: probe the parts⟩ ≡
+    zipper.prepare_buffers()                                 ── once per move, as before
+    e₁ ← probe(first)
+    e₂ ← if e₁ = |first| then probe(second) else 0
+
+probe(part) ≡                                                ── descend_to_existing_prefix
+    n ← |part|
+    if n = 0 then return 0
+    ⟨Descend first⟩
+    ⟨Check afterwards: gallop from the end, then bisect⟩
+    ⟨Return to the deepest existing probe position⟩
+
+⟨Descend first⟩ ≡
+    zipper.descend_to(part)                                  ── node-wise; stops before an empty child
+    if zipper.path_exists() then return n                    ── the whole part exists
+
+⟨Check afterwards: gallop from the end, then bisect⟩ ≡
+    (existing, missing, focus, stride) ← (0, n, n, 1)        ── E(existing), ¬E(missing); zipper at focus
+    while missing − existing > 1
+        k ← if stride < n − existing then n − stride          ── galloping
+            else existing + ⌊(missing − existing) / 2⌋       ── bisection
+        if k < focus then zipper.ascend(focus − k)           ── node-wise
+        else zipper.descend_to(part[focus .. k])             ── only from an existing position
+        focus ← k
+        if zipper.path_exists() then existing ← k
+        else (missing, stride) ← (k, 2 · stride)
+
+⟨Return to the deepest existing probe position⟩ ≡
+    if focus ≠ existing then zipper.ascend(focus − existing)
+    return existing                                          ── the zipper stands on part[.. existing]
+```
+
+The zipper never descends from a missing position. After a check finds $`k`$ missing, the next
+position lies below $`k`$ and the zipper ascends to it. A descent follows only a check that found
+its start existing. At the end of the probe the zipper stands on the existing prefix, as it did after
+J-261's probe and after the base probe, so step 4 and every operation after the move see the same
+state.
+
+![One move of the mutation cursor: the write zipper descends over the target first, a galloping search followed by bisection finds the existing prefix when the target does not exist, and the zipper ascends to it; the removed read-zipper probe and the retired rule of J-149 are shown in notes](figures/mutation-cursor-existing-prefix-probe.svg)
+
+The example of J-261 shows the difference: the trie holds the keys "romane" and "romanus", the five
+bytes "roman" are one edge of the root, and every move starts at the root of a cursor whose
+authority prefix is empty.
+
+```text
+ target       what the probe does                                  where the move ends
+ ──────────   ──────────────────────────────────────────────────   ──────────────────────────────────
+ "romanus"    ↓7 ✓                                                 e = 7: the focus is "romanus"
+ "rom"        ↓3 ✓                                                 e = 3: the focus is "rom"
+ "romulus"    ↓7 ✗   6 ✗   5 ✗   3 ✓   4 ✗   ↑3                    e = 3: the zipper stands on "rom";
+                                                                   "romulus" is the virtual focus
+ "romanum"    ↓7 ✗   6 ✓                                           e = 6: the zipper stands on "romanu";
+                                                                   "romanum" is the virtual focus
+
+ legend
+   ↓7    descend_to over the whole part, here 7 bytes, then a check at its end
+   6 ✓   the zipper moves to the first 6 bytes (ascend or descend_to); path_exists() holds
+   6 ✗   the same, and path_exists() does not hold
+   ↑3    the final ascent to the deepest existing probe position, here 3
+   e     the length of the existing prefix that the probe reports
+```
+
+For "romanus" and "rom" one descent and one check suffice, where J-261's probe needed a value lookup
+or three mask tests and steps. For "romanum" the descent enters the node after "roman" and stops
+there with "um" beyond its key "us"; two checks and one ascent of one byte find $`e = 6`$, where
+J-261's probe needed a failed value lookup, seven mask tests and six byte steps. "romulus" leaves the
+root's edge "roman" after three bytes, so the descent cannot leave the root, and the search needs
+five checks where J-261's probe needed a failed lookup and four mask tests: the class in which G2 is
+slower than the base probe.
+
+**EVIDENCE — PMU-006's removal gates.** The removal criterion of the register asks that "an approved
+released PathMap fix passes the same deterministic/generated topology, value, CoW and stack-safety
+gates". The fix is PathMap 0.3.4, the released version that the repository pins without a fork. The
+gates, resolved to the tests that the register and J-150 to J-153 name, ran on the tree of this
+entry with option C:
+
+- deterministic topology and value: J-057's four-operation histories
+  (`native_leaf_extension_four_operation_create_and_set_histories`,
+  `native_leaf_extension_four_operation_single_cursor_histories` and
+  `raw_four_operation_create_history_creates_the_final_path`) and the native cohort of J-150 to
+  J-153 in `rspace::pathmap_mutation::tests`;
+- generated, with the unfiltered generator and its stored seed:
+  `arbitrary_pathmap_writer_images_are_accepted_with_exact_preorder_plans`, whose fixture writes
+  through `GuardedPathMap` and therefore through the cursor, and the generated equivalence property
+  of J-261 with its census;
+- copy-on-write: the snapshot tests of the cursor module, `rspace::guarded_pathmap::` and the eight
+  tests of `rspace::bag::cow_root_publication_tests`, and the equivalence property, which runs half
+  of its sessions on a shared root;
+- stack safety: the 16,384-byte suffix on a 256 KiB stack
+  (`native_leaf_extension_fresh_donor_exact_suffix_and_borrowed_retirement`),
+  `map_algebra_is_stack_safe_for_deep_values_on_a_small_stack` of `models` and the hand-written
+  recursion census of `rholang`;
+- unchanged bytes: the EPathMap canonical fixtures, the serializer goldens and the PathMap 0.3.4
+  differential corpora of `models` and of `rspace_plus_plus`.
+
+Every gate passed, in debug and in release; the counts are in the verification table below. The
+generated equivalence property now counts 53 shapes, 5 of them new for option C's search: a missing
+suffix of one byte (609 occurrences in 1,024 cases), of two bytes (645), of three or more bytes below
+an existing stretch (932), a remaining target missing entirely (3,134) and a missing suffix longer
+than a node key (725). The six shapes of J-261's value lookup and byte loop are gone with that code;
+the 48 other shapes have J-261's counts exactly. The ignored soak of the property ran once in
+release with 65,536 cases: 130,905 sessions and 457,522 compared moves, as in J-261, and each of the
+53 shapes occurred, the rarest 889 times. No run found a disagreement.
+
+**REGRESSION TEST.** `raw_write_zipper_descent_past_dangling_leaves_keeps_the_trie_and_its_snapshots`
+in `rspace::pathmap_mutation::tests` uses only PathMap's public API, with no cursor. Five tries hold
+dangling leaves where both node kinds keep them: in either slot of a line node (a dangling leaf
+beside one valued key, below it and above it), in a byte node at the root (three dangling leaves and
+a valued key, twice), and in a byte node below two shared bytes. For each dangling leaf, once to
+write a value and once to create a dangling path, the test builds the trie, clones it as a snapshot
+and moves a write zipper with
+`descend_to` to the leaf followed by two bytes. It checks that this path does not exist, ascends
+byte by byte to the leaf, and checks that the leaf still exists without children or value. It then
+descends the two bytes again and writes there, a value or a dangling path. Afterwards the map holds
+the new path and the snapshot does not, every dangling leaf and every value is unchanged in both,
+and the value counts are as expected.
+
+The test is not vacuous: three experiments show that it fails when PMU-006 returns.
+
+1. Linked against the released PathMap 0.2.2, which has the defect, the same test body fails in
+   every case with a byte node, with PMU-006's own panic under its first `descend_to`. A scratch
+   crate built the body against 0.2.2 and 0.3.4 side by side.
+2. Against 0.3.4 the body passes, and it reaches the repair. With the byte node's empty-child filter
+   forced to keep every child, in the running test process under gdb, the three cases with a byte
+   node fail with the sentinel panic.
+3. With the line node's two `return None` arms for an empty child sent to the arm that returns the
+   child, again under gdb, the two line-node cases fail the same way.
+
+So the test fails if either half of 0.3.4's repair is undone, and showing it needed no change to
+PathMap's source. It sits beside `raw_four_operation_create_history_creates_the_final_path`, which
+holds J-057's creation histories.
+
+**RED CONTROLS.** Each is a local edit of `pathmap_mutation.rs` that is not committed, run in debug
+and then undone (the restored file is compared with the delivered one byte by byte).
+
+1. *The search stops one byte short*: `while missing - existing > 1` becomes `> 2`. Both equivalence
+   tests fail, and nothing else in their selection does (0 passed, 2 failed, 1 ignored). The sweep
+   fails at its step 17, on a two-byte part whose first byte exists: the loop never runs, and the
+   faulted probe reports no existing byte where the oracle reports one. The generated test shrinks
+   to a dangling path of six bytes and a move that continues it by three more: the checks at
+   distances 1, 2 and 4 from the end leave one position unprobed, and the faulted probe reports 5
+   bytes against 6.
+
+2. *No ascent after a missing last probe*: `if focus != existing` becomes `if focus == existing`.
+   The probe still reports the right length, but the zipper stays on the last probe position
+   whenever that position is missing, which is the violation that `MutableFocusBeforeMissingEdge`
+   describes. Of the 24 tests of the cursor's module that run, 17 fail, the same 17 in each of ten
+   runs of one faulted build: the two equivalence tests, which compare the focus path after every
+   move; both four-operation histories; the original-order property; and 12 other tests of the
+   native cohort. They fail at the comparison of the two cursors or at the production assertion
+   "materialization establishes the selected path". Seven pass: the four `raw_*` tests, which use
+   no cursor, the regression test among them; the fresh-donor test, which never calls the probe;
+   and two other tests of the native cohort, which were not examined.
+
+   A test that writes through the faulted cursor can pass, and for that reason the control is
+   confined to the cursor's module. `create_path` and `set_val` take the suffix that they
+   materialize from the length of the zipper's own path. After a faulted move over an entirely
+   missing target the zipper stands on the target's first byte, so they graft the rest of the
+   target below that byte, and the selected path is created exactly. Only when the missing
+   remainder is a single byte is nothing created, and the production assertion fails. A first,
+   wider selection (the cursor's module, `rspace::guarded_pathmap::` and the codec property)
+   showed the consequence: 41 tests failed in the first two runs and 42 in the nine that followed.
+   The added test, `live_write_generated_gateway_observations`, sets a value at a generated path
+   of 0 to 256 bytes in an empty map, 32 cases with a fresh seed in every run, and fails only for
+   a path of one byte: a chance of $`1 - (256/257)^{32} \approx 0.117`$ per run. It failed in the
+   third run; proptest stored that seed, which made it fail in the eight runs after it. The stored
+   seed was removed again and is not part of this change. In the cursor's module every outcome
+   under the fault is fixed: by fixed inputs; by a deterministic generator without stored
+   failures; or, for the original-order property, by its check of the zipper's position after
+   every move, which a case passes only when every relative path that it generates is empty, so
+   that a run of its 128 cases passes with a probability below $`10^{-200}`$.
+
+**RESULT — allocations.** One move with 41-byte keys makes exactly the calls and bytes of J-261's
+"After" column in every row, and `one_cursor_move_allocates_nothing_of_its_own` passes: option C
+allocates nothing of its own either. The caller profile's allocation counts are the same in all 40
+processes of each build. Against J-261's changed build, 15 of its 16 rows are equal. The insert and
+removal of a new 137-byte key makes one call and 247 bytes fewer per pair: 5 calls and 1,228 bytes
+fewer than the base, where J-261's probe saved 4 calls and 981 bytes. The difference is the write
+zipper's path buffer, which `descend_to` extends by a whole key in one `extend`
+(`write_zipper.rs:1050`) and `descend_to_byte` one byte at a time. The buffer starts at
+`EXPECTED_PATH_LEN` = 64 bytes, and a `Vec` grows to the larger of twice its capacity and what it
+needs.
+
+| Build | Growth of the path buffer on the 137-byte insert | Calls | Bytes |
+|---|---|---:|---:|
+| base | one `descend_to` over 135 bytes, then 2 more bytes: to 135, then to 270 | 2 | 405 |
+| J-261 | byte steps over the 135 existing bytes: to 128, then to 256 | 2 | 384 |
+| this entry | one `descend_to` over the whole 137-byte target: to 137 | 1 | 137 |
+
+With the base's read zipper (4 calls and 960 bytes on a 137-byte key, J-261), these rows predict 5
+calls and 1,228 bytes for this entry against the base, 1 call and 247 bytes against J-261, and 4
+calls and 981 bytes for J-261 against the base. All three agree with the measurement to the byte.
+
+**RESULT — time.** The caller profile of J-261 ran 40 rounds, each with one process of the base
+build (`3141805fc`, the probe through two read zippers) and one of this entry's build, in alternating
+order, pinned to one idle core (core 27 of the campaign's cores). The figures are the medians over
+the rounds of each process's median batch, in ns per operation; the ratio is taken within each round,
+and "C faster" counts the rounds in which this entry's build was faster. The last three rows were
+added to the profile by this entry to measure the classes where the design table shows G2 slower
+than the base probe. They were outside the acceptance, which was fixed before the run: no workload
+of the first eight with a median ratio above 1, and the two inserts of a new key below a long
+existing prefix below 1.
+
+| Workload and its operation | Before | After | Ratio: median (smallest to largest) | C faster | Sign test $`p`$ |
+|---|---:|---:|---:|---:|---:|
+| one `BagDelta` of 64 endpoints applied; half of them add a key | 13,632.4 | 10,939.1 | 0.803 (0.774 to 0.877) | 40 of 40 | $`1.8 \times 10^{-12}`$ |
+| one `BagDelta` of 1,024 endpoints applied; half of them add a key | 201,897.2 | 159,442.3 | 0.790 (0.754 to 0.813) | 40 of 40 | $`1.8 \times 10^{-12}`$ |
+| one `BagDelta` that lowers 1,024 counts: the control | 143,252.7 | 142,103.6 | 0.992 (0.911 to 1.197) | 31 of 40 | $`6.8 \times 10^{-4}`$ |
+| `Bag::insert_many` of a resident 41-byte key | 311.6 | 180.5 | 0.576 (0.555 to 0.647) | 40 of 40 | $`1.8 \times 10^{-12}`$ |
+| `Bag::insert_many` of a resident 137-byte key | 569.4 | 339.5 | 0.598 (0.557 to 0.643) | 40 of 40 | $`1.8 \times 10^{-12}`$ |
+| insert and remove a **new** 41-byte key below 39 existing bytes | 1,084.5 | 937.9 | 0.866 (0.820 to 0.974) | 40 of 40 | $`1.8 \times 10^{-12}`$ |
+| insert and remove a **new** 137-byte key below 135 existing bytes | 1,449.0 | 1,195.6 | 0.826 (0.788 to 0.902) | 40 of 40 | $`1.8 \times 10^{-12}`$ |
+| one `Bag::try_from_sorted_unique` of 1,024 keys | 226,399.5 | 145,877.0 | 0.644 (0.586 to 0.666) | 40 of 40 | $`1.8 \times 10^{-12}`$ |
+| insert and remove a 41-byte key whose first byte is absent | 8,823.8 | 8,789.2 | 0.999 (0.927 to 1.179) | 21 of 40 | 0.88 |
+| insert and remove a 137-byte key whose first byte is absent | 28,229.9 | 28,556.4 | 1.016 (0.943 to 1.247) | 8 of 40 | $`1.8 \times 10^{-4}`$ |
+| insert and remove a new 32-byte hash key in a Bag of 4,096 such keys | 6,951.8 | 6,915.7 | 0.997 (0.934 to 1.225) | 22 of 40 | 0.64 |
+
+The acceptance is met: every one of the first eight workloads is faster, and the two that J-261 made
+slower, 1.847 and 3.060 times the base, are now 0.866 and 0.826, faster in every round. Option C is
+the faster choice in the sense of decision 32. The two-sided exact sign test (Dixon and Mood, 1946)
+gives the probabilities in the last column for so uneven a split of 40 rounds when both builds are
+equally often faster. The control never probes and allocates the same in both builds, yet it is again
+about 1% faster in most rounds (J-261: 0.990, 36 of 40); as in J-261, no difference below about 2%
+is interpreted. The host was busy with other workers' builds: the 1-minute load average was between
+6.21 and 16.68 during the series, and the measured core was 90.4% idle before it and 97.4% after it.
+
+Three results were not as predicted. The resident inserts and the smaller delta were faster than
+their predicted ranges, which scaled J-261's ratios by the design table's differences per move. An
+insert saves more than one move's difference (131 ns per insert of a 41-byte key against 62 to 63 ns
+per cold move; 230 ns at 137 bytes against 149 to 152 ns), because each `Bag::insert_many` opens a
+cursor whose constructor makes a move of its own (J-261); the constructor's share, and the cause for
+the delta, were not measured. The removals of the five insert-and-remove workloads make no probing
+move: each pair of the 41-byte, hash and absent-first-byte workloads saves exactly 2 calls and 576
+bytes, the cost of one probing move, so the prediction that a faster probe of the removal would
+offset a slower one of the insert was wrong. And the 137-byte key whose first byte is absent is 1.6%
+slower in its median ratio (326 ns per pair, 32 of 40 rounds slower), where the design table predicts
+about 146 ns per pair. That workload is G2's slowest class; it is reported here and to the owner, and
+it is not one of the eight workloads of the acceptance. The 41-byte and hash variants show no
+difference.
+
+**RETIRED — the rule of J-149, and what stays.** Decision 32 retires the rule that mutable descent
+never enters a missing edge, the read-before-descent discipline of J-149 that guarded PathMap 0.2.2's
+defect. Inside a move the write zipper now stands on missing paths. What J-149's rule guaranteed at
+the move's boundary still holds and is tested:
+
+- the existing prefix is exact: after every move the equivalence property of J-261 compares the
+  focus with the longest prefix of the target that an independent model of the trie holds, and with
+  the base's read-zipper probe; this is the comparison that the obligation `ReadSelectionExact` of
+  `PathMapLeafExtension.v` asks of a native binding;
+- at the end of every move, and so before a prefix-rooted callback starts, the zipper stands on the
+  existing prefix: the same tests compare the focus path, and the second red control shows that
+  they fail when the final ascent is lost; this is what `MutableFocusBeforeMissingEdge` asks.
+
+Both obligations bind the result of a move. The model has no state for the position of the zipper
+inside a move: its theorem `mutation_before_extension_stays_at_existing_boundary` speaks of the
+focuses at which a mutation opens, and the boundary of `ReadSelectionExact` is still found by
+reading, now through `path_exists()` of the write zipper. The model's README worded
+`MutableFocusBeforeMissingEdge` as "mutable selection stops before the first absent edge", which
+read as a rule about navigation; that row is restated for the focus at which a mutation opens. No
+theory file changes. Everything else of the local layer of PMU-006 stays: the value-free donor and
+its borrowed graft (`materialize_missing_suffix`), whose removal is J-260's open option D1; the read
+preflight of exposed removals; graft destinations established first; and the virtual focus. The
+teardown probe `descend_to_rightmost_leaf` of `guarded_pathmap.rs` still forks two read zippers
+(J-261).
+
+**CORRECTION.** Dated amendments at the end of J-149 and of J-261 record the retirement and the
+replaced probe. The figure that J-261 embedded was redrawn for this entry and is embedded above; J-261
+now points to it. The status of PMU-006 in the
+[upstream register](#upstream-pathmap-integration-request-register) records that the probe's part of
+the adapter was removed after its gates passed, and that the rest of the adapter remains.
+
+**STATUS OF THE CLAIMS.** Nothing is proved by this entry: no theorem is added and no theory file
+changes; one row of the formal model's README is restated, as said above. Tested: the equivalence of
+the probes (the property with 1,024 cases, the sweep and the soak),
+the gates of PMU-006 listed above, the regression test and its three experiments, the allocation
+counts of one move, and the unchanged bytes. Measured: the design table and the caller profile, on a
+busy host. Derived by reading PathMap's source, and not checked by a machine: the three facts about
+PMU-006, the monotone search and its check counts, the two physical effects on shared tries and the
+account of the path buffer's growth, whose predictions the allocation counts confirm.
+
+**PATHMAP LEARNING.**
+
+- PathMap 0.3.4 lets a write zipper descend past a dangling leaf. Its `descend_to` stops at the
+  deepest node it can enter, keeps the rest of the key as a path that does not exist, and creates
+  nothing; `path_exists()` then tells whether the whole key exists.
+- Existence along a key is monotone, so the existing prefix of a key that a write zipper has already
+  descended over can be found with about $`2 \log_2 m`$ checks, by ascents and short descents.
+- A check inside a long node key compares the rest of that key. A search that ends early in a long
+  key therefore costs more than a read zipper's byte steps over a few existing bytes.
+- `descend_to` on a write zipper extends its path buffer once per call, while `descend_to_byte`, the
+  trait default, extends it one byte at a time; a long key reached in one descent grows the buffer at
+  most once.
+- A descent whose existing prefix ends exactly at a child node enters that child for writing, and on
+  a shared trie copies it.
+
+**VERIFICATION BOUNDARY.** The checks ran on the tree of this entry, built on `3141805fc`, and on
+`3141805fc` itself where a row says "base"; none ran on an export through the landing gate. The
+design rows ran a scratch harness built with the base's production code. Three kinds of rows ran
+code built before `rustfmt` re-wrapped two lines of the cursor's test module, a change of layout
+only: the first row; the three rows of the regression test's experiments, whose scratch crate holds
+the test body as it was before the re-wrap; and the allocation and time rows. The changed tree's
+binary of those rows is byte-identical to the one that the release row of the focused run built
+from the final text (the same SHA-256), and their base rows ran the base's production code under
+this entry's test file, which holds the test and the workloads. Every other row ran on the final
+text.
+
+| Check | Scope | Result | Log | SHA-256 |
+|---|---|---|---|---|
+| the cursor's module, with the census of the equivalence property | changed tree, debug, `--lib -- rspace::pathmap_mutation:: --nocapture --test-threads 1` | 24 passed, 0 failed, 2 ignored (the unwind child and the soak); 1,024 cases, 7,170 compared moves, 53 of 53 shapes | `07-candidate-debug-cursor-module.log` | `ac1998f0cd08610ebeea06e862d65efcd968cbb57585b138f19ac85d5cc4d28f` |
+| the soak of the property | changed tree, release, 65,536 cases | 1 passed; 130,905 sessions, 457,522 compared moves, 53 of 53 shapes | `20-candidate-release-probe-soak.log` | `f135f90f5c9aee7c33802704a35791e6f17b4376fa5340a8a7ed8ef6abd805ad` |
+| the regression test's body against two PathMap releases | scratch crate, debug, PathMap 0.2.2 and 0.3.4 side by side | 8 passed, 4 failed: with 0.2.2 the three byte-node cases and the test of all cases, each with the sentinel panic; all six tests pass with 0.3.4 | `09-pmu006-differential.log` | `a4cd6075563797eb65c2115b2ff5dea459d3bff8547393ea73fad14279cbbf6b` |
+| the byte node's repair undone under gdb | the same crate's test binary, PathMap 0.3.4, one case per process | the three byte-node cases fail with the sentinel panic; the two line-node cases pass | `10d-gdb-pmu006-dense-fault-single.log` | `530518c81067931534b0d81d2553f8d4dfb25068eb6f11cee8ca16f9f86d99c0` |
+| the line node's repair undone under gdb | the same | the two line-node cases fail with the sentinel panic; the three byte-node cases pass | `10h-gdb-pmu006-line-fault-arm-start.log` | `b7a97751a8b82241aabe582456684886aa688e41af9c4d1b4b0b9a45049a82e5` |
+| red control 1 | changed tree with the search stopping one byte short, debug, `--lib -- write_zipper_probe_matches` | 0 passed, 2 failed (the two equivalence tests), 1 ignored | `15-red-control-1.log` | `6ce4bfa7b46f42bbd177c09dd68b5a477b0b734adb5012514e75867d4effa2a7` |
+| red control 2 | changed tree without the final ascent, debug, `--lib -- rspace::pathmap_mutation::`, one build run ten times | 7 passed, 17 failed, 2 ignored in every run; one failing set | `16d-red-control-2-cursor-module.script.txt` | `9a5aaa907ec9998e6fb6e7a1c49286b4c24dd49e0294d880e85ba4a051a647b5` |
+| red control 2 on the wider selection | the same fault; the cursor's module, `rspace::guarded_pathmap::` and the codec property; one run | 34 passed, 41 failed, 7 ignored | `16b-red-control-2.log` | `5e4dbcd72426c81ff3280cdbc4f14674082e492d14ec035c74ea16709e2ea0ef` |
+| the same | one build run ten times | 41 failed in the first run and 42 in the nine others | `16c-red-control-2-repeat.script.txt` | `b0422a77d21d34f2251953921bf717f2d309d960e5fe22de5c5ce35c5899932e` |
+| the focused run of `rspace_plus_plus` | changed tree, debug: `--lib`, `bag_spec`, `bag_allocation_spec`, `serializer_byte_goldens`, `bag_native_algebra_corpus` | 1,173 passed, 0 failed, 17 ignored | `21-final-debug-g1.log` | `074386f986f4335eb51810cb8a7b33755944a3614149bf9d7abb9ad2aecfb422` |
+| the same | changed tree, release | 1,173 passed, 0 failed, 17 ignored | `22-final-release-g1.log` | `2294ce6687affd198a9903790aa976528531a98244c47568d6a6acdfb6f951c2` |
+| the allocations of one move | base, release | the base's figures of the allocation result; the test fails, as it must at the base | `12a-base-release-cursor-move-allocations.log` | `1fe442d1384034500c184f03d66073ea339bb48b1e2c121186f83ee857bc748b` |
+| the same | changed tree, release | 1 passed; the figures of J-261's "After" column | `12b-candidate-release-cursor-move-allocations.log` | `c0fda8791c03d66d3eeb72dc79a1017e746743a7e729742526089f4b1adbcb3c` |
+| the paired caller profile | both builds, release, 40 rounds on one pinned core | the time table and the allocation counts of the callers | `13-paired-profile-series.log` | `624dfd9fa509111226e0eadf3e610fca5bb8b94935c53fedecd7cf60c717a68a` |
+| the design table, earlier run | base, release, scratch harness on one pinned core: the base probe, P, G and G+F | within 10% of the later run in every cell | `04-design-profile.log` | `70a2cecefefc9fc01bccefbbfcb789d02bfeb6b89e95d108254288313cfafde5` |
+| the design table, the run with all five forms | the same harness | the design table | `06-design-profile-variants.log` | `69dccfc3a3702bf47ad43277251d04a47d5462c98a9d0e1d0cf7762b23a10232` |
+| 14 PathMap test targets of `models` | changed tree, release | 202 passed, 0 failed, 1 ignored | `17-candidate-release-models.log` | `ad73d09b444a4a2135eb929c1695460adb47ebba7bd62303bbe652f407ed2afc` |
+| 13 of those targets | changed tree, debug | 184 passed, 0 failed, 1 ignored | `18a-candidate-debug-models.log` | `a420de0e6bf84e7b5e83f9cbb08602e3722188e92f6ccb2da4f1611a9910f856` |
+| the fourteenth, `epathmap_algebra` | changed tree, debug | 18 passed, 0 failed, 0 ignored, in 4,741 s | `18c-candidate-debug-models-epathmap-algebra.log` | `2b4ad4489a157701f798ce7edcc6404ea7fd5a20e5bba00f431c0680840f5803` |
+| clippy, `--all-targets` | changed tree | 120 diagnostics, the same as at the base; none in an added line | `23-final-clippy.log` | `a83dab18e647eeab249c0812bb43509d0cd93b7e78fb1bf95f2920727be6d333` |
+| the same | base | 120 diagnostics | `24-base-tree-clippy.log` | `4bf3e1ceb2e49b4ff83e83856bae9703cf812b52c9015a4f8f6cac7f395f9405` |
+| the hand-written recursion census of `rholang` | changed tree, debug | 13 passed, 0 failed, 0 ignored | `19-candidate-debug-rholang-recursion-census.log` | `a9f13fd1f5701c5551d7ff23ee18e843bcad59dec73720baf6c4704f8f1fc8a7` |
+
+These are agent-run results; independent review and the approved pgmcp verification recipe remain
+required.
+
+**BOUNDARY.** No persisted byte, wire message, physical format or consensus identity changes: the
+probe decides only how the cursor learns $`e(t)`$ and where its zipper stands during a move, and the
+EPathMap canonical fixtures, the serializer goldens and the PathMap 0.3.4 differential corpora pass
+unchanged. PathMap is neither patched nor forked, and no dependency changes. The cursor's virtual
+focus, its materialization of a missing suffix, its removals and the teardown are unchanged. One
+workload that this entry added outside the acceptance, the insert and removal of a 137-byte key whose
+first byte is absent, is 1.6% slower; it is reported to the owner. The raw figures of the tables are
+in
+[`pathmap-cursor-probe-write-zipper-2026-11-16.tsv`](../stack-safety/measurements/pathmap-cursor-probe-write-zipper-2026-11-16.tsv),
+in the tables whose names begin with `descend_first_`.
+
+Cited works: J. L. Bentley and A. C.-C. Yao, "An almost optimal algorithm for unbounded searching",
+*Information Processing Letters* 5(3):82–87, 1976,
+[doi:10.1016/0020-0190(76)90071-5](https://doi.org/10.1016/0020-0190(76)90071-5), for the galloping
+search; G. Huet, "The Zipper", *Journal of Functional Programming* 7(5):549–554, 1997,
+[doi:10.1017/S0956796897002864](https://doi.org/10.1017/S0956796897002864), for the cursor that
+holds a focus and its path; D. R. Morrison, "PATRICIA—Practical Algorithm To Retrieve Information
+Coded in Alphanumeric", *Journal of the ACM* 15(4):514–534, 1968,
+[doi:10.1145/321479.321481](https://doi.org/10.1145/321479.321481), for the path-compressed trie;
+W. J. Dixon and A. M. Mood, "The Statistical Sign Test", *Journal of the American Statistical
+Association* 41(236):557–566, 1946,
+[doi:10.1080/01621459.1946.10501898](https://doi.org/10.1080/01621459.1946.10501898), for the test
+of the paired rounds.
+
 ## Upstream PathMap integration request register
 
 This register separates local integration code from changes worth proposing to PathMap's
@@ -23495,7 +24593,7 @@ own performance requirements are not deferred by recording a request.
 | PMU-003 | Construction API; **candidate, profile before proposing** | `models/src/rust/epathmap_trie_codec.rs::decode`/`decode_with` and `rspace++/src/rspace/bag.rs::Bag::from_compact_bytes` validate ACT, then reconstruct a live `PathMap` by replaying endpoints through public insertion and `create_path` APIs. | Consider a fallible `PathMap` constructor or write-zipper graft operation from an already validated canonical ACT plan, preserving prefix compression and value-free endpoints without a `Vec` projection or per-key reparsing. The API must not bypass value decoding/validation owned by the caller. | Compare endpoint replay with plan-to-trie construction over deep lines, wide branches, shared prefixes, value-free endpoints, Set, Map, and Bag; require identical zipper topology, lookups, algebra/lattice behavior, CoW sharing, merkleization, drop safety, and consensus encodings. | Adopt only if measurement shows a material win and upstream supplies topology/CoW equivalence; otherwise retain the simpler public insertion route and mark the request rejected. |
 | PMU-004 | Correctness + performance API; **local correctness implemented; upstream traversal fusion is optional** | `models/src/rust/epathmap_trie_codec.rs::layout_with_certified_value_count` emits zero ACT markers; `encode_with_layout` separately traverses logical values in zipper order, including the root. There is no current value-address map. Certified counts avoid an extra counting pass; generic callers retain one. | Add a fallible occurrence-aware canonical ACT emission cursor/callback supplying logical endpoint order and borrowed values exactly once. Its result must be independent of allocation addresses, physical sharing and mapper re-entry, preserve value-free topology and compose with checked preflight/sinks. | `formal/rocq/actree03_completeness/theories/Epm1PositionalAssociationV6.v` proves zero-sentinel and positional source/ACT lockstep; its mutants reject pointer collapse, ordinals, skipped/duplicated/root endpoints and publication faults. J-155 retains fresh V5/V6 dependent kernel results. Shared/independent graft and exact-byte tests remain the required native bindings; fusion still requires measured time/allocation evidence. | A released occurrence-aware API passes the same positional, byte, sharing, failure and resource gates and replaces the separate body traversal. It does not remove a currently used address map or transfer transaction policy to PathMap. |
 | PMU-005 | Stack-safety + ownership + allocation API; **demonstrated need against PathMap 0.2.2, unchanged in 0.3.4, measured local guard active** | `rspace++/src/rspace/guarded_pathmap.rs::AnchorRoot` owns a raw `PathMap<V>` behind the guard's outer `Arc`; `drain_pathmap_observed` supplies the reverse-prune zipper PDA, temporary immediate-parent barriers, guarded builders/iterators, and closure of every detached subtree before an owned raw map can fall out of scope. The barriers prevent recursive detached-subtrie destruction but split compressed line-list nodes. | Make destruction of arbitrary branching and non-branching `PathMap` topology iterative in the crate itself. Prefer intrinsic iterative `Drop`; otherwise add a fallible, nonallocating consuming physical-node drain whose owned temporaries remain stack-safe on success, sink error, panic, and early exit. It must visit each stored value exactly once, preserve CoW siblings and shared snapshots, avoid whole-version cloning and per-logical-byte barriers, and compose safely with replacement, join, meet, subtract, restrict, graft, and destructive subtree operations. If public finalization is explicit, unique-root authority must be race-free and failure must never let a nonempty raw subtrie reach recursive `Drop`. | PathMap 0.2.2 source inspection demonstrates the recursive-drop boundary; 0.3.4 keeps it (`src/line_list_node.rs:59-80`), and pgmcp experiment 425 measures the 256 KiB stack overflow on both releases. Local Rocq proves 18 invariants and rejects 19 causal mutants; Verus proves edge/payload conservation; TLA+ and Loom cover outer-anchor schedules. Deep line/dense/comb/root/topology-only tests pass on a 256 KiB stack with exact payload-drop counts and failure/alias coverage. Four teardown geometries measure time exponents 0.95785–0.98911, but headless Heaptrack attributes 181,708 temporary line-list splits to barriers for the realistic size-256 case; see J-052 and its measurement report. | A released PathMap version passes the same fixed-stack, ownership, topology, failure, CoW, exactly-once disposal, geometric time, and allocation gates without per-logical-byte barrier churn. The integration can then remove its generic reverse-prune compatibility layer without allowing raw recursive-drop authority to escape. |
-| PMU-006 | Mutation correctness; **reproduced against PathMap 0.2.2; fixed in released 0.3.4 (upstream `06d10991a3`); local adapter active until the removal criterion is qualified** | `NativePathCursor` and shared existing-boundary materialization protect guarded/EPathMap creation; exposed removals use read preflight and grafts establish their destination first. | Support arbitrary dangling-path creation and extension, including related value insertion, without mutable descent through an immutable empty sentinel. Preserve existing values, siblings, zipper semantics and CoW snapshots independently of insertion order. | J-057 retains the original four-operation failure; `rspace++/tests/support/pathmap_codec_validated_plan.rs::arbitrary_pathmap_writer_images_are_accepted_with_exact_preorder_plans` keeps the unfiltered generator and `rspace++/proptest-regressions/support/pathmap_codec_validated_plan.txt` keeps seed `9a6e97c52636b423eab32ba35a95b29a94015e85b3a8a9086d19f102da382efa`. J-150–153 record formal models, original-order properties, CoW/ownership controls and focused native passes. Complete integration/performance and private-callee bindings remain distinct gates. | An approved released PathMap fix passes the same deterministic/generated topology, value, CoW and stack-safety gates; the corresponding local adapter can then be removed. Neither a fork nor weakening the property generator is authorized. |
+| PMU-006 | Mutation correctness; **reproduced against PathMap 0.2.2; fixed in released 0.3.4 (upstream `06d10991a3`); the cursor's read-before-descent rule removed on 2026-11-18 after its gates passed (J-262); the rest of the local adapter active until the removal criterion is qualified for it** | `NativePathCursor` and shared existing-boundary materialization protect guarded/EPathMap creation; exposed removals use read preflight and grafts establish their destination first. Since J-262 the cursor's probe descends past dangling leaves on 0.3.4's repaired descent and checks afterwards; `rspace::pathmap_mutation::tests::raw_write_zipper_descent_past_dangling_leaves_keeps_the_trie_and_its_snapshots` fails if the defect returns. | Support arbitrary dangling-path creation and extension, including related value insertion, without mutable descent through an immutable empty sentinel. Preserve existing values, siblings, zipper semantics and CoW snapshots independently of insertion order. | J-057 retains the original four-operation failure; `rspace++/tests/support/pathmap_codec_validated_plan.rs::arbitrary_pathmap_writer_images_are_accepted_with_exact_preorder_plans` keeps the unfiltered generator and `rspace++/proptest-regressions/support/pathmap_codec_validated_plan.txt` keeps seed `9a6e97c52636b423eab32ba35a95b29a94015e85b3a8a9086d19f102da382efa`. J-150–153 record formal models, original-order properties, CoW/ownership controls and focused native passes. Complete integration/performance and private-callee bindings remain distinct gates. | An approved released PathMap fix passes the same deterministic/generated topology, value, CoW and stack-safety gates; the corresponding local adapter can then be removed. Neither a fork nor weakening the property generator is authorized. |
 | PMU-007 | Cursor correctness; **reproduced on PathMap 0.2.2; fixed in released 0.3.4 (upstream `5f7fa2a`); local mask-based traversal active** | `rspace++/src/rspace/pathmap_mutation.rs::NativePathCursor::descend_first_byte` and guarded topology observers select an edge from the current child mask. | Native read `descend_first_byte` must remain within the current logical prefix: a value at `[0]` and dangling sibling `[1,0]` must not invent `[0,0]`. Preserve CoW snapshots and agreement between point, mask and optimized traversal. | J-150 preserves the original-order failure, independent point/mask diagnosis and corrected native cohort; `target/verification/pathmap-leaf-cursor-native-r1.log` is the negative and `pathmap-leaf-cursor-native-r4.log` the qualified cohort. Implementation coordinate `7b16c675a`; J-155/J-156 supply subsequent library evidence; the upstream repair is in 0.3.4 (`src/zipper.rs:1742-1746`). | A released correction passes direct point/mask/optimized traversal and compressed value/sibling differentials. Replace the local child-selection policy only after equivalent topology, CoW and fixed-stack gates pass. |
 | PMU-008 | Removal correctness; **reproduced on PathMap 0.2.2; fixed in released 0.3.4 (upstream `02afb73523`); descendant-supported policy active** | `rspace++/src/rspace/pathmap_mutation.rs::NativePathCursor::remove_val` delegates to `guarded_pathmap.rs::remove_value_preserving_path`. This is distinct from `rhoapi_ext.rs::native_remove`, which performs a presence check then native map removal. | Removing a value while retaining its path must not create a duplicate empty child when a same-key descendant already preserves it. Indexed, sequential and point readers must agree after removal; preserve sibling values, counts and CoW. | J-150 gives the dangling-descendant negative, root/absent/terminal distinctions, formal residual-support premise and positive native/teardown controls. Implementation coordinate `7b16c675a`; the maintained import gate in J-157 rechecks the extended leaf model. Logical proofs do not imply arbitrary private-callee unwind safety. | A released removal fix passes the same dangling-descendant, reader-agreement, topology/value/count, CoW and fixed-stack teardown gates; then remove the conditional native-flag policy. |
 | PMU-009 | Native lattice join; **shared dangling-edge panic reproduced on PathMap 0.2.2; fixed in released 0.3.4; local zipper union active** | Set and map union share `join_exact_with_grafts`; unit values specialize the existing exact-value merge while topology is tracked independently. | Preserve shared dangling edges in dense `pjoin` and `join_into` even when both optional cofree components are absent; do not conflate an existing edge with an inhabited payload. | J-153: minimized set fixture, saved property seed, source/backtrace, eight unit-union proof reports and 23 passing EPathMap tests. `join_into` shared the failing assumption in 0.2.2; 0.3.4 handles it in both (`src/dense_byte_node.rs:2076-2082`, `:2172`). The raw port in pgmcp experiment 425 does not reproduce the 0.2.2 panic, so removing the local union first needs a diagnostic reproducer. | A released native union passes the same exact-topology, value, count, CoW and original-order tests and measured performance gates; retain the map exact-value contract independently. |

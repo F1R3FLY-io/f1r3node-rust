@@ -1,0 +1,118 @@
+@startuml mutation-cursor-existing-prefix-probe
+' ============================================================================
+' One move of the shared mutation cursor (NativePathCursor::move_to_path in
+' rspace++/src/rspace/pathmap_mutation.rs), as the PathMap engineering journal
+' describes it in its entry of 2026-11-18 (J-262): the write zipper descends
+' over the whole target first, and the cursor determines afterwards how much
+' of it exists. The probe through two forked read zippers (removed on
+' 2026-11-16, J-261) and the rule of J-149 that kept the write zipper off
+' missing paths (retired on 2026-11-18, J-262) are shown in notes.
+'   BLUE   #BBDEFB  a step of the move that the entry does not change
+'   YELLOW #FFF9C4  a question that the cursor asks its write zipper
+'   GREEN  #C8E6C9  the descent first: node by node over the whole part; in
+'                   PathMap 0.3.4 it stops at the last existing node and
+'                   creates nothing (its note is #E8F5E9)
+'   AMBER  #FFE0B2  the check afterwards: a galloping search from the end of
+'                   the part, then bisection, only for a part that does not
+'                   exist (its note is #FFF3E0)
+'   RED    #FFCDD2  the removed probe through two read zippers, with its
+'                   allocations
+'   PURPLE #E1BEE7  the retired rule of J-149 and the regression test that
+'                   replaces it
+'   GREY   #CFD8DC  the virtual focus of a target that does not exist
+' The times are those of J-262: cold moves of a release build on one pinned
+' core. The legend is plain prose: this PlantUML build does not typeset LaTeX
+' in the legend of an activity diagram.
+' ============================================================================
+skinparam backgroundColor #FAFAFA
+skinparam defaultFontName "DejaVu Sans"
+skinparam shadowing false
+skinparam ArrowThickness 1.4
+skinparam ActivityBorderColor #455A64
+skinparam ActivityDiamondBackgroundColor #FFF9C4
+skinparam ActivityDiamondBorderColor #455A64
+skinparam NoteBorderColor #455A64
+skinparam PartitionBorderColor #455A64
+
+title <b>One move of the mutation cursor</b>\nthe write zipper descends over the target <latex>t</latex> first and checks afterwards how much of it exists;\nthe probe forks no read zipper and makes no allocation of its own
+
+start
+:target <latex>t</latex> = the cursor's authority prefix
+followed by the relative path of the move;<<#BBDEFB>>
+:ascend the write zipper to the longest prefix
+that its path shares with <latex>t</latex>;<<#BBDEFB>>
+note right #FFCDD2
+  <b>Removed on 2026-11-16 (J-261)</b>
+  Here the cursor forked a read zipper at the write focus,
+  borrowed that focus as a trie reference, forked a second
+  read zipper from it and called ""descend_to_existing"".
+  The second read zipper allocated its two buffers on every
+  move that had bytes left: <b>2 allocation calls, 576 bytes</b>,
+  and more when a part was longer than 64 bytes; all of it
+  was freed again when the move returned.
+end note
+partition "the probe: first for what is left of the authority prefix, then,\nif all of that exists, for the relative path; each of the two is a part" {
+  :""descend_to(part)"": the write zipper walks
+  the whole part node by node;<<#C8E6C9>>
+  note left #E8F5E9
+    <b>Descend first</b>
+    In PathMap 0.3.4 a mutable descent never enters an
+    empty child: it stops at the last existing node and
+    keeps the rest of the part as a path that does not
+    exist. No node is created. A resident 41-byte key
+    takes 78 ns per cold move, against 140 ns before.
+  end note
+  note right #E1BEE7
+    <b>Retired on 2026-11-18 (J-262)</b>
+    J-149 required the read-side boundary decision to
+    precede mutable descent, because PathMap 0.2.2
+    panicked on a mutable descent into an empty child
+    (PMU-006). 0.3.4 fixes it, and the regression test
+    ""raw_write_zipper_descent_past_dangling_leaves_""
+    ""keeps_the_trie_and_its_snapshots"" fails with
+    0.2.2's panic if the defect returns.
+  end note
+  if (""path_exists()"": does the whole part exist?) then (yes)
+    :the existing prefix is the whole part;<<#C8E6C9>>
+  else (no)
+    repeat
+      :move the zipper to the next probe <latex>k</latex>:
+      first <latex>|\mathrm{part}| - 1, |\mathrm{part}| - 2, |\mathrm{part}| - 4, \ldots</latex> (galloping),
+      then the middle of the open interval (bisection),
+      with ""ascend"" or ""descend_to"";<<#FFE0B2>>
+    repeat while (""path_exists()"" decides the probe; does an\ninterval of more than one byte remain?) is (yes) not (no)
+    :""ascend"" to the deepest existing probe,
+    unless the zipper already stands on it;<<#FFE0B2>>
+    note right #FFF3E0
+      <b>Check afterwards</b>
+      Existence is closed under prefixes, so the search
+      finds the existing prefix with about <latex>2 \log_2 m</latex>
+      probes for a missing suffix of <latex>m</latex> bytes.
+      Each probe compares the rest of the node's key.
+      Cold moves: a new key with 2 of 41 bytes missing
+      97 ns against 120 ns before; a 41-byte key whose
+      first byte is absent 169 ns against 86 ns before.
+    end note
+  endif
+}
+if (was every byte of <latex>t</latex> reached?) then (yes)
+  :the focus is <latex>t</latex>:
+  the cursor stands on an existing path;<<#BBDEFB>>
+else (no)
+  :the zipper stays on the deepest existing prefix of <latex>t</latex>,
+  the cursor keeps <latex>t</latex> in its pending buffer as a virtual
+  focus, and no trie node is created;<<#CFD8DC>>
+endif
+stop
+
+legend bottom
+  |= cell |= meaning |
+  |<#BBDEFB>| a step of the move that did not change |
+  |<#FFF9C4>| a question that the cursor asks its write zipper |
+  |<#C8E6C9>| the descent first: node by node over the whole part, creating nothing |
+  |<#FFE0B2>| the check afterwards: galloping from the end, then bisection, for a part that does not exist |
+  |<#FFCDD2>| the removed probe through two read zippers, with its allocations |
+  |<#E1BEE7>| the retired rule of J-149 and the regression test that replaces it |
+  |<#CFD8DC>| the virtual focus of a target that does not exist |
+endlegend
+@enduml

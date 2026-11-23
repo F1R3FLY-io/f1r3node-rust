@@ -273,7 +273,7 @@ remain unqualified at this formal-first checkpoint.**
 |---|---|
 | `ReadSelectionExact` | Compare the read-selected existing boundary and absent suffix with an independent prefix-set oracle after each original operation. |
 | `TerminalChildMask` | Graft only at an existing focus with no children; reject the branching-boundary negative control. |
-| `MutableFocusBeforeMissingEdge` | Observe that mutable selection stops before the first absent edge, including before a prefix-rooted callback starts. |
+| `MutableFocusBeforeMissingEdge` | Observe that every move leaves the mutable focus before the first absent edge, including before a prefix-rooted callback starts. Inside a move the write zipper may stand on a missing path, where PathMap 0.3.4 creates nothing (engineering journal J-262); the obligation binds the focus at which a mutation opens. |
 | `CompressedEndpointParentFocus` | Cover endpoints inside compressed paths and parent-held values under sparse and dense branches. |
 | `FreshDonorRootAbsent` | The donor root has no value; no synthetic destination value is used to permit mutation. |
 | `DonorSuffixExact` | Donor topology is exactly the missing suffix's prefix closure, including deep suffixes. |
