@@ -1,0 +1,13 @@
+arm	corpus	size	compile_allocations	compile_allocated_bytes	live_bytes_after_compile	candidate_count	indexed_candidate_count	pattern_count	indexed_pattern_count	fallback_pattern_count	terminal_count	distinct_terminal_path_count	shared_terminal_count	live_terminal_count	dead_terminal_count	maximum_terminal_depth
+pathmap	diverse	16	81	4690	2472	16	16	16	16	0	16	16	0	16	0	12
+flat_dispatch	diverse	16	50	5977	1727	16	16	16	16	0	16	16	0	16	0	12
+pathmap	diverse	256	1143	69380	38184	256	256	256	256	0	256	256	0	256	0	13
+flat_dispatch	diverse	256	539	108096	26804	256	256	256	256	0	256	256	0	256	0	13
+pathmap	diverse	4096	17017	972487	504984	4096	4096	4096	4096	0	4096	4096	0	4096	0	14
+flat_dispatch	diverse	4096	8227	1831229	513934	4096	4096	4096	4096	0	4096	4096	0	4096	0	14
+pathmap	shared	16	65	4872	1448	16	16	16	16	0	16	16	0	16	0	37
+flat_dispatch	shared	16	50	7060	1604	16	16	16	16	0	16	16	0	16	0	37
+pathmap	shared	256	889	71960	22056	256	256	256	256	0	256	256	0	256	0	37
+flat_dispatch	shared	256	539	123555	23747	256	256	256	256	0	256	256	0	256	0	37
+pathmap	shared	4096	13953	1145368	351784	4096	4096	4096	4096	0	4096	4096	0	4096	0	37
+flat_dispatch	shared	4096	8227	1979298	378050	4096	4096	4096	4096	0	4096	4096	0	4096	0	37

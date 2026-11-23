@@ -1,0 +1,749 @@
+rspace-retained-flat-dispatch window: leaf 14339, mode real, attempt 2; commit f6afb445e3fe56af479ac5404b9823995df818ee (tree 8875685b0d33ab9f9d0fab6194a7c25fab707730); date 2026-11-14
+== lane held from 2026-11-14T13:35:23Z
+exported 8875685b0d33ab9f9d0fab6194a7c25fab707730 to target/scratch/idx2
+export equals tree 8875685b0d33ab9f9d0fab6194a7c25fab707730: 3940 tracked files checked, 0 problems, 1 untracked files
+== sources before the runs (2026-11-14T13:35:24Z)
+$ git status --porcelain -- rspace++ shared Cargo.toml Cargo.lock   (in the export, with a temporary index of tree 8875685b0d33ab9f9d0fab6194a7c25fab707730; HEAD f6afb445e3fe56af479ac5404b9823995df818ee)
+(no output)
+== build 1: cargo bench -p rspace_plus_plus --features retained-flat-dispatch-experiment --bench rspace_comm --bench rspace_retained_bag_product --bench rspace_retained_automaton_space --no-run (2026-11-14T13:35:24Z)
+build 1 exit 0; 2 crates compiled; Finished `bench` profile [optimized] target(s) in 17.07s
+== build 2: cargo bench -p rspace_plus_plus --bench rspace_comm --no-run (2026-11-14T13:35:41Z)
+build 2 exit 0; 1 crates compiled; Finished `bench` profile [optimized] target(s) in 13.65s
+== host state before (2026-11-14T13:35:55Z)
+cpu16 scaling_governor: performance
+cpu16 energy_performance_preference: performance
+cpu16 scaling_cur_freq (kHz): 3431134
+cpu16 cpuinfo_max_freq (kHz): 4561833
+cpu16 scaling_max_freq (kHz): 4561833
+cpufreq boost: 1
+cpu16 thread siblings: 16
+smt active: 0
+loadavg: 5.99 3.12 2.95 3/5016 11941
+RUSTFLAGS: <unset>
+CARGO_ENCODED_RUSTFLAGS: <unset>
+rustflags entries of .cargo/config.toml in the export, with their tables:
+  [build] rustflags = ["-C", "target-cpu=native"]
+  [target.x86_64-unknown-linux-gnu] rustflags = ["-C", "target-feature=+aes,+sse2"]
+rustc -vV (in the export, so rust-toolchain.toml applies):
+  rustc 1.95.0-nightly (6efa357bf 2026-02-08)
+  binary: rustc
+  commit-hash: 6efa357bff60d192688e02de0c78cae24a7f3a55
+  commit-date: 2026-02-08
+  host: x86_64-unknown-linux-gnu
+  release: 1.95.0-nightly
+  LLVM version: 22.1.0
+commit: f6afb445e3fe56af479ac5404b9823995df818ee (tree 8875685b0d33ab9f9d0fab6194a7c25fab707730)
+path dependency rholang-rs-cost-accounting-transpiler commit: 02cef80d32214ecdac3ee7d3b91c3786a34174d5
+path dependency rholang-rs-cost-accounting-transpiler changed or untracked paths: 0
+== pgrep -a 'cargo|rustc' before the runs
+pgrep -a 'cargo|rustc': no process (2026-11-14T13:35:55Z)
+== cpu_snapshot(16) before the runs
+cpu_snapshot(16) attempt 1 at 2026-11-14T13:35:56Z: admitted False; idle of CPU 16 88.8%; cores more than 50% idle: 32; idle % per CPU: 0:89.3 1:93.0 2:93.1 3:92.0 4:93.9 5:93.0 6:92.0 7:92.2 8:95.0 9:91.9 10:93.0 11:90.0 12:90.2 13:92.1 14:92.9 15:95.0 16:88.8 17:89.0 18:69.0 19:67.3 20:82.2 21:87.1 22:57.0 23:82.7 24:88.1 25:93.0 26:93.0 27:94.1 28:92.1 29:91.9 30:88.2 31:92.1
+cpu_snapshot(16) attempt 2 at 2026-11-14T13:36:27Z: admitted False; idle of CPU 16 86.0%; cores more than 50% idle: 32; idle % per CPU: 0:88.0 1:91.1 2:96.0 3:96.0 4:96.1 5:89.2 6:95.0 7:93.0 8:93.1 9:94.1 10:95.0 11:93.2 12:93.1 13:91.0 14:90.0 15:90.2 16:86.0 17:91.0 18:65.0 19:75.2 20:80.8 21:89.9 22:65.7 23:81.4 24:89.0 25:88.0 26:90.0 27:95.0 28:91.2 29:88.2 30:74.3 31:92.1
+cpu_snapshot(16) attempt 3 at 2026-11-14T13:36:58Z: admitted False; idle of CPU 16 78.4%; cores more than 50% idle: 29; idle % per CPU: 0:97.0 1:93.1 2:96.0 3:96.0 4:97.0 5:98.0 6:95.1 7:96.0 8:96.0 9:94.0 10:98.0 11:98.0 12:97.0 13:98.0 14:98.0 15:97.0 16:78.4 17:89.1 18:0.0 19:43.7 20:76.0 21:86.1 22:1.0 23:71.6 24:91.2 25:93.1 26:94.1 27:97.0 28:97.0 29:90.2 30:92.0 31:94.1
+cpu_snapshot(16) attempt 4 at 2026-11-14T13:37:29Z: admitted False; idle of CPU 16 84.2%; cores more than 50% idle: 30; idle % per CPU: 0:94.1 1:97.0 2:93.1 3:96.0 4:92.2 5:95.0 6:93.0 7:93.9 8:94.1 9:92.2 10:93.0 11:95.0 12:96.0 13:95.0 14:92.2 15:94.0 16:84.2 17:92.1 18:43.6 19:56.6 20:81.0 21:87.1 22:0.0 23:72.0 24:89.9 25:89.1 26:89.3 27:92.0 28:91.2 29:87.9 30:82.0 31:91.2
+cpu_snapshot(16) attempt 5 at 2026-11-14T13:38:00Z: admitted False; idle of CPU 16 81.0%; cores more than 50% idle: 30; idle % per CPU: 0:97.0 1:96.0 2:97.0 3:94.0 4:100.0 5:99.0 6:98.0 7:97.0 8:96.0 9:96.0 10:96.1 11:99.0 12:99.0 13:100.0 14:95.0 15:96.0 16:81.0 17:86.1 18:20.2 19:52.5 20:77.8 21:87.9 22:1.0 23:64.4 24:92.1 25:91.3 26:93.1 27:95.1 28:95.0 29:88.0 30:84.2 31:94.1
+cpu_snapshot(16) attempt 6 at 2026-11-14T13:38:31Z: admitted False; idle of CPU 16 86.3%; cores more than 50% idle: 30; idle % per CPU: 0:98.0 1:98.0 2:99.0 3:99.0 4:96.1 5:96.0 6:98.0 7:97.1 8:96.0 9:98.0 10:96.0 11:98.0 12:97.0 13:96.0 14:96.0 15:99.0 16:86.3 17:93.0 18:10.0 19:53.5 20:80.2 21:90.0 22:0.0 23:76.8 24:93.0 25:96.0 26:95.0 27:95.2 28:97.0 29:94.0 30:82.3 31:95.0
+cpu_snapshot(16) attempt 7 at 2026-11-14T13:39:02Z: admitted False; idle of CPU 16 84.0%; cores more than 50% idle: 30; idle % per CPU: 0:98.0 1:99.0 2:100.0 3:99.0 4:99.0 5:96.0 6:99.0 7:100.0 8:100.0 9:99.0 10:100.0 11:98.0 12:100.0 13:100.0 14:96.0 15:97.1 16:84.0 17:87.1 18:10.0 19:50.5 20:82.2 21:79.0 22:0.0 23:64.7 24:95.0 25:87.1 26:81.0 27:94.1 28:87.9 29:89.0 30:82.2 31:90.0
+cpu_snapshot(16) attempt 8 at 2026-11-14T13:39:33Z: admitted False; idle of CPU 16 89.2%; cores more than 50% idle: 31; idle % per CPU: 0:96.1 1:98.0 2:99.0 3:99.0 4:96.0 5:96.0 6:99.0 7:97.0 8:93.1 9:99.0 10:98.0 11:99.0 12:100.0 13:100.0 14:98.0 15:99.0 16:89.2 17:96.0 18:51.0 19:76.0 20:85.0 21:90.1 22:37.4 23:84.8 24:94.1 25:96.0 26:98.0 27:98.0 28:97.0 29:95.0 30:89.2 31:95.0
+cpu_snapshot(16) attempt 9 at 2026-11-14T13:40:04Z: admitted False; idle of CPU 16 74.5%; cores more than 50% idle: 30; idle % per CPU: 0:95.0 1:99.0 2:93.1 3:93.0 4:94.0 5:95.0 6:96.0 7:97.0 8:95.0 9:95.0 10:95.0 11:94.1 12:93.2 13:97.0 14:94.1 15:97.0 16:74.5 17:83.0 18:36.0 19:54.5 20:76.5 21:80.8 22:48.0 23:65.0 24:88.0 25:88.9 26:92.1 27:94.1 28:96.0 29:91.0 30:87.1 31:91.2
+cpu_snapshot(16) attempt 10 at 2026-11-14T13:40:35Z: admitted False; idle of CPU 16 86.1%; cores more than 50% idle: 32; idle % per CPU: 0:94.1 1:91.1 2:95.2 3:95.0 4:94.1 5:94.1 6:92.1 7:95.0 8:96.1 9:94.1 10:94.0 11:92.0 12:92.2 13:94.1 14:94.2 15:95.1 16:86.1 17:92.0 18:50.5 19:81.8 20:83.3 21:89.9 22:62.4 23:76.0 24:89.1 25:90.1 26:89.3 27:95.0 28:97.0 29:91.0 30:82.0 31:93.9
+cpu_snapshot(16) attempt 11 at 2026-11-14T13:41:06Z: admitted False; idle of CPU 16 82.2%; cores more than 50% idle: 30; idle % per CPU: 0:97.0 1:98.0 2:97.0 3:99.0 4:98.0 5:97.0 6:97.0 7:98.0 8:99.0 9:97.0 10:95.0 11:97.1 12:99.0 13:97.0 14:95.0 15:96.1 16:82.2 17:91.0 18:25.0 19:57.1 20:74.5 21:91.0 22:21.0 23:66.3 24:91.1 25:96.0 26:95.0 27:96.1 28:97.0 29:93.1 30:90.3 31:96.0
+cpu_snapshot(16) attempt 12 at 2026-11-14T13:41:37Z: admitted False; idle of CPU 16 83.2%; cores more than 50% idle: 31; idle % per CPU: 0:97.0 1:97.0 2:96.0 3:96.1 4:97.0 5:90.1 6:92.1 7:96.0 8:96.0 9:94.1 10:96.1 11:96.0 12:98.0 13:97.0 14:93.1 15:94.1 16:83.2 17:91.0 18:16.2 19:69.0 20:80.8 21:81.8 22:52.0 23:77.0 24:90.2 25:92.0 26:93.1 27:97.0 28:93.1 29:87.1 30:82.3 31:93.1
+cpu_snapshot(16) attempt 13 at 2026-11-14T13:42:08Z: admitted False; idle of CPU 16 80.2%; cores more than 50% idle: 31; idle % per CPU: 0:95.0 1:92.1 2:96.0 3:96.0 4:95.0 5:95.0 6:96.0 7:97.0 8:95.0 9:96.0 10:94.0 11:98.0 12:96.1 13:92.0 14:92.1 15:95.1 16:80.2 17:89.0 18:14.0 19:61.4 20:78.4 21:88.0 22:56.0 23:76.8 24:84.2 25:90.0 26:90.1 27:93.2 28:91.0 29:80.2 30:76.2 31:92.0
+cpu_snapshot(16) attempt 14 at 2026-11-14T13:42:39Z: admitted False; idle of CPU 16 81.0%; cores more than 50% idle: 29; idle % per CPU: 0:92.1 1:94.1 2:94.1 3:96.0 4:95.0 5:97.0 6:97.0 7:93.9 8:92.2 9:95.1 10:95.1 11:96.0 12:96.1 13:93.1 14:92.2 15:95.0 16:81.0 17:88.0 18:27.6 19:47.5 20:72.0 21:81.0 22:30.1 23:59.4 24:86.1 25:88.0 26:90.1 27:93.0 28:89.2 29:84.2 30:76.0 31:90.1
+cpu_snapshot(16) attempt 15 at 2026-11-14T13:43:10Z: admitted False; idle of CPU 16 87.0%; cores more than 50% idle: 30; idle % per CPU: 0:92.1 1:88.1 2:92.9 3:93.0 4:96.0 5:97.0 6:94.1 7:93.0 8:93.1 9:92.1 10:93.1 11:90.2 12:96.0 13:94.2 14:95.0 15:94.2 16:87.0 17:92.0 18:30.3 19:61.2 20:88.9 21:91.1 22:33.3 23:79.2 24:89.0 25:89.1 26:91.0 27:95.0 28:94.0 29:89.0 30:77.8 31:93.0
+cpu_snapshot(16) attempt 16 at 2026-11-14T13:43:41Z: admitted False; idle of CPU 16 67.3%; cores more than 50% idle: 27; idle % per CPU: 0:95.0 1:95.0 2:96.0 3:94.1 4:95.0 5:92.0 6:92.1 7:96.0 8:94.1 9:93.2 10:95.0 11:95.0 12:93.0 13:93.1 14:92.0 15:93.1 16:67.3 17:84.0 18:23.0 19:22.8 20:49.0 21:73.7 22:0.0 23:46.5 24:84.2 25:88.0 26:91.1 27:93.1 28:90.2 29:81.2 30:64.7 31:91.0
+cpu_snapshot(16) attempt 17 at 2026-11-14T13:44:12Z: admitted False; idle of CPU 16 89.9%; cores more than 50% idle: 30; idle % per CPU: 0:94.1 1:93.1 2:90.2 3:90.4 4:94.1 5:88.3 6:91.3 7:92.1 8:94.0 9:95.0 10:92.0 11:92.0 12:92.9 13:88.2 14:92.1 15:89.3 16:89.9 17:93.1 18:27.0 19:53.5 20:84.2 21:88.0 22:0.0 23:80.2 24:86.3 25:90.0 26:91.0 27:93.0 28:90.9 29:81.2 30:75.5 31:93.1
+cpu_snapshot(16) attempt 18 at 2026-11-14T13:44:43Z: admitted False; idle of CPU 16 85.2%; cores more than 50% idle: 30; idle % per CPU: 0:94.1 1:91.1 2:94.1 3:92.2 4:95.0 5:96.0 6:93.1 7:96.0 8:95.0 9:93.1 10:95.0 11:95.1 12:93.1 13:92.2 14:91.0 15:94.1 16:85.2 17:87.0 18:27.7 19:67.3 20:82.7 21:86.0 22:28.2 23:79.4 24:85.4 25:84.0 26:89.0 27:89.1 28:90.1 29:83.7 30:78.2 31:85.2
+cpu_snapshot(16) attempt 19 at 2026-11-14T13:45:14Z: admitted False; idle of CPU 16 85.9%; cores more than 50% idle: 29; idle % per CPU: 0:95.0 1:95.2 2:94.0 3:91.1 4:96.0 5:94.1 6:92.2 7:95.0 8:94.0 9:91.1 10:91.0 11:95.0 12:95.0 13:94.1 14:92.2 15:94.0 16:85.9 17:90.2 18:9.0 19:49.5 20:79.2 21:91.0 22:18.8 23:65.3 24:93.9 25:91.8 26:91.0 27:94.0 28:93.0 29:84.2 30:82.0 31:92.2
+cpu_snapshot(16) attempt 20 at 2026-11-14T13:45:45Z: admitted True; idle of CPU 16 90.0%; cores more than 50% idle: 30; idle % per CPU: 0:95.0 1:92.2 2:92.0 3:94.0 4:95.0 5:94.1 6:95.0 7:94.1 8:93.0 9:93.1 10:89.2 11:90.3 12:96.0 13:96.0 14:94.1 15:95.0 16:90.0 17:94.0 18:17.0 19:65.7 20:82.3 21:92.9 22:0.0 23:80.2 24:88.1 25:90.0 26:87.4 27:94.1 28:93.0 29:91.1 30:81.8 31:92.2
+== run 1: rspace_comm, feature build, filter waiting_receive (2026-11-14T13:45:45Z)
+$ HEAVY_MEMORY_MAX=8G heavy.sh taskset -c 16 cargo bench -p rspace_plus_plus --features retained-flat-dispatch-experiment --bench rspace_comm -- waiting_receive --save-baseline flat-f6afb445e-2 --noplot 2>&1 | tee -a <stem>.log
+    Finished `bench` profile [optimized] target(s) in 0.34s
+     Running benches/rspace_comm.rs (target/scratch/idx-target/release/deps/rspace_comm-f8a5841224250ddd)
+Benchmarking waiting_receive_diverse_prefix/control/16
+Benchmarking waiting_receive_diverse_prefix/control/16: Warming up for 2.0000 s
+Benchmarking waiting_receive_diverse_prefix/control/16: Collecting 51 samples in estimated 5.0004 s (198k iterations)
+Benchmarking waiting_receive_diverse_prefix/control/16: Analyzing
+waiting_receive_diverse_prefix/control/16
+                        time:   [24.836 µs 24.856 µs 24.873 µs]
+                        thrpt:  [40.204 Kelem/s 40.232 Kelem/s 40.265 Kelem/s]
+Benchmarking waiting_receive_diverse_prefix/pathmap/16
+Benchmarking waiting_receive_diverse_prefix/pathmap/16: Warming up for 2.0000 s
+Benchmarking waiting_receive_diverse_prefix/pathmap/16: Collecting 51 samples in estimated 5.0147 s (237k iterations)
+Benchmarking waiting_receive_diverse_prefix/pathmap/16: Analyzing
+waiting_receive_diverse_prefix/pathmap/16
+                        time:   [20.108 µs 20.302 µs 20.532 µs]
+                        thrpt:  [48.704 Kelem/s 49.255 Kelem/s 49.731 Kelem/s]
+Found 9 outliers among 51 measurements (17.65%)
+  8 (15.69%) low severe
+  1 (1.96%) low mild
+Benchmarking waiting_receive_diverse_prefix/flat_dispatch/16
+Benchmarking waiting_receive_diverse_prefix/flat_dispatch/16: Warming up for 2.0000 s
+Benchmarking waiting_receive_diverse_prefix/flat_dispatch/16: Collecting 51 samples in estimated 5.0186 s (240k iterations)
+Benchmarking waiting_receive_diverse_prefix/flat_dispatch/16: Analyzing
+waiting_receive_diverse_prefix/flat_dispatch/16
+                        time:   [20.319 µs 20.359 µs 20.405 µs]
+                        thrpt:  [49.007 Kelem/s 49.117 Kelem/s 49.214 Kelem/s]
+Benchmarking waiting_receive_diverse_prefix/control/256
+Benchmarking waiting_receive_diverse_prefix/control/256: Warming up for 2.0000 s
+Benchmarking waiting_receive_diverse_prefix/control/256: Collecting 51 samples in estimated 5.0737 s (17k iterations)
+Benchmarking waiting_receive_diverse_prefix/control/256: Analyzing
+waiting_receive_diverse_prefix/control/256
+                        time:   [296.16 µs 296.37 µs 296.72 µs]
+                        thrpt:  [3.3702 Kelem/s 3.3741 Kelem/s 3.3765 Kelem/s]
+Found 3 outliers among 51 measurements (5.88%)
+  2 (3.92%) high mild
+  1 (1.96%) high severe
+Benchmarking waiting_receive_diverse_prefix/pathmap/256
+Benchmarking waiting_receive_diverse_prefix/pathmap/256: Warming up for 2.0000 s
+Benchmarking waiting_receive_diverse_prefix/pathmap/256: Collecting 51 samples in estimated 5.2283 s (24k iterations)
+Benchmarking waiting_receive_diverse_prefix/pathmap/256: Analyzing
+waiting_receive_diverse_prefix/pathmap/256
+                        time:   [218.39 µs 218.69 µs 219.02 µs]
+                        thrpt:  [4.5659 Kelem/s 4.5727 Kelem/s 4.5790 Kelem/s]
+Found 1 outliers among 51 measurements (1.96%)
+  1 (1.96%) high mild
+Benchmarking waiting_receive_diverse_prefix/flat_dispatch/256
+Benchmarking waiting_receive_diverse_prefix/flat_dispatch/256: Warming up for 2.0000 s
+Benchmarking waiting_receive_diverse_prefix/flat_dispatch/256: Collecting 51 samples in estimated 5.2843 s (24k iterations)
+Benchmarking waiting_receive_diverse_prefix/flat_dispatch/256: Analyzing
+waiting_receive_diverse_prefix/flat_dispatch/256
+                        time:   [220.24 µs 220.37 µs 220.51 µs]
+                        thrpt:  [4.5349 Kelem/s 4.5378 Kelem/s 4.5405 Kelem/s]
+Found 6 outliers among 51 measurements (11.76%)
+  6 (11.76%) high severe
+Benchmarking waiting_receive_diverse_prefix/control/4096
+Benchmarking waiting_receive_diverse_prefix/control/4096: Warming up for 2.0000 s
+
+Warning: Unable to complete 51 samples in 5.0s. You may wish to increase target time to 8.1s, enable flat sampling, or reduce sample count to 20.
+Benchmarking waiting_receive_diverse_prefix/control/4096: Collecting 51 samples in estimated 8.1298 s (1326 iterations)
+Benchmarking waiting_receive_diverse_prefix/control/4096: Analyzing
+waiting_receive_diverse_prefix/control/4096
+                        time:   [5.5663 ms 5.7353 ms 5.9207 ms]
+                        thrpt:  [168.90  elem/s 174.36  elem/s 179.65  elem/s]
+Found 1 outliers among 51 measurements (1.96%)
+  1 (1.96%) high mild
+Benchmarking waiting_receive_diverse_prefix/pathmap/4096
+Benchmarking waiting_receive_diverse_prefix/pathmap/4096: Warming up for 2.0000 s
+
+Warning: Unable to complete 51 samples in 5.0s. You may wish to increase target time to 5.7s, enable flat sampling, or reduce sample count to 30.
+Benchmarking waiting_receive_diverse_prefix/pathmap/4096: Collecting 51 samples in estimated 5.6562 s (1326 iterations)
+Benchmarking waiting_receive_diverse_prefix/pathmap/4096: Analyzing
+waiting_receive_diverse_prefix/pathmap/4096
+                        time:   [4.3431 ms 4.4929 ms 4.6717 ms]
+                        thrpt:  [214.05  elem/s 222.57  elem/s 230.25  elem/s]
+Found 4 outliers among 51 measurements (7.84%)
+  4 (7.84%) high mild
+Benchmarking waiting_receive_diverse_prefix/flat_dispatch/4096
+Benchmarking waiting_receive_diverse_prefix/flat_dispatch/4096: Warming up for 2.0000 s
+
+Warning: Unable to complete 51 samples in 5.0s. You may wish to increase target time to 6.1s, enable flat sampling, or reduce sample count to 30.
+Benchmarking waiting_receive_diverse_prefix/flat_dispatch/4096: Collecting 51 samples in estimated 6.0987 s (1326 iterations)
+Benchmarking waiting_receive_diverse_prefix/flat_dispatch/4096: Analyzing
+waiting_receive_diverse_prefix/flat_dispatch/4096
+                        time:   [4.3732 ms 4.5389 ms 4.7304 ms]
+                        thrpt:  [211.40  elem/s 220.32  elem/s 228.67  elem/s]
+Found 2 outliers among 51 measurements (3.92%)
+  2 (3.92%) high mild
+
+Benchmarking waiting_receive_shared_prefix/control/16
+Benchmarking waiting_receive_shared_prefix/control/16: Warming up for 2.0000 s
+Benchmarking waiting_receive_shared_prefix/control/16: Collecting 51 samples in estimated 5.0077 s (208k iterations)
+Benchmarking waiting_receive_shared_prefix/control/16: Analyzing
+waiting_receive_shared_prefix/control/16
+                        time:   [23.567 µs 23.573 µs 23.581 µs]
+                        thrpt:  [42.407 Kelem/s 42.421 Kelem/s 42.433 Kelem/s]
+Found 3 outliers among 51 measurements (5.88%)
+  1 (1.96%) low mild
+  1 (1.96%) high mild
+  1 (1.96%) high severe
+Benchmarking waiting_receive_shared_prefix/pathmap/16
+Benchmarking waiting_receive_shared_prefix/pathmap/16: Warming up for 2.0000 s
+Benchmarking waiting_receive_shared_prefix/pathmap/16: Collecting 51 samples in estimated 5.0259 s (244k iterations)
+Benchmarking waiting_receive_shared_prefix/pathmap/16: Analyzing
+waiting_receive_shared_prefix/pathmap/16
+                        time:   [20.145 µs 20.154 µs 20.165 µs]
+                        thrpt:  [49.592 Kelem/s 49.619 Kelem/s 49.641 Kelem/s]
+Found 4 outliers among 51 measurements (7.84%)
+  3 (5.88%) high mild
+  1 (1.96%) high severe
+Benchmarking waiting_receive_shared_prefix/flat_dispatch/16
+Benchmarking waiting_receive_shared_prefix/flat_dispatch/16: Warming up for 2.0000 s
+Benchmarking waiting_receive_shared_prefix/flat_dispatch/16: Collecting 51 samples in estimated 5.0009 s (251k iterations)
+Benchmarking waiting_receive_shared_prefix/flat_dispatch/16: Analyzing
+waiting_receive_shared_prefix/flat_dispatch/16
+                        time:   [19.412 µs 19.423 µs 19.439 µs]
+                        thrpt:  [51.443 Kelem/s 51.485 Kelem/s 51.515 Kelem/s]
+Found 2 outliers among 51 measurements (3.92%)
+  2 (3.92%) high mild
+Benchmarking waiting_receive_shared_prefix/control/256
+Benchmarking waiting_receive_shared_prefix/control/256: Warming up for 2.0000 s
+Benchmarking waiting_receive_shared_prefix/control/256: Collecting 51 samples in estimated 5.2816 s (19k iterations)
+Benchmarking waiting_receive_shared_prefix/control/256: Analyzing
+waiting_receive_shared_prefix/control/256
+                        time:   [284.53 µs 284.79 µs 285.01 µs]
+                        thrpt:  [3.5086 Kelem/s 3.5114 Kelem/s 3.5145 Kelem/s]
+Found 5 outliers among 51 measurements (9.80%)
+  2 (3.92%) low mild
+  2 (3.92%) high mild
+  1 (1.96%) high severe
+Benchmarking waiting_receive_shared_prefix/pathmap/256
+Benchmarking waiting_receive_shared_prefix/pathmap/256: Warming up for 2.0000 s
+Benchmarking waiting_receive_shared_prefix/pathmap/256: Collecting 51 samples in estimated 5.0264 s (24k iterations)
+Benchmarking waiting_receive_shared_prefix/pathmap/256: Analyzing
+waiting_receive_shared_prefix/pathmap/256
+                        time:   [209.59 µs 209.77 µs 209.97 µs]
+                        thrpt:  [4.7626 Kelem/s 4.7672 Kelem/s 4.7713 Kelem/s]
+Found 5 outliers among 51 measurements (9.80%)
+  1 (1.96%) low severe
+  2 (3.92%) high mild
+  2 (3.92%) high severe
+Benchmarking waiting_receive_shared_prefix/flat_dispatch/256
+Benchmarking waiting_receive_shared_prefix/flat_dispatch/256: Warming up for 2.0000 s
+Benchmarking waiting_receive_shared_prefix/flat_dispatch/256: Collecting 51 samples in estimated 5.2191 s (25k iterations)
+Benchmarking waiting_receive_shared_prefix/flat_dispatch/256: Analyzing
+waiting_receive_shared_prefix/flat_dispatch/256
+                        time:   [205.29 µs 205.49 µs 205.68 µs]
+                        thrpt:  [4.8620 Kelem/s 4.8665 Kelem/s 4.8712 Kelem/s]
+Found 2 outliers among 51 measurements (3.92%)
+  1 (1.96%) low mild
+  1 (1.96%) high severe
+Benchmarking waiting_receive_shared_prefix/control/4096
+Benchmarking waiting_receive_shared_prefix/control/4096: Warming up for 2.0000 s
+
+Warning: Unable to complete 51 samples in 5.0s. You may wish to increase target time to 7.8s, enable flat sampling, or reduce sample count to 20.
+Benchmarking waiting_receive_shared_prefix/control/4096: Collecting 51 samples in estimated 7.8353 s (1326 iterations)
+Benchmarking waiting_receive_shared_prefix/control/4096: Analyzing
+waiting_receive_shared_prefix/control/4096
+                        time:   [5.7591 ms 5.9426 ms 6.1488 ms]
+                        thrpt:  [162.63  elem/s 168.28  elem/s 173.64  elem/s]
+Found 1 outliers among 51 measurements (1.96%)
+  1 (1.96%) high mild
+Benchmarking waiting_receive_shared_prefix/pathmap/4096
+Benchmarking waiting_receive_shared_prefix/pathmap/4096: Warming up for 2.0000 s
+
+Warning: Unable to complete 51 samples in 5.0s. You may wish to increase target time to 5.6s, enable flat sampling, or reduce sample count to 30.
+Benchmarking waiting_receive_shared_prefix/pathmap/4096: Collecting 51 samples in estimated 5.6079 s (1326 iterations)
+Benchmarking waiting_receive_shared_prefix/pathmap/4096: Analyzing
+waiting_receive_shared_prefix/pathmap/4096
+                        time:   [4.0704 ms 4.2047 ms 4.3566 ms]
+                        thrpt:  [229.54  elem/s 237.83  elem/s 245.67  elem/s]
+Found 1 outliers among 51 measurements (1.96%)
+  1 (1.96%) high mild
+Benchmarking waiting_receive_shared_prefix/flat_dispatch/4096
+Benchmarking waiting_receive_shared_prefix/flat_dispatch/4096: Warming up for 2.0000 s
+
+Warning: Unable to complete 51 samples in 5.0s. You may wish to increase target time to 5.3s, enable flat sampling, or reduce sample count to 30.
+Benchmarking waiting_receive_shared_prefix/flat_dispatch/4096: Collecting 51 samples in estimated 5.2843 s (1326 iterations)
+Benchmarking waiting_receive_shared_prefix/flat_dispatch/4096: Analyzing
+waiting_receive_shared_prefix/flat_dispatch/4096
+                        time:   [3.9734 ms 4.1128 ms 4.2894 ms]
+                        thrpt:  [233.13  elem/s 243.14  elem/s 251.67  elem/s]
+Found 1 outliers among 51 measurements (1.96%)
+  1 (1.96%) high severe
+
+== run 1 exit 0 (2026-11-14T13:57:58Z)
+== run 2: rspace_retained_bag_product, feature build (2026-11-14T13:57:58Z)
+$ HEAVY_MEMORY_MAX=8G heavy.sh taskset -c 16 cargo bench -p rspace_plus_plus --features retained-flat-dispatch-experiment --bench rspace_retained_bag_product -- --save-baseline flat-f6afb445e-2 --noplot 2>&1 | tee -a <stem>.log
+    Finished `bench` profile [optimized] target(s) in 0.24s
+     Running benches/rspace_retained_bag_product.rs (target/scratch/idx-target/release/deps/rspace_retained_bag_product-59243fa6c90f9d78)
+Benchmarking retained_bag_product_diverse_prefix/control/16
+Benchmarking retained_bag_product_diverse_prefix/control/16: Warming up for 2.0000 s
+Benchmarking retained_bag_product_diverse_prefix/control/16: Collecting 82 samples in estimated 5.0001 s (104M iterations)
+Benchmarking retained_bag_product_diverse_prefix/control/16: Analyzing
+retained_bag_product_diverse_prefix/control/16
+                        time:   [48.245 ns 48.258 ns 48.272 ns]
+                        thrpt:  [20.716 Melem/s 20.722 Melem/s 20.728 Melem/s]
+Found 2 outliers among 82 measurements (2.44%)
+  1 (1.22%) low mild
+  1 (1.22%) high mild
+Benchmarking retained_bag_product_diverse_prefix/pathmap/16
+Benchmarking retained_bag_product_diverse_prefix/pathmap/16: Warming up for 2.0000 s
+Benchmarking retained_bag_product_diverse_prefix/pathmap/16: Collecting 82 samples in estimated 5.0018 s (8.1M iterations)
+Benchmarking retained_bag_product_diverse_prefix/pathmap/16: Analyzing
+retained_bag_product_diverse_prefix/pathmap/16
+                        time:   [622.50 ns 623.36 ns 624.28 ns]
+                        thrpt:  [1.6018 Melem/s 1.6042 Melem/s 1.6064 Melem/s]
+Found 2 outliers among 82 measurements (2.44%)
+  2 (2.44%) high mild
+Benchmarking retained_bag_product_diverse_prefix/flat_dispatch/16
+Benchmarking retained_bag_product_diverse_prefix/flat_dispatch/16: Warming up for 2.0000 s
+Benchmarking retained_bag_product_diverse_prefix/flat_dispatch/16: Collecting 82 samples in estimated 5.0008 s (22M iterations)
+Benchmarking retained_bag_product_diverse_prefix/flat_dispatch/16: Analyzing
+retained_bag_product_diverse_prefix/flat_dispatch/16
+                        time:   [230.82 ns 230.90 ns 230.98 ns]
+                        thrpt:  [4.3294 Melem/s 4.3309 Melem/s 4.3324 Melem/s]
+Found 5 outliers among 82 measurements (6.10%)
+  3 (3.66%) high mild
+  2 (2.44%) high severe
+Benchmarking retained_bag_product_diverse_prefix/control/256
+Benchmarking retained_bag_product_diverse_prefix/control/256: Warming up for 2.0000 s
+Benchmarking retained_bag_product_diverse_prefix/control/256: Collecting 82 samples in estimated 5.0014 s (6.4M iterations)
+Benchmarking retained_bag_product_diverse_prefix/control/256: Analyzing
+retained_bag_product_diverse_prefix/control/256
+                        time:   [781.31 ns 781.94 ns 782.67 ns]
+                        thrpt:  [1.2777 Melem/s 1.2789 Melem/s 1.2799 Melem/s]
+Found 9 outliers among 82 measurements (10.98%)
+  5 (6.10%) high mild
+  4 (4.88%) high severe
+Benchmarking retained_bag_product_diverse_prefix/pathmap/256
+Benchmarking retained_bag_product_diverse_prefix/pathmap/256: Warming up for 2.0000 s
+Benchmarking retained_bag_product_diverse_prefix/pathmap/256: Collecting 82 samples in estimated 5.0020 s (6.6M iterations)
+Benchmarking retained_bag_product_diverse_prefix/pathmap/256: Analyzing
+retained_bag_product_diverse_prefix/pathmap/256
+                        time:   [749.28 ns 750.06 ns 751.26 ns]
+                        thrpt:  [1.3311 Melem/s 1.3332 Melem/s 1.3346 Melem/s]
+Found 4 outliers among 82 measurements (4.88%)
+  1 (1.22%) low mild
+  2 (2.44%) high mild
+  1 (1.22%) high severe
+Benchmarking retained_bag_product_diverse_prefix/flat_dispatch/256
+Benchmarking retained_bag_product_diverse_prefix/flat_dispatch/256: Warming up for 2.0000 s
+Benchmarking retained_bag_product_diverse_prefix/flat_dispatch/256: Collecting 82 samples in estimated 5.0005 s (14M iterations)
+Benchmarking retained_bag_product_diverse_prefix/flat_dispatch/256: Analyzing
+retained_bag_product_diverse_prefix/flat_dispatch/256
+                        time:   [351.96 ns 352.09 ns 352.22 ns]
+                        thrpt:  [2.8391 Melem/s 2.8402 Melem/s 2.8412 Melem/s]
+Found 8 outliers among 82 measurements (9.76%)
+  1 (1.22%) low severe
+  3 (3.66%) low mild
+  3 (3.66%) high mild
+  1 (1.22%) high severe
+Benchmarking retained_bag_product_diverse_prefix/control/4096
+Benchmarking retained_bag_product_diverse_prefix/control/4096: Warming up for 2.0000 s
+Benchmarking retained_bag_product_diverse_prefix/control/4096: Collecting 82 samples in estimated 5.0073 s (398k iterations)
+Benchmarking retained_bag_product_diverse_prefix/control/4096: Analyzing
+retained_bag_product_diverse_prefix/control/4096
+                        time:   [12.542 µs 12.546 µs 12.550 µs]
+                        thrpt:  [79.680 Kelem/s 79.708 Kelem/s 79.732 Kelem/s]
+Found 4 outliers among 82 measurements (4.88%)
+  2 (2.44%) low mild
+  1 (1.22%) high mild
+  1 (1.22%) high severe
+Benchmarking retained_bag_product_diverse_prefix/pathmap/4096
+Benchmarking retained_bag_product_diverse_prefix/pathmap/4096: Warming up for 2.0000 s
+Benchmarking retained_bag_product_diverse_prefix/pathmap/4096: Collecting 82 samples in estimated 5.0050 s (2.9M iterations)
+Benchmarking retained_bag_product_diverse_prefix/pathmap/4096: Analyzing
+retained_bag_product_diverse_prefix/pathmap/4096
+                        time:   [1.6877 µs 1.6885 µs 1.6895 µs]
+                        thrpt:  [591.90 Kelem/s 592.25 Kelem/s 592.54 Kelem/s]
+Found 11 outliers among 82 measurements (13.41%)
+  1 (1.22%) low mild
+  6 (7.32%) high mild
+  4 (4.88%) high severe
+Benchmarking retained_bag_product_diverse_prefix/flat_dispatch/4096
+Benchmarking retained_bag_product_diverse_prefix/flat_dispatch/4096: Warming up for 2.0000 s
+Benchmarking retained_bag_product_diverse_prefix/flat_dispatch/4096: Collecting 82 samples in estimated 5.0000 s (3.7M iterations)
+Benchmarking retained_bag_product_diverse_prefix/flat_dispatch/4096: Analyzing
+retained_bag_product_diverse_prefix/flat_dispatch/4096
+                        time:   [1.3358 µs 1.3360 µs 1.3362 µs]
+                        thrpt:  [748.40 Kelem/s 748.52 Kelem/s 748.64 Kelem/s]
+Found 5 outliers among 82 measurements (6.10%)
+  2 (2.44%) low mild
+  3 (3.66%) high mild
+
+Benchmarking retained_bag_product_shared_prefix/control/16
+Benchmarking retained_bag_product_shared_prefix/control/16: Warming up for 2.0000 s
+Benchmarking retained_bag_product_shared_prefix/control/16: Collecting 82 samples in estimated 5.0000 s (102M iterations)
+Benchmarking retained_bag_product_shared_prefix/control/16: Analyzing
+retained_bag_product_shared_prefix/control/16
+                        time:   [48.790 ns 48.806 ns 48.823 ns]
+                        thrpt:  [20.482 Melem/s 20.489 Melem/s 20.496 Melem/s]
+Found 3 outliers among 82 measurements (3.66%)
+  1 (1.22%) high mild
+  2 (2.44%) high severe
+Benchmarking retained_bag_product_shared_prefix/pathmap/16
+Benchmarking retained_bag_product_shared_prefix/pathmap/16: Warming up for 2.0000 s
+Benchmarking retained_bag_product_shared_prefix/pathmap/16: Collecting 82 samples in estimated 5.0003 s (36M iterations)
+Benchmarking retained_bag_product_shared_prefix/pathmap/16: Analyzing
+retained_bag_product_shared_prefix/pathmap/16
+                        time:   [139.86 ns 139.90 ns 139.95 ns]
+                        thrpt:  [7.1456 Melem/s 7.1477 Melem/s 7.1499 Melem/s]
+Found 5 outliers among 82 measurements (6.10%)
+  3 (3.66%) low mild
+  1 (1.22%) high mild
+  1 (1.22%) high severe
+Benchmarking retained_bag_product_shared_prefix/flat_dispatch/16
+Benchmarking retained_bag_product_shared_prefix/flat_dispatch/16: Warming up for 2.0000 s
+Benchmarking retained_bag_product_shared_prefix/flat_dispatch/16: Collecting 82 samples in estimated 5.0002 s (61M iterations)
+Benchmarking retained_bag_product_shared_prefix/flat_dispatch/16: Analyzing
+retained_bag_product_shared_prefix/flat_dispatch/16
+                        time:   [81.761 ns 81.783 ns 81.807 ns]
+                        thrpt:  [12.224 Melem/s 12.227 Melem/s 12.231 Melem/s]
+Found 4 outliers among 82 measurements (4.88%)
+  3 (3.66%) low mild
+  1 (1.22%) high mild
+Benchmarking retained_bag_product_shared_prefix/control/256
+Benchmarking retained_bag_product_shared_prefix/control/256: Warming up for 2.0000 s
+Benchmarking retained_bag_product_shared_prefix/control/256: Collecting 82 samples in estimated 5.0024 s (5.7M iterations)
+Benchmarking retained_bag_product_shared_prefix/control/256: Analyzing
+retained_bag_product_shared_prefix/control/256
+                        time:   [872.18 ns 872.68 ns 873.16 ns]
+                        thrpt:  [1.1453 Melem/s 1.1459 Melem/s 1.1466 Melem/s]
+Found 3 outliers among 82 measurements (3.66%)
+  1 (1.22%) low mild
+  2 (2.44%) high mild
+Benchmarking retained_bag_product_shared_prefix/pathmap/256
+Benchmarking retained_bag_product_shared_prefix/pathmap/256: Warming up for 2.0000 s
+Benchmarking retained_bag_product_shared_prefix/pathmap/256: Collecting 82 samples in estimated 5.0003 s (24M iterations)
+Benchmarking retained_bag_product_shared_prefix/pathmap/256: Analyzing
+retained_bag_product_shared_prefix/pathmap/256
+                        time:   [210.84 ns 211.20 ns 211.63 ns]
+                        thrpt:  [4.7252 Melem/s 4.7348 Melem/s 4.7430 Melem/s]
+Found 18 outliers among 82 measurements (21.95%)
+  13 (15.85%) low severe
+  1 (1.22%) low mild
+  4 (4.88%) high mild
+Benchmarking retained_bag_product_shared_prefix/flat_dispatch/256
+Benchmarking retained_bag_product_shared_prefix/flat_dispatch/256: Warming up for 2.0000 s
+Benchmarking retained_bag_product_shared_prefix/flat_dispatch/256: Collecting 82 samples in estimated 5.0001 s (30M iterations)
+Benchmarking retained_bag_product_shared_prefix/flat_dispatch/256: Analyzing
+retained_bag_product_shared_prefix/flat_dispatch/256
+                        time:   [167.32 ns 167.42 ns 167.52 ns]
+                        thrpt:  [5.9696 Melem/s 5.9731 Melem/s 5.9765 Melem/s]
+Found 4 outliers among 82 measurements (4.88%)
+  1 (1.22%) low mild
+  3 (3.66%) high mild
+Benchmarking retained_bag_product_shared_prefix/control/4096
+Benchmarking retained_bag_product_shared_prefix/control/4096: Warming up for 2.0000 s
+Benchmarking retained_bag_product_shared_prefix/control/4096: Collecting 82 samples in estimated 5.0419 s (374k iterations)
+Benchmarking retained_bag_product_shared_prefix/control/4096: Analyzing
+retained_bag_product_shared_prefix/control/4096
+                        time:   [13.454 µs 13.468 µs 13.487 µs]
+                        thrpt:  [74.145 Kelem/s 74.249 Kelem/s 74.329 Kelem/s]
+Found 6 outliers among 82 measurements (7.32%)
+  2 (2.44%) low mild
+  4 (4.88%) high severe
+Benchmarking retained_bag_product_shared_prefix/pathmap/4096
+Benchmarking retained_bag_product_shared_prefix/pathmap/4096: Warming up for 2.0000 s
+Benchmarking retained_bag_product_shared_prefix/pathmap/4096: Collecting 82 samples in estimated 5.0007 s (4.2M iterations)
+Benchmarking retained_bag_product_shared_prefix/pathmap/4096: Analyzing
+retained_bag_product_shared_prefix/pathmap/4096
+                        time:   [1.1844 µs 1.1846 µs 1.1849 µs]
+                        thrpt:  [843.95 Kelem/s 844.16 Kelem/s 844.31 Kelem/s]
+Found 10 outliers among 82 measurements (12.20%)
+  2 (2.44%) low severe
+  5 (6.10%) high mild
+  3 (3.66%) high severe
+Benchmarking retained_bag_product_shared_prefix/flat_dispatch/4096
+Benchmarking retained_bag_product_shared_prefix/flat_dispatch/4096: Warming up for 2.0000 s
+Benchmarking retained_bag_product_shared_prefix/flat_dispatch/4096: Collecting 82 samples in estimated 5.0012 s (4.4M iterations)
+Benchmarking retained_bag_product_shared_prefix/flat_dispatch/4096: Analyzing
+retained_bag_product_shared_prefix/flat_dispatch/4096
+                        time:   [1.1276 µs 1.1282 µs 1.1292 µs]
+                        thrpt:  [885.60 Kelem/s 886.35 Kelem/s 886.85 Kelem/s]
+Found 9 outliers among 82 measurements (10.98%)
+  4 (4.88%) high mild
+  5 (6.10%) high severe
+
+Benchmarking retained_bag_product_multikey_diverse_prefix/pathmap/16
+Benchmarking retained_bag_product_multikey_diverse_prefix/pathmap/16: Warming up for 2.0000 s
+Benchmarking retained_bag_product_multikey_diverse_prefix/pathmap/16: Collecting 82 samples in estimated 5.0045 s (3.1M iterations)
+Benchmarking retained_bag_product_multikey_diverse_prefix/pathmap/16: Analyzing
+retained_bag_product_multikey_diverse_prefix/pathmap/16
+                        time:   [1.6391 µs 1.6405 µs 1.6419 µs]
+                        thrpt:  [609.05 Kelem/s 609.58 Kelem/s 610.08 Kelem/s]
+Found 5 outliers among 82 measurements (6.10%)
+  3 (3.66%) low mild
+  2 (2.44%) high mild
+Benchmarking retained_bag_product_multikey_diverse_prefix/flat_dispatch/16
+Benchmarking retained_bag_product_multikey_diverse_prefix/flat_dispatch/16: Warming up for 2.0000 s
+Benchmarking retained_bag_product_multikey_diverse_prefix/flat_dispatch/16: Collecting 82 samples in estimated 5.0000 s (8.3M iterations)
+Benchmarking retained_bag_product_multikey_diverse_prefix/flat_dispatch/16: Analyzing
+retained_bag_product_multikey_diverse_prefix/flat_dispatch/16
+                        time:   [603.02 ns 603.41 ns 603.82 ns]
+                        thrpt:  [1.6561 Melem/s 1.6573 Melem/s 1.6583 Melem/s]
+Found 3 outliers among 82 measurements (3.66%)
+  1 (1.22%) low mild
+  2 (2.44%) high mild
+Benchmarking retained_bag_product_multikey_diverse_prefix/pathmap/256
+Benchmarking retained_bag_product_multikey_diverse_prefix/pathmap/256: Warming up for 2.0000 s
+Benchmarking retained_bag_product_multikey_diverse_prefix/pathmap/256: Collecting 82 samples in estimated 5.0022 s (2.9M iterations)
+Benchmarking retained_bag_product_multikey_diverse_prefix/pathmap/256: Analyzing
+retained_bag_product_multikey_diverse_prefix/pathmap/256
+                        time:   [1.7321 µs 1.7336 µs 1.7350 µs]
+                        thrpt:  [576.37 Kelem/s 576.85 Kelem/s 577.33 Kelem/s]
+Found 5 outliers among 82 measurements (6.10%)
+  1 (1.22%) low mild
+  3 (3.66%) high mild
+  1 (1.22%) high severe
+Benchmarking retained_bag_product_multikey_diverse_prefix/flat_dispatch/256
+Benchmarking retained_bag_product_multikey_diverse_prefix/flat_dispatch/256: Warming up for 2.0000 s
+Benchmarking retained_bag_product_multikey_diverse_prefix/flat_dispatch/256: Collecting 82 samples in estimated 5.0008 s (6.6M iterations)
+Benchmarking retained_bag_product_multikey_diverse_prefix/flat_dispatch/256: Analyzing
+retained_bag_product_multikey_diverse_prefix/flat_dispatch/256
+                        time:   [761.28 ns 761.61 ns 761.98 ns]
+                        thrpt:  [1.3124 Melem/s 1.3130 Melem/s 1.3136 Melem/s]
+Found 9 outliers among 82 measurements (10.98%)
+  1 (1.22%) low severe
+  3 (3.66%) low mild
+  5 (6.10%) high mild
+Benchmarking retained_bag_product_multikey_diverse_prefix/pathmap/4096
+Benchmarking retained_bag_product_multikey_diverse_prefix/pathmap/4096: Warming up for 2.0000 s
+Benchmarking retained_bag_product_multikey_diverse_prefix/pathmap/4096: Collecting 82 samples in estimated 5.0026 s (1.8M iterations)
+Benchmarking retained_bag_product_multikey_diverse_prefix/pathmap/4096: Analyzing
+retained_bag_product_multikey_diverse_prefix/pathmap/4096
+                        time:   [2.8268 µs 2.8282 µs 2.8294 µs]
+                        thrpt:  [353.43 Kelem/s 353.59 Kelem/s 353.75 Kelem/s]
+Benchmarking retained_bag_product_multikey_diverse_prefix/flat_dispatch/4096
+Benchmarking retained_bag_product_multikey_diverse_prefix/flat_dispatch/4096: Warming up for 2.0000 s
+Benchmarking retained_bag_product_multikey_diverse_prefix/flat_dispatch/4096: Collecting 82 samples in estimated 5.0042 s (2.6M iterations)
+Benchmarking retained_bag_product_multikey_diverse_prefix/flat_dispatch/4096: Analyzing
+retained_bag_product_multikey_diverse_prefix/flat_dispatch/4096
+                        time:   [1.9529 µs 1.9544 µs 1.9563 µs]
+                        thrpt:  [511.16 Kelem/s 511.66 Kelem/s 512.06 Kelem/s]
+Found 5 outliers among 82 measurements (6.10%)
+  3 (3.66%) high mild
+  2 (2.44%) high severe
+
+Benchmarking retained_bag_product_multikey_shared_prefix/pathmap/16
+Benchmarking retained_bag_product_multikey_shared_prefix/pathmap/16: Warming up for 2.0000 s
+Benchmarking retained_bag_product_multikey_shared_prefix/pathmap/16: Collecting 82 samples in estimated 5.0040 s (3.1M iterations)
+Benchmarking retained_bag_product_multikey_shared_prefix/pathmap/16: Analyzing
+retained_bag_product_multikey_shared_prefix/pathmap/16
+                        time:   [1.6021 µs 1.6028 µs 1.6036 µs]
+                        thrpt:  [623.61 Kelem/s 623.92 Kelem/s 624.18 Kelem/s]
+Found 8 outliers among 82 measurements (9.76%)
+  6 (7.32%) high mild
+  2 (2.44%) high severe
+Benchmarking retained_bag_product_multikey_shared_prefix/flat_dispatch/16
+Benchmarking retained_bag_product_multikey_shared_prefix/flat_dispatch/16: Warming up for 2.0000 s
+Benchmarking retained_bag_product_multikey_shared_prefix/flat_dispatch/16: Collecting 82 samples in estimated 5.0004 s (28M iterations)
+Benchmarking retained_bag_product_multikey_shared_prefix/flat_dispatch/16: Analyzing
+retained_bag_product_multikey_shared_prefix/flat_dispatch/16
+                        time:   [178.68 ns 178.87 ns 179.10 ns]
+                        thrpt:  [5.5836 Melem/s 5.5907 Melem/s 5.5966 Melem/s]
+Benchmarking retained_bag_product_multikey_shared_prefix/pathmap/256
+Benchmarking retained_bag_product_multikey_shared_prefix/pathmap/256: Warming up for 2.0000 s
+Benchmarking retained_bag_product_multikey_shared_prefix/pathmap/256: Collecting 82 samples in estimated 5.0028 s (3.1M iterations)
+Benchmarking retained_bag_product_multikey_shared_prefix/pathmap/256: Analyzing
+retained_bag_product_multikey_shared_prefix/pathmap/256
+                        time:   [1.6328 µs 1.6336 µs 1.6345 µs]
+                        thrpt:  [611.81 Kelem/s 612.13 Kelem/s 612.45 Kelem/s]
+Found 6 outliers among 82 measurements (7.32%)
+  2 (2.44%) low mild
+  3 (3.66%) high mild
+  1 (1.22%) high severe
+Benchmarking retained_bag_product_multikey_shared_prefix/flat_dispatch/256
+Benchmarking retained_bag_product_multikey_shared_prefix/flat_dispatch/256: Warming up for 2.0000 s
+Benchmarking retained_bag_product_multikey_shared_prefix/flat_dispatch/256: Collecting 82 samples in estimated 5.0001 s (17M iterations)
+Benchmarking retained_bag_product_multikey_shared_prefix/flat_dispatch/256: Analyzing
+retained_bag_product_multikey_shared_prefix/flat_dispatch/256
+                        time:   [294.87 ns 294.96 ns 295.05 ns]
+                        thrpt:  [3.3892 Melem/s 3.3903 Melem/s 3.3914 Melem/s]
+Found 6 outliers among 82 measurements (7.32%)
+  2 (2.44%) low severe
+  2 (2.44%) low mild
+  2 (2.44%) high mild
+Benchmarking retained_bag_product_multikey_shared_prefix/pathmap/4096
+Benchmarking retained_bag_product_multikey_shared_prefix/pathmap/4096: Warming up for 2.0000 s
+Benchmarking retained_bag_product_multikey_shared_prefix/pathmap/4096: Collecting 82 samples in estimated 5.0078 s (1.9M iterations)
+Benchmarking retained_bag_product_multikey_shared_prefix/pathmap/4096: Analyzing
+retained_bag_product_multikey_shared_prefix/pathmap/4096
+                        time:   [2.5943 µs 2.5947 µs 2.5953 µs]
+                        thrpt:  [385.32 Kelem/s 385.39 Kelem/s 385.47 Kelem/s]
+Found 3 outliers among 82 measurements (3.66%)
+  2 (2.44%) low mild
+  1 (1.22%) high mild
+Benchmarking retained_bag_product_multikey_shared_prefix/flat_dispatch/4096
+Benchmarking retained_bag_product_multikey_shared_prefix/flat_dispatch/4096: Warming up for 2.0000 s
+Benchmarking retained_bag_product_multikey_shared_prefix/flat_dispatch/4096: Collecting 82 samples in estimated 5.0042 s (3.9M iterations)
+Benchmarking retained_bag_product_multikey_shared_prefix/flat_dispatch/4096: Analyzing
+retained_bag_product_multikey_shared_prefix/flat_dispatch/4096
+                        time:   [1.2676 µs 1.2678 µs 1.2681 µs]
+                        thrpt:  [788.58 Kelem/s 788.76 Kelem/s 788.91 Kelem/s]
+Found 5 outliers among 82 measurements (6.10%)
+  1 (1.22%) low mild
+  2 (2.44%) high mild
+  2 (2.44%) high severe
+
+Benchmarking retained_automaton_compile_diverse_prefix/pathmap/16
+Benchmarking retained_automaton_compile_diverse_prefix/pathmap/16: Warming up for 2.0000 s
+Benchmarking retained_automaton_compile_diverse_prefix/pathmap/16: Collecting 82 samples in estimated 5.0070 s (1.5M iterations)
+Benchmarking retained_automaton_compile_diverse_prefix/pathmap/16: Analyzing
+retained_automaton_compile_diverse_prefix/pathmap/16
+                        time:   [3.3522 µs 3.3535 µs 3.3548 µs]
+                        thrpt:  [4.7693 Melem/s 4.7712 Melem/s 4.7730 Melem/s]
+Found 3 outliers among 82 measurements (3.66%)
+  1 (1.22%) high mild
+  2 (2.44%) high severe
+Benchmarking retained_automaton_compile_diverse_prefix/flat_dispatch/16
+Benchmarking retained_automaton_compile_diverse_prefix/flat_dispatch/16: Warming up for 2.0000 s
+Benchmarking retained_automaton_compile_diverse_prefix/flat_dispatch/16: Collecting 82 samples in estimated 5.0004 s (2.7M iterations)
+Benchmarking retained_automaton_compile_diverse_prefix/flat_dispatch/16: Analyzing
+retained_automaton_compile_diverse_prefix/flat_dispatch/16
+                        time:   [1.8756 µs 1.8771 µs 1.8787 µs]
+                        thrpt:  [8.5164 Melem/s 8.5237 Melem/s 8.5305 Melem/s]
+Found 9 outliers among 82 measurements (10.98%)
+  6 (7.32%) low severe
+  1 (1.22%) low mild
+  2 (2.44%) high mild
+Benchmarking retained_automaton_compile_diverse_prefix/pathmap/256
+Benchmarking retained_automaton_compile_diverse_prefix/pathmap/256: Warming up for 2.0000 s
+Benchmarking retained_automaton_compile_diverse_prefix/pathmap/256: Collecting 82 samples in estimated 5.1663 s (92k iterations)
+Benchmarking retained_automaton_compile_diverse_prefix/pathmap/256: Analyzing
+retained_automaton_compile_diverse_prefix/pathmap/256
+                        time:   [56.223 µs 56.238 µs 56.253 µs]
+                        thrpt:  [4.5509 Melem/s 4.5520 Melem/s 4.5533 Melem/s]
+Found 2 outliers among 82 measurements (2.44%)
+  1 (1.22%) high mild
+  1 (1.22%) high severe
+Benchmarking retained_automaton_compile_diverse_prefix/flat_dispatch/256
+Benchmarking retained_automaton_compile_diverse_prefix/flat_dispatch/256: Warming up for 2.0000 s
+Benchmarking retained_automaton_compile_diverse_prefix/flat_dispatch/256: Collecting 82 samples in estimated 5.0188 s (160k iterations)
+Benchmarking retained_automaton_compile_diverse_prefix/flat_dispatch/256: Analyzing
+retained_automaton_compile_diverse_prefix/flat_dispatch/256
+                        time:   [31.576 µs 31.583 µs 31.590 µs]
+                        thrpt:  [8.1039 Melem/s 8.1058 Melem/s 8.1073 Melem/s]
+Found 9 outliers among 82 measurements (10.98%)
+  1 (1.22%) low severe
+  2 (2.44%) low mild
+  4 (4.88%) high mild
+  2 (2.44%) high severe
+Benchmarking retained_automaton_compile_diverse_prefix/pathmap/4096
+Benchmarking retained_automaton_compile_diverse_prefix/pathmap/4096: Warming up for 2.0000 s
+Benchmarking retained_automaton_compile_diverse_prefix/pathmap/4096: Collecting 82 samples in estimated 6.5417 s (6806 iterations)
+Benchmarking retained_automaton_compile_diverse_prefix/pathmap/4096: Analyzing
+retained_automaton_compile_diverse_prefix/pathmap/4096
+                        time:   [970.44 µs 971.03 µs 971.62 µs]
+                        thrpt:  [4.2156 Melem/s 4.2182 Melem/s 4.2208 Melem/s]
+Found 2 outliers among 82 measurements (2.44%)
+  2 (2.44%) high mild
+Benchmarking retained_automaton_compile_diverse_prefix/flat_dispatch/4096
+Benchmarking retained_automaton_compile_diverse_prefix/flat_dispatch/4096: Warming up for 2.0000 s
+Benchmarking retained_automaton_compile_diverse_prefix/flat_dispatch/4096: Collecting 82 samples in estimated 6.5649 s (10k iterations)
+Benchmarking retained_automaton_compile_diverse_prefix/flat_dispatch/4096: Analyzing
+retained_automaton_compile_diverse_prefix/flat_dispatch/4096
+                        time:   [644.83 µs 645.42 µs 646.01 µs]
+                        thrpt:  [6.3405 Melem/s 6.3463 Melem/s 6.3521 Melem/s]
+Found 2 outliers among 82 measurements (2.44%)
+  2 (2.44%) high mild
+
+Benchmarking retained_automaton_compile_shared_prefix/pathmap/16
+Benchmarking retained_automaton_compile_shared_prefix/pathmap/16: Warming up for 2.0000 s
+Benchmarking retained_automaton_compile_shared_prefix/pathmap/16: Collecting 82 samples in estimated 5.0010 s (1.5M iterations)
+Benchmarking retained_automaton_compile_shared_prefix/pathmap/16: Analyzing
+retained_automaton_compile_shared_prefix/pathmap/16
+                        time:   [3.2307 µs 3.2324 µs 3.2345 µs]
+                        thrpt:  [4.9467 Melem/s 4.9499 Melem/s 4.9524 Melem/s]
+Found 8 outliers among 82 measurements (9.76%)
+  2 (2.44%) low mild
+  3 (3.66%) high mild
+  3 (3.66%) high severe
+Benchmarking retained_automaton_compile_shared_prefix/flat_dispatch/16
+Benchmarking retained_automaton_compile_shared_prefix/flat_dispatch/16: Warming up for 2.0000 s
+Benchmarking retained_automaton_compile_shared_prefix/flat_dispatch/16: Collecting 82 samples in estimated 5.0070 s (2.0M iterations)
+Benchmarking retained_automaton_compile_shared_prefix/flat_dispatch/16: Analyzing
+retained_automaton_compile_shared_prefix/flat_dispatch/16
+                        time:   [2.4659 µs 2.4690 µs 2.4728 µs]
+                        thrpt:  [6.4705 Melem/s 6.4803 Melem/s 6.4886 Melem/s]
+Benchmarking retained_automaton_compile_shared_prefix/pathmap/256
+Benchmarking retained_automaton_compile_shared_prefix/pathmap/256: Warming up for 2.0000 s
+Benchmarking retained_automaton_compile_shared_prefix/pathmap/256: Collecting 82 samples in estimated 5.0465 s (99k iterations)
+Benchmarking retained_automaton_compile_shared_prefix/pathmap/256: Analyzing
+retained_automaton_compile_shared_prefix/pathmap/256
+                        time:   [51.084 µs 51.094 µs 51.102 µs]
+                        thrpt:  [5.0096 Melem/s 5.0104 Melem/s 5.0113 Melem/s]
+Found 6 outliers among 82 measurements (7.32%)
+  2 (2.44%) low mild
+  3 (3.66%) high mild
+  1 (1.22%) high severe
+Benchmarking retained_automaton_compile_shared_prefix/flat_dispatch/256
+Benchmarking retained_automaton_compile_shared_prefix/flat_dispatch/256: Warming up for 2.0000 s
+Benchmarking retained_automaton_compile_shared_prefix/flat_dispatch/256: Collecting 82 samples in estimated 5.0515 s (133k iterations)
+Benchmarking retained_automaton_compile_shared_prefix/flat_dispatch/256: Analyzing
+retained_automaton_compile_shared_prefix/flat_dispatch/256
+                        time:   [37.932 µs 37.961 µs 37.989 µs]
+                        thrpt:  [6.7388 Melem/s 6.7437 Melem/s 6.7489 Melem/s]
+Found 15 outliers among 82 measurements (18.29%)
+  4 (4.88%) low severe
+  9 (10.98%) low mild
+  1 (1.22%) high mild
+  1 (1.22%) high severe
+Benchmarking retained_automaton_compile_shared_prefix/pathmap/4096
+Benchmarking retained_automaton_compile_shared_prefix/pathmap/4096: Warming up for 2.0000 s
+Benchmarking retained_automaton_compile_shared_prefix/pathmap/4096: Collecting 82 samples in estimated 6.0349 s (6806 iterations)
+Benchmarking retained_automaton_compile_shared_prefix/pathmap/4096: Analyzing
+retained_automaton_compile_shared_prefix/pathmap/4096
+                        time:   [887.49 µs 888.02 µs 888.68 µs]
+                        thrpt:  [4.6091 Melem/s 4.6125 Melem/s 4.6152 Melem/s]
+Found 7 outliers among 82 measurements (8.54%)
+  1 (1.22%) low mild
+  4 (4.88%) high mild
+  2 (2.44%) high severe
+Benchmarking retained_automaton_compile_shared_prefix/flat_dispatch/4096
+Benchmarking retained_automaton_compile_shared_prefix/flat_dispatch/4096: Warming up for 2.0000 s
+Benchmarking retained_automaton_compile_shared_prefix/flat_dispatch/4096: Collecting 82 samples in estimated 6.1906 s (10k iterations)
+Benchmarking retained_automaton_compile_shared_prefix/flat_dispatch/4096: Analyzing
+retained_automaton_compile_shared_prefix/flat_dispatch/4096
+                        time:   [606.13 µs 606.73 µs 607.51 µs]
+                        thrpt:  [6.7423 Melem/s 6.7509 Melem/s 6.7577 Melem/s]
+Found 1 outliers among 82 measurements (1.22%)
+  1 (1.22%) high mild
+
+== run 2 exit 0 (2026-11-14T14:03:56Z)
+== run 3: rspace_retained_automaton_space, stdout into rspace-retained-flat-dispatch-2026-11-14.space.tsv (2026-11-14T14:03:56Z)
+$ HEAVY_MEMORY_MAX=8G heavy.sh taskset -c 16 cargo bench -p rspace_plus_plus --features retained-flat-dispatch-experiment --bench rspace_retained_automaton_space  2>> <stem>.log | tee rspace-retained-flat-dispatch-2026-11-14.space.tsv
+    Finished `bench` profile [optimized] target(s) in 0.19s
+     Running benches/rspace_retained_automaton_space.rs (target/scratch/idx-target/release/deps/rspace_retained_automaton_space-9bbf06733c69613b)
+== run 3 exit 0 (2026-11-14T14:03:56Z)
+== run 4: rspace_retained_automaton_space, stdout into rspace-retained-flat-dispatch-2026-11-14.space-repeat.tsv (2026-11-14T14:03:56Z)
+$ HEAVY_MEMORY_MAX=8G heavy.sh taskset -c 16 cargo bench -p rspace_plus_plus --features retained-flat-dispatch-experiment --bench rspace_retained_automaton_space  2>> <stem>.log | tee rspace-retained-flat-dispatch-2026-11-14.space-repeat.tsv
+    Finished `bench` profile [optimized] target(s) in 0.18s
+     Running benches/rspace_retained_automaton_space.rs (target/scratch/idx-target/release/deps/rspace_retained_automaton_space-9bbf06733c69613b)
+== run 4 exit 0 (2026-11-14T14:03:57Z)
+== run 5: rspace_comm, default build, the seam (2026-11-14T14:03:57Z)
+$ HEAVY_MEMORY_MAX=8G heavy.sh taskset -c 16 cargo bench -p rspace_plus_plus --bench rspace_comm -- waiting_receive_shared_prefix/pathmap/4096 --save-baseline seam-f6afb445e-2 --noplot 2>&1 | tee -a <stem>.log
+    Finished `bench` profile [optimized] target(s) in 0.18s
+     Running benches/rspace_comm.rs (target/scratch/idx-target/release/deps/rspace_comm-c40e4b80e1bb05a2)
+Benchmarking waiting_receive_shared_prefix/pathmap/4096
+Benchmarking waiting_receive_shared_prefix/pathmap/4096: Warming up for 2.0000 s
+
+Warning: Unable to complete 51 samples in 5.0s. You may wish to increase target time to 6.1s, enable flat sampling, or reduce sample count to 30.
+Benchmarking waiting_receive_shared_prefix/pathmap/4096: Collecting 51 samples in estimated 6.0910 s (1326 iterations)
+Benchmarking waiting_receive_shared_prefix/pathmap/4096: Analyzing
+waiting_receive_shared_prefix/pathmap/4096
+                        time:   [4.2007 ms 4.4102 ms 4.6441 ms]
+                        thrpt:  [215.33  elem/s 226.75  elem/s 238.05  elem/s]
+Found 4 outliers among 51 measurements (7.84%)
+  3 (5.88%) high mild
+  1 (1.96%) high severe
+
+== run 5 exit 0 (2026-11-14T14:13:43Z)
+== host state after (2026-11-14T14:13:43Z)
+cpu16 scaling_governor: performance
+cpu16 energy_performance_preference: performance
+cpu16 scaling_cur_freq (kHz): 4289027
+cpu16 cpuinfo_max_freq (kHz): 4561833
+cpu16 scaling_max_freq (kHz): 4561833
+cpufreq boost: 1
+cpu16 thread siblings: 16
+smt active: 0
+loadavg: 9.24 7.93 6.50 6/5078 1026388
+RUSTFLAGS: <unset>
+CARGO_ENCODED_RUSTFLAGS: <unset>
+rustflags entries of .cargo/config.toml in the export, with their tables:
+  [build] rustflags = ["-C", "target-cpu=native"]
+  [target.x86_64-unknown-linux-gnu] rustflags = ["-C", "target-feature=+aes,+sse2"]
+rustc -vV (in the export, so rust-toolchain.toml applies):
+  rustc 1.95.0-nightly (6efa357bf 2026-02-08)
+  binary: rustc
+  commit-hash: 6efa357bff60d192688e02de0c78cae24a7f3a55
+  commit-date: 2026-02-08
+  host: x86_64-unknown-linux-gnu
+  release: 1.95.0-nightly
+  LLVM version: 22.1.0
+commit: f6afb445e3fe56af479ac5404b9823995df818ee (tree 8875685b0d33ab9f9d0fab6194a7c25fab707730)
+path dependency rholang-rs-cost-accounting-transpiler commit: 02cef80d32214ecdac3ee7d3b91c3786a34174d5
+path dependency rholang-rs-cost-accounting-transpiler changed or untracked paths: 0
+== pgrep -a 'cargo|rustc' after the runs (2026-11-14T14:13:43Z)
+pgrep -a 'cargo|rustc': no process
+== cpu_snapshot(16) after the runs
+cpu_snapshot(16) attempt 1 at 2026-11-14T14:13:44Z: admitted False; idle of CPU 16 61.8%; cores more than 50% idle: 27; idle % per CPU: 0:92.0 1:94.0 2:92.9 3:93.0 4:93.0 5:90.1 6:93.0 7:93.0 8:94.0 9:90.0 10:90.1 11:93.0 12:92.2 13:88.2 14:87.1 15:92.1 16:61.8 17:78.2 18:15.0 19:34.6 20:48.0 21:67.7 22:0.0 23:46.0 24:68.3 25:69.0 26:82.0 27:91.0 28:84.8 29:54.4 30:55.5 31:85.0
+== sources after the runs (2026-11-14T14:13:44Z)
+$ git status --porcelain -- rspace++ shared Cargo.toml Cargo.lock   (in the export, with a temporary index of tree 8875685b0d33ab9f9d0fab6194a7c25fab707730; HEAD f6afb445e3fe56af479ac5404b9823995df818ee)
+(no output)
+export equals tree 8875685b0d33ab9f9d0fab6194a7c25fab707730: 3940 tracked files checked, 0 problems, 1 untracked files
+== lane released 2026-11-14T14:13:45Z

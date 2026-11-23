@@ -650,6 +650,8 @@ the preregistered five-percent regression guardrail. Production retains owned re
 benchmark keeps the rejected arena locally for reproducibility; no `QueryId`, hash table, or query
 arena remains in the production compiler or selector.
 
+Generated flat dispatch, the other alternative to this owned-query PathMap representation that [Generated flat-dispatch treatment of the retained set automaton](#generated-flat-dispatch-treatment-of-the-retained-set-automaton) specifies, was compared with it end to end in pgmcp experiments 496 and 497: both measurement windows were void, so the latency comparison P is undecided, and the guardrail G rejected flat dispatch because it holds up to 10.8% more live bytes than PathMap in the space benchmark's shared-prefix corpus (it holds about 30% fewer in the diverse corpus at 16 and 256), so PathMap stays the production index ([Result of the comparison](#result-of-the-comparison)).
+
 `RetainedSetAutomatonStats` records indexed and fallback candidates/patterns, total and distinct
 terminal paths, shared terminals, maximum terminal depth, and the live/dead invariant. RSpace
 accumulates those values, cache hits, and compile time through operational metrics. Thus actual
@@ -4723,6 +4725,75 @@ These thresholds are the campaign's, stated in [Scientific evaluation](#scientif
 #### D7. Consequence
 
 **Decision D7.** Flat dispatch becomes eligible for a promotion proposal only if both P and G accept, and promotion itself remains a separate decision of the project owner, which this document does not make. A result in PathMap's favor is recorded as PathMap's measured advantage. Whatever the verdict, the treatment stays behind its feature as a reproducible control, as the benchmark keeps the rejected experiment-241 arena for reproducibility ([Current implementation checkpoint](#current-implementation-checkpoint)).
+
+#### Result of the comparison
+
+**Result.** The protocol of decision D6 ran in two measurement *windows*, each a complete execution of its commands, on 2026-11-14 at commit `f6afb445e`, with one feature build serving both arms on CPU 16. pgmcp experiment 496 (`rspace-retained-flat-dispatch-e2e-2026-11-14`) holds P and experiment 497 (`rspace-retained-flat-dispatch-guardrails-2026-11-14`) holds G; both were opened before the first sample. Both windows were void, so P is undecided. G is decided: it rejects flat dispatch on live bytes, which the void rule does not concern.
+
+Write $`A_c`$ for the *A/A bound* of a timed cell $`c`$: the one-sided 99% upper bound that the bootstrap of D6 gives for the ratio of the mean of the control's even-indexed samples to the mean of its odd-indexed samples. Both halves come from the same arm, so $`A_c`$ measures the cell's noise floor and stays near 1 on a quiet host. A window is *void* when $`A_c > 1.05`$ in some timed cell or when P's rule accepts the A/A split of some timed cell (the Validity bullet of D6); D6 allows one repetition, and a second void window is reported as a blocker and not decided.
+
+- Attempt 1 (pgmcp artifacts 1780 and 1781): void, with $`A_c = 1.0609`$ in `waiting_receive_shared_prefix` at 4,096, the only timed cell above 1.05. Its files are not committed.
+- Attempt 2, the repetition (pgmcp artifacts 1835 and 1836, and the files below): void, with $`A_c = 1.0584`$ in `waiting_receive_diverse_prefix` at 4,096 and $`A_c = 1.0694`$ in `waiting_receive_shared_prefix` at 4,096.
+
+In neither window did P's rule accept an A/A split. The cause of the timing noise was not tested; the summary's header records the state of the host before and after attempt 2.
+
+- P, `waiting_receive_shared_prefix` at 4,096: **undecided**. A second void window is a blocker that D6 does not decide, so experiment 496 holds no sample and no decision. The timed values of both windows are context only and decide nothing for either arm. In this cell attempt 2 gave $`r_c = 1.0432`$ and $`U_c = 1.1000`$, with PathMap's mean the lower, and attempt 1 gave $`r_c = 0.9958`$ and $`U_c = 1.0449`$, with flat dispatch's mean the lower; the cell's own $`A_c`$ exceeded 1.05 in both windows.
+- G: **rejected**, under protocol revision 1 of experiment 497 (hypothesis 511, result 492). The project owner authorized that revision on 2026-11-17: G may use the live-byte values of a void run, because the void rule concerns timing noise, while the *live bytes after compile*, the bytes that `RetainedSetAutomaton::compile` allocated and had not freed when it returned, are deterministic counts of the benchmark's counting allocator. The two runs of the space benchmark gave byte-identical output in each window, and both windows gave the same output. From a void run G receives only the six live-byte ratios, and its rule is unchanged. Write $`\mathcal{C}_S \subset \mathcal{C}_G`$ for the six space cells, on which $`U_c = r_c`$, and $`r_{\text{shared},16}`$ for the ratio in the `shared` corpus at 16, the largest of the six. G's statistic is a maximum over $`\mathcal{C}_G`$, so the six values reject G whatever the 23 timed bounds would have been:
+
+```math
+\max_{c \in \mathcal{C}_G} U_c \;\ge\; \max_{c \in \mathcal{C}_S} r_c \;=\; r_{\text{shared},16} \;=\; \frac{1604}{1448} \;\approx\; 1.1077 \;>\; 1.05 .
+```
+
+pgmcp records this decision as exploratory rather than preregistered, because the protocol was revised after the values were known. The six ratios report two results in flat dispatch's favor and four in PathMap's:
+
+- Flat dispatch's measured advantage: it holds 30.1% fewer live bytes than PathMap in the `diverse` corpus at 16 ($`r_c = 0.6986`$: 1,727 against 2,472 bytes) and 29.8% fewer at 256 ($`r_c = 0.7020`$: 26,804 against 38,184 bytes).
+- PathMap's measured advantage: it holds fewer live bytes in the other four cells. Flat dispatch holds 1.8% more in the `diverse` corpus at 4,096 ($`r_c = 1.0177`$: 513,934 against 504,984 bytes), within the ceiling, and, in the `shared` corpus, whose keys share one long prefix, 10.8% more at 16 ($`r_c = 1.1077`$: 1,604 against 1,448 bytes), 7.7% more at 256 ($`r_c = 1.0767`$: 23,747 against 22,056 bytes) and 7.5% more at 4,096 ($`r_c = 1.0747`$: 378,050 against 351,784 bytes), each above the ceiling 1.05 and each enough on its own to reject G.
+
+The rest of attempt 2's record decides nothing:
+
+- Timed context: flat dispatch's mean was the lower in all 18 selector-level cells ($`r_c`$ from 0.1118 to 0.9521; their own $`A_c`$ were at most 1.0023, but the void rule applies to the whole window) and in 3 of the 6 end-to-end cells; PathMap's mean was the lower in the other 3 end-to-end cells, the primary cell among them.
+- Seam, reported and not decided: in the primary cell the default build's PathMap mean was 4,448,908.13 ns against the feature build's 4,152,078.25 ns (ratio 1.0715).
+
+**Equivalence.** Each of the 24 flat-dispatch benchmarks runs its preflight before it is timed. In the 18 selector-level cells the preflight asserts that both arms make the same selection and that flat dispatch selects the expected candidate; in the 6 end-to-end cells it asserts that both arms' produces return the same result and leave equal event logs and equal `to_map()`. A mismatch panics before timing. In the committed log all 24 reach Criterion's `Analyzing` step and nothing panics, so every preflight passed. The space benchmark asserts equal automaton statistics and equal selections for both arms before it measures each corpus and size, and both of its outputs hold all 12 rows.
+
+**Consequence (D7).** G rejects, so this comparison does not make flat dispatch eligible for a promotion proposal, and PathMap stays the production index. Promotion remains a decision of the project owner, which this document does not make. The treatment stays behind its feature `retained-flat-dispatch-experiment` as a reproducible control.
+
+Per-cell results of attempt 2. A timed cell gives each arm's mean time per iteration with $`r_c`$, $`U_c`$ and $`A_c`$; a space cell gives each arm's live bytes after compile, whose ratio is its own guardrail value. In the Role column, *void* marks a timed value of the void window, which is context only, and *decides* marks a live-byte value that decided G. Bold marks the values above 1.05 that voided the window or rejected G.
+
+| Kind | Cell | Size | Unit | n per arm | PathMap | Flat dispatch | Ratio $`r_c`$ | Bound $`U_c`$ | A/A bound $`A_c`$ | Role |
+|---|---|---:|---|---:|---:|---:|---:|---:|---:|---|
+| end to end | `waiting_receive_diverse_prefix` | 16 | ns per produce | 51 | 20,486.96 | 20,394.07 | 0.9955 | 1.0008 | 1.0094 | G, void |
+| end to end | `waiting_receive_diverse_prefix` | 256 | ns per produce | 51 | 218,754.01 | 220,692.30 | 1.0089 | 1.0106 | 1.0008 | G, void |
+| end to end | `waiting_receive_diverse_prefix` | 4,096 | ns per produce | 51 | 4,437,125.93 | 4,518,462.23 | 1.0183 | 1.0634 | **1.0584** | G, void |
+| end to end | `waiting_receive_shared_prefix` | 16 | ns per produce | 51 | 20,172.26 | 19,439.49 | 0.9637 | 0.9647 | 1.0018 | G, void |
+| end to end | `waiting_receive_shared_prefix` | 256 | ns per produce | 51 | 209,604.45 | 205,699.49 | 0.9814 | 0.9829 | 1.0005 | G, void |
+| end to end | `waiting_receive_shared_prefix` | 4,096 | ns per produce | 51 | 4,152,078.25 | 4,331,446.64 | 1.0432 | 1.1000 | **1.0694** | P, void |
+| product | `retained_bag_product_diverse_prefix` | 16 | ns per iteration | 82 | 622.48 | 230.98 | 0.3711 | 0.3715 | 1.0022 | G, void |
+| product | `retained_bag_product_diverse_prefix` | 256 | ns per iteration | 82 | 749.03 | 352.03 | 0.4700 | 0.4705 | 1.0023 | G, void |
+| product | `retained_bag_product_diverse_prefix` | 4,096 | ns per iteration | 82 | 1,688.37 | 1,336.08 | 0.7913 | 0.7917 | 1.0014 | G, void |
+| product | `retained_bag_product_shared_prefix` | 16 | ns per iteration | 82 | 139.90 | 81.78 | 0.5845 | 0.5849 | 1.0007 | G, void |
+| product | `retained_bag_product_shared_prefix` | 256 | ns per iteration | 82 | 211.74 | 167.36 | 0.7904 | 0.7913 | 1.0023 | G, void |
+| product | `retained_bag_product_shared_prefix` | 4,096 | ns per iteration | 82 | 1,184.95 | 1,128.24 | 0.9521 | 0.9528 | 1.0000 | G, void |
+| product | `retained_bag_product_multikey_diverse_prefix` | 16 | ns per iteration | 82 | 1,643.02 | 603.77 | 0.3675 | 0.3678 | 1.0012 | G, void |
+| product | `retained_bag_product_multikey_diverse_prefix` | 256 | ns per iteration | 82 | 1,732.94 | 761.64 | 0.4395 | 0.4399 | 1.0005 | G, void |
+| product | `retained_bag_product_multikey_diverse_prefix` | 4,096 | ns per iteration | 82 | 2,827.13 | 1,953.77 | 0.6911 | 0.6916 | 1.0008 | G, void |
+| product | `retained_bag_product_multikey_shared_prefix` | 16 | ns per iteration | 82 | 1,602.82 | 179.15 | 0.1118 | 0.1119 | 1.0013 | G, void |
+| product | `retained_bag_product_multikey_shared_prefix` | 256 | ns per iteration | 82 | 1,633.22 | 294.88 | 0.1805 | 0.1807 | 1.0014 | G, void |
+| product | `retained_bag_product_multikey_shared_prefix` | 4,096 | ns per iteration | 82 | 2,594.78 | 1,268.11 | 0.4887 | 0.4889 | 1.0002 | G, void |
+| compile | `retained_automaton_compile_diverse_prefix` | 16 | ns per iteration | 82 | 3,354.82 | 1,874.47 | 0.5587 | 0.5595 | 1.0015 | G, void |
+| compile | `retained_automaton_compile_diverse_prefix` | 256 | ns per iteration | 82 | 56,228.87 | 31,586.08 | 0.5617 | 0.5620 | 1.0008 | G, void |
+| compile | `retained_automaton_compile_diverse_prefix` | 4,096 | ns per iteration | 82 | 970,035.96 | 645,551.05 | 0.6655 | 0.6661 | 1.0007 | G, void |
+| compile | `retained_automaton_compile_shared_prefix` | 16 | ns per iteration | 82 | 3,233.21 | 2,474.52 | 0.7653 | 0.7663 | 1.0006 | G, void |
+| compile | `retained_automaton_compile_shared_prefix` | 256 | ns per iteration | 82 | 51,094.73 | 37,993.45 | 0.7436 | 0.7442 | 1.0004 | G, void |
+| compile | `retained_automaton_compile_shared_prefix` | 4,096 | ns per iteration | 82 | 888,226.35 | 606,457.60 | 0.6828 | 0.6835 | 1.0015 | G, void |
+| space | `rspace_retained_automaton_space`, diverse | 16 | live bytes | 1 | 2,472 | 1,727 | 0.6986 | 0.6986 | deterministic | G, decides |
+| space | `rspace_retained_automaton_space`, diverse | 256 | live bytes | 1 | 38,184 | 26,804 | 0.7020 | 0.7020 | deterministic | G, decides |
+| space | `rspace_retained_automaton_space`, diverse | 4,096 | live bytes | 1 | 504,984 | 513,934 | 1.0177 | 1.0177 | deterministic | G, decides |
+| space | `rspace_retained_automaton_space`, shared | 16 | live bytes | 1 | 1,448 | 1,604 | **1.1077** | **1.1077** | deterministic | G, decides |
+| space | `rspace_retained_automaton_space`, shared | 256 | live bytes | 1 | 22,056 | 23,747 | **1.0767** | **1.0767** | deterministic | G, decides |
+| space | `rspace_retained_automaton_space`, shared | 4,096 | live bytes | 1 | 351,784 | 378,050 | **1.0747** | **1.0747** | deterministic | G, decides |
+
+The records of attempt 2 are the [summary](../stack-safety/measurements/rspace-retained-flat-dispatch-2026-11-14.tsv), [samples](../stack-safety/measurements/rspace-retained-flat-dispatch-2026-11-14.samples.csv), [guardrail values](../stack-safety/measurements/rspace-retained-flat-dispatch-2026-11-14.guardrails.csv), [space output](../stack-safety/measurements/rspace-retained-flat-dispatch-2026-11-14.space.tsv) and its [repeat](../stack-safety/measurements/rspace-retained-flat-dispatch-2026-11-14.space-repeat.tsv), and the [run log](../stack-safety/measurements/rspace-retained-flat-dispatch-2026-11-14.log), written by [`scripts/bench/analyze-rspace-retained-flat-dispatch.py`](../../../scripts/bench/analyze-rspace-retained-flat-dispatch.py) (SHA-256 `bc420f6f42a33d17e8ed75554c7cceab30b2c2192dfdc8044a47434dd8c5db66`, the hash that both experiments recorded before the first sample). The summary's header lists the SHA-256 of the analyzer and of the five other files, and pgmcp artifacts 1835 and 1836 record all seven.
 
 ## Consensus and compatibility invariants
 
