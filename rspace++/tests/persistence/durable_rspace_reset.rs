@@ -30,16 +30,16 @@ type ViewImage = (Blake2b256Hash, Observed, bool);
 const INSTALLED_CHANNEL: &str = "i";
 const INSTALLED_PATTERN: &str = "installed-pattern";
 const INSTALLED_BODY: &str = "installed";
-const ABSENT_DIGEST: [u8; 32] = [0xA5; 32];
-const LEASE_COUNTER_OVERFLOW: &str =
+pub(super) const ABSENT_DIGEST: [u8; 32] = [0xA5; 32];
+pub(super) const LEASE_COUNTER_OVERFLOW: &str =
     "durable generation lease was refused: generation lease counter overflow";
 const RESET_WATCHDOG: &str =
     "a durable reset while another task holds the owner mutex did not complete within 30 s";
 
 #[derive(Clone)]
-struct Retained {
-    root: Blake2b256Hash,
-    contents: Contents,
+pub(super) struct Retained {
+    pub(super) root: Blake2b256Hash,
+    pub(super) contents: Contents,
 }
 
 fn first_journal() -> [Operation; 2] {
@@ -52,7 +52,7 @@ fn third_journal() -> [Operation; 1] { [produce("b", "v1")] }
 
 fn fourth_journal() -> [Operation; 1] { [produce("b", "v0")] }
 
-fn hash_of(digest: ObjectDigest) -> Blake2b256Hash {
+pub(super) fn hash_of(digest: ObjectDigest) -> Blake2b256Hash {
     Blake2b256Hash::from_bytes(digest.as_bytes().to_vec())
 }
 
@@ -82,7 +82,7 @@ fn holds_the_installed_continuation(view: &Space) -> bool {
         .any(|stored| stored.persist && stored.continuation.as_str() == INSTALLED_BODY)
 }
 
-fn generation_leases(slot: &Slot) -> (GenerationLeaseRegistryV1, GenerationLeaseKeyV1) {
+pub(super) fn generation_leases(slot: &Slot) -> (GenerationLeaseRegistryV1, GenerationLeaseKeyV1) {
     let owner = slot
         .owner()
         .try_lock()
@@ -102,7 +102,7 @@ fn outcome_of(view: &Space, result: Result<(), RSpaceError>) -> Outcome {
     (result, first_poll(view.get_root()), observe_view(view))
 }
 
-fn is_unknown_root(result: &Result<(), RSpaceError>) -> bool {
+pub(super) fn is_unknown_root(result: &Result<(), RSpaceError>) -> bool {
     matches!(
         result,
         Err(RSpaceError::HistoryError(HistoryError::RootError(RootError::UnknownRootError(_))))

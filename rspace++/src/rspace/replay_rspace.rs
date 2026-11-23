@@ -126,6 +126,81 @@ where
         Ok(())
     }
 
+    fn reset_durable_view(
+        &self,
+        view: &DurableViewV1<C, P, A, K>,
+        root: &Blake2b256Hash,
+    ) -> Result<(), RSpaceError> {
+        let next_history = self.get_history_repository().reset(root)?;
+        let (base, next_store) = view.view_at(&next_history.root())?;
+        *self.history_repository.write().expect("history write lock") = Arc::new(next_history);
+        self.event_log.lock().expect("event log lock").clear();
+        self.produce_counter
+            .lock()
+            .expect("produce counter lock")
+            .clear();
+        self.phase_a_locks.clear();
+        self.phase_b_locks.clear();
+        *self.store.write().expect("store write lock") = Arc::new(next_store);
+        view.record_base(base);
+        self.restore_installs();
+        self.replay_waiting_continuations_estimate
+            .store(0, Ordering::Relaxed);
+        metrics::gauge!(
+            REPLAY_WAITING_CONTINUATIONS_ESTIMATE_METRIC,
+            "source" => REPLAY_RSPACE_METRICS_SOURCE
+        )
+        .set(0.0);
+        Ok(())
+    }
+
+    fn load_replay_data(
+        replay_data: &MultisetMultiMap<IOEvent, COMM>,
+        log: &Log,
+    ) -> Result<(), RSpaceError> {
+        let (io_events, comm_events): (Vec<_>, Vec<_>) =
+            log.iter().partition(|event| match event {
+                Event::IoEvent(IOEvent::Produce(_)) => true,
+                Event::IoEvent(IOEvent::Consume(_)) => true,
+                Event::Comm(_) => false,
+            });
+
+        let new_stuff: HashSet<_> = io_events.into_iter().collect();
+
+        for event in comm_events {
+            match event {
+                Event::Comm(comm) => {
+                    let comm_cloned = comm.clone();
+                    let (consume, produces) = (comm_cloned.consume, comm_cloned.produces);
+                    let produce_io_events: Vec<IOEvent> = produces
+                        .into_iter()
+                        .map(|produce| IOEvent::Produce(produce))
+                        .collect();
+
+                    let mut io_events = produce_io_events.clone();
+                    io_events.insert(0, IOEvent::Consume(consume));
+
+                    for io_event in io_events {
+                        let io_event_converted: Event = match io_event {
+                            IOEvent::Produce(ref p) => Event::IoEvent(IOEvent::Produce(p.clone())),
+                            IOEvent::Consume(ref c) => Event::IoEvent(IOEvent::Consume(c.clone())),
+                        };
+
+                        if new_stuff.contains(&io_event_converted) {
+                            replay_data.add_binding(io_event, comm.clone());
+                        }
+                    }
+                    Ok(())
+                }
+                _ => Err(RSpaceError::BugFoundError(
+                    "BUG FOUND: only COMM events are expected here".to_string(),
+                )),
+            }?
+        }
+
+        Ok(())
+    }
+
     async fn create_durable_checkpoint(
         &self,
         view: &DurableViewV1<C, P, A, K>,
@@ -326,6 +401,9 @@ where
 
     async fn reset(&self, root: &Blake2b256Hash) -> Result<(), RSpaceError> {
         let _operation_guard = self.operation_gate.write().await;
+        if let Some(view) = self.durable_view.as_deref() {
+            return self.reset_durable_view(view, root);
+        }
         self.reset_inner(root).await
     }
 
@@ -370,6 +448,12 @@ where
 
     async fn clear(&self) -> Result<(), RSpaceError> {
         let _operation_guard = self.operation_gate.write().await;
+        if let Some(view) = self.durable_view.as_deref() {
+            let empty_root = self.get_history_repository().empty_root();
+            self.reset_durable_view(view, &empty_root)?;
+            self.replay_data.lock().expect("replay data lock").clear();
+            return Ok(());
+        }
         self.replay_data.lock().expect("replay data lock").clear();
         self.reset_inner(&RadixHistory::empty_root_node_hash())
             .await
@@ -523,57 +607,33 @@ where
     }
 
     async fn rig_and_reset(&self, start_root: Blake2b256Hash, log: Log) -> Result<(), RSpaceError> {
+        if let Some(view) = self.durable_view.as_deref() {
+            let _operation_guard = self.operation_gate.write().await;
+            let rigged = MultisetMultiMap::empty();
+            Self::load_replay_data(&rigged, &log)?;
+            self.reset_durable_view(view, &start_root)?;
+            *self.replay_data.lock().expect("replay data lock") = rigged;
+            return Ok(());
+        }
         self.rig(log).await?;
         self.reset(&start_root).await
     }
 
     async fn rig(&self, log: Log) -> Result<(), RSpaceError> {
-        let (io_events, comm_events): (Vec<_>, Vec<_>) =
-            log.iter().partition(|event| match event {
-                Event::IoEvent(IOEvent::Produce(_)) => true,
-                Event::IoEvent(IOEvent::Consume(_)) => true,
-                Event::Comm(_) => false,
-            });
-
-        // Create a set of the "new" IOEvents
-        let new_stuff: HashSet<_> = io_events.into_iter().collect();
-
-        // Create and prepare the ReplayData table
-        let replay_data = self.replay_data.lock().expect("replay data lock");
-        replay_data.clear();
-
-        for event in comm_events {
-            match event {
-                Event::Comm(comm) => {
-                    let comm_cloned = comm.clone();
-                    let (consume, produces) = (comm_cloned.consume, comm_cloned.produces);
-                    let produce_io_events: Vec<IOEvent> = produces
-                        .into_iter()
-                        .map(|produce| IOEvent::Produce(produce))
-                        .collect();
-
-                    let mut io_events = produce_io_events.clone();
-                    io_events.insert(0, IOEvent::Consume(consume));
-
-                    for io_event in io_events {
-                        let io_event_converted: Event = match io_event {
-                            IOEvent::Produce(ref p) => Event::IoEvent(IOEvent::Produce(p.clone())),
-                            IOEvent::Consume(ref c) => Event::IoEvent(IOEvent::Consume(c.clone())),
-                        };
-
-                        if new_stuff.contains(&io_event_converted) {
-                            replay_data.add_binding(io_event, comm.clone());
-                        }
-                    }
-                    Ok(())
-                }
-                _ => Err(RSpaceError::BugFoundError(
-                    "BUG FOUND: only COMM events are expected here".to_string(),
-                )),
-            }?
+        match self.durable_view {
+            Some(_) => {
+                let _operation_guard = self.operation_gate.write().await;
+                let rigged = MultisetMultiMap::empty();
+                Self::load_replay_data(&rigged, &log)?;
+                *self.replay_data.lock().expect("replay data lock") = rigged;
+                Ok(())
+            }
+            None => {
+                let replay_data = self.replay_data.lock().expect("replay data lock");
+                replay_data.clear();
+                Self::load_replay_data(&replay_data, &log)
+            }
         }
-
-        Ok(())
     }
 
     async fn check_replay_data(&self) -> Result<(), RSpaceError> {

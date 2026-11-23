@@ -7930,8 +7930,8 @@ that no test binds.
 | `StaleIncarnationRefused`, `NeverRefusedRetainedIncarnation` | OG-06 and OG-07 | G07, in [owner incarnations](#durable-owner-incarnations-and-close-2026-11-01) |
 | `PermitProvenance`, `NoViewMutationWhilePending` | OG-09 | G08, in [checkpoint views](#durable-owner-checkpoint-views-under-caller-held-permits-2026-11-01) |
 | `CapturedPredecessorIsOwnerRoot` | OG-10 | G08, in the same section |
-| `PublishedSuccessorIsOfViewBase`, `NeverPublishedAcrossBases` | XB-01, whose seeded scenarios must publish from another base, OG-42 and OG-32 | Task 14349, in [cross-base view checkpoint](#cross-base-view-checkpoint-through-the-durable-owner-2026-11-12); leaf G15, `rspace-hard-checkpoint-durable-wiring` (task 12424), adds OG-42 on the hard checkpoint path, in [durable hard checkpoint](#durable-hard-checkpoint-through-the-owner-2026-11-13); leaf G16, `rspace-replay-checkpoint-durable-wiring` (task 12425), adds OG-32 on the replay hard checkpoint path, in [durable replay checkpoint](#durable-replay-checkpoint-through-the-owner-2026-11-17) |
-| `OwnerRootIsLastPublication` | OG-43 | Leaf G17, `rspace-reset-durable-wiring` (task 12426), in [durable reset and clear](#durable-reset-and-clear-as-view-local-operations-2026-11-17) |
+| `PublishedSuccessorIsOfViewBase`, `NeverPublishedAcrossBases` | XB-01, whose seeded scenarios must publish from another base, OG-42, OG-32 and OG-45 | Task 14349, in [cross-base view checkpoint](#cross-base-view-checkpoint-through-the-durable-owner-2026-11-12); leaf G15, `rspace-hard-checkpoint-durable-wiring` (task 12424), adds OG-42 on the hard checkpoint path, in [durable hard checkpoint](#durable-hard-checkpoint-through-the-owner-2026-11-13); leaf G16, `rspace-replay-checkpoint-durable-wiring` (task 12425), adds OG-32 on the replay hard checkpoint path, in [durable replay checkpoint](#durable-replay-checkpoint-through-the-owner-2026-11-17); leaf G18, `rspace-replay-reset-durable-wiring` (task 12427), adds OG-45 on the replay reset path, in [durable replay reset](#durable-replay-reset-clear-and-rig-as-view-local-operations-2026-11-17) |
+| `OwnerRootIsLastPublication` | OG-43 and OG-35 | Leaf G17, `rspace-reset-durable-wiring` (task 12426), in [durable reset and clear](#durable-reset-and-clear-as-view-local-operations-2026-11-17); leaf G18, `rspace-replay-reset-durable-wiring` (task 12427), adds OG-35 for the replay space, in [durable replay reset](#durable-replay-reset-clear-and-rig-as-view-local-operations-2026-11-17) |
 | `LockOrder` | OG-11 and OG-31 | G08, in the same section; leaf G15 (task 12424) adds OG-31 on the hard checkpoint path, in [durable hard checkpoint](#durable-hard-checkpoint-through-the-owner-2026-11-13) |
 | `NoViewOperationOnSupersededStore`, `NeverInstalledAnswer` | OG-47 and OG-48 | Leaf G15, `rspace-hard-checkpoint-durable-wiring` (task 12424), in [durable hard checkpoint](#durable-hard-checkpoint-through-the-owner-2026-11-13); leaf G16, `rspace-replay-checkpoint-durable-wiring` (task 12425), adds OG-48 on the replay hard checkpoint path, in [durable replay checkpoint](#durable-replay-checkpoint-through-the-owner-2026-11-17) |
 | `AckOnce` | JO-13 | G08 migrated the owner's acknowledgement tests |
@@ -14613,7 +14613,10 @@ and published state added to what is compared.
   was refused with `UnknownRootError` and changed nothing. Task
   `rspace-spawn-durable-attachment` attaches spawned spaces to the owner.
 - `ReplayRSpace` and `ReportingRSpace` keep their own `reset` and `clear`;
-  the replay space's clear still resets to the legacy empty radix root.
+  the replay space's clear still reset to the legacy empty radix root until
+  the
+  [durable replay reset](#durable-replay-reset-clear-and-rig-as-view-local-operations-2026-11-17)
+  section (task `rspace-replay-reset-durable-wiring`).
 - The operations that take no gate, as described above.
 - Whether reclamation can remove the store genesis from the retained states
   is not established. If it can, a later clear of a durable space is refused
@@ -14836,7 +14839,9 @@ state takes the view gate first: `produce`, `consume`, `install`,
 space the installation reads only the reached state, through the owner's
 published core. The operations that take no gate are those that take none
 on the legacy path: `get_data`, `get_waiting_continuations`, `get_joins`,
-`get_root`, `to_map`, `rig`, `check_replay_data`, `update_produce` and
+`get_root`, `to_map`, `rig` (on the durable route until the
+[durable replay reset](#durable-replay-reset-clear-and-rig-as-view-local-operations-2026-11-17)
+section), `check_replay_data`, `update_produce` and
 `spawn`. A replay operation appends no event to the event log, and from the
 owned permit to the return of the checkpoint every gated operation of the
 space waits, so no order of two operations of one replay space leaves an
@@ -14891,10 +14896,18 @@ shows that a durable replay space built by `create_history_repo` and
   not routed through the owner by this task. A durable replay space
   therefore continues from its own hard checkpoints, and OG-32 replays the
   logs of a trace one after the other on the same replay spaces.
-- `ReportingRspace::create` builds its replay space with
-  `create_history_repo` and its own `apply`, so that space holds no view.
+  The
+  [durable replay reset](#durable-replay-reset-clear-and-rig-as-view-local-operations-2026-11-17)
+  section (task `rspace-replay-reset-durable-wiring`) makes that reset
+  view-local.
+- `ReportingRspace::create` built its replay space with
+  `create_history_repo` and its own `apply`, so that space held no view.
   Its hard checkpoint, to which `ReportingRspace::create_checkpoint`
-  delegates, keeps the refusal `BackendMismatch(History)` in durable mode.
+  delegates, kept the refusal `BackendMismatch(History)` in durable mode
+  until the
+  [durable replay reset](#durable-replay-reset-clear-and-rig-as-view-local-operations-2026-11-17)
+  section (task `rspace-replay-reset-durable-wiring`) gave `create` the
+  durable route.
 - The traces use non-persistent produces and consumes without peeks, and
   the model leaves out every operation that has a choice, as in OG-30.
 - The operations that take no gate, and a failure of `view_at` or of the
@@ -15216,6 +15229,343 @@ compared byte for byte with its copy from before the fault:
 | PI-06 | After generated sequences of publications of the bound store and of view checkpoints at and behind the current state, every channel and every ordered group present in any retained state resolves through the index, and the resolved bytes hash to the key. | `every_channel_and_group_of_a_retained_state_resolves_through_the_index` |
 | PI-07 | An unwind at each owner test hook point of a publication (`AfterCapture`, `AfterPreparation`) and at each of the 13 test points of the trusted publication, followed by the recovery of a copy of every file of the store, gives a store whose index covers the state that recovery selects. | `a_crash_at_each_owner_hook_leaves_the_index_covering_the_selected_state` |
 | PI-08 | A publication whose channels and ordered groups the index holds appends nothing and adds no sync, counted through the append and sync counters of the index handle; a sync owed after a failed one is paid once, on a reopened handle, before the next append; and an owner syncs the index once when it opens it. | `a_publication_of_known_channels_appends_nothing_and_adds_no_sync` |
+### Durable replay reset, clear and rig as view-local operations (2026-11-17)
+
+Task 12427, leaf G18 `rspace-replay-reset-durable-wiring`, gives `reset`,
+`clear`, `rig` and `rig_and_reset` of a durable replay space their durable
+mode, the view-local reset that the
+[durable reset and clear](#durable-reset-and-clear-as-view-local-operations-2026-11-17)
+section gives a play space, and lets `ReportingRspace::create` build its
+replay space over a durable store as `RSpace::create_with_replay` builds one
+since the
+[durable replay checkpoint](#durable-replay-checkpoint-through-the-owner-2026-11-17)
+section. Before it, `ISpace::reset` of a durable replay space ran the legacy
+statements: it reset the space's durable history repository, installed the
+result, emptied the event log, the produce counter and the phase-lock maps,
+and only then asked the repository for a history reader, which the durable
+repository refuses with `HistoryError::BackendMismatch(History)`.
+`rig_and_reset` did the same after it had replaced the replay data. `clear`
+emptied the replay data and then reset to the legacy empty radix root, which
+no durable store holds, and was refused with `UnknownRootError`. A durable
+replay space could therefore replay only from its own hard checkpoints, and
+`ReportingRspace::create` built a replay space without a view, whose hard
+checkpoint and reset were refused with `BackendMismatch(History)`. Under
+ruling Q1 option A (the user, 2026-11-12) a reset is local to the space: it
+writes nothing and leaves the store's current state as it is. `reset`,
+`clear`, `rig` and `rig_and_reset` in
+[`replay_rspace.rs`](../../../rspace++/src/rspace/replay_rspace.rs) and
+`create` in
+[`reporting_rspace.rs`](../../../rspace++/src/rspace/reporting_rspace.rs) now
+take the durable route for every replay space that holds a durable view.
+This section uses the terms of the two sections that it builds on.
+
+No persisted byte, record kind, root, identity or wire message changes, and
+the crate gains no dependency. A replay space over an LMDB or in-memory
+store, and a durable replay space that `apply` or `apply_with_logger` built
+without a view, run the same statements as before: each of the four
+operations tests one `Option` field and then takes the legacy path, so the
+legacy `clear` still resets to `RadixHistory::empty_root_node_hash()` and the
+legacy `rig` still takes no gate. `ReportingRspace::create` asks the store's
+authority for its route and runs its legacy statements on every route but
+the durable one.
+
+**Terms.**
+
+| Term | Meaning |
+|---|---|
+| Durable replay space | A `ReplayRSpace` that holds a `DurableViewV1`: the replay space of a durable pair, and since this task the replay space of a `ReportingRspace` that `ReportingRspace::create` builds over a durable store. |
+| Start root | The root at which the play space began the segment whose event log a replay space replays. `rig_and_reset(start, log)` loads the replay data of `log` and resets the replay space to `start`. |
+| Superseded root | The root of a retained state that is not the store's current state, because a view has published since. |
+| Replay data | As in the durable replay checkpoint section: the COMMs of the rigged log that the replay has not used yet, under the consume and produce events that key them. |
+| Fresh map | An empty `MultisetMultiMap` that the durable `rig` and `rig_and_reset` fill with the replay data of their log before it replaces the space's replay data. No other operation can read it while it is filled. |
+
+**How a durable replay reset runs.** On the durable route each of the four
+operations takes the view gate for writing before it reads or changes the
+space's state, and holds the guard until it returns: `reset` and `clear`
+take it as their first statement on both routes, as before, and
+`rig_and_reset` and `rig` as the first statement of their durable branch.
+If the space holds a durable view, the durable branch runs, and the legacy
+statements do not:
+
+```text
+reset(root):
+  reset_durable_view(view, root)
+
+clear():
+  reset_durable_view(view, history.empty_root())   -- the store genesis of a durable store
+  empty the replay data                             -- only after the reset succeeded
+
+rig_and_reset(start, log):
+  fresh ← the replay data of log, on a fresh map    -- the space is not touched
+  reset_durable_view(view, start)
+  replace the replay data with fresh               -- only after the reset succeeded
+
+rig(log):
+  fresh ← the replay data of log, on a fresh map
+  replace the replay data with fresh
+
+reset_durable_view(view, root):        -- under the write guard of the view gate
+  history′ ← history.reset(root)        -- read handle 1, as for the play space;
+                                        --   a refusal returns here, nothing changed
+  (base′, store′) ← view.view_at(history′.root())
+                                        -- read handle 2 and a lazy hot store with a
+                                        --   detached journal; a refusal returns here,
+                                        --   history′ is dropped with its lease
+  install history′                      -- from here on no step returns an error
+  empty the event log, the produce counter and the phase-lock maps
+  install store′
+  record base′ as the view's base       -- the view's owner incarnation, unchanged
+  restore the installed continuations
+  set the estimate of waiting continuations and its gauge to 0
+```
+
+The play space's `reset_durable_view` is a method of `RSpace` over the play
+space's own fields, so the replay space cannot call it. The replay space's
+function of the same name reuses every part that it can call: the durable
+repository's `reset`, and `view_at` and `record_base` of `DurableViewV1`,
+used as they are. Its statements are those of the play space's, in the same
+order, with two differences, each the replay space's own. The replay space
+has no cache of retained-set automata, so the step that clears that cache
+has no counterpart, and the estimate of waiting continuations and its gauge
+are set to 0, as the replay space's legacy reset sets them. A reset leaves
+the replay data as they are, as on the legacy path. The replay data of a log
+are built by `load_replay_data`, the loop of the legacy `rig` moved into a
+function that both paths call: the legacy `rig` empties the space's replay
+data and loads the log into them, as before; the durable branches load it
+into a fresh map. Loading reads only the log and the map. Its one refusal,
+`BugFoundError` for an event among the COMM events that is no COMM, cannot
+occur, because its own partition of the log puts only COMMs there.
+
+**A reset, clear or rig that does not succeed changes nothing.** The two
+steps of `reset_durable_view` that can refuse come before its first
+installation step, as for the play space, and their refusals are returned
+unchanged: those of the refusal table of the durable reset section. A durable
+`clear` names the store genesis, which the repository resolves while the
+store retains it; OG-35 refuses one through the overflow of the lease
+counter. Loading the replay data cannot fail, as said above, and
+`rig_and_reset` installs them only after the reset has succeeded, so a
+refused `rig_and_reset` or `clear` leaves the replay data as they were, with
+the repository, the hot store, the base, the event log, the produce counter
+and the installed continuations. A COMM of the log that is still to be
+replayed can need the produce count recorded before the refusal; OG-35
+replays such a COMM after its refusals.
+
+```text
+rig_and_reset(s, L) of a replay space with a durable view
+
+  take the view gate for writing
+        │
+        ▼
+  fresh ← the replay data of L, on a fresh map
+        │
+        ▼
+  history′ ← history.reset(s) ────── refused ────► return the refusal; the space is unchanged
+        │ resolved
+        ▼
+  (base′, store′) ← view_at(s) ───── refused ────► return the refusal; the space is unchanged,
+        │ built                                     history′ and its lease are dropped
+        ▼
+  install history′, the empty event log, produce counter and phase-lock maps,
+  store′, base′, the installed continuations, a zero estimate, and then fresh
+        │
+        ▼
+  return Ok(()); the view gate is released on every path
+```
+
+**Installation under the view gate.** Each durable branch runs under the
+write guard of the view gate, which `reset` and `clear` take as their first
+statement and `rig_and_reset` and `rig` as the first statement of the
+branch, and it holds the guard until its last installation. It contains no
+await point after the guard, so once the guard is held it runs to its end in
+the same poll of the future. Every operation of a
+replay space that writes its repository, hot store, event log, produce
+counter, phase locks, base or installed continuations takes the view gate
+first: `produce`, `consume`, `install`, `remove_all_data` and
+`remove_all_continuations` for reading, and `reset`, `clear`, the hard and
+the soft checkpoint, `take_event_log` and `revert_to_soft_checkpoint` for
+writing. On the durable route `rig_and_reset` and `rig` now take it for
+writing too. `rig_and_reset` holds one guard from before it loads the log
+until it has installed the replay data, where the legacy `rig_and_reset`
+calls `rig` and `reset` one after the other and leaves a window between them
+in which another operation of the space can run. The durable `rig` takes the
+gate because it replaces the replay data, which `produce` and `consume` read
+and remove under their read permits: without the gate a `rig` could replace
+them between the lookup of a COMM and its removal. The legacy `rig` keeps
+taking no gate. The operations that take no gate are those of the durable
+replay checkpoint section without the durable `rig`: `get_data`,
+`get_waiting_continuations`, `get_joins`, `get_root` and `to_map` (tracker
+item 14517), `check_replay_data`, `update_produce` and `spawn`. No branch
+takes the owner mutex.
+
+**The reporting space.** `ReportingRspace::create` asks the store's
+authority for its route. On the durable route it calls
+`RSpace::create_durable_view`, the function that `create_with_replay` calls
+for each of its two spaces, which this task makes visible to the module
+(`pub(super)`, the only change in `rspace.rs`). `ReportingRspace::apply`
+builds the replay space with the reporting logger from that repository and
+store, as before, and `with_durable_view` gives it the view. These are the
+statements of `create_with_replay` for its replay space, with the reporting
+logger in place of the `BasicLogger`. A refusal of `create_durable_view`
+becomes `RSpaceError::InterpreterError("Failed to create history repo:
+...")`, the error of the legacy route, because `create` returns an
+`RSpaceError` and keeps its signature. The reporting space delegates
+`reset`, `clear`, `rig`, `rig_and_reset` and the hard checkpoint to its
+replay space, so they take the durable route too.
+
+**Model.** In the model of the
+[view gates](#view-gates-owner-mutex-and-incarnations-2026-11-01) section a
+durable reset, clear or `rig_and_reset` of a replay space is the step
+`ResetView(view, target)` of the replay space's view, as the play space's
+reset is: the view's base becomes the target, and the owner, the owner
+mutex, the pending record and `lastPublished` stay as they are. The model
+has no replay data, so loading a log is no step of it, and `rig` changes no
+variable of it. OG-35 checks the executable side of
+`OwnerRootIsLastPublication` for the replay space: no replay reset, clear or
+`rig_and_reset` moves the published state, writes a store file or syncs
+one. `PublishedSuccessorIsOfViewBase` requires the target of a pending
+record to be `Succ(base, view)`; after `rig_and_reset` the base is the start
+root that the reset recorded. OG-45 checks that a replay space reset to a
+start root that is not the store's current state returns the play's root,
+the successor of that start root under the play's operations, both when the
+owner publishes it from that base and when the owner's memo answers it.
+
+```text
+  play space:  S0 ──J1──► S1 ──J2──► S2 ──J3──► S3 ──one more datum──► O    O is the current state
+
+  replay space, the segments in reverse order:
+    rig_and_reset(S2, L3), replay J3, hard checkpoint ──► S3
+    rig_and_reset(S1, L2), replay J2, hard checkpoint ──► S2
+    rig_and_reset(S0, L1), replay J1, hard checkpoint ──► S1
+```
+
+**Leases.** A durable replay space holds two generation leases, one for its
+repository's read handle and one for its store's, as a play space does, and
+a reset, a clear and a `rig_and_reset` replace both. One that is refused
+keeps neither of the leases that it took.
+
+**Cost.** Above the play space's durable reset, a durable `rig_and_reset`
+loads its log, as the legacy `rig` does, into a fresh map instead of the
+emptied one, and the replaced map is dropped. A durable `rig` costs the
+legacy one and the write guard.
+
+| ID | Required property | Test |
+|---|---|---|
+| OG-35 | Replay reset, clear and rig reach each retained state and write nothing. The play space of a durable pair publishes three states: the first from operations that store two data and a continuation, the second from operations that fire one COMM by a consume and one by a produce, whose other datum was produced earlier in the segment, and the third from a produce. The pair's replay space, with an installed continuation and an unpublished produce, resets in turn to the first, the second, the store-genesis, the third, again the second and the first state. After each reset it names the target root, its data, continuations and joins are the model's contents of the target state, which a read handle of the store also reads under that root, it still holds the installed continuation, and it holds no replay data. A `rig` of the second segment's log keys three events: the consume of one COMM and the two produces of the other. The replay space then runs `rig_and_reset` to the start root of each segment with the play's log of the segment, and to the third state with an empty log; after each it names the start root, reads its contents, holds the installed continuation and holds exactly the replay data that `rig` builds from the same log. After a `rig`, a clear names the store-genesis root, reads no datum, continuation or join, keeps the installed continuation and holds no replay data. The store's generation-lease count is then what it was before the first reset, and a hard checkpoint with no operation returns the store-genesis root with an empty event log, writes no store file and leaves the published state. Next a reset, `rig_and_reset` or clear that does not succeed changes nothing. After `rig_and_reset` to the second segment's start root with its log and the replay of the segment's first produce, `reset` and `rig_and_reset` to the five unknown roots of OG-34 are refused with `UnknownRootError` (CA-11) and to hashes of 0, 31 and 33 bytes with `InvalidRootHash`; with the lease counter one below its maximum, `reset`, `rig_and_reset` and `clear` are refused with `KvStoreError` holding the text of the counter's overflow, after the repository's read handle took the last lease, and no lease is left behind. After each group the replay space's root, reads, installed continuation and replay data, the store's files and the published state are as they were. The replay space then replays the rest of the segment, whose COMM by a produce needs the produce count recorded before the refusals, with the play's effects, uses every COMM of the log, and its hard checkpoint returns the play's root of the segment with its contents. Last, four `rig_and_reset`s and four resets to retained roots, the store genesis among them, a refused `rig_and_reset`, a refused reset and a clear run once, and then once in their own thread under each of the sixteen directory failpoints, with the same outcomes, and each failpoint is still armed afterwards; the store directory and the published state are unchanged. A publishing replay checkpoint in a thread with `PhysicalWrite` armed is refused with the injected failure and clears the failpoint, which shows that a write reaches the failpoints. | `a_replay_reset_clear_and_rig_reach_each_retained_state_and_write_nothing` |
+| OG-45 | `rig_and_reset` to a superseded start root replays to the play's root. The traces of OG-30, three seeded and 24 generated, and the trace of OG-32 that returns to an earlier state run on the play space of a durable pair, which takes a hard checkpoint after each segment. The play space then publishes one more datum on a channel outside the traces, so that no root of the trace is the store's current state. The pair's replay space then replays the segments in reverse order, each after `rig_and_reset` to the segment's start root with the play's log of the segment: it names the start root and reads its modelled contents, every admitted operation has the play's effect on it, it uses every COMM of the log, and its hard checkpoint returns the play's root of the segment, under which the store and the replay space read the modelled contents. Each trace runs on two pairs: one whose owner keeps its memo, which answers the replay checkpoint of a transition that the play has published, and one whose owner's memo is disabled, so that the owner publishes the successor of the start root from a superseded base. The exit of the owner is identified as in OG-47. On the seeded traces every replayed segment starts from a superseded root, and segments are replayed out of order and with COMMs; with the memo at least one replay checkpoint is answered from it, and without the memo none is and at least one publishes from its superseded start root. The trace that returns to an earlier state replays segments from a start root that recurs in it. | `a_rig_and_reset_to_a_superseded_start_root_replays_to_the_plays_root` |
+
+The tests are in
+[`durable_replay_reset.rs`](../../../rspace++/tests/persistence/durable_replay_reset.rs).
+They reuse the model of contents, the operations, the traces and the
+observation of reads of the hard checkpoint's tests, the durable pair and
+the trace that returns to an earlier state of the replay checkpoint's tests,
+and the refused roots and the lease registry of the reset's tests, so the
+expected contents come from the model and not from the code under test. The
+replay data are compared as an image: the sorted text of each key with its
+sorted COMMs. In one debug run of OG-45 the three seeded traces replayed 10
+segments in each of the two memo modes, all from superseded start roots:
+with the memo 6 replay checkpoints were answered from it, and without the
+memo 6 were published from their start roots.
+
+Two more tests bind no ID.
+`reporting_rspace_create_gives_a_durable_replay_that_rigs_resets_and_reports`
+builds a play space and a `ReportingRspace` with `ReportingRspace::create`
+over one durable store. The play space publishes the three states of OG-35,
+and the reporting space runs `rig_and_reset` to the start root of the second
+segment, which the third state has superseded, with the play's log of that
+segment. It reads the start root's contents, replays the segment with the
+play's effects and uses every COMM of the log; its report holds one soft
+report with one COMM event for each COMM of the log, and its hard checkpoint
+returns the play's root, under which the store reads the modelled contents.
+`a_durable_rig_waits_for_a_replay_checkpoint_installation` starts a `rig` of
+a durable replay space on a worker thread of a runtime with two workers
+after the owner has answered a hard checkpoint of the same space and before
+the space installs the answer, and polls it once. The poll is pending: the
+`rig` waits for the view gate. After the hard checkpoint has returned, the
+`rig` completes, and the replay data are those that a `rig` of the same log
+builds. The test completes within 30 seconds, under the watchdog of OG-47.
+
+**Not covered.**
+
+- The operations that take no gate, as described above, and the legacy
+  `rig`, which can replace the replay data while a `produce` or `consume` of
+  the same space runs; this task keeps the legacy path as it is.
+- The soft checkpoint and `revert_to_soft_checkpoint` of a durable replay
+  space (task `rspace-soft-revert-durable-rebase`) and its spawn (task
+  `rspace-spawn-durable-attachment`).
+- A target state that holds a datum which an installed continuation of the
+  replay space matches: restoring that continuation then panics after the
+  space has been installed, as for the play space.
+- A durable replay space that `apply` or `apply_with_logger` built without a
+  view: it keeps the legacy statements and the refusal
+  `BackendMismatch(History)`.
+- Whether reclamation can remove the store genesis: a durable replay
+  `clear` would then be refused with `UnknownRootError` and change nothing,
+  as the play space's would.
+- The traces use non-persistent produces and consumes without peeks, and
+  the model leaves out every operation that has a choice, as in OG-30.
+
+**Red controls.** A red control puts one fault into the wiring. The tests
+that state the faulted property must then fail, and every other test of the
+run must pass. Six faults were each applied to one production file of the
+candidate tree, run once in debug with
+`PROPTEST_DISABLE_FAILURE_PERSISTENCE=1` against the four tests of this
+section, and removed.
+
+| # | Fault | Tests that failed | Failure text |
+|---|---|---|---|
+| 1 | The durable `rig_and_reset` keeps the hot store that the replay space had before: it takes that store before `reset_durable_view` and installs it again afterwards. | OG-35, OG-45, `reporting_rspace_create_gives_a_durable_replay_that_rigs_resets_and_reports`. | OG-35: `after rig_and_reset to a retained root the replay space names that root, reads that state's contents, keeps its installed continuation and holds the replay data of the log`. OG-45: `after rig_and_reset the replay space does not read the state of its start root`. The reporting test: `after rig_and_reset the durable reporting space does not read the state of its start root`. |
+| 2 | `ReportingRspace::create` has no durable route. | `reporting_rspace_create_gives_a_durable_replay_that_rigs_resets_and_reports`. | `HistoryError(BackendMismatch(History))`, returned by its `rig_and_reset`. |
+| 3 | `reset_durable_view` installs the reset repository before it builds the store with `view_at`. | OG-35. | `a replay reset, rig or clear whose store was not built kept a generation lease`, with 4 leases where there were 5. |
+| 4 | The durable `clear` resets to `RadixHistory::empty_root_node_hash()`, the legacy empty radix root. | OG-35. | `after a clear the durable replay space names the store genesis, reads no datum, continuation or join, keeps its installed continuation and holds no replay data`, with `UnknownRootError`. |
+| 5 | The durable `rig` takes no view gate. | `a_durable_rig_waits_for_a_replay_checkpoint_installation`. | `a durable rig that arrives while a replay checkpoint installs the owner's answer must wait for the view gate and then load the whole log`, with `RanDuringTheInstallation`. |
+| 6 | The durable `rig_and_reset` installs the replay data of its log before the reset. | OG-35. | `a refused root changed the replay space's root, reads, installed continuation or replay data`. |
+
+In each run the failed tests were exactly those of its row, and the other
+tests of the run passed: 1 under fault 1 and 3 under each of faults 2 to 6.
+Fault 1 shows that OG-35, OG-45 and the reporting test read the store that
+`rig_and_reset` installs: the replay space names the start root but still
+reads the state that it had, the state of its last reset in OG-35, the empty
+store genesis of a new pair in OG-45 and the state at which the reporting
+space was created. Fault 2 shows the reporting route: the replay space of
+the reporting space then holds no view, and the legacy reset that its
+`rig_and_reset` runs is refused by the durable repository. Fault 3 shows the
+order of the installation: a reset whose store is refused leaves the space
+with the reset repository. OG-35 sees it first in the lease count. The test
+sets the lease counter one below its maximum before each refused operation,
+so each refused repository takes the same lease identifier, the counter's
+last; when the repository of one refusal replaces the one that the previous
+refusal installed, dropping the replaced one removes the registry entry that
+the new one holds, and the count ends one below its value before the
+refusals. Fault 4 shows the target of `clear`: the legacy empty radix root
+is no state of a durable store, so the clear is refused with
+`UnknownRootError`, and the space keeps the state that it had. Fault 5 shows
+the gate of the durable `rig`: without it the `rig` completes at its first
+poll while the checkpoint installs the owner's answer. Fault 6 shows the
+order of `rig_and_reset`: a refused `rig_and_reset` to an unknown root with
+the third segment's log, which holds no COMM, empties the replay data. After
+each run the faulted file was restored and compared byte for byte with its
+content before the fault.
+
+**Verification record.** Each command ran once on the candidate tree, with
+`PROPTEST_DISABLE_FAILURE_PERSISTENCE=1`:
+
+- the focused list, `cargo test --locked --offline -j 8 -p rspace_plus_plus
+  --lib` with the filters `durable_replay_checkpoint::`,
+  `durable_rspace_reset::`, `durable_rspace_checkpoint::`,
+  `durable_authority_backend::`, the manifest test and
+  `durable_replay_reset::`: 27 tests, 27 passed, 0 ignored, in debug and in
+  release;
+- the whole library target of `rspace_plus_plus`: 1128 tests listed, 1115
+  passed, 0 failed, 13 ignored, in debug and in release;
+- `cargo clippy --locked --offline -j 8 -p rspace_plus_plus --all-targets`:
+  exit status 0 and no diagnostic in a file that this task changes;
+- `cargo test --locked --offline -j 8 -p rspace_plus_plus --test
+  concurrent_rspace_architecture_repro_tests`: 6 passed;
+- `cargo test --locked --offline -j 8 -p rspace_plus_plus --test
+  replay_rspace_tests --test reporting_rspace_tests`, whose spaces use
+  in-memory stores and so take the legacy route: 24 and 4 passed, in debug;
+- the property registry: 326 bindings in 38 families, each ID bound once,
+  each with a row of this catalog and a row of the derivation matrix.
 
 ## Formal-to-executable derivation matrix
 
@@ -15550,6 +15900,8 @@ Classification is explicit: **D** is directly entailed at the model's abstractio
 | PI-06 | `EXEC_ONLY` | `EXEC_ONLY` | E | Executable-only (task 14426): every channel and ordered group present in a state that the owner published resolves through the preimage index. No model of this matrix has channel hashes or the index; that the entries of the hook cover the batch, and that every path of a successor is a path of its predecessor or of its batch, are properties of the Rust owner and of the mutation batch. |
 | PI-07 | `EXEC_ONLY` | `EXEC_ONLY` | E | Executable-only (task 14426): a crash at each owner hook point and at each test point of the trusted publication leaves files whose recovered state the index of the same files covers. No model of this matrix has the preimage file, so the order of its sync before `prepare_transaction` is a property of the Rust owner. |
 | PI-08 | `EXEC_ONLY` | `EXEC_ONLY` | E | Executable-only (task 14426): a publication of held channels and groups appends nothing and adds no sync, and a sync owed after a failure is paid once, on a reopened handle, before the next append. No model of this matrix counts the writes and syncs of one file. |
+| OG-35 | `OwnerRootIsLastPublication` | `EXEC_ONLY` | P | Partially entailed (task 12427): `OwnerRootIsLastPublication` requires the owner's root to be the target of the last publication, and `ResetView` changes only the base of its view, whichever view it resets; a durable reset, clear or `rig_and_reset` of a replay space is that step on the replay space's view, and the fault "reset-moves-owner" violates the invariant in one step. That these operations perform no write and no sync under each of the sixteen directory failpoints and leave the store directory and the published state unchanged, that they reach the contents of each retained root, and that one that does not succeed changes nothing, are the executable refinement obligation. The model has no store files, syncs, store genesis, leases or replay data. |
+| OG-45 | `PublishedSuccessorIsOfViewBase` | `EXEC_ONLY` | P | Partially entailed (task 12427): the invariant requires the target of a pending record to be `Succ(base, view)`, a function of the record's own base and view; after `rig_and_reset` of a replay space the base is the start root that its view-local reset recorded, whatever state is current, and the view is the journal of the replayed operations. That such a replay space returns the play's root from a start root that is not the store's current state, by a publication from that base when the owner's memo is disabled and from the memo otherwise, is the executable refinement obligation. That `rig_and_reset` loads the log and that the replay's operations have the play's effects are properties of the Rust replay space, which the owner model does not represent. |
 
 ## Generator discipline
 
@@ -17076,7 +17428,7 @@ for another.
 |---|---|---|
 | Current and known roots | `history/history_repository.rs` and `state/rspace_state_authority.rs`: exact `CurrentRoot`; private known-root capability bound to the authority. `HistoryRepository::root()` is view-local. | One backend-discriminated authority; preserve explicit view-local versus backend-current distinction. Never consult an independently current legacy repository. |
 | Hard checkpoint and reset | `rspace.rs::create_checkpoint/reset`, `replay_rspace.rs`, `history/history_repository_impl.rs::checkpoint/checkpoint_at/reset`, `state/rspace_state_authority.rs::commit_local_checkpoint`. Reset checks that its target is a known verified root and resets only the view's history: it writes nothing and leaves the current root and the publication generation unchanged. A checkpoint publishes the successor of the view's own verified base at the next publication generation, whatever root is current, with its objects and membership under one lock or one LMDB write transaction; a base that is not a verified root is refused with nothing written, and a checkpoint that changes nothing writes nothing and keeps the generation. `checkpoint_at` stays a same-base entry point: it refuses with `RootCatalogConflict` unless the current root and generation equal the expected pair. | Reset is view-local: it resolves its target to a retained, semantically admitted state and leases it, with no write, no sync and no owner mutex. A checkpoint names the view's base and publishes that base's successor in one durable transaction built on the current state, after checking that the base is still retained. Reuse the existing no-op and ABA proofs/tests. |
-| Clear | `RSpace::clear` resets to its repository's `empty_root()`, the legacy empty-root identity on LMDB and the store genesis on the durable route; replay clear resets to the legacy empty-root identity. | Resolve the agreed empty-state bridge under the selected authority; never manufacture an empty legacy history as a durable fallback. Root/epoch policy is task 7941's contract, not silently selected here. |
+| Clear | `RSpace::clear` resets to its repository's `empty_root()`, the legacy empty-root identity on LMDB and the store genesis on the durable route; replay clear resets to the legacy empty-root identity on LMDB and to the store genesis on the durable route. | Resolve the agreed empty-state bridge under the selected authority; never manufacture an empty legacy history as a durable fallback. Root/epoch policy is task 7941's contract, not silently selected here. |
 | Spawn and runtime pools | `rspace.rs::spawn`, `replay_rspace.rs::spawn`, and `casper/src/rust/util/rholang/runtime_manager.rs::spawn_runtime/spawn_replay_runtime`. Spawn calls reset on the source view's root; that reset writes nothing, so spawn leaves the shared current root and publication generation unchanged. Its new hot view currently has a separate gate. | Model full spawn as view attachment to the same owner followed by a view-local reset to the source's history root, with no publication. Reuse the one writer/commit owner; do not acquire an independent writer lease. Attachment preserves owner identity and source history, and full spawn preserves the publication generation. |
 | Soft capture and restoration | `checkpoint.rs::SoftCheckpoint`, both space implementations, `reporting_rspace.rs`, and `rho_runtime.rs`. Cache, log, produce counter and five journal domains are captured. Restore uses the receiving view's current history, not the capture-time durable root. | Transferable retained payload is data, not mutation authority. Fresh receiving-owner permission, an authenticated receiving-view reader and complete journal refinement are required. No public same-base or same-generation precondition is added. |
 | Replay and reporting | Casper `rholang/runtime.rs`, `replay_runtime.rs`, and `ReportingRSpace` delegate reset/checkpoint/soft operations. `RuntimeOps::with_soft_transaction` rolls back the explicit false result, but its `?` error return does not itself promise rollback. | Preserve actual error, replay-log, COMM and post-state behavior. A replay reset is view-local and writes nothing; a replay checkpoint publishes the successor of its own recorded base at the next publication generation, whatever root is current, also when that successor is the play's target, whose stored objects it reuses. |

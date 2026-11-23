@@ -882,7 +882,7 @@ where
         Ok((Box::new(repository), hot_store))
     }
 
-    fn create_durable_view(
+    pub(super) fn create_durable_view(
         durable: &DurableBackendV1,
     ) -> Result<
         (

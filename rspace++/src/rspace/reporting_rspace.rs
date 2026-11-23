@@ -19,6 +19,7 @@ use super::r#match::Match;
 use super::replay_rspace::ReplayRSpace;
 use super::rho_path::RhoPathEncode;
 use super::rspace::RSpace;
+use super::state::rspace_state_authority::AuthorityRouteV1;
 use super::trace::Log;
 use super::trace::event::{COMM, Consume, Produce};
 use crate::rspace::rspace_interface::{ISpace, MaybeConsumeResult, MaybeProduceResult};
@@ -194,6 +195,23 @@ where
         store: super::rspace::RSpaceStore,
         matcher: Arc<Box<dyn Match<P, A, K>>>,
     ) -> Result<ReportingRspace<C, P, A, K>, RSpaceError> {
+        let authority = store.authority();
+        if let AuthorityRouteV1::Durable(durable) = authority.route() {
+            let (history_repository, replay_store, view) = RSpace::create_durable_view(durable)
+                .map_err(|e| {
+                    RSpaceError::InterpreterError(format!("Failed to create history repo: {:?}", e))
+                })?;
+            let ReportingRspace {
+                replay_rspace,
+                report,
+                soft_report,
+            } = Self::apply(Arc::new(history_repository), Arc::new(replay_store), matcher);
+            return Ok(ReportingRspace {
+                replay_rspace: replay_rspace.with_durable_view(view),
+                report,
+                soft_report,
+            });
+        }
         let history = RSpace::create_history_repo(store).map_err(|e| {
             RSpaceError::InterpreterError(format!("Failed to create history repo: {:?}", e))
         })?;

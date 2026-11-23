@@ -37,15 +37,15 @@ const OVERTAKING_VALUE: &str = "published by the play space";
 const RACED_CHANNEL: &str = "c";
 const RACED_VALUE: &str = "v1";
 
-struct DurablePair {
-    play: Space,
-    replay: Replay,
-    slot: Slot,
+pub(super) struct DurablePair {
+    pub(super) play: Space,
+    pub(super) replay: Replay,
+    pub(super) slot: Slot,
     scratch: PersistenceTrialDir,
 }
 
 impl DurablePair {
-    fn open(prefix: &str) -> Self {
+    pub(super) fn open(prefix: &str) -> Self {
         let scratch = trial_scratch(prefix);
         let authority = durable_authority(scratch.path());
         let (play, replay) =
@@ -60,7 +60,7 @@ impl DurablePair {
         }
     }
 
-    fn path(&self) -> &Path { self.scratch.path() }
+    pub(super) fn path(&self) -> &Path { self.scratch.path() }
 }
 
 struct ReplayAnswer {
@@ -301,7 +301,7 @@ fn check_replayed_trace(trace: &[Vec<Operation>]) -> Result<ReplayCoverage, Test
     Ok(coverage)
 }
 
-fn recurring_trace() -> Vec<Vec<Operation>> {
+pub(super) fn recurring_trace() -> Vec<Vec<Operation>> {
     vec![
         vec![produce("a", "v0")],
         vec![consume(&["a"], &["v0"], "k0")],
