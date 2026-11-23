@@ -10331,6 +10331,492 @@ compared with its copy after each run.
 |---|---|---|
 | TX-03 | A complete closure seals, a dangling join does not, and neither changes anything. The completely staged export of a generated state, 8 values on each of three channels and three continuations with their six join memberships in a stream of 45 objects, is sealed. The sealed import holds the manifest of the binding and the report of the full cold admission of its closure, which equals the report of `verify_rspace_semantics` over the stream's objects in memory and counts 6 join entries and 3 continuation entries. Its store reads every object of the stream by its digest, answers nothing for another digest, and refuses a read whose bound is below the object's length (`StagedObjectBound`). For each of the six join memberships, the state without that membership, exported from a source store that retains it, stages completely, because it is structurally closed, and its seal is refused by cold admission (`ColdAdmission`) with the refusal that the same admission gives in memory (`SemanticCoherence`); the refused session is handed back complete, answers `Complete` to the end page and is aborted. A seal under limits one endpoint below the state's is refused with admission's `ResourceLimit`, and the same session is then sealed. After every refused seal of the six and after the final seal, the store directory outside the staging and the files of the staging are byte-identical to what they were before, and beside the sealed import the store recovers at its genesis catalog slot. | `a_complete_closure_is_admitted_and_one_with_a_dangling_join_is_refused` |
 
+### Durable state transfer import adoption (2026-11-17)
+
+Task 14435, leaf `rspace-dag-import-adoption`, builds the third step of the
+importing side of task 7939: the *adoption* of a sealed import.
+`DurableRSpaceAuthorityV1::adopt_import(sealed, limits)`, in
+[`rspace_authority.rs`](../../../rspace++/src/rspace/persistence/durable/rspace_authority.rs),
+holds the owner (`&mut self`), takes a sealed import of the
+[import seal](#durable-state-transfer-import-seal-2026-11-13) section and
+makes its state a retained state of the store. If the store already retains
+the binding's root, it publishes nothing. Otherwise it publishes one
+transaction on the store's current state whose mutation is the difference
+from the current state to the imported state, through the publication tail
+of the owner's checkpoints, which is now one private function that both
+share, and it removes the staging after the acknowledgement. Under ruling Q1
+of 2026-11-12 nothing is activated: the step `activate_retained` of the plan
+of 2026-11-11 does not exist, and a retained state is used by resetting a
+view to it. The entry point is refused while a publication is pending, as
+the checkpoint entry points are. Only unit tests call it; outside test
+builds it stays under the dead-code expectation of the module `persistence`,
+which names task 7931. No persisted byte, record kind, root, identity or
+wire message changes.
+
+**Terms.** The terms of the import seal section and of the section on
+[channel preimages recorded before each publication](#channel-preimages-recorded-before-each-publication-2026-11-17)
+apply.
+
+- The **current state** $`S_0`$ is the state of the catalog slot that the
+  owner holds when it is called, and $`M_0`$ is its manifest. The **binding
+  root** $`r`$ is the reference of the manifest $`M_1`$ that the sealed
+  import admitted, and the **imported state** $`S_1`$ is the state of
+  $`M_1`$.
+- A manifest $`M`$ consists of the roots of the three namespaces of its
+  state, $`\mathrm{roots}(M)`$, and of three **inherited fields**
+  $`\eta(M)`$: its schema epoch, its semantic profile and its legacy-history
+  root, if any. $`\eta(M)`$ is the `ManifestInheritanceV1` of the
+  `Inheritance` refusal of the
+  [cross-base view checkpoint](#cross-base-view-checkpoint-through-the-durable-owner-2026-11-12).
+  A manifest holds nothing else (`manifest.rs`), and its encoding is
+  canonical, so two manifests with the same roots and the same inherited
+  fields have the same bytes and the same reference.
+- The store **retains** $`r`$ when its retained closure counts $`r`$ as the
+  manifest of its current state or of a retained state
+  (`counts_semantic_root`).
+- The **union store** $`U`$ answers a digest from the store's indexed
+  objects and, when the store does not hold it, from the sealed import's
+  staged-object store. Both answer raw bytes, and every read through $`U`$
+  goes through `load_reference`, which checks the length and the digest of
+  what it read.
+- The **difference** $`\Delta(S_0, S_1)`$ is the set of endpoints, each a
+  namespace and a logical path, at which the two states hold different
+  values, each with its value $`v_0`$ in $`S_0`$ and its value $`v_1`$ in
+  $`S_1`$. The walk `visit_state_difference` of the
+  [retained state endpoint difference](#retained-state-endpoint-difference-2026-11-12)
+  section enumerates it.
+- The **batch** $`B`$ records $`\Delta(S_0, S_1)`$ on $`S_0`$. It starts as
+  the empty `RSpaceMutationBatchV1` on $`S_0`$, and the walk hands every
+  endpoint of the difference to `precede_endpoint`, which on an empty batch
+  inserts the transition $`v_0 \to v_1`$ at that endpoint. $`B`$ plays the
+  part of the batch $`M`$ of the section on channel preimages.
+- The **target** of a sealed transaction is the state that it publishes,
+  and $`M_T`$ is the target's manifest.
+
+**The entry point.** Nothing before step 7 writes to the store directory
+except the removal of the staging in step 2. The removal in step 5 never
+runs, because the `require` before it always refuses (claim 1, part (d)).
+
+```text
+adopt_import(sealed, limits):                       -- holds the owner
+ 1. refuse Closed unless the owner is live
+    refuse Unresolved(phase) while a journal publication or an adoption
+    is pending
+ 2. r = the reference of the sealed import's manifest
+    if the store retains r:
+        resolve r                                       -- Root
+        remove the staging (sealed.abort)               -- ImportStaging
+        answer the state of r                           -- nothing published
+ 3. S0, M0 = the current state and its manifest
+    U = (the store's objects, then the staged objects)
+    M1 = load r through U and parse it                  -- Adoption
+ 4. B = the empty batch on S0
+    visit_state_difference(U, roots(M0), roots(M1), key_bound,
+                           limits.difference,
+                           (endpoint, v0, v1) ->
+                               B.precede_endpoint(endpoint, v0, v1))
+                                        -- Adoption, ResourceLimit included
+ 5. target = (r, eta(M0), eta(M1))
+    if B is empty:
+        target.require(S0)              -- always refuses: claim 1, part iv
+        answer S0 and remove the staging
+ 6. the adoption record = (predecessor: S0's slot, expected: none,
+                           phase: Captured)
+    test hook AfterCapture
+ 7. publish_mutation(B, limits.publication, Import(U, target))
+        -- the shared tail below; a refusal while the record is still
+        -- Captured drops the record
+ 8. acknowledge_adoption:
+        test hook BeforeSuccessorPin
+        pin the successor's generation
+        test hook AfterSuccessorPin
+        install the successor in the published core and as the owner's
+        source; drop the record
+ 9. test hook AfterAcknowledgement
+    resolve the reached state; remove the staging (sealed.abort)
+    answer the resolved state
+```
+
+`key_bound` is the larger of the store's longest logical path and the
+longest one that the seal's admission counted. It only sizes the walk's
+reservations, once; the walk's reads are bounded by `limits.difference`.
+`require` decides whether a state may be the result of the adoption:
+
+```text
+require(T), with target = (r, eta0, eta1):
+    match (the manifest of T is r, eta0 = eta1, the legacy root of eta1):
+        (yes, any, none) -> accept
+        (yes, any, some) -> refuse Root: "durable state root r names a
+                            manifest with a legacy history provenance root"
+        (no,  no,  any)  -> refuse Inheritance { current: eta0, base: eta1 }
+        (no,  yes, any)  -> refuse AdoptedTarget { binding: r, target: T }
+```
+
+The second arm keeps a refusal from following a write. `resolve` refuses a
+manifest that carries a legacy-history root, so a published state of that
+kind could not be resolved in step 9, after its publication. The arm
+refuses it before the first write, with the text that `resolve` gives. It
+is reached only when the current state carries the same legacy-history root
+(claim 1), that is, in a store whose current state came from legacy history.
+
+**The shared tail.** The part of `publish_captured` from the mutation plan
+to the successor that awaits acknowledgement is now one private function of
+the owner, `publish_mutation`. It takes the owner's lifecycle and source;
+the progress fields of whichever record is pending, which are its
+predecessor slot, its expected terminal and its phase; the batch; the
+publication limits; and the *input*. The input is either the captured
+journal, with its hot store and its anchor, or the import, with $`U`$ and
+the target. The input decides three places; everything else is the former
+text of `publish_captured`, with the same calls, arguments, writes, syncs,
+hooks and refusals in the same order:
+
+- the continuation sources. A journal anchored at the current slot stages
+  them from the journal (`stage_pending_continuation_sources`), and one
+  anchored at a retained base from the journal or the store
+  (`stage_rebased_continuation_sources`). An import loads the after value
+  of every continuation entry of $`B`$ from $`U`$ and stages it
+  (`stage_imported_continuation_sources`), refusing a staged digest other
+  than the expected one (`DigestMismatch`);
+- directly after the transaction is sealed, an import requires its target
+  (`require`, above); a journal requires nothing;
+- directly after the test hook `AfterPreparation`, a journal validates the
+  pending journal of its hot store; an import validates nothing.
+
+`publish_captured` keeps what precedes the batch: the validation of the
+pending journal, the observation, the prebuilt or derived batch and the
+return of an empty batch.
+
+```text
+ checkpoint_view, checkpoint_view_from_base       adopt_import
+   batch from the captured journal                  batch B of the difference
+   journal record ← Captured                        adoption record ← Captured
+   test hook AfterCapture                           test hook AfterCapture
+                │                                            │
+                └─────────────────────┬──────────────────────┘
+                                      ▼
+ publish_mutation(batch, limits, input)
+   ├─ plan, canonical bytes, OpenDagTransaction on the current state
+   ├─ stage the continuation sources ── journal: from the journal or the store
+   │                                    import: from U
+   ├─ seal the transaction
+   ├─ import only: require(the sealed transaction's target)
+   ├─ bind_trusted_transaction ───────── trusted policy, in memory
+   ├─ record_channel_preimages(batch) ── the first write: preimage.v1
+   ├─ prepare_transaction ────────────── WAL decode limits, in memory
+   ├─ test hook AfterPreparation
+   ├─ journal only: validate the hot store's pending journal
+   ├─ record ← RecoveryRequired
+   ├─ publish_trusted_incremental_v1 ─── require_incremental_base, pack,
+   │                                     store index, catalog
+   │                                     compare-and-swap, slot write, syncs
+   └─ record ← AwaitingAck(successor)
+                                      ▼
+ acknowledgement: test hook BeforeSuccessorPin, pin the successor's
+ generation, test hook AfterSuccessorPin; the published core installs the
+ successor; an adoption then passes test hook AfterAcknowledgement and
+ removes the staging
+```
+
+**Claim 1 (only the binding root is published).** (a) A transaction that
+`adopt_import` publishes has a target whose manifest has the reference
+$`r`$. (b) A state that it answers is the state of $`r`$, and the store
+retains it. (c) Let the store not retain $`r`$, let $`B`$ not be empty, and
+let the walk and the transaction stay within their limits. Then the tail's
+`require` accepts exactly when $`\eta(M_0) = \eta(M_1)`$ and $`M_1`$ carries
+no legacy-history root, and it refuses as `Inheritance` exactly when
+$`\eta(M_0) \neq \eta(M_1)`$. (d) The `require` of step 5 refuses as
+`Inheritance` whenever it runs.
+
+*Proof.* Three facts of the store carry the claim.
+
+- F1. A trie of given contents has one canonical form: `validate_node_shape`
+  (`object.rs`) refuses an empty node, a unary node that could be
+  compressed, more than 256 children and edges out of order, and the
+  transaction rewrites to that form. The roots of a state are therefore a
+  function of its endpoints and their values.
+- F2. The manifest of a transaction's target is `SemanticStateManifestV1::new`
+  of the inherited fields of the state that the transaction rewrites and of
+  the rewritten roots (`transaction.rs`). The transaction of step 7 rewrites
+  $`S_0`$, so $`\eta(M_T) = \eta(M_0)`$.
+- F3. The walk hands every endpoint of $`\Delta(S_0, S_1)`$, with its two
+  values, to `precede_endpoint` and hands no other endpoint (the retained
+  state endpoint difference section), and on the empty batch
+  `precede_endpoint` inserts $`v_0 \to v_1`$ at that endpoint
+  (`mutation.rs`). $`B`$ applied to $`S_0`$ therefore gives every endpoint
+  its value in $`S_1`$: an endpoint outside the difference has the same
+  value in both states, and one inside it is rewritten to $`v_1`$.
+
+(i) Part (a). Step 7 publishes only after the tail's `require` accepted the
+sealed transaction's target, in its first arm, whose test is that $`M_T`$
+has the reference $`r`$. `bind_trusted_transaction` binds that sealed
+transaction, the trusted publication commits it, and the owner refuses with
+`UnexpectedTerminal` unless the catalog appoints the successor slot that it
+expected.
+
+(ii) Part (b). The entry point answers in three places. Step 2 answers the
+state of $`r`$ after `resolve`, and the store retains $`r`$. Step 9 answers
+the state that the acknowledgement installed, which is the target of part
+(a); the installed successor is the store's current state, so the store
+retains $`r`$. Step 5 answers $`S_0`$ only if `require(S_0)` accepted, which
+by part (d) it never does.
+
+(iii) Part (c). By F3, $`B`$ applied to $`S_0`$ holds the endpoints and
+values of $`S_1`$, so $`\mathrm{roots}(M_T) = \mathrm{roots}(M_1)`$ by F1,
+and by F2
+
+```math
+M_T = \left(\eta(M_0),\ \mathrm{roots}(M_1)\right), \qquad M_1 = \left(\eta(M_1),\ \mathrm{roots}(M_1)\right).
+```
+
+If $`\eta(M_0) = \eta(M_1)`$, the two manifests are equal, so are their
+bytes, and $`M_T`$ has the reference $`r`$: `require` accepts unless
+$`M_1`$ carries a legacy-history root. If $`\eta(M_0) \neq \eta(M_1)`$,
+their bytes differ, and so do their references unless the 256-bit digest
+collides, which every object reference of the store assumes it never does:
+`require` refuses as `Inheritance`. Its last arm, `AdoptedTarget`, is
+therefore reached only if F1 to F3 fail, through a defect of the walk, the
+batch or the rewrite.
+
+(iv) Part (d). If $`B`$ is empty, $`\Delta(S_0, S_1)`$ is empty by F3, so
+the two states have the same endpoints and values, and
+$`\mathrm{roots}(M_0) = \mathrm{roots}(M_1)`$ by F1. If also
+$`\eta(M_0) = \eta(M_1)`$, then $`M_0 = M_1`$, and $`r`$ is the manifest of
+the current state, which the store retains, so step 2 answered and step 5
+does not run. Hence $`\eta(M_0) \neq \eta(M_1)`$, the manifest of $`S_0`$ is
+not $`r`$, and `require(S_0)` refuses as `Inheritance`. $`\blacksquare`$
+
+**Claim 2 (the refusals of the leaf precede the first write).** No write of
+an adoption to the store directory, other than the removal of the staging,
+precedes `record_channel_preimages` in the tail, which appends to
+`preimage.v1` the entries of $`B`$ that the index does not hold, the *new
+entries* of $`B`$, as in every publication of the owner. The refusals of the
+target, of the inherited fields and of the legacy-history root come before
+it, and so do the limits
+of the difference walk (`limits.difference`), of the transaction
+(`limits.publication.transaction`) and of the trusted successor
+(`limits.publication.trusted`). Two other limits of
+`ViewCheckpointLimitsV1`, the WAL decode limits and the recovery window, are
+checked after it, in the last two rows of the table.
+
+| Refusal | Raised by | Step | Written to the store directory before it |
+|---|---|---|---|
+| `Closed`, `Unresolved` | the owner's state | 1 | nothing |
+| `Root` | `resolve` of a retained $`r`$ | 2 | nothing |
+| `ImportStaging` | the removal of the staging | 2, 9 | the publication of step 7, if any; $`r`$ is retained |
+| `Adoption` | a read through $`U`$, the parse of $`M_1`$, the walk under `limits.difference` (`ResourceLimit`), an endpoint that `precede_endpoint` cannot record | 3, 4 | nothing |
+| `Inheritance` | `require` of an empty difference | 5 | nothing |
+| `Transaction` | the transaction under `limits.publication.transaction`, when it is opened, when a continuation source is staged from $`U`$, and when it is sealed | 7 | nothing |
+| `Inheritance`, `Root`, `AdoptedTarget` | `require` of the sealed transaction's target | 7 | nothing |
+| `Preparation` | `bind_trusted_transaction` under `limits.publication.trusted` | 7 | nothing |
+| `Preimage` | the append to `preimage.v1` or its sync | 7 | some new entries of $`B`$ |
+| `Preparation` | `prepare_transaction` under `limits.publication.wal` | 7 | the new entries of $`B`$ |
+| `Publication` | `publish_trusted_incremental_v1`, the recovery window `limits.publication.recovery` included | 7 | the new entries of $`B`$, and what the trusted publication's own rules leave |
+
+The last two rows are the order of every publication of the owner since the
+WAL-admission slice (task 12444) and the publication hook (task 14426): the
+WAL decode limits and the recovery window are checked after the append. An
+adoption inherits this order through the shared tail and does not change
+it. A refusal there leaves entries that are true preimages of their keys,
+and nothing in the pack, the store index or the catalog. In
+`prepare_transaction` the record is still `Captured` and is dropped; in the
+preflight of the trusted publication the record is `RecoveryRequired`, and
+`reconcile` recovers the predecessor.
+
+**Claim 3 (the index covers an adopted state).** If the preimage index
+covers $`S_0`$ when the adoption is called, it covers $`S_1`$ before a
+recovery can select $`S_1`$ and before a reader of the published core can
+reach it. If $`S_0`$ is the empty state, the entries of $`B`$ alone cover
+$`S_1`$.
+
+*Proof.* The claim of the section on channel preimages applies to $`B`$
+step for step. $`S_1`$ is $`S_0`$ with the paths of $`B`$ applied, so every
+path of $`S_1`$ is a path of $`S_0`$, whose channels and groups the index
+holds by hypothesis, or a path of $`B`$, whose entries $`E(B)`$ the hook
+appends and syncs before `prepare_transaction`, and so before every write
+to the pack, the store index and the catalog and before the installation.
+If $`S_0`$ is empty, every endpoint of $`S_1`$ is in $`\Delta(S_0, S_1)`$,
+so every path of $`S_1`$ is a path of $`B`$. $`\blacksquare`$
+
+An adoption of a retained $`r`$ publishes nothing and records nothing, so
+the state of $`r`$ is covered exactly when it was covered before.
+
+**A stop at an owner hook point.** An adoption passes five owner test hook
+points, `AfterCapture`, `AfterPreparation`, `BeforeSuccessorPin`,
+`AfterSuccessorPin` and `AfterAcknowledgement`, and neither
+`AfterPublishedCoreLoad` nor `BeforeViewInstallation`, which belong to
+readers and views. For an adoption the acknowledgement is the installation,
+and `AfterAcknowledgement` follows it, so it marks the crash after the
+installation and before the removal of the staging. A stop, an unwind out of
+the owner call, at each of the five leaves:
+
+| Stop at | Written | A restart over the files recovers | `reconcile` in the same process | A second call after resume and seal |
+|---|---|---|---|---|
+| `AfterCapture` | nothing | $`S_0`$ | recovers $`S_0`$ and drops the record | publishes $`r`$ |
+| `AfterPreparation` | the new entries of $`B`$ | $`S_0`$ | recovers $`S_0`$ and drops the record | publishes $`r`$ |
+| `BeforeSuccessorPin`, `AfterSuccessorPin` | the publication of $`r`$; the record is `AwaitingAck` | $`r`$ | acknowledges $`r`$ | step 2: removes the staging |
+| `AfterAcknowledgement` | the publication of $`r`$, installed; no record | $`r`$ | finds nothing pending | step 2: removes the staging |
+
+**Claim 4 (a stop and a second call publish the binding root once).** After
+a stop at any of the five points, a recovery (a restart or `reconcile`),
+`resume_import`, `seal` and a second `adopt_import` of the same binding
+answer the state of $`r`$, publish $`r`$ once in all and remove the
+staging, also when another state is published between the two calls.
+
+*Proof.* The staging survives the stop. Only steps 2, 5 and 9 remove it,
+and every stop precedes the removal of step 9. The unwind drops the sealed
+import, which unlocks its log and removes nothing (the import seal
+section), so `resume_import` resumes the staging at its complete frontier
+and `seal` admits it again. Before the commit the trusted publication has
+not written its catalog slot, so the catalog appoints the predecessor and a
+restart recovers $`S_0`$. `reconcile`, finding a record that is not
+`AwaitingAck`, recovers the physical source, finds the predecessor's slot,
+installs it and drops the record. The store does not retain $`r`$, so the
+second call publishes it, on the state that is current then, by claim 1:
+once in all. After the commit the catalog appoints the successor, whose
+state is $`r`$ by claim 1. `reconcile` acknowledges an `AwaitingAck` record,
+or finds nothing pending after `AfterAcknowledgement`. A publication
+between the two calls keeps $`r`$ retained, because a trusted successor
+keeps the predecessor's retention entries and adds its own (TS-01). So the
+second call takes step 2: it publishes nothing and removes the staging.
+$`\blacksquare`$
+
+A stop inside the trusted publication, at one of its 13 test points, is a
+stop of the shared tail, which PI-07 makes for a journal publication at
+each point; the adoption tests do not repeat it.
+
+**After an adoption.** Like every publication of the owner, an adoption
+makes its target the store's current state, and the states retained before
+it stay retained. Nothing else moves. The owner's hot store and every view
+keep their bases: the owner reports a hot store that was bound to the
+predecessor as `Invalidated` from the installation on, because its journal
+authority is no longer the owner's catalog slot (`validate_base`). Such a
+store, or any view, uses the adopted state by being reset to it.
+
+**Memory and cost.** Like every publication of the owner, an adoption holds
+its transaction in memory until the publication writes it
+(`SealedDagTransaction`): the batch $`B`$, the plan's canonical bytes and
+the objects of the target that the store lacks. For an adoption that is the
+difference between the current and the imported state, and for a node that
+joins with an empty store it is the whole imported state. The walk reads,
+through $`U`$, the objects on the paths at which the two states differ, on
+both sides. One debug run of the four tests, with the measurements printed
+by a temporary edit of `rspace_authority.rs` that was then removed, gave
+these counts, which do not depend on the build profile:
+
+| Adoption | Walk: objects read | Walk: bytes read | Differing endpoints | Plan bytes | Batch: data, continuation and join entries | Sealed objects | Sealed bytes |
+|---|---|---|---|---|---|---|---|
+| first state into a store that holds only its genesis | 26 | 3,474 | 15 | 2,022 | 3, 4, 8 | 23 | 3,739 |
+| second state onto the first | 18 | 3,208 | 5 | 1,088 | 2, 3, 0 | 14 | 2,506 |
+| first state into a store of two other states | 28 | 4,077 | 15 | 2,220 | 4, 5, 6 | 23 | 3,739 |
+
+The closure of the first state is 23 objects and 3,739 bytes, so its
+adoption into the genesis store holds all of it. `limits.difference` bounds
+the walk's reads and bytes, and the transaction limits bound the
+transaction, both before any write (TX-06). Whether an adoption must stream,
+so that its memory stays bounded whatever the size of the state, is a
+question for the owner, which this slice does not decide.
+
+**Relation to the models.** `RSpaceAffineImportLifecycle.tla` publishes a
+sealed capability either with `PublishPreservingCurrent`, which adds the
+imported root to the catalog and keeps the current root, or with
+`PublishActivation`, which moves the current root under a compare-and-swap
+of the generation that the caller expected; `RejectStaleActivation` refuses
+a stale one. Under ruling Q1 there is no activation. An adoption is one
+publication of the owner, which makes its target the current state and
+takes no generation from the caller: its base is the current state read
+inside the owner call, which holds the owner, and `require_incremental_base`
+refuses any other base (`BaseStateMismatch`), as the catalog
+compare-and-swap refuses a catalog image that changed on disk.
+`AdoptionRequiresAdmittedClosure` holds by construction: the argument of
+`adopt_import` is a sealed import, and only `seal` makes one, after the full
+cold admission of the complete closure (DT-08). A mode that retains an
+imported state without making it current does not exist, and the FFI
+boundary is task 7940, so row DT-09 stays **Future**. None of the transfer
+models is among the derivation matrix's TLA+ sources, and none represents
+the difference of two states, a mutation batch or the preimage index, so the
+TX rows below are executable-only.
+
+**Changes outside the owner.** None in the library outside
+`rspace_authority.rs`. The owner's error type `DurableRSpaceTransactionError`
+gains three variants: `Adoption`, a refusal while reading through $`U`$,
+which wraps the new `AdoptionObjectReadErrorV1`, a refusal of the store or of
+the staged-object store; `ImportStaging`, a refusal of the removal of the
+staging; and `AdoptedTarget`. `transfer_import.rs` and `durable/mod.rs` are
+unchanged: the sealed import's `manifest()`, `admission()`, `store()` and
+`abort()` suffice. The tests declare the module `transfer_import_adoption`
+for Unix in `tests/persistence/mod.rs`, and the manifest test includes its
+source. No persisted record kind, byte layout, magic number or file name
+changes, the staging gains no file, and the crate gains no dependency.
+
+**The tests.** The module `persistence::tests::transfer_import_adoption`
+publishes its source states through one owner and drops it, because only an
+authority view opens an export. It exports each state in pages of at most
+2048 bytes and 6 objects and adopts it into the trial stores of the
+cross-base checkpoint tests, each of which holds its owner. The universe of
+names is that of the preimage publication tests: the channels a, b and c and
+the ordered groups (a), (a,b), (b,a) and (c,a,b). The *store image* that the
+tests compare holds every file of the store directory with its bytes,
+`preimage.v1` and the staging included, and every directory. Three tests are
+the TX rows below. The fourth,
+`only_a_sealed_import_of_the_binding_root_is_published`, witnesses DT-09 in
+five cases. Cases (a), (e), (b) and (c) first assert that the current state
+is the one that they expect, with the message `a state other than the
+binding root was published`; case (d) asserts it with the rest of its
+outcome.
+
+- (a) An import of the store's profile is sealed, and the store's current
+  state then moves by a publication. The adoption publishes on the moved
+  state, exactly at the binding root and one generation later, and the
+  state that moved it still reads as before.
+- (e) Into the same store, now at the source state, the source's roots under
+  the test profile are adopted. The difference is empty, and the import is
+  refused as an inheritance mismatch by the `require` of step 5.
+- (b) Into a store at another state, an import of the same state under the
+  test profile is refused as an inheritance mismatch by the tail's
+  `require`, after the walk and the seal of the transaction.
+- (c) Into a store whose current manifest carries a legacy-history root, the
+  source state, which carries none, is refused as an inheritance mismatch.
+- (d) Into such a store, the source state under a manifest that carries the
+  same legacy-history root, in pages that the test encodes, is refused as a
+  root that the store cannot resolve.
+
+After each refusal nothing is pending, the generation and the current state
+are those before the call, and the store image, the staging included, is
+unchanged.
+
+**Red controls.** Each control is one textual fault in
+`rspace_authority.rs`, run against the four tests in debug and then
+removed; the file was then compared with its copy from before the fault.
+
+| Control | Fault | Failing tests | Message of the failure |
+|---|---|---|---|
+| No target comparison | The tail's `require` of the sealed transaction's target is removed. | `only_a_sealed_import_of_the_binding_root_is_published` | `a state other than the binding root was published` |
+| No preimage hook for an import | `record_channel_preimages` runs for a journal input only. | `an_adopted_state_is_retained_and_reads_equal_the_source`, `a_difference_beyond_the_limits_is_refused_before_any_write` | `a channel of the state adopted into a store that holds only its genesis has no preimage entry`; `the same staging, sealed again, must be adopted within the limits and record the channels that are new to the store` |
+| Difference limits ignored | The walk of step 4 runs under unbounded difference limits. | `a_difference_beyond_the_limits_is_refused_before_any_write` | `a difference beyond its object reads must be refused before any write` |
+| No retained short-circuit | The test of step 2 is never true. | `adoption_is_idempotent_across_a_crash_at_each_owner_hook` | `after a stop at BeforeSuccessorPin (a publication between the two calls: true)` |
+| Empty difference accepted | The `require` of step 5 is removed. | `only_a_sealed_import_of_the_binding_root_is_published` | `a sealed import of another profile whose roots are those of the current state must be refused as an inheritance mismatch` |
+
+Under the first fault, case (b) published the source's roots under the
+store's profile, a state other than its binding root, and the adoption was
+acknowledged. Under the second, the first adoption into the genesis store
+left the channel a without an entry, and the last adoption of TX-06 left
+`preimage.v1` as it was. Under the third, the first case of TX-06 was not
+refused: the adoption published, and the hot store bound to the previous
+state read `Invalidated`. Under the fourth, the second call after a stop at
+`BeforeSuccessorPin` with a publication in between published the binding
+root again, as a third new generation, instead of leaving the state
+published in between current. Under the fifth, case (e) answered the
+current state instead of a refusal. The other tests passed under each
+control, and every test fails under at least one.
+
+**The TX rows.**
+
+| ID | Required property | Test |
+|---|---|---|
+| TX-04 | An adopted state is retained and reads as its source. Two states published in turn by one owner are exported: the first puts values on the channels a, b and c and installs one continuation under each of the ordered groups (a), (a,b), (b,a) and (c,a,b); the second takes a value of c, puts a second value on a, replaces the continuation under (a,b) and adds one under (c,a,b). Both are adopted in turn, each through staging, `seal` and `adopt_import`, into a store that holds only its genesis and into a store that holds two other published states. Each adoption answers the binding root, publishes it as the next generation, which becomes the current state, and removes the staging. Typed reads of the adopted state equal those of its source. The adopted state names every channel and every ordered group of the universe, and each resolves through the store's preimage index to its identity bytes or to its ordered list of channel hashes. Every state retained before the adoption reads as before. | `an_adopted_state_is_retained_and_reads_equal_the_source` |
+| TX-05 | Adoption is idempotent across a crash at each owner hook point. An adoption onto a store with one published state is stopped by an unwind at each of the five owner test hook points that it passes, `AfterCapture`, `AfterPreparation`, `BeforeSuccessorPin`, `AfterSuccessorPin` and `AfterAcknowledgement`, once without and once with a publication of a view between the stop and the second call, and it completes without passing the two others, `AfterPublishedCoreLoad` and `BeforeViewInstallation`. At each stop the catalog, packs and indexes are copied: at the first two points the copy is byte for byte the files before the call and recovers the previous state, and at the last three it recovers the binding root one generation later. For a hot store bound to the previous state the owner reports `Captured` at the first two points, `AwaitingAck` with a terminal of the next generation at the next two, and `Invalidated` at the last, and the staging is left. `reconcile` settles the owner at the state that the copy recovers. The staging is then resumed, sealed and adopted again: the call answers the binding root, which reads as the source; the generation is one more than before the first call, or two with the publication in between; the current state is the binding root, or the state published in between when the first call had committed; and the staging is removed. | `adoption_is_idempotent_across_a_crash_at_each_owner_hook` |
+| TX-06 | A difference beyond the limits is refused before any write. Onto a store with one published state, a sealed import is adopted under four limits that it exceeds: 2 object reads of the difference walk, 64 bytes read by the walk, the minimal transaction limits, and a trusted successor policy of one state object. Each adoption is refused by that limit, as the walk's `ResourceLimit`, a transaction refusal or the trusted policy's refusal at the bind. Afterwards nothing is pending, the current state is unchanged, a hot store bound to it is `Ready`, and every file and directory of the store directory, `preimage.v1` and the staging included, is byte-identical to the image before the call. The same staging is then resumed, sealed and adopted within the limits of the view checkpoints: it is published as the next generation, the staging is removed, and `preimage.v1` has changed, because the adoption recorded the channels that are new to the store. | `a_difference_beyond_the_limits_is_refused_before_any_write` |
+
 ### Durable history repository (2026-11-11)
 
 Task 14294 implements `HistoryRepository` over the durable journal owner, so
@@ -15137,11 +15623,15 @@ state and never backfills the index: entries exist only for the batches of
 publications that passed the hook. Two kinds of store therefore hold
 channels without an entry: a store written by the low-level writer that the
 publication tests call, which publishes through the functions of
-`publication.rs` without an owner, and a store into which an image was
-installed, until an adoption of the image records its channels (task 14435).
-In such a store the claim above holds for the channels and groups that later
-publications of an owner name; a channel carried over from the installed
-state keeps no entry.
+`publication.rs` without an owner, and a store into which a test installed a
+checkpoint image by writing its files. In such a store the claim above holds
+for the channels and groups that later publications of an owner name; a
+channel carried over from a state written without an owner keeps no entry.
+An adoption of a sealed import (task 14435) is a publication of the owner
+and passes the hook, so the adopted state is covered whenever the state on
+which it is published is; an adoption of a state that the store already
+retains publishes nothing and records nothing (see the section on the
+[durable state transfer import adoption](#durable-state-transfer-import-adoption-2026-11-17)).
 
 **Tests that list the files of a store.** A store into which an owner has
 published holds `preimage.v1` besides the catalog, the lock file and the
@@ -16169,6 +16659,9 @@ Classification is explicit: **D** is directly entailed at the model's abstractio
 | TX-01 | `EXEC_ONLY` | `EXEC_ONLY` | E | Executable-only (task 14302): the closure, every object once and parent-first, carried by the pages of a pinned export of a retained durable state. `RSpaceDagStateTransfer.tla` states the transfer contract over an abstract closure of two objects and is not among this matrix's TLA+ sources, and no cited model represents canonical objects, the export order or the page layout. |
 | TX-02 | `EXEC_ONLY` | `EXEC_ONLY` | E | Executable-only (task 14303): a refused transfer page changes neither the import session's frontier and in-memory closure nor its staging log, frontier record or staging directory. `RSpaceDagStateTransfer.tla` rejects an out-of-order page over an abstract closure of two objects and is not among this matrix's TLA+ sources, and no cited model represents pages, their decoding, canonical objects or the staging's files. |
 | TX-03 | `EXEC_ONLY` | `EXEC_ONLY` | E | Executable-only (task 14434): the seal of a completely staged state is its full cold admission over the staging log alone, a staged state with a dangling join is refused by it, and neither a seal nor its refusal changes the staging or the store directory outside it. `RSpaceDagStateTransfer.tla` admits an abstract closure of two objects at its complete frontier, `RSpaceAffineImportLifecycle.tla` seals a session whose closure is verified, and neither is among this matrix's TLA+ sources; no cited model represents canonical objects, the staging log or the semantic rules of a state. |
+| TX-04 | `EXEC_ONLY` | `EXEC_ONLY` | E | Executable-only (task 14435): an adopted state is a retained state of the store whose typed reads equal those of its source, whose channels and ordered groups resolve through the preimage index, and beside which every state retained before stays retained. `RSpaceAffineImportLifecycle.tla` publishes an abstract imported root, and neither it nor `RSpaceDagStateTransfer.tla` is among this matrix's TLA+ sources; no cited model represents the difference of two states, the mutation batch or the preimage index. |
+| TX-05 | `EXEC_ONLY` | `EXEC_ONLY` | E | Executable-only (task 14435): a stop at each owner test hook point of an adoption, followed by recovery, resume, seal and a second adoption, publishes the binding root once and removes the staging. No model of this matrix has an adoption record or a staging, so that a second adoption of a retained root publishes nothing and only removes the staging is a property of the Rust owner. |
+| TX-06 | `EXEC_ONLY` | `EXEC_ONLY` | E | Executable-only (task 14435): an adoption whose difference walk, transaction or trusted successor exceeds the limits passed in is refused before the first write of its publication, with every file of the store directory and of its staging byte-identical. No model of this matrix bounds the reads of a difference walk or orders a limit before the preimage append. |
 | TX-07 | `EXEC_ONLY` | `EXEC_ONLY` | E | Executable-only (task 14436): the pages that the durable exporter returns through the `RSpaceExporter` trait equal, in bytes, next cursor and terminal flag, the pages of one export session of the same state under the same limits, and an object larger than a page is refused where that session refuses it. `RSpaceDagStateTransfer.tla` serves the next object of an abstract closure of two objects from a pinned session and is not among this matrix's TLA+ sources, and no cited model represents page bytes, page limits, the trait or its cursor. |
 | TX-08 | `EXEC_ONLY` | `EXEC_ONLY` | E | Executable-only (task 14436): a request at a position that no live export session has served returns the page of one uninterrupted session, the exporter never holds more than four sessions or their generation leases, and it releases the least recently used session first. `RSpaceDagStateTransfer.tla` resumes one pinned session at its acknowledged frontier and is not among this matrix's TLA+ sources, and no cited model represents a set of export sessions, its bound or the order in which it releases them. |
 | TX-09 | `EXEC_ONLY` | `EXEC_ONLY` | E | Executable-only (task 14436): the two shapes of a DAG transfer cursor, the refusal of every other shape with `InvalidPath` by the parser and by the exporter, and the refusal of a root that the store does not retain, which leaves no generation lease behind. The cursor is an encoding inside the Rust path type `NodePath`, which no model represents. |
@@ -17734,6 +18227,39 @@ byte, record kind, root, identity or wire message changed, and the crate has
 no new dependency. See the section on channel preimages recorded before each
 publication.
 
+The 2026-11-17 adoption slice of task 14435 adds TX-04 to TX-06, so the
+catalog/derivation/binding registry now contains **334** IDs. The manifest
+test's executable sources gain the module `transfer_import_adoption.rs`. The
+durable owner gains `adopt_import`, which publishes the difference from the
+store's current state to a sealed import through the publication tail of
+the owner's checkpoints, now one private function that both share, and
+which removes the staging after the acknowledgement. No file other than
+`rspace_authority.rs`, the new test module and the lines of
+`tests/persistence/mod.rs` that declare it, the manifest test's file, the
+list of property bindings, and this catalog changes. The task's author
+built the candidate tree on commit `f68c6cb38`, so the counts of this record
+do not include the tests and the four IDs of tasks 12427 and 12429 (OG-35,
+OG-45, OG-37 and OG-38), which landed before this slice; on that tree the
+registry held 330 IDs. On the candidate tree
+the four tests of `transfer_import_adoption` passed in debug and in
+release. So did the tests of the owner modules, of the owner's hook points,
+of `preimage_publication`, of import staging and seal, and the manifest
+test (49 passed and 1 ignored; 45 and 1 before the slice), and the library
+test target (1118 passed and 13 ignored; 1114 and 13 before the slice). The
+five controls of the section on the adoption were applied one at a time to
+`rspace_authority.rs`, each run against `transfer_import_adoption` in debug
+and removed, and each failed exactly the tests that the section names, with
+its messages. Each faulted file was restored and compared with the
+candidate tree after the run. Clippy of `rspace_plus_plus` with every target
+lists no finding in the files of this slice, and `rustfmt --check` passes on
+its Rust files. The workspace-regression registry hashes the manifest
+test's file and `tests/persistence/mod.rs`, which both change, so that
+registry and the PathMap aggregate, which holds the same file digests, are
+regenerated when this slice lands. No Rocq or TLA+ file changed, and no
+proof or model was run for this slice. No persisted byte, record kind, root,
+identity or wire message changed, and the crate has no new dependency. See
+the section on the durable state transfer import adoption.
+
 ## Caller-authority contract (2026-09-06)
 
 **Status: verified abstract contract; legacy caller observations exercised; durable
@@ -18462,6 +18988,24 @@ import, the value that holds the admission report, lives.
 |---|---|---|---|
 | DT-08 | `an_incomplete_closure_cannot_be_sealed`, `a_complete_closure_is_admitted_and_one_with_a_dangling_join_is_refused` | Cold admission runs only at the complete frontier and over the complete closure of the session binding. A seal at frontier 0 and after every object page but the last of a 45-object stream is refused as an incomplete closure that names its frontier and its outstanding count, and not by an admission over the partial log; a session that failed while staging is refused as failed. Each refusal hands the session back with its frontier, its outstanding count and its staging unchanged. At the complete frontier admission reads the staged log alone: a log that is cut, that holds a length below 32 bytes or above the page limit, that repeats an object or that lacks an object of the closure is refused and stays as it was. The complete closure is sealed by the session that staged it, before the end page, by a resumed session, and after the end page, and each sealed import holds the manifest of the binding. The admission is the full cold admission of the state, its closure walk and its semantic rules: the sealed import's report equals the report of `verify_rspace_semantics` over the same objects in memory, a completely staged state with a dangling join is refused, and so is a state beyond the limits passed to the seal. | Retention metadata closure and history rules: a session is bound to one state's direct manifest root (ruling D1), and its stream carries neither a retention manifest nor historical states. |
 | DT-10 | `abort_before_and_after_sealing_leaves_no_trace` | Abort before admission discards the staging and its token: a session that a refused seal handed back is aborted, and a complete staging that was never sealed is removed by `abort_import`. After admission the sealed import is consumed by its own abort, which publishes nothing. In each case no staging directory is left, the store directory outside the staging is byte-identical to its image before the first import, a resume finds no staging, and a new session of the same binding starts at frontier 0 with an empty log. While a sealed import lives, nothing outside it discards its token: an abort and a resume from outside are refused (`StagingInUse`) and a new import is refused (`StagingExists`), with the staging and the store unchanged. Dropping a sealed import is not an abort: the staging stays byte for byte, is resumed at the complete frontier and sealed again, and that sealed import is aborted without a trace. | The capability of the FFI boundary: no FFI handle exists, so that an abort leaves the capability unused, and that the capability is consumed through the FFI abort as `RSpaceStateImportFfiBoundary.tla` states it, are not exercised. Here the session and the sealed import are Rust values that their `abort` consumes. The FFI boundary is task 7940. |
+
+### Adoption witnesses (task 14435, 2026-11-17)
+
+Task 14435 builds the adoption of a sealed import, described in the
+[durable state transfer import adoption](#durable-state-transfer-import-adoption-2026-11-17)
+section. Its tests witness clauses of row DT-09, which stays **Future**: a
+row is marked **Executable** only when every clause of its required
+executable property is realized, and DT-09 has clauses that are not. Under
+ruling Q1 of 2026-11-12 nothing is activated, so the row's clause on a stale
+activation is restated: there is no activation; the transaction is built on
+the store's current state inside the owner call, and
+`require_incremental_base` refuses any other base. An adoption, like every
+publication of the owner, makes its target the store's current state; a
+state is used by resetting a view to it.
+
+| ID | Witness test | Clause witnessed | Clause not realized |
+|---|---|---|---|
+| DT-09 | `only_a_sealed_import_of_the_binding_root_is_published`, `an_adopted_state_is_retained_and_reads_equal_the_source` | Only an admitted, sealed closure of a supported session is published, and only at its binding root. The argument of the adoption is a sealed import, which only the seal makes, after the full cold admission of the complete closure (DT-08). Adoptions of imports of the store's profile into a store that holds only its genesis and into a store that holds other states each publish exactly the binding root. An import sealed before the store's current state moved is published on the state that is current when the owner is called, exactly at its binding root and one generation later. An import of another profile, whether its roots are those of another state or those of the current state, an import without a legacy-history root into a store whose current state carries one, and an import that carries the current state's legacy-history root are each refused before any write: the first three as an inheritance mismatch, the last as a root that the store cannot resolve. The current state, every file of the store and the staging stay as they were. The restated stale-activation clause: the transaction is built on the store's current state inside the owner call, which holds the owner, and `require_incremental_base` refuses any other base. No adoption test reaches that refusal, because an adoption reads its base inside the call. That a receipt with a foreign base, a stale receipt and a replayed receipt are refused `AuthorityMismatch` at the bind, before the first write, is witnessed by `production_bind_refuses_foreign_stale_and_replayed_receipts` (TS-07). | `PreserveCurrent`: a mode that adds an imported state to the retained states without making it the store's current state does not exist. The activation itself: under ruling Q1 there is none, and no expected generation is taken from a caller. The negotiation of a supported session with a peer and the capability of the FFI boundary are task 7940. |
 
 ## Refinement completion rule
 

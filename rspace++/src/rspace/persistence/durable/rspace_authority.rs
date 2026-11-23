@@ -28,6 +28,7 @@ use super::startup::recover_physical_from_lease_v1;
 use super::state_root::{
     DurableStateReadHandleErrorV1, DurableStateRootV1, ResolvedDurableStateV1,
 };
+use super::transfer_import::{DurableSealedImportV1, StagedObjectStoreV1, TransferImportErrorV1};
 use super::{
     CatalogSlotV1, DurableAuthorityViewV1, DurableObjectReadErrorV1, DurableViewReadHandleV1,
     require_shareable_read_handle,
@@ -43,12 +44,13 @@ use crate::rspace::persistence::canonical::{
 use crate::rspace::persistence::difference::{StateDifferenceLimits, visit_state_difference};
 use crate::rspace::persistence::manifest::{LegacyHistoryRoot, SemanticNamespace};
 use crate::rspace::persistence::mutation::{ContentTransition, MutationBatchViewV1, MutationError};
+use crate::rspace::persistence::semantic::load_reference;
 use crate::rspace::persistence::{
     CanonicalEncode, CanonicalFormatError, ClosureError, DagTransactionError, DagTransactionLimits,
     DurableLimits, GenerationLeaseError, GenerationLeaseKeyV1, GenerationLeaseRegistryV1,
-    GenerationLeaseV1, LogPackDecodeLimits, LogPackFormatError, OpenDagTransaction,
-    RSpaceMutationBatchV1, SemanticProfile, SemanticProfileId, SemanticStateManifestView,
-    StateVersionV1,
+    GenerationLeaseV1, ImmutableObjectStore, LogPackDecodeLimits, LogPackFormatError,
+    OpenDagTransaction, RSpaceMutationBatchV1, SemanticProfile, SemanticProfileId,
+    SemanticStateManifestView, StateVersionV1,
 };
 use crate::rspace::rho_path::RhoPathV1;
 
@@ -99,6 +101,12 @@ pub(crate) enum DurableRSpaceTransactionError {
     },
     Rebase(ClosureError<DurableObjectReadErrorV1>),
     Preimage(PreimageIndexError),
+    Adoption(ClosureError<AdoptionObjectReadErrorV1>),
+    ImportStaging(TransferImportErrorV1),
+    AdoptedTarget {
+        binding: ObjectRefV1,
+        target: StateVersionV1,
+    },
 }
 
 impl From<MutationError> for DurableRSpaceTransactionError {
@@ -156,6 +164,14 @@ impl From<ClosureError<DurableObjectReadErrorV1>> for DurableRSpaceTransactionEr
 
 impl From<PreimageIndexError> for DurableRSpaceTransactionError {
     fn from(error: PreimageIndexError) -> Self { Self::Preimage(error) }
+}
+
+impl From<ClosureError<AdoptionObjectReadErrorV1>> for DurableRSpaceTransactionError {
+    fn from(error: ClosureError<AdoptionObjectReadErrorV1>) -> Self { Self::Adoption(error) }
+}
+
+impl From<TransferImportErrorV1> for DurableRSpaceTransactionError {
+    fn from(error: TransferImportErrorV1) -> Self { Self::ImportStaging(error) }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -628,6 +644,7 @@ where P::Channel: Clone + Hash + Eq
     source: Arc<DurableAuthorityCoreV1<P>>,
     published: DurablePublishedCoreV1<P>,
     pending: Option<Box<PendingJournalPublicationV1<P>>>,
+    adoption: Option<Box<PendingImportPublicationV1<P>>>,
     transitions: ViewTransitionMemoV1,
 }
 
@@ -664,6 +681,103 @@ impl<P: SemanticProfile> PendingJournalPhaseV1<P> {
             Self::Captured => JournalPublicationPhaseV1::Captured,
             Self::RecoveryRequired => JournalPublicationPhaseV1::RecoveryRequired,
             Self::AwaitingAck { .. } => JournalPublicationPhaseV1::AwaitingAck,
+        }
+    }
+}
+
+struct PendingImportPublicationV1<P: SemanticProfile> {
+    predecessor: CatalogSlotV1,
+    expected: Option<CatalogSlotV1>,
+    phase: PendingJournalPhaseV1<P>,
+}
+
+struct PublicationProgressV1<'record, P: SemanticProfile> {
+    predecessor: CatalogSlotV1,
+    expected: &'record mut Option<CatalogSlotV1>,
+    phase: &'record mut PendingJournalPhaseV1<P>,
+}
+
+enum PublicationInputV1<'input, P: SemanticProfile>
+where P::Channel: Clone + Hash + Eq
+{
+    Journal {
+        hot: &'input OwnerHotStoreV1<P>,
+        captured: &'input CapturedHotJournalV1,
+        anchor: PendingJournalAnchorV1,
+    },
+    Import {
+        objects: &'input AdoptionObjectStoreV1<'input>,
+        target: AdoptionTargetV1,
+    },
+}
+
+#[derive(Clone, Copy)]
+struct AdoptionTargetV1 {
+    binding: ObjectRefV1,
+    current: ManifestInheritanceV1,
+    imported: ManifestInheritanceV1,
+}
+
+impl AdoptionTargetV1 {
+    fn require(&self, target: StateVersionV1) -> Result<(), DurableRSpaceTransactionError> {
+        match (
+            target.manifest() == self.binding,
+            self.current == self.imported,
+            self.imported.legacy_history_root,
+        ) {
+            (true, _, None) => Ok(()),
+            (true, _, Some(_)) => {
+                Err(DurableRSpaceTransactionError::Root(RootError::UnknownRootError(format!(
+                    "durable state root {} names a manifest with a legacy history provenance root",
+                    DurableStateRootV1::of_manifest(self.binding)
+                ))))
+            }
+            (false, false, _) => Err(DurableRSpaceTransactionError::Inheritance {
+                current: self.current,
+                base: self.imported,
+            }),
+            (false, true, _) => Err(DurableRSpaceTransactionError::AdoptedTarget {
+                binding: self.binding,
+                target,
+            }),
+        }
+    }
+}
+
+struct AdoptionObjectStoreV1<'objects> {
+    store: &'objects DurableIndexedObjectStoreV1,
+    staged: &'objects StagedObjectStoreV1,
+}
+
+#[derive(Debug)]
+#[expect(
+    dead_code,
+    reason = "either store's refusal is diagnostic context read only by the derived Debug impl"
+)]
+pub(crate) enum AdoptionObjectReadErrorV1 {
+    Store(DurableObjectReadErrorV1),
+    Staged(TransferImportErrorV1),
+}
+
+impl ImmutableObjectStore for AdoptionObjectStoreV1<'_> {
+    type Error = AdoptionObjectReadErrorV1;
+    type Object = Box<[u8]>;
+
+    fn get_bounded(
+        &self,
+        digest: &ObjectDigest,
+        max_encoded_len: u64,
+    ) -> Result<Option<Self::Object>, Self::Error> {
+        match self
+            .store
+            .get_bounded(digest, max_encoded_len)
+            .map_err(AdoptionObjectReadErrorV1::Store)?
+        {
+            Some(object) => Ok(Some(object)),
+            None => self
+                .staged
+                .get_bounded(digest, max_encoded_len)
+                .map_err(AdoptionObjectReadErrorV1::Staged),
         }
     }
 }
@@ -741,6 +855,7 @@ where P::Channel: Clone + Hash + Eq
             source,
             published,
             pending: None,
+            adoption: None,
             transitions: ViewTransitionMemoV1::with_capacity(memo_capacity),
         })
     }
@@ -757,6 +872,11 @@ where P::Channel: Clone + Hash + Eq
         self.pending
             .as_ref()
             .map(|pending| pending.phase.observed())
+            .or_else(|| {
+                self.adoption
+                    .as_ref()
+                    .map(|adoption| adoption.phase.observed())
+            })
     }
 
     fn quiescent_state(&self) -> Result<StateVersionV1, DurableRSpaceTransactionError> {
@@ -832,7 +952,14 @@ where P::Channel: Clone + Hash + Eq
     }
 
     pub(crate) fn pending_terminal(&self) -> Option<CatalogSlotV1> {
-        self.pending.as_ref().and_then(|pending| pending.expected)
+        self.pending
+            .as_ref()
+            .and_then(|pending| pending.expected)
+            .or_else(|| {
+                self.adoption
+                    .as_ref()
+                    .and_then(|adoption| adoption.expected)
+            })
     }
 
     pub(crate) fn generation_leases(&self) -> GenerationLeaseRegistryV1 { self.registry.clone() }
@@ -1110,67 +1237,125 @@ where P::Channel: Clone + Hash + Eq
             }
             Err(error) => return Err(error.into()),
         };
+        let PendingJournalPublicationV1 {
+            captured,
+            predecessor,
+            expected,
+            anchor,
+            phase,
+            ..
+        } = &mut **pending;
+        Self::publish_mutation(
+            &mut self.lifecycle,
+            &self.source,
+            PublicationProgressV1 {
+                predecessor: *predecessor,
+                expected,
+                phase,
+            },
+            mutation,
+            limits,
+            PublicationInputV1::Journal {
+                hot,
+                captured,
+                anchor: *anchor,
+            },
+        )?;
+        Ok(None)
+    }
+
+    fn publish_mutation(
+        lifecycle: &mut OwnerLifecycleV1,
+        source: &Arc<DurableAuthorityCoreV1<P>>,
+        progress: PublicationProgressV1<'_, P>,
+        mutation: RSpaceMutationBatchV1,
+        limits: DurableRSpacePublicationLimitsV1,
+        input: PublicationInputV1<'_, P>,
+    ) -> Result<(), DurableRSpaceTransactionError> {
+        let PublicationProgressV1 {
+            predecessor,
+            expected,
+            phase,
+        } = progress;
         let plan = mutation.plan()?;
         let bytes = plan.try_canonical_bytes()?;
         let view = MutationBatchViewV1::parse(&bytes)?;
         let mut transaction =
-            OpenDagTransaction::new(self.source.verified_state(), view, limits.transaction)?;
-        match pending.anchor {
-            PendingJournalAnchorV1::CurrentSlot => {
-                stage_pending_continuation_sources(&mut transaction, &observation.pending)?;
+            OpenDagTransaction::new(source.verified_state(), view, limits.transaction)?;
+        match &input {
+            PublicationInputV1::Journal {
+                captured,
+                anchor: PendingJournalAnchorV1::CurrentSlot,
+                ..
+            } => {
+                stage_pending_continuation_sources(
+                    &mut transaction,
+                    &captured.observation().pending,
+                )?;
             }
-            PendingJournalAnchorV1::RetainedBase => stage_rebased_continuation_sources(
+            PublicationInputV1::Journal {
+                captured,
+                anchor: PendingJournalAnchorV1::RetainedBase,
+                ..
+            } => stage_rebased_continuation_sources(
                 &mut transaction,
                 view,
-                &observation.pending,
-                &self.source,
+                &captured.observation().pending,
+                source,
             )?,
+            PublicationInputV1::Import { objects, .. } => {
+                stage_imported_continuation_sources(&mut transaction, view, objects)?
+            }
         }
         let sealed = transaction.seal()?;
+        if let PublicationInputV1::Import { target, .. } = &input {
+            target.require(sealed.receipt().target())?;
+        }
         let OwnerLifecycleV1::Live {
             preimages, lease, ..
-        } = &mut self.lifecycle
+        } = lifecycle
         else {
             return Err(DurableRSpaceTransactionError::Closed);
         };
-        let sealed = self
-            .source
-            .bind_trusted_transaction(lease, sealed, limits.trusted)?;
-        let sequence = pending.predecessor.commit_sequence().successor()?;
+        let sealed = source.bind_trusted_transaction(lease, sealed, limits.trusted)?;
+        let sequence = predecessor.commit_sequence().successor()?;
         record_channel_preimages(preimages, lease.directory(), view)?;
-        let prepared = self
-            .source
-            .prepare_transaction(lease, &sealed, sequence, limits.wal)?;
+        let prepared = source.prepare_transaction(lease, &sealed, sequence, limits.wal)?;
         #[cfg(test)]
         hooks::run(hooks::JournalOwnerHookPoint::AfterPreparation);
-        hot.validate_pending_journal(&pending.captured)?;
-        pending.phase = PendingJournalPhaseV1::RecoveryRequired;
+        if let PublicationInputV1::Journal { hot, captured, .. } = &input {
+            hot.validate_pending_journal(captured)?;
+        }
+        *phase = PendingJournalPhaseV1::RecoveryRequired;
         let successor = publish_trusted_incremental_v1(
             lease,
-            &self.source,
+            source,
             &prepared,
             limits.trusted,
             limits.recovery,
-            |terminal| pending.expected = Some(terminal),
+            |terminal| *expected = Some(terminal),
         )?;
-        if pending.expected != Some(successor.authority().slot()) {
+        if *expected != Some(successor.authority().slot()) {
             return Err(DurableRSpaceTransactionError::UnexpectedTerminal {
-                predecessor: pending.predecessor,
-                expected: pending.expected,
+                predecessor,
+                expected: *expected,
                 actual: successor.authority().slot(),
             });
         }
-        pending.phase = PendingJournalPhaseV1::AwaitingAck {
+        *phase = PendingJournalPhaseV1::AwaitingAck {
             successor: Arc::new(successor),
             generation_lease: None,
         };
-        Ok(None)
+        Ok(())
     }
 
     pub(crate) fn reconcile(
         &mut self,
         limits: DurableRSpacePublicationLimitsV1,
     ) -> Result<StateVersionV1, DurableRSpaceTransactionError> {
+        if self.adoption.is_some() {
+            return self.reconcile_adoption(limits);
+        }
         let Some(pending) = self.pending.as_ref() else {
             return self.quiescent_state();
         };
@@ -1290,6 +1475,205 @@ where P::Channel: Clone + Hash + Eq
         *current_pin = generation_lease.expect("successor pin precedes acknowledgement");
         self.state(&hot).map(|reached| (reached, permit))
     }
+
+    pub(crate) fn adopt_import<Q: SemanticProfile>(
+        &mut self,
+        sealed: DurableSealedImportV1<Q>,
+        limits: ViewCheckpointLimitsV1,
+    ) -> Result<ResolvedDurableStateV1, DurableRSpaceTransactionError> {
+        let OwnerLifecycleV1::Live { .. } = self.lifecycle else {
+            return Err(DurableRSpaceTransactionError::Closed);
+        };
+        if let Some(phase) = self.pending_phase() {
+            return Err(DurableRSpaceTransactionError::Unresolved(phase));
+        }
+        let binding = sealed.manifest();
+        if self
+            .source
+            .retained_closure()
+            .counts_semantic_root(binding.digest())
+        {
+            let adopted = self
+                .source
+                .resolve(DurableStateRootV1::of_manifest(binding))
+                .map_err(DurableRSpaceTransactionError::Root)?;
+            sealed.abort()?;
+            return Ok(adopted);
+        }
+        let source = Arc::clone(&self.source);
+        let predecessor = source.authority().slot();
+        let verified = source.verified_state();
+        let current = verified.semantic_manifest()?;
+        let objects = AdoptionObjectStoreV1 {
+            store: verified.object_store(),
+            staged: sealed.store(),
+        };
+        let imported =
+            SemanticStateManifestView::parse(load_reference(&objects, binding)?.as_ref())
+                .map_err(ClosureError::<AdoptionObjectReadErrorV1>::Format)?;
+        let mut mutation = RSpaceMutationBatchV1::new(predecessor.state())?;
+        visit_state_difference(
+            &objects,
+            current.roots(),
+            imported.roots(),
+            source
+                .shape()
+                .maximum_logical_path_bytes()?
+                .max(sealed.admission().maximum_logical_path_bytes),
+            limits.difference,
+            |namespace, path, current_value, imported_value| {
+                mutation
+                    .precede_endpoint(namespace, path, current_value, imported_value)
+                    .map_err(adoption_refusal)
+            },
+        )?;
+        let target = AdoptionTargetV1 {
+            binding,
+            current: ManifestInheritanceV1::of(current),
+            imported: ManifestInheritanceV1::of(imported),
+        };
+        if mutation.is_empty() {
+            target.require(predecessor.state())?;
+            let adopted = self.resolve_state(predecessor.state())?;
+            sealed.abort()?;
+            return Ok(adopted);
+        }
+        self.adoption = Some(Box::new(PendingImportPublicationV1 {
+            predecessor,
+            expected: None,
+            phase: PendingJournalPhaseV1::Captured,
+        }));
+        #[cfg(test)]
+        hooks::run(hooks::JournalOwnerHookPoint::AfterCapture);
+        let adoption = self
+            .adoption
+            .as_mut()
+            .expect("an adoption owns its pending record");
+        let PendingImportPublicationV1 {
+            expected, phase, ..
+        } = &mut **adoption;
+        let publication = Self::publish_mutation(
+            &mut self.lifecycle,
+            &self.source,
+            PublicationProgressV1 {
+                predecessor,
+                expected,
+                phase,
+            },
+            mutation,
+            limits.publication,
+            PublicationInputV1::Import {
+                objects: &objects,
+                target,
+            },
+        );
+        if let (Err(_), Some(JournalPublicationPhaseV1::Captured)) =
+            (&publication, self.pending_phase())
+        {
+            self.adoption = None;
+        }
+        publication?;
+        let reached = self.acknowledge_adoption()?;
+        #[cfg(test)]
+        hooks::run(hooks::JournalOwnerHookPoint::AfterAcknowledgement);
+        let adopted = self.resolve_state(reached)?;
+        sealed.abort()?;
+        Ok(adopted)
+    }
+
+    fn reconcile_adoption(
+        &mut self,
+        limits: DurableRSpacePublicationLimitsV1,
+    ) -> Result<StateVersionV1, DurableRSpaceTransactionError> {
+        if let Some(PendingImportPublicationV1 {
+            phase: PendingJournalPhaseV1::AwaitingAck { .. },
+            ..
+        }) = self.adoption.as_deref()
+        {
+            return self.acknowledge_adoption();
+        }
+        let OwnerLifecycleV1::Live { lease, .. } = &mut self.lifecycle else {
+            return Err(DurableRSpaceTransactionError::Closed);
+        };
+        let physical = recover_physical_from_lease_v1(lease, limits.recovery, limits.wal).map_err(
+            |error| {
+                DurableRSpaceTransactionError::Recovery(DurableAdmissionErrorV1::Startup(error))
+            },
+        )?;
+        let successor = admit_physical_source::<P>(lease, physical, limits.admission)
+            .map_err(DurableRSpaceTransactionError::Recovery)?
+            .into_core();
+        let actual = successor.authority().slot();
+        let adoption = self
+            .adoption
+            .as_mut()
+            .expect("reconciliation retains its pending adoption");
+        if actual == adoption.predecessor {
+            self.published.install(Arc::clone(&successor));
+            self.source = successor;
+            self.adoption = None;
+            return self.quiescent_state();
+        }
+        if adoption.expected != Some(actual) {
+            return Err(DurableRSpaceTransactionError::UnexpectedTerminal {
+                predecessor: adoption.predecessor,
+                expected: adoption.expected,
+                actual,
+            });
+        }
+        adoption.phase = PendingJournalPhaseV1::AwaitingAck {
+            successor,
+            generation_lease: None,
+        };
+        self.acknowledge_adoption()
+    }
+
+    fn acknowledge_adoption(&mut self) -> Result<StateVersionV1, DurableRSpaceTransactionError> {
+        let adoption = self
+            .adoption
+            .as_mut()
+            .expect("acknowledgement follows an admitted adoption");
+        let observed = adoption.phase.observed();
+        let PendingJournalPhaseV1::AwaitingAck {
+            successor,
+            generation_lease,
+        } = &mut adoption.phase
+        else {
+            return Err(DurableRSpaceTransactionError::Unresolved(observed));
+        };
+        if generation_lease.is_none() {
+            #[cfg(test)]
+            hooks::run(hooks::JournalOwnerHookPoint::BeforeSuccessorPin);
+            *generation_lease = Some(
+                self.registry
+                    .acquire(GenerationLeaseKeyV1::from_catalog(successor.authority().slot()))?,
+            );
+        }
+        #[cfg(test)]
+        hooks::run(hooks::JournalOwnerHookPoint::AfterSuccessorPin);
+        let OwnerLifecycleV1::Live {
+            generation_lease: current_pin,
+            ..
+        } = &mut self.lifecycle
+        else {
+            return Err(DurableRSpaceTransactionError::Closed);
+        };
+        let PendingImportPublicationV1 { phase, .. } = *self
+            .adoption
+            .take()
+            .expect("acknowledgement holds its pending adoption");
+        let PendingJournalPhaseV1::AwaitingAck {
+            successor,
+            generation_lease,
+        } = phase
+        else {
+            unreachable!("acknowledgement preserves its admitted successor");
+        };
+        self.published.install(Arc::clone(&successor));
+        self.source = successor;
+        *current_pin = generation_lease.expect("successor pin precedes acknowledgement");
+        self.quiescent_state()
+    }
 }
 
 #[cfg(test)]
@@ -1365,6 +1749,39 @@ fn stage_rebased_continuation_sources<P: SemanticProfile>(
             Some(canonical) => canonical,
             None => Arc::from(verified.load_object(expected)?),
         };
+        let (staged, _) = transaction.stage_continuation_source(canonical)?;
+        if staged != expected {
+            return Err(DagTransactionError::from(CanonicalFormatError::DigestMismatch {
+                expected: expected.digest(),
+                actual: staged.digest(),
+            })
+            .into());
+        }
+    }
+    Ok(())
+}
+
+fn adoption_refusal(refusal: MutationError) -> ClosureError<AdoptionObjectReadErrorV1> {
+    ClosureError::Format(match refusal {
+        MutationError::Canonical(format) => format,
+        refusal => CanonicalFormatError::SemanticCoherence {
+            detail: format!(
+                "a state-difference endpoint cannot be recorded for the imported state: {refusal}"
+            ),
+        },
+    })
+}
+
+fn stage_imported_continuation_sources<P: SemanticProfile>(
+    transaction: &mut OpenDagTransaction<'_, '_, DurableIndexedObjectStoreV1, P>,
+    mutation: MutationBatchViewV1<'_>,
+    objects: &AdoptionObjectStoreV1<'_>,
+) -> Result<(), DurableRSpaceTransactionError> {
+    for entry in mutation.continuations() {
+        let Some(expected) = entry.transition.after() else {
+            continue;
+        };
+        let canonical: Arc<[u8]> = Arc::from(load_reference(objects, expected)?);
         let (staged, _) = transaction.stage_continuation_source(canonical)?;
         if staged != expected {
             return Err(DagTransactionError::from(CanonicalFormatError::DigestMismatch {

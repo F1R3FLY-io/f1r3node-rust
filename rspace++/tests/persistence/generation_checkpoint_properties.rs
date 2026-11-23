@@ -763,6 +763,7 @@ fn model_property_manifest_is_unique_and_exhaustive() {
         include_str!("preimage_publication.rs"),
         include_str!("durable_replay_reset.rs"),
         include_str!("durable_soft_revert.rs"),
+        include_str!("transfer_import_adoption.rs"),
     ]
     .concat();
     for (id, target) in PROPERTY_BINDINGS {

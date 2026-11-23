@@ -90,3 +90,5 @@ mod durable_replay_checkpoint;
 mod preimage_publication;
 mod durable_replay_reset;
 mod durable_soft_revert;
+#[cfg(unix)]
+mod transfer_import_adoption;
