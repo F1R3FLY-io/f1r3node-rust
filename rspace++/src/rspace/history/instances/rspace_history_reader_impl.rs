@@ -26,7 +26,18 @@ use crate::rspace::serializers::cold_store_decode::ColdStoreDecode;
 use crate::rspace::serializers::serializers::{decode_continuations, decode_datums, decode_joins};
 
 #[derive(Clone)]
-pub struct RSpaceHistoryReaderImpl<C, P, A, K> {
+pub struct RSpaceHistoryReaderImpl<C: Clone, P: Clone, A: Clone, K: Clone> {
+    source: HistoryReaderSource<C, P, A, K>,
+}
+
+#[derive(Clone)]
+enum HistoryReaderSource<C: Clone, P: Clone, A: Clone, K: Clone> {
+    Lmdb(LmdbHistoryReader<C, P, A, K>),
+    Durable(Arc<dyn HistoryReader<Blake2b256Hash, C, P, A, K> + Send + Sync>),
+}
+
+#[derive(Clone)]
+struct LmdbHistoryReader<C, P, A, K> {
     target_history: Arc<Box<dyn History>>,
     leaf_store: Arc<dyn KeyValueStore>,
     _marker: PhantomData<(C, P, A, K)>,
@@ -43,9 +54,25 @@ impl FetchedPersistedData {
     fn payload(&self) -> &[u8] { &self.bytes[self.payload.clone()] }
 }
 
-impl<C, P, A, K> RSpaceHistoryReaderImpl<C, P, A, K> {
+impl<C: Clone, P: Clone, A: Clone, K: Clone> RSpaceHistoryReaderImpl<C, P, A, K> {
     pub fn new(target_history: Box<dyn History>, leaf_store: Arc<dyn KeyValueStore>) -> Self {
         RSpaceHistoryReaderImpl {
+            source: HistoryReaderSource::Lmdb(LmdbHistoryReader::new(target_history, leaf_store)),
+        }
+    }
+
+    pub(crate) fn from_durable_reader(
+        reader: Arc<dyn HistoryReader<Blake2b256Hash, C, P, A, K> + Send + Sync>,
+    ) -> Self {
+        RSpaceHistoryReaderImpl {
+            source: HistoryReaderSource::Durable(reader),
+        }
+    }
+}
+
+impl<C, P, A, K> LmdbHistoryReader<C, P, A, K> {
+    fn new(target_history: Box<dyn History>, leaf_store: Arc<dyn KeyValueStore>) -> Self {
+        LmdbHistoryReader {
             target_history: Arc::new(target_history),
             leaf_store,
             _marker: PhantomData,
@@ -115,6 +142,97 @@ fn cold_leaf_history_error(error: ColdLeafStoreError) -> HistoryError {
 }
 
 impl<C, P, A, K> HistoryReader<Blake2b256Hash, C, P, A, K> for RSpaceHistoryReaderImpl<C, P, A, K>
+where
+    C: Clone + ColdStoreDecode + StableHashSerialize + 'static + Sync + Send,
+    P: Clone + ColdStoreDecode + 'static + Sync + Send,
+    A: Clone + ColdStoreDecode + 'static + Sync + Send,
+    K: Clone + ColdStoreDecode + 'static + Sync + Send,
+{
+    fn root(&self) -> Blake2b256Hash {
+        match &self.source {
+            HistoryReaderSource::Lmdb(reader) => reader.root(),
+            HistoryReaderSource::Durable(reader) => reader.root(),
+        }
+    }
+
+    fn get_data_proj(&self, key: &Blake2b256Hash) -> Result<Vec<Datum<A>>, HistoryError> {
+        match &self.source {
+            HistoryReaderSource::Lmdb(reader) => reader.get_data_proj(key),
+            HistoryReaderSource::Durable(reader) => reader.get_data_proj(key),
+        }
+    }
+
+    fn get_data_proj_binary(&self, key: &Blake2b256Hash) -> Result<Vec<Vec<u8>>, HistoryError> {
+        match &self.source {
+            HistoryReaderSource::Lmdb(reader) => reader.get_data_proj_binary(key),
+            HistoryReaderSource::Durable(reader) => reader.get_data_proj_binary(key),
+        }
+    }
+
+    fn get_continuations_proj(
+        &self,
+        key: &Blake2b256Hash,
+    ) -> Result<Vec<WaitingContinuation<P, K>>, HistoryError> {
+        match &self.source {
+            HistoryReaderSource::Lmdb(reader) => reader.get_continuations_proj(key),
+            HistoryReaderSource::Durable(reader) => reader.get_continuations_proj(key),
+        }
+    }
+
+    fn get_continuations_proj_binary(
+        &self,
+        key: &Blake2b256Hash,
+    ) -> Result<Vec<Vec<u8>>, HistoryError> {
+        match &self.source {
+            HistoryReaderSource::Lmdb(reader) => reader.get_continuations_proj_binary(key),
+            HistoryReaderSource::Durable(reader) => reader.get_continuations_proj_binary(key),
+        }
+    }
+
+    fn get_joins_proj(&self, key: &Blake2b256Hash) -> Result<Vec<Vec<C>>, HistoryError> {
+        match &self.source {
+            HistoryReaderSource::Lmdb(reader) => reader.get_joins_proj(key),
+            HistoryReaderSource::Durable(reader) => reader.get_joins_proj(key),
+        }
+    }
+
+    fn get_joins_proj_binary(&self, key: &Blake2b256Hash) -> Result<Vec<Vec<u8>>, HistoryError> {
+        match &self.source {
+            HistoryReaderSource::Lmdb(reader) => reader.get_joins_proj_binary(key),
+            HistoryReaderSource::Durable(reader) => reader.get_joins_proj_binary(key),
+        }
+    }
+
+    fn base(&self) -> Box<dyn HistoryReaderBase<C, P, A, K>> {
+        match &self.source {
+            HistoryReaderSource::Lmdb(reader) => reader.base(),
+            HistoryReaderSource::Durable(reader) => reader.base(),
+        }
+    }
+
+    fn get_data_proj_generic(&self, key: &C) -> Vec<Datum<A>> {
+        match &self.source {
+            HistoryReaderSource::Lmdb(reader) => reader.get_data_proj_generic(key),
+            HistoryReaderSource::Durable(reader) => reader.get_data_proj_generic(key),
+        }
+    }
+
+    fn get_continuations_proj_generic(&self, key: &Vec<C>) -> Vec<WaitingContinuation<P, K>> {
+        match &self.source {
+            HistoryReaderSource::Lmdb(reader) => reader.get_continuations_proj_generic(key),
+            HistoryReaderSource::Durable(reader) => reader.get_continuations_proj_generic(key),
+        }
+    }
+
+    fn get_joins_proj_generic(&self, key: &C) -> Vec<Vec<C>> {
+        match &self.source {
+            HistoryReaderSource::Lmdb(reader) => reader.get_joins_proj_generic(key),
+            HistoryReaderSource::Durable(reader) => reader.get_joins_proj_generic(key),
+        }
+    }
+}
+
+impl<C, P, A, K> HistoryReader<Blake2b256Hash, C, P, A, K> for LmdbHistoryReader<C, P, A, K>
 where
     C: Clone + ColdStoreDecode + StableHashSerialize + 'static + Sync + Send,
     P: Clone + ColdStoreDecode + 'static + Sync + Send,
@@ -213,7 +331,7 @@ where
 
     fn base(&self) -> Box<dyn HistoryReaderBase<C, P, A, K>> {
         struct HistoryReaderBaseImpl<C, P, A, K> {
-            outer: Arc<RSpaceHistoryReaderImpl<C, P, A, K>>,
+            outer: Arc<LmdbHistoryReader<C, P, A, K>>,
         }
 
         impl<C, P, A, K> HistoryReaderBase<C, P, A, K> for HistoryReaderBaseImpl<C, P, A, K>

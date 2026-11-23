@@ -400,7 +400,7 @@ fn model_property_manifest_is_unique_and_exhaustive() {
     const FAMILIES: &[&str] = &[
         "INV", "DES", "WIR", "WAL", "CAT", "PUB", "SEM", "RES", "NV", "HJ", "JV", "JR", "SI", "IP",
         "IR", "CR", "LT", "DC", "CL", "RV", "TS", "TH", "PX", "RI", "SW", "OG", "VR", "DI", "SG",
-        "GC", "TX", "HR", "DF", "CB", "XB", "KG", "TM", "PI",
+        "GC", "TX", "HR", "DF", "CB", "XB", "KG", "TM", "PI", "MG",
     ];
     let is_property_id = |token: &str| {
         let Some((family, index)) = token.split_once('-') else {
@@ -764,6 +764,7 @@ fn model_property_manifest_is_unique_and_exhaustive() {
         include_str!("durable_replay_reset.rs"),
         include_str!("durable_soft_revert.rs"),
         include_str!("transfer_import_adoption.rs"),
+        include_str!("durable_hash_keyed_reader.rs"),
     ]
     .concat();
     for (id, target) in PROPERTY_BINDINGS {

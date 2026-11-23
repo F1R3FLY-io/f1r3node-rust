@@ -8,6 +8,7 @@ use shared::rust::{Byte, ByteVector};
 use super::cold_store::ColdLeafAddress;
 use super::history_reader::HistoryReader;
 use super::history_repository::HistoryRepository;
+use super::instances::durable_history_reader::DurableHistoryReaderV1;
 use super::instances::rspace_history_reader_impl::RSpaceHistoryReaderImpl;
 use super::roots_store::CurrentRoot;
 use crate::rspace::errors::{AuthorityBackendMismatch, HistoryError, RootError};
@@ -80,6 +81,15 @@ where P::Channel: Clone + Hash + Eq
     }
 
     pub(crate) fn reader(&self) -> &DurableViewReaderV1<P> { &self.reader }
+
+    fn history_reader_at(
+        &self,
+        state_hash: &Blake2b256Hash,
+    ) -> Result<DurableHistoryReaderV1<P>, HistoryError> {
+        let target = DurableStateRootV1::try_from(state_hash)?;
+        let (root, reader) = pinned_state(&self.published, Some(target))?;
+        Ok(DurableHistoryReaderV1::new(self.published.clone(), root, reader))
+    }
 }
 
 fn history_error(refusal: DurableStateReadHandleErrorV1) -> HistoryError {
@@ -140,22 +150,24 @@ where P::Channel: Clone + Hash + Eq
 
     fn get_history_reader(
         &self,
-        _state_hash: &Blake2b256Hash,
+        state_hash: &Blake2b256Hash,
     ) -> Result<
         Box<dyn HistoryReader<Blake2b256Hash, P::Channel, P::Pattern, P::Datum, P::Continuation>>,
         HistoryError,
     > {
-        Err(HistoryError::BackendMismatch(AuthorityBackendMismatch::History))
+        Ok(Box::new(self.history_reader_at(state_hash)?))
     }
 
     fn get_history_reader_struct(
         &self,
-        _state_hash: &Blake2b256Hash,
+        state_hash: &Blake2b256Hash,
     ) -> Result<
         RSpaceHistoryReaderImpl<P::Channel, P::Pattern, P::Datum, P::Continuation>,
         HistoryError,
     > {
-        Err(HistoryError::BackendMismatch(AuthorityBackendMismatch::History))
+        Ok(RSpaceHistoryReaderImpl::from_durable_reader(Arc::new(
+            self.history_reader_at(state_hash)?,
+        )))
     }
 
     fn root(&self) -> Blake2b256Hash { self.root.into() }

@@ -962,17 +962,8 @@ fn legacy_operations_refuse_with_their_typed_backend_mismatch() {
                 .err(),
             view.current_authority_root().err(),
             view.do_checkpoint(Vec::new()).err(),
-            view.get_history_reader(&root).err(),
-            view.get_history_reader_struct(&root).err(),
         ],
-        [
-            Some(history.clone()),
-            Some(roots.clone()),
-            Some(roots),
-            Some(history.clone()),
-            Some(history.clone()),
-            Some(history),
-        ]
+        [Some(history.clone()), Some(roots.clone()), Some(roots), Some(history)]
     );
     assert_eq!(
         (

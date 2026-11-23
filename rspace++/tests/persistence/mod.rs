@@ -92,3 +92,5 @@ mod durable_replay_reset;
 mod durable_soft_revert;
 #[cfg(unix)]
 mod transfer_import_adoption;
+#[cfg(unix)]
+mod durable_hash_keyed_reader;

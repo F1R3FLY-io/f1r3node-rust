@@ -10960,11 +10960,16 @@ with the operation gate's typed mismatch (OG-12):
 
 | Operation | Refusal |
 |---|---|
-| `checkpoint`, `do_checkpoint`, `get_history_reader`, `get_history_reader_struct` | `HistoryError::BackendMismatch(History)` |
+| `checkpoint`, `do_checkpoint` | `HistoryError::BackendMismatch(History)` |
 | `checkpoint_at`, `current_authority_root` | `HistoryError::BackendMismatch(Roots)` |
 | the exporter's `get_page` and `get_history_items` | `StateExportError::BackendMismatch(History)` |
 | the exporter's `get_data_items` | `StateExportError::BackendMismatch(Cold)` |
 | the importer's `begin_import` and `get_history_item` | `StateImportError::BackendMismatch(History)` |
+
+Until task 14427 this table also listed `get_history_reader` and
+`get_history_reader_struct` with `checkpoint`; they now serve the
+[hash-keyed history reads](#hash-keyed-history-reads-of-a-durable-view-2026-11-23)
+of a durable view.
 
 An empty request is refused too. The exporter's `get_root` answers the
 published core's current root, the analogue of the LMDB exporter's authority
@@ -12029,7 +12034,7 @@ of a state that the runtime itself reached.
 **Not in this slice.**
 
 - `RSpace::create_with_replay` asked the repository for a history reader at
-  its root, which the durable repository refuses with
+  its root, which the durable repository refused with
   `HistoryError::BackendMismatch(History)`, so in durable mode it returned
   that refusal. This slice does not change it; the
   [durable replay checkpoint](#durable-replay-checkpoint-through-the-owner-2026-11-17)
@@ -14612,8 +14617,11 @@ chose a file of its own beside the catalog, with no catalog field and no
 authenticated tail, over entries in the log pack. On the same day the owner
 decided how open treats damage: it cuts the file at the first damaged entry
 and never refuses to open because of damage. Telling damage inside the
-synced part from a torn tail is left to later hardening, and the consumer of
-the index treats a missing preimage as a refusal.
+synced part from a torn tail is left to later hardening. The consumer of the
+index, the
+[hash-keyed history reader](#hash-keyed-history-reads-of-a-durable-view-2026-11-23),
+reads a missing preimage as an absent channel or bucket and refuses a listed
+group whose member has no entry.
 
 **Terms.**
 
@@ -14741,8 +14749,9 @@ Two consequences follow from the decision:
 - Every entry behind the first damaged one is dropped, also when it is
   whole, and also when the damage lies inside the part that was synced: open
   does not tell a flipped bit on the disk from a torn tail. A lookup of a
-  dropped entry reports absence, and the consumer treats a missing preimage
-  as a refusal.
+  dropped entry reports absence, which the hash-keyed history reader reads
+  as an absent channel or bucket; the *Not covered* list of its section
+  states the consequence.
 - A header whose domain or version field is damaged cannot be told from a
   file of another type or of another format, so it is refused and not cut.
   A header that reads as zeros is such a file.
@@ -14885,7 +14894,7 @@ durable space reset the space's
 [durable history repository](#durable-history-repository-2026-11-11),
 installed the result, emptied the event log, the produce counters and the
 phase-lock maps, and only then asked the repository for a history reader,
-which the durable repository refuses with
+which the durable repository refused with
 `HistoryError::BackendMismatch(History)`: every reset of a durable space
 returned that refusal after it had changed the space. `clear` reset to the
 legacy empty radix root, which no durable store holds, and was refused with
@@ -15025,7 +15034,8 @@ the target root together with the superseded store, and `update_produce`
 rewrites matching produce events of the event log in place. `spawn` reads
 only the repository, an `Arc` that a reset replaces whole, so it starts from
 the repository before the reset or from the one after it; a durable
-repository then refuses its history reader, as *Not covered* below says.
+repository then gives it a history reader, and it returns a space without a
+view, as *Not covered* below says.
 
 **Model.** In the model of the
 [view gates](#view-gates-owner-mutex-and-incarnations-2026-11-01) section the
@@ -15088,16 +15098,16 @@ and published state added to what is compared.
   same way.
 - A durable space without a view, which `apply` builds from the repository
   and hot store that `create_history_repo` returns, as a test of the hard
-  checkpoint does. No constructor of the crate returns one: `spawn` and
-  `create_with_replay` of a durable space are refused with
-  `BackendMismatch(History)` before they return a space. Its reset takes the
-  legacy statements and returns `BackendMismatch(History)` after it has
-  changed the space, as before. Its clear takes the same statements with the
-  store genesis as target, which the repository resolves, so it now also
-  returns `BackendMismatch(History)` after it has installed the
-  store-genesis repository and emptied the event log, the produce counters
-  and the phase-lock maps, with its hot store unchanged. Before, its clear
-  was refused with `UnknownRootError` and changed nothing. Task
+  checkpoint does, and which `spawn` of a durable space returns since task
+  14427. Until that task the durable repository refused its history reader:
+  `spawn` was refused with `BackendMismatch(History)` before it returned a
+  space, and the reset and the clear of such a space, which take the legacy
+  statements, returned that refusal after they had installed the target
+  repository and emptied the event log, the produce counters and the
+  phase-lock maps, with the hot store unchanged. Since task 14427 its reset
+  and its clear complete on a hot store over the history reader of their
+  target, which is the store genesis for a clear, and its hard checkpoint is
+  still refused with `BackendMismatch(History)`. Task
   `rspace-spawn-durable-attachment` attaches spawned spaces to the owner.
 - `ReplayRSpace` and `ReportingRSpace` keep their own `reset` and `clear`;
   the replay space's clear still reset to the legacy empty radix root until
@@ -15734,7 +15744,7 @@ section. Before it, `ISpace::reset` of a durable replay space ran the legacy
 statements: it reset the space's durable history repository, installed the
 result, emptied the event log, the produce counter and the phase-lock maps,
 and only then asked the repository for a history reader, which the durable
-repository refuses with `HistoryError::BackendMismatch(History)`.
+repository refused with `HistoryError::BackendMismatch(History)`.
 `rig_and_reset` did the same after it had replaced the replay data. `clear`
 emptied the replay data and then reset to the legacy empty radix root, which
 no durable store holds, and was refused with `UnknownRootError`. A durable
@@ -15987,8 +15997,10 @@ builds. The test completes within 30 seconds, under the watchdog of OG-47.
   replay space matches: restoring that continuation then panics after the
   space has been installed, as for the play space.
 - A durable replay space that `apply` or `apply_with_logger` built without a
-  view: it keeps the legacy statements and the refusal
-  `BackendMismatch(History)`.
+  view: it keeps the legacy statements, and its hard checkpoint keeps the
+  refusal `BackendMismatch(History)`. Since task 14427 the repository's
+  history reader no longer refuses its reset and its `rig_and_reset`, which
+  complete on a hot store over the history reader of their target.
 - Whether reclamation can remove the store genesis: a durable replay
   `clear` would then be refused with `UnknownRootError` and change nothing,
   as the play space's would.
@@ -16064,7 +16076,7 @@ Task 12429, leaf G20 `rspace-soft-revert-durable-rebase`, gives
 `revert_to_soft_checkpoint` of `RSpace` and of `ReplayRSpace` their durable
 mode. Before it, the revert of a durable space asked the space's
 [durable history repository](#durable-history-repository-2026-11-11) for a
-history reader at its root, which that repository refuses with
+history reader at its root, which that repository refused with
 `HistoryError::BackendMismatch(History)`, so every revert of a durable space
 returned that refusal, before its first change of the space. Ruling D5 of
 the operation gate's design requires every durable revert to rebase. The
@@ -16380,6 +16392,360 @@ include the tests and bindings of the two preceding sections:
   each with a row of this catalog and a row of the derivation matrix.
 
 The owner model is unchanged and was not run for this task.
+
+### Hash-keyed history reads of a durable view (2026-11-23)
+
+Task 14427, leaf `rspace-durable-hash-keyed-reader`, makes
+`get_history_reader` and `get_history_reader_struct` of the
+[durable history repository](#durable-history-repository-2026-11-11) serve.
+Casper reads state by 32-byte hashes at a named state: every block
+computation, genesis included, asks for a reader at its pre-state
+(`runtime_manager.rs`), and the merger reads through both methods
+(`block_index.rs`, `dag_merger.rs` and `deploy_chain_index.rs`). Until this
+task the durable repository refused both methods with
+`HistoryError::BackendMismatch(History)`. It now returns a reader that is
+pinned to the named state, resolves each hash through the
+[channel preimage index](#append-only-channel-preimage-index-2026-11-16) and
+reads the state through the
+[lazy durable view reader](#lazy-durable-view-reader-2026-11-11). The reader
+is the new module
+[`durable_history_reader.rs`](../../../rspace++/src/rspace/history/instances/durable_history_reader.rs).
+
+The reader stores nothing: under the owner's ruling of 2026-11-10 on
+decision D6 and gap U10, the record bytes of the legacy history are derived
+from the state when they are asked for. No persisted byte, record kind,
+file, root, identity or wire message changes, and the crate has no new
+dependency.
+
+**Terms.** The identity bytes $`\iota(c)`$ of a channel $`c`$, its channel
+hash $`h(c)`$, an ordered group $`(h_1, \ldots, h_k)`$ of channel hashes and
+its bucket key $`\beta(h_1, \ldots, h_k)`$ are those of the section on the
+preimage index. A channel or group *present* in a state, and a state that
+the index *covers*, are those of the section on
+[channel preimages recorded before each publication](#channel-preimages-recorded-before-each-publication-2026-11-17).
+
+- The **pinned state** $`S`$ of a reader is the retained state whose root
+  the caller named.
+- $`D_S(c)`$, $`J_S(c)`$ and $`W_S(c_1, \ldots, c_k)`$ are the **typed
+  reads** of the view reader at $`S`$: the data on the channel $`c`$, the
+  joins that index $`c`$, and the waiting continuations of the receives on
+  the channels $`c_1, \ldots, c_k`$ in this order. Each is a list, in the
+  order in which the view reader returns it. For an ordered group
+  $`g = (h(c_1), \ldots, h(c_k))`$, $`W_S(g)`$ stands for
+  $`W_S(c_1, \ldots, c_k)`$.
+- A **record** is the byte string that stands for one datum, one join or one
+  waiting continuation in a binary read. $`\mathrm{enc}_D`$,
+  $`\mathrm{enc}_J`$ and $`\mathrm{enc}_W`$ are `encode_datum`,
+  `encode_join_record` and `encode_continuation_record` of
+  [`serializers.rs`](../../../rspace++/src/rspace/serializers/serializers.rs),
+  the encodings of one element of an LMDB leaf.
+- $`\mathrm{le}_{32}(k)`$ is the number $`k`$ in four little-endian bytes,
+  and $`\Vert`$ is concatenation.
+- $`G(\beta)`$ is the list of the ordered groups that the index holds under
+  the bucket key $`\beta`$, one for each of its kind-2 entries with that
+  key, in the order in which the entries were recorded.
+
+**The reader.** `DurableHistoryReaderV1<P>` holds a clone of the published
+core, the root of $`S`$ and the view reader of $`S`$ in an `Arc`. The
+repository builds it in `history_reader_at` as `reset_view` pins a state:
+`DurableStateRootV1::try_from` checks the length of the named hash, and
+`pinned_state` takes a read handle, and with it a generation lease, on the
+retained state with that root. A hash of another length and a root that the
+store does not retain are refused as `reset_view` refuses them, with
+`RootError::InvalidRootHash` and `RootError::UnknownRootError`. The reader
+holds its lease until it is dropped.
+
+A read resolves its key and then reads $`S`$ by typed channels:
+
+1. A **channel hash** is looked up as the key of a kind-1 entry
+   (`DurablePublishedCoreV1::channel_preimage`). The value of the entry is
+   $`\iota(c)`$, which `ColdStoreDecode::cold_decode` decodes to the typed
+   channel $`c`$.
+2. A **bucket key** is looked up as the key of kind-2 entries
+   (`ordered_group_preimages`), which gives $`G(\beta)`$. Every member hash
+   of every listed group is then resolved as in step 1, and each group is
+   read at its own order.
+
+```text
+ key of the caller, 32 bytes
+   │
+   ├─ data or joins ──▶ kind-1 entry ──▶ identity bytes ──▶ cold_decode ──▶ channel c
+   │                                                                           │
+   │                                              typed read of c at the pinned state
+   │                                                                           ▼
+   │                                              one record for each datum or join
+   │
+   └─ continuations ──▶ kind-2 entries ──▶ the ordered groups under the bucket
+                                             │  for each group (h1, …, hk), in recorded order
+                                             ▼
+                        kind-1 entry of each member hash ──▶ channels c1, …, ck
+                                             │
+                        typed read of the receives on (c1, …, ck) at the pinned state
+                                             ▼
+                        one record for each continuation, prefixed with k and h1, …, hk
+```
+
+Legend: an arrow leads from what a step reads to what it yields. A kind-1
+entry maps a channel hash to the channel's identity bytes, and the kind-2
+entries of a bucket key list its ordered groups; `h1, …, hk` are the member
+hashes of one group and `c1, …, ck` the channels that they resolve to.
+
+**Reads.** A channel-keyed read takes $`h(c)`$ and a bucket-keyed read takes
+$`\beta`$:
+
+| Read | Key | Result |
+|---|---|---|
+| `root` | none | The root of $`S`$. |
+| `get_data_proj` | $`h(c)`$ | $`D_S(c)`$. |
+| `get_data_proj_binary` | $`h(c)`$ | $`\mathrm{enc}_D(d)`$ for each $`d`$ of $`D_S(c)`$. |
+| `get_joins_proj` | $`h(c)`$ | $`J_S(c)`$. |
+| `get_joins_proj_binary` | $`h(c)`$ | $`\mathrm{enc}_J(j)`$ for each $`j`$ of $`J_S(c)`$. |
+| `get_continuations_proj` | $`\beta`$ | The concatenation of $`W_S(g)`$ over the groups $`g`$ of $`G(\beta)`$. |
+| `get_continuations_proj_binary` | $`\beta`$ | $`\mathrm{rec}(g, w)`$ for each group $`g`$ of $`G(\beta)`$ and each $`w`$ of $`W_S(g)`$. |
+| `get_data_proj_generic`, `get_joins_proj_generic`, `get_continuations_proj_generic`, and the reader that `base()` returns | typed channels | $`D_S`$, $`J_S`$ and $`W_S`$ of the given channels; no hash is resolved. |
+
+The record of a continuation $`w`$ in the ordered group
+$`g = (h_1, \ldots, h_k)`$ names its group before the continuation's own
+encoding:
+
+```math
+\mathrm{rec}(g, w) = \mathrm{le}_{32}(k) \,\Vert\, h_1 \Vert \cdots \Vert h_k \,\Vert\, \mathrm{enc}_W(w)
+```
+
+A join record equals `bincode::serialize` of the join, the bytes that the
+merger builds for the same join in `state_change.rs` and takes out of the
+base records by comparing bytes (`make_trie_action` in
+`state_change_merger.rs`). A data record is the encoding that the
+number-channel merge decodes with `decode_datum`
+(`rholang_merging_logic.rs`). The binary lists follow the order of the typed
+reads and not the bytewise order of an LMDB leaf; `StateChange::new`
+compares the records of two states as multisets, so their order carries no
+meaning.
+
+**Why a continuation record names its group.** $`\mathrm{enc}_W`$ does not
+tell the orders of one channel set apart. The source of a waiting
+continuation is a hash over the sorted channel hashes, the patterns, the
+continuation and the persistence flag (`Consume::create`, which sorts the
+hashes with `hash_vec`), so a continuation whose patterns are equal at every
+position has one encoding in (a,b) and in (b,a), although the two receives
+bind their patterns to different channels. The two groups share one bucket
+key, and `StateChange::new` reports for a bucket the multiset difference of
+the records of two states. With bare encodings, a continuation withdrawn
+from (a,b) and installed in (b,a) would leave that difference empty, and the
+merger would not see the change.
+
+Claim: for two different groups $`g \ne g'`$ and any continuations $`w`$ and
+$`w'`$, $`\mathrm{rec}(g, w) \ne \mathrm{rec}(g', w')`$.
+
+1. Let $`g = (h_1, \ldots, h_k)`$ and $`g' = (h'_1, \ldots, h'_{k'})`$.
+   `ordered_group_prefix` converts $`k`$ with a checked conversion, so
+   $`k, k' < 2^{32}`$ and $`\mathrm{le}_{32}`$ is injective on them.
+2. If $`k \ne k'`$, the two records differ in their first four bytes.
+3. If $`k = k'`$, then $`g \ne g'`$ gives a least $`i`$ with
+   $`h_i \ne h'_i`$. Both records hold their $`i`$-th member hash in the
+   bytes $`4 + 32(i - 1)`$ to $`4 + 32i - 1`$, so they differ there.
+
+The index lists an ordered group once under its bucket key (`append` skips
+an entry that it holds), so the groups of $`G(\beta)`$ are pairwise
+different and each record names exactly one of them.
+
+**A key that the index does not hold.** A key that is not 32 bytes long, a
+channel hash without a kind-1 entry and a bucket key without a kind-2 entry
+read as the empty list, as an absent key reads in LMDB mode. Claim: when the
+index covers $`S`$, every hash-keyed read returns what $`S`$ holds.
+
+1. Channel-keyed reads. If the index holds the kind-1 entry of $`h`$, the
+   read is the typed read of the channel that the entry names. Otherwise no
+   channel present in $`S`$ has the hash $`h`$, because the index covers
+   $`S`$; a channel that is not present has no datum and no join, so the
+   empty list is its typed read.
+2. Bucket-keyed reads. Every ordered group present in $`S`$ with the bucket
+   key $`\beta`$ is in $`G(\beta)`$, because the index covers $`S`$. A group
+   of $`G(\beta)`$ that is not present in $`S`$ has $`W_S(g)`$ empty and
+   contributes nothing. The read is therefore the multiset union of the
+   continuations of every ordered group of $`S`$ under $`\beta`$, and it is
+   empty exactly when $`S`$ holds none.
+
+The owner covers every state that it publishes before a reader can reach it
+(PI-06). The records of a state are therefore a function of its contents:
+two states with equal contents give equal multisets of records, in any
+process.
+
+**Refusals.** A failure is returned as an error, and no read falls back to
+another source:
+
+| Cause | Error |
+|---|---|
+| The named root is not 32 bytes long, or the store does not retain it. | The refusal of `reset_view`: `RootError::InvalidRootHash` or `RootError::UnknownRootError`. |
+| The index refuses a lookup: `Unavailable` once the owner is closed, `DamagedEntry` or `ForgedEntry` for the entry that the lookup read. | `HistoryError::KvStoreError(IoError)`, whose text names the lookup, the key in hexadecimal and the refusal. |
+| A listed group names a member hash without a kind-1 entry. | `HistoryError::KvStoreError(KeyNotFound)`, whose text names the bucket and the member. |
+| The identity bytes of a channel do not decode. | `HistoryError::DecodeError`. |
+| The read of the view fails. | `HistoryError::DecodeError` for a format failure and `HistoryError::KvStoreError(IoError)` for a store failure. |
+
+The generic reads and the reader that `base()` returns have no error in
+their signatures. They call the view reader's own `HistoryReaderBase`
+methods, which panic with the view reader's message when its read fails.
+
+**The concrete reader type.** `get_history_reader_struct` returns the
+concrete type `RSpaceHistoryReaderImpl`, which `StateChange::new` takes, so
+the type keeps its name and its public constructor. In
+[`rspace_history_reader_impl.rs`](../../../rspace++/src/rspace/history/instances/rspace_history_reader_impl.rs)
+it now holds a private source with two cases. `Lmdb` holds the former
+fields in the private `LmdbHistoryReader`, whose method bodies are the
+former ones, and `new` builds it as before. `Durable` holds an
+`Arc<dyn HistoryReader + Send + Sync>`, which the crate-private
+`from_durable_reader` builds. Every trait method matches on the source and
+forwards to it, so the LMDB case stays statically dispatched. The type
+stays `Clone`, `Send` and `Sync`. Its four type parameters gain the bound
+`Clone`, which the trait object needs to be well formed; every use of the
+type already had it.
+
+**Locks and cost.** No lock is added, and no read excludes another read.
+
+- Opening a reader costs what `reset_view` costs: the read lock of the
+  published core's cell, shared, for one load, and the mutex of the
+  generation lease registry for one insertion. Dropping the reader releases
+  its lease.
+- A lookup holds the read lock of the published core's preimage cell,
+  shared, while it probes the lock-free slot table and reads its entries
+  with positioned reads. The owner's appends hold the same lock shared. Only
+  a replacement of the cell's content takes it exclusively, for that one
+  assignment: twice when the owner reopens the index after a failed sync,
+  and once when the owner closes or is dropped.
+- A channel-keyed read costs one lookup, which reads and verifies one entry
+  (checksum, kind, key, length and the hash of the value), one decoding of
+  the identity bytes and one typed read of the view.
+- A bucket-keyed read costs one positioned read for each group of
+  $`G(\beta)`$, one channel lookup for each member of each group, and one
+  typed read of the view for each group. A channel that two groups share is
+  resolved once for each.
+- A binary read allocates its list once at its final length and each record
+  once at its exact length; the prefix of a group is built once for the
+  group.
+
+No read scans the state or the index.
+
+**Spaces without a durable view.** `spawn` of `RSpace` and of
+`ReplayRSpace`, and the legacy statements of `reset` and
+`revert_to_soft_checkpoint` that a durable space without a view runs, ask
+the repository for a history reader; the `clear` of such a play space and
+the `rig_and_reset` of such a replay space reach the same `reset`. Until
+this task they ended at the reader's refusal. They now receive the reader
+and build a hot store over its base, which reads the pinned state by typed
+channels. Such a space still cannot publish: its hard checkpoint reaches
+the repository's `checkpoint`, which refuses with
+`BackendMismatch(History)`. Task
+`rspace-spawn-durable-attachment` attaches spawned spaces to the owner. A
+red control of an earlier section whose recorded text is the refusal of a
+history reader, fault 2 of the
+[durable replay reset](#durable-replay-reset-clear-and-rig-as-view-local-operations-2026-11-17)
+section, was observed before this task.
+
+**Tests.** The module
+[`durable_hash_keyed_reader.rs`](../../../rspace++/tests/persistence/durable_hash_keyed_reader.rs)
+holds three tests over the universe of the cross-base checkpoint tests: the
+channels a, b and c, the ordered groups (a), (a,b), (b,a) and (c,a,b), and
+the trial and steps of `owner_cross_base_checkpoint.rs`. The typed reads of
+a state are taken through a read handle of the published core. Every
+assertion on a reader is made twice, on the boxed reader of
+`get_history_reader` and on the concrete reader of
+`get_history_reader_struct`.
+
+1. `hash_keyed_reads_equal_the_typed_reads_of_the_view`: two seeded
+   scenarios that hold (a,b) and (b,a) together, and 12 generated ones of
+   one to four publications of zero to six steps each. After every
+   publication every retained state is checked. For each channel, the data
+   records decoded with `decode_datum` and the join records decoded with
+   `decode_join` equal the typed reads, the join records equal
+   `bincode::serialize` of each join, and the hash-keyed, generic and base
+   reads equal the typed reads. For each bucket, every continuation record
+   names an ordered group of the bucket, the records of each group decoded
+   with `decode_continuation` equal the group's typed read, the generic and
+   base reads of the group equal it, and the hash-keyed read is the multiset
+   union over the groups. The reader reports the root that it was opened at.
+   The test asserts that the seeds check states that hold both (a,b) and
+   (b,a) and states that hold (c,a,b), and that data, join and continuation
+   records were decoded.
+2. `state_changes_from_durable_readers_equal_the_typed_difference`: first
+   the seeded move. A continuation whose two patterns are equal is installed
+   in (a,b) and published; it is withdrawn, installed in (b,a) and published
+   again. The test checks that its encoding is the same in both orders, and
+   that `StateChange::new` over the concrete readers of the two states
+   reports, under the bucket of a and b, one removed record that names (a,b)
+   and one added record that names (b,a). Then, in the seeded and 12
+   generated scenarios, for every ordered pair of different retained states:
+   the reported data change of each channel, decoded, equals the typed
+   difference of the two states as multisets; so does the continuation
+   change of each ordered group; and every reported join decodes to a join
+   that one of the two states holds, is keyed by its channels and equals the
+   merger's bytes. The event index that the comparison passes names every
+   channel and every ordered group of the universe.
+3. `an_unknown_hash_reads_as_empty_and_a_damaged_index_entry_is_an_error`:
+   over one published state with data on a and b and a continuation in
+   (a,b). The six hash-keyed reads return empty lists for the hash of a
+   channel that the index does not hold, for the key of a bucket that it
+   does not hold, and for keys of 31 and of 33 bytes; a channel hash read as
+   a bucket key and a bucket key read as a channel hash read as empty too. A
+   reader at a root that the store does not retain and at a root of 31 bytes
+   is refused as `reset_view` refuses that root. Then one bit of the value
+   of channel a's entry is flipped in `preimage.v1` under the open index:
+   the data and join reads of a and the continuation reads of the bucket of
+   (a,b) are refused with `KvStoreError(IoError)` naming `DamagedEntry`,
+   while the data read of b is served. With that entry restored and one bit
+   of the group entry of (a,b) flipped, the continuation reads of the bucket
+   are refused in the same way, while the reads of a are served. With the
+   file restored, every read equals the typed read again.
+
+**Controls.** Two faults were applied, one at a time, to
+`durable_history_reader.rs` in the candidate tree, each run against the
+`durable_hash_keyed_reader` module in debug and removed, and the file was
+then compared byte for byte with its copy from before the fault:
+
+- with the group prefix cut from every continuation record (the length that
+  the record buffer is truncated to before each record set to zero), tests 1
+  and 2 failed and test 3 passed. Test 2 failed at the seeded move, where
+  the reported change was empty, with the message
+  `a continuation moved from (a,b) to (b,a) was not reported as a change`,
+  and test 1 with a message that begins
+  `every continuation record must name an ordered group registered under its bucket`;
+- with a refused channel lookup answered as an absent channel, only test 3
+  failed, at the damaged entry of channel a, with a message that begins
+  `every read that resolves the damaged entry of channel a must be refused with the index's damage`.
+
+**The MG rows.**
+
+| ID | Required property | Test |
+|---|---|---|
+| MG-01 | On generated states that hold continuations in (a,b) and in (b,a), the binary records of a durable reader decoded with `decode_datum`, `decode_join` and `decode_continuation` give the typed reads of the view, for each channel and for each ordered group; every continuation record names its ordered group; a join record is the merger's encoding of the join; and the hash-keyed, generic and base reads equal the typed reads. | `hash_keyed_reads_equal_the_typed_reads_of_the_view` |
+| MG-02 | `StateChange::new` over the durable readers of two retained states equals the typed difference of the states, as multisets for each channel and for each ordered group, and a continuation moved from (a,b) to (b,a) with an unchanged encoding is reported as one removal and one addition. | `state_changes_from_durable_readers_equal_the_typed_difference` |
+| MG-03 | A hash that the preimage index does not hold, and a key of another length, read as empty lists; a read that resolves a damaged index entry is an error and other reads are served; and a reader at a root that the store does not retain, or at a malformed root, is refused as `reset_view` refuses it. | `an_unknown_hash_reads_as_empty_and_a_damaged_index_entry_is_an_error` |
+
+**Not covered.**
+
+- A state that the index does not cover. Open cuts `preimage.v1` at the
+  first damaged entry (PI-02), also inside its synced part, and an adoption
+  into a store whose current state the index does not cover leaves shared
+  channels without an entry. A reader then returns empty lists for channels
+  and groups that the state holds, because a missing entry cannot be told
+  from an absent channel. Whether the store detects a cut inside the synced
+  part and refuses to serve the index is a decision of the project owner
+  that is open at this task.
+- A listed group whose member has no entry: the owner's hook records the
+  entries of a group's channels before the group's entry and open cuts at
+  the first damaged entry, so no file that the owner writes produces it. The
+  refusal `KeyNotFound` is defensive and no test reaches it. Identity bytes
+  that do not decode and a failing read of the view are not forced either.
+- The `Unavailable` refusal of a lookup after the owner closed, through a
+  reader; PI-08 checks it on the published core.
+- The panics of the generic reads and of the base reader when the view's
+  read fails.
+- Casper's use of the readers. No crate outside `rspace_plus_plus` selects
+  the durable backend, so the block computation and the merger do not run on
+  a durable reader in this task; the records that a durable merge writes
+  back belong to task `rspace-durable-merge-checkpoint`.
+- A space without a durable view that now completes its `spawn`, `reset`,
+  `clear` or soft-checkpoint revert, as described above; no test of this
+  task runs one.
 
 ## Formal-to-executable derivation matrix
 
@@ -16721,6 +17087,9 @@ Classification is explicit: **D** is directly entailed at the model's abstractio
 | OG-45 | `PublishedSuccessorIsOfViewBase` | `EXEC_ONLY` | P | Partially entailed (task 12427): the invariant requires the target of a pending record to be `Succ(base, view)`, a function of the record's own base and view; after `rig_and_reset` of a replay space the base is the start root that its view-local reset recorded, whatever state is current, and the view is the journal of the replayed operations. That such a replay space returns the play's root from a start root that is not the store's current state, by a publication from that base when the owner's memo is disabled and from the memo otherwise, is the executable refinement obligation. That `rig_and_reset` loads the log and that the replay's operations have the play's effects are properties of the Rust replay space, which the owner model does not represent. |
 | OG-37 | `EXEC_ONLY` | `EXEC_ONLY` | E | Executable-only (task 12429): after a durable revert across a hard checkpoint a space reads the soft checkpoint's contents, and the hard checkpoint after it publishes them at the root of an independent run that builds them directly, which a reopened store reaches by a reset; a revert whose read handle or rebase is refused changes nothing, and a revert does not wait for the owner mutex. The owner model has no contents, journals or soft checkpoints: soft-checkpoint restores are outside it, as the bounded scope of the view gates section states, and the revert changes none of its variables. That the revert does not wait for the owner mutex is checked by the test, not by the model. |
 | OG-38 | `EXEC_ONLY` | `EXEC_ONLY` | E | Executable-only (task 12429): a durable revert shows and publishes the overlay of the captured records over the receiving space's own base, keeps the space's root, the published state and the store files, restores the event log and the produce counter, and leaves the source store of a passed soft checkpoint unchanged. The row witnesses on the durable path the caller registry's CA-23 to CA-28, `every_legacy_overlay_with_refined_journals_has_a_permitted_restore`, `soft_restore_preserves_durable_authority_log_and_counter`, `soft_restore_requires_receiving_history_and_complete_journals`, `captured_values_override_current_history`, `uncaptured_values_use_receiving_history` and `payload_transfer_never_transfers_mutation_authority` of `RSpaceCallerAuthority.v`; this matrix does not cite them, for the reason given at VR-01. The owner model has no contents or soft checkpoints. |
+| MG-01 | `EXEC_ONLY` | `EXEC_ONLY` | E | Executable-only (task 14427): the binary records of a durable history reader decode to the typed reads of the view for each channel and each ordered group, every continuation record names its ordered group, and the hash-keyed, generic and base reads equal the typed reads. No model of this matrix has channel hashes, records or the preimage index; that a key resolves to its channel and that a record encodes one element are properties of the Rust reader and of the serializers. |
+| MG-02 | `EXEC_ONLY` | `EXEC_ONLY` | E | Executable-only (task 14427): `StateChange::new` over the durable readers of two retained states equals the typed difference of the states, and a continuation moved between two orders of one channel set is reported as a removal and an addition. No model of this matrix has the merger's state change; that a continuation record names its ordered group is a property of the Rust reader. |
+| MG-03 | `EXEC_ONLY` | `EXEC_ONLY` | E | Executable-only (task 14427): a hash that the preimage index does not hold reads as an empty list, a read that resolves a damaged index entry is an error, and a reader at a root that the store does not retain is refused as a reset to that root is. No model of this matrix has the preimage file, its damage or a reader's root. |
 
 ## Generator discipline
 
@@ -18259,6 +18628,38 @@ regenerated when this slice lands. No Rocq or TLA+ file changed, and no
 proof or model was run for this slice. No persisted byte, record kind, root,
 identity or wire message changed, and the crate has no new dependency. See
 the section on the durable state transfer import adoption.
+
+The 2026-11-23 reader slice of task 14427 adds MG-01 to MG-03, so the
+catalog/derivation/binding registry now contains **337** IDs. The manifest
+test's family list gains `MG`, its 39th family, and its executable sources
+gain the module `durable_hash_keyed_reader.rs`. The durable history
+repository now answers `get_history_reader` and `get_history_reader_struct`
+with a reader that is pinned to the named state, resolves each hash through
+the preimage index and reads the state through the view reader; it stores
+nothing. No file other than `durable_history_repository.rs`, the new module
+`durable_history_reader.rs` and the line of `history/instances/mod.rs` that
+declares it, `rspace_history_reader_impl.rs`, the new test module and the
+line of `tests/persistence/mod.rs` that declares it, the repository's test
+of its refused operations, the manifest test's file, the list of property
+bindings, and this catalog changes. On the candidate tree the three tests
+of `durable_hash_keyed_reader`, the tests of `durable_history_repository`
+and the manifest test (13 passed, none ignored; 10 before the slice) and
+the library test target (1130 passed and 14 ignored;
+1127 and 14 before the slice) passed in debug and in
+release. The two controls of the section on hash-keyed history reads were
+applied one at a time to `durable_history_reader.rs`, each run against
+`durable_hash_keyed_reader` in debug and removed, and each failed exactly
+the tests that the section names, with its messages. The faulted file was
+restored and compared with the candidate tree after each run. Clippy of
+`rspace_plus_plus` with every target lists no finding in the files of this
+slice, and `rustfmt --check` passes on its Rust files. The
+workspace-regression registry hashes the manifest test's file and
+`tests/persistence/mod.rs`, which both change, so that registry and the
+PathMap aggregate, which holds the same file digests, are regenerated when
+this slice lands. No Rocq or TLA+ file changed, and no proof or model was
+run for this slice. No persisted byte, record kind, root, identity or wire
+message changed, and the crate has no new dependency. See the section on
+hash-keyed history reads of a durable view.
 
 ## Caller-authority contract (2026-09-06)
 

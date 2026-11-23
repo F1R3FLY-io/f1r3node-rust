@@ -527,6 +527,9 @@ pub(super) const PROPERTY_BINDINGS: &[(&str, &str)] = &[
     ("OG-45", "a_rig_and_reset_to_a_superseded_start_root_replays_to_the_plays_root"),
     ("OG-37", "a_durable_revert_across_a_hard_checkpoint_publishes_the_soft_checkpoints_contents"),
     ("OG-38", "durable_reverts_restore_captured_records_over_the_receiving_history"),
+    ("MG-01", "hash_keyed_reads_equal_the_typed_reads_of_the_view"),
+    ("MG-02", "state_changes_from_durable_readers_equal_the_typed_difference"),
+    ("MG-03", "an_unknown_hash_reads_as_empty_and_a_damaged_index_entry_is_an_error"),
 ];
 
 pub(super) fn binding_map() -> BTreeMap<&'static str, &'static str> {
