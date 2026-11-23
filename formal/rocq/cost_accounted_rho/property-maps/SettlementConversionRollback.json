@@ -1,0 +1,144 @@
+{
+  "work_item": "mettail-m1-component-10791-2",
+  "model": "formal/rocq/cost_accounted_rho/theories/SettlementConversionRollback.v",
+  "model_sha256": "3382f6f4977aa7ef133596ef1e8c821f388acc6c571c37da351e6a9a9b795113",
+  "receipt": "formal/rocq/cost_accounted_rho/evidence/20261122-settlement-rollback-r1/proof-receipt.json",
+  "status": {
+    "formal": "passed_before_rust",
+    "properties": "passed_across_retained_runs",
+    "build": "passed"
+  },
+  "premises": [
+    "State represents the observed runtime state. Successful reset restores the supplied committed root and clears candidate logs and repetition counters.",
+    "The existing soft restore returns normally and restores the complete captured checkpoint. Panic and cancellation are outside this Result composition.",
+    "Reset failure can leave any resulting state. The wrapper must return its error and cannot publish a success receipt.",
+    "Attempted-work preservation uses the existing premise that reset and checkpoint restore leave RuntimeBudget unchanged.",
+    "The converter receives the adopted epoch at the existing offered boundary. Compatibility callers retain Legacy.",
+    "Limits count logical event items and clone bytes. They are not allocator or resident-memory measurements."
+  ],
+  "invariants": [
+    {
+      "law": "SettlementConversionRollback.successful_action_is_unchanged",
+      "implementation": "casper/src/rust/rholang/runtime.rs::restore_on_error",
+      "property": "rust::rholang::runtime::settlement_tests::generated_conversion_failure_restores_real_runtime",
+      "source": "casper/src/rust/rholang/runtime/settlement_tests.rs",
+      "status": "passed"
+    },
+    {
+      "law": "SettlementConversionRollback.successful_action_is_independent_of_restore",
+      "implementation": "casper/src/rust/rholang/runtime.rs::restore_on_error",
+      "property": "rust::rholang::runtime::settlement_tests::generated_conversion_failure_restores_real_runtime",
+      "source": "casper/src/rust/rholang/runtime/settlement_tests.rs",
+      "status": "passed"
+    },
+    {
+      "law": "SettlementConversionRollback.successful_restore_preserves_original_error",
+      "implementation": "casper/src/rust/rholang/runtime.rs::restore_on_error",
+      "property": "rust::rholang::runtime::settlement_tests::generated_conversion_failure_restores_real_runtime",
+      "source": "casper/src/rust/rholang/runtime/settlement_tests.rs",
+      "status": "passed"
+    },
+    {
+      "law": "SettlementConversionRollback.failed_restore_returns_its_error",
+      "implementation": "casper/src/rust/rholang/runtime.rs::restore_on_error",
+      "property": "rust::rholang::runtime::settlement_tests::generated_conversion_failure_restores_real_runtime",
+      "source": "casper/src/rust/rholang/runtime/settlement_tests.rs",
+      "status": "passed"
+    },
+    {
+      "law": "SettlementConversionRollback.failed_action_cannot_publish_success",
+      "implementation": "casper/src/rust/rholang/runtime.rs::restore_on_error",
+      "property": "rust::rholang::runtime::settlement_tests::generated_conversion_failure_restores_real_runtime",
+      "source": "casper/src/rust/rholang/runtime/settlement_tests.rs",
+      "status": "passed"
+    },
+    {
+      "law": "SettlementConversionRollback.published_success_requires_same_successful_action",
+      "implementation": "casper/src/rust/rholang/runtime.rs::restore_on_error",
+      "property": "rust::rholang::runtime::settlement_tests::generated_conversion_failure_restores_real_runtime",
+      "source": "casper/src/rust/rholang/runtime/settlement_tests.rs",
+      "status": "passed"
+    },
+    {
+      "law": "SettlementConversionRollback.restoration_preserves_observation_under_its_premise",
+      "implementation": "casper/src/rust/rholang/runtime.rs::restore_on_error",
+      "property": "rust::rholang::runtime::settlement_tests::generated_conversion_failure_restores_real_runtime",
+      "source": "casper/src/rust/rholang/runtime/settlement_tests.rs",
+      "status": "passed"
+    },
+    {
+      "law": "SettlementConversionRollback.soft_success_preserves_action_state",
+      "implementation": "casper/src/rust/rholang/runtime.rs::RuntimeOps::with_soft_transaction",
+      "property": "rust::rholang::runtime::settlement_tests::generated_soft_transaction_restores_prefix_and_counters",
+      "source": "casper/src/rust/rholang/runtime/settlement_tests.rs",
+      "status": "passed"
+    },
+    {
+      "law": "SettlementConversionRollback.soft_false_restores_checkpoint_and_returns_value",
+      "implementation": "casper/src/rust/rholang/runtime.rs::RuntimeOps::with_soft_transaction",
+      "property": "rust::rholang::runtime::settlement_tests::generated_soft_transaction_restores_prefix_and_counters",
+      "source": "casper/src/rust/rholang/runtime/settlement_tests.rs",
+      "status": "passed"
+    },
+    {
+      "law": "SettlementConversionRollback.soft_error_restores_checkpoint_and_original_error",
+      "implementation": "casper/src/rust/rholang/runtime.rs::RuntimeOps::with_soft_transaction",
+      "property": "rust::rholang::runtime::settlement_tests::generated_soft_transaction_restores_prefix_and_counters",
+      "source": "casper/src/rust/rholang/runtime/settlement_tests.rs",
+      "status": "passed"
+    }
+  ],
+  "reused": [
+    {
+      "model": "RestingCommObserver.v",
+      "sha256": "4a6b866f9a68ff4094c946a19859dc76acb894929fdb3e984a2038208e803576",
+      "laws": [
+        "old_epoch_refuses_resting_conversion_and_decode",
+        "cost_v2_resting_roundtrip_preserves_exact_ordered_address",
+        "resting_never_aliases_historical_comm",
+        "v1_v6_and_v7_preserve_old_event_identity"
+      ],
+      "properties": [
+        "rust::util::event_converter::tests::resting_conversion_refuses_old_epochs",
+        "rust::util::event_converter::tests::resting_conversion_preserves_full_payload_and_identity",
+        "rust::util::event_converter::tests::historical_conversion_is_identical_across_epochs"
+      ],
+      "evidence": "12036 notes30010,30104,30107 and completion946e190fd01654dc0d9824a5053da13cd13d46ec. Historical raw proof receipt was removed by cleanup."
+    },
+    {
+      "model": "EvaluationTransactionIsolation.v",
+      "laws": [
+        "rejected_play_restores_its_base_state",
+        "rollback_preserves_attempted_work"
+      ],
+      "correspondence": "Existing economic projection. The new Result composition handles reset failure explicitly."
+    },
+    {
+      "model": "SettlementMergeVisibility.v",
+      "laws": [
+        "soft_checkpoint_returns_current_segment",
+        "soft_checkpoint_clears_active_segment",
+        "checkpoint_segments_reconstruct_execution_trace"
+      ],
+      "correspondence": "The existing draining checkpoint remains unchanged. The soft property checks its captured log and counters."
+    }
+  ],
+  "integration": [
+    "rust::rholang::runtime::settlement_tests::generated_system_deploy_result_keeps_existing_success_behavior",
+    "rust::rholang::runtime::settlement_tests::generated_genesis_batch_restores_prior_success_on_fatal_error",
+    "rust::rholang::runtime::settlement_tests::generated_state_batch_restores_precharge_effects",
+    "rust::rholang::runtime::settlement_tests::generated_user_failure_remains_a_receipt_with_attempted_cost",
+    "rust::util::rholang::costacc::offered_candidate::tests::generated_resting_log_shape_and_payload_are_exact",
+    "rust::util::rholang::costacc::offered_candidate::tests::generated_resting_log_limits_precede_cloning"
+  ],
+  "limits": [
+    "Conversion refusal is exercised with real runtime mutations and the production rollback helper. The custom system source does not generate a Resting rendezvous.",
+    "The system integration fixture uses a return-channel failure after evaluation. Genesis uses a later processed-record authorization failure after a successful first deploy. The state batch uses a missing PoS response.",
+    "Existing direct-wallet and prepaid rollback branches remain unchanged. This leaf does not extend replay."
+  ],
+  "test_evidence": {
+    "index": "formal/rocq/cost_accounted_rho/evidence/20261122-settlement-rollback-r1/index.json",
+    "passing_tests": 18,
+    "failed_attempts_retained": true
+  }
+}

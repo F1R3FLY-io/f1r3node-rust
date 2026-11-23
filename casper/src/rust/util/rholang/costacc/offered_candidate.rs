@@ -427,7 +427,13 @@ pub fn assemble_offered_processed_deploy(
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
+    use std::sync::Arc;
+
+    use proptest::prelude::*;
     use rspace_plus_plus::rspace::hashing::blake2b256_hash::Blake2b256Hash;
+    use rspace_plus_plus::rspace::hashing::stable_hash_provider::EventCodecEpoch;
+    use rspace_plus_plus::rspace::trace::event::RestingCOMM;
 
     use super::*;
 
@@ -449,5 +455,94 @@ mod tests {
             (native.events, native.items, native.bytes),
             (committed.events, committed.items, committed.bytes)
         );
+    }
+
+    fn resting_event(seed: u8, count: usize, payloads: Vec<Vec<u8>>) -> Event {
+        let channel = Blake2b256Hash::new(&[seed]);
+        let mut produce = Produce::new(
+            channel.clone(),
+            Blake2b256Hash::new(b"resting-data"),
+            seed & 1 != 0,
+        );
+        produce.is_deterministic = seed & 2 != 0;
+        produce.failed = seed & 4 != 0;
+        produce.output_value = payloads;
+        Event::RestingComm(Arc::new(RestingCOMM {
+            consume: Consume {
+                channel_hashes: vec![channel; count],
+                hash: Blake2b256Hash::new(b"resting-waiter"),
+                persistent: seed & 8 != 0,
+            },
+            continuation_index: i32::from(seed),
+            ordered_produces: vec![produce; count],
+            ordered_data_indices: (0..count).rev().map(|i| i as i32).collect(),
+            peeks: (0..count)
+                .filter(|i| i % 2 == 0)
+                .map(|i| i as i32)
+                .collect::<BTreeSet<_>>(),
+        }))
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(64))]
+
+        #[test]
+        fn generated_resting_log_shape_and_payload_are_exact(
+            seed in any::<u8>(), count in 0usize..8,
+            payloads in prop::collection::vec(prop::collection::vec(any::<u8>(), 0..32), 0..5),
+        ) {
+            let event = resting_event(seed, count, payloads.clone());
+            let mut native = LogShape::default();
+            count_native_event(&mut native, &event).unwrap();
+            let converted = event_converter::to_casper_event_for_epoch(event.clone(), EventCodecEpoch::CostV2).unwrap();
+            let mut committed = LogShape::default();
+            count_casper_event(&mut committed, &converted).unwrap();
+            let items = count + 1 + count.div_ceil(2) + count + 1 + count * (1 + payloads.len());
+            let payload = count * 32 + 32 + (count + 1) * 8 + count * (64 + payloads.iter().map(Vec::len).sum::<usize>());
+            let expected = (1, items, items * 64 + payload, items * 64 + payload);
+            prop_assert_eq!((native.events, native.items, native.bytes, native.clone_bytes), expected);
+            prop_assert_eq!((committed.events, committed.items, committed.bytes, committed.clone_bytes), expected);
+            let CasperEvent::RestingComm(resting) = converted else { panic!("distinct Resting event expected") };
+            prop_assert_eq!(resting.ordered_data_indices, (0..count).rev().map(|i| i as u64).collect::<Vec<_>>());
+            prop_assert_eq!(resting.ordered_produces.len(), count);
+            for source in resting.ordered_produces {
+                prop_assert_eq!(source.is_deterministic, seed & 2 != 0);
+                prop_assert_eq!(source.failed, seed & 4 != 0);
+                prop_assert_eq!(source.output_value.iter().map(|value| value.to_vec()).collect::<Vec<_>>(), payloads.clone());
+            }
+            for epoch in [EventCodecEpoch::Legacy, EventCodecEpoch::CostV1] {
+                prop_assert!(event_converter::to_casper_event_for_epoch(event.clone(), epoch).is_err());
+            }
+        }
+
+        #[test]
+        fn generated_resting_log_limits_precede_cloning(
+            seed in any::<u8>(), count in 0usize..8,
+            payloads in prop::collection::vec(prop::collection::vec(any::<u8>(), 0..32), 0..5),
+        ) {
+            let event = resting_event(seed, count, payloads);
+            let mut delta = LogShape::default();
+            count_native_event(&mut delta, &event).unwrap();
+            let converted = event_converter::to_casper_event_for_epoch(event.clone(), EventCodecEpoch::CostV2).unwrap();
+            let limits = offered_funded_v6_limits();
+            for dimension in 0..4 {
+                for extra in 0..2 {
+                    let mut native = LogShape::default();
+                    match dimension {
+                        0 => native.events = limits.deploy_log_events - delta.events + extra,
+                        1 => native.items = limits.deploy_log_items - delta.items + extra,
+                        2 => native.bytes = limits.deploy_log_bytes - delta.bytes + extra,
+                        _ => native.clone_bytes = limits.deploy_log_bytes - delta.clone_bytes + extra,
+                    }
+                    let mut committed = LogShape {
+                        events: native.events, items: native.items, bytes: native.bytes, clone_bytes: native.clone_bytes,
+                    };
+                    prop_assert_eq!(count_native_event(&mut native, &event).is_ok(), extra == 0);
+                    prop_assert_eq!(count_casper_event(&mut committed, &converted).is_ok(), extra == 0);
+                }
+            }
+            let mut overflow = LogShape { events: usize::MAX, ..LogShape::default() };
+            prop_assert!(count_native_event(&mut overflow, &event).is_err());
+        }
     }
 }

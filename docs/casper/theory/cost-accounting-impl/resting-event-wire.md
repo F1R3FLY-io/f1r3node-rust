@@ -71,7 +71,8 @@ Legacy processed deploy decoding also rejects tag 4.
 Successful conversion alone does not authorize execution.
 Callers must retain the epoch check at the authenticated boundary.
 The native converter requires the supplied epoch in both directions.
-Settlement propagation and replay integration remain separate tasks.
+Settlement propagation follows the transaction boundaries below.
+Replay integration remains a separate task.
 
 ## Native event conversion
 
@@ -150,6 +151,63 @@ The remaining observer declarations concern lifecycle transitions, native record
 They remain part of the native observer and converter verification scope.
 The byte tests do not establish atomic retirement, funding, or replay correctness.
 
+## Conversion failure and settlement
+
+Event conversion returns a `Result`.
+A conversion failure must leave no successful settlement receipt.
+The caller restores state at its existing transaction boundary.
+
+| Caller | Restoration after a fatal error |
+|---|---|
+| `play_system_deploy` | Reset to its supplied `state_hash`. The guarded body includes mergeable-data reads after checkpoint creation. |
+| `play_deploys_for_state` | Reset to `start_hash` when precharge, user processing, or refund returns an error. |
+| `play_deploys_for_genesis` | Reset to `start_hash` if any deploy in the batch returns an error. |
+| `with_soft_transaction` | Restore its existing checkpoint on an error or a false completion flag. |
+| `process_deploy` | Keep its existing post-precharge checkpoint restoration. |
+| Direct wallet and prepaid settlement | Keep their existing enclosing checkpoint restoration. |
+| Offered production | Keep its existing reset to `execution_root` after candidate assembly fails. |
+
+The three root-based callers share a private `restore_on_error` helper in [`runtime.rs`](../../../../casper/src/rust/rholang/runtime.rs).
+The helper returns successful values without polling the restoration future.
+An action error triggers restoration.
+Successful restoration preserves the original error.
+Failed restoration returns the restoration error and cannot return a success receipt.
+The initial root reset remains outside the guarded action.
+
+Successful execution performs no additional checkpoint, log drain, counter reset, or event clone.
+This preserves existing log prefixes and producer repetition metadata.
+After successful restoration, a fatal error leaves the supplied root in place and clears provisional logs and counters.
+A soft rollback restores the captured store, log, and counters instead.
+An ordinary user failure remains a receipt and follows the existing charge and refund rules.
+Neither error handler changes `RuntimeBudget`.
+
+[`SettlementConversionRollback.v`](../../../../formal/rocq/cost_accounted_rho/theories/SettlementConversionRollback.v) proves the local `Result` composition.
+Its ten declarations passed compilation and independent kernel checking before the Rust changes.
+The [receipt](../../../../formal/rocq/cost_accounted_rho/evidence/20261122-settlement-rollback-r1/proof-receipt.json) records the exact source hash.
+The [property map](../../../../formal/rocq/cost_accounted_rho/property-maps/SettlementConversionRollback.json) links every declaration to a generated Rust property.
+
+The proof assumes the existing reset and checkpoint operations implement their stated restoration behavior.
+Failed reset leaves the resulting state unconstrained.
+Attempted-work preservation requires restoration to leave the accounting observation unchanged.
+The existing `EvaluationTransactionIsolation` laws establish the accounting projection used here.
+The proof does not cover cancellation or a panic during restoration.
+
+Generated runtime tests use actual tuplespace mutations and the production helper.
+They exercise valid `CostV2` conversion, old-epoch refusal, restoration failure, and soft rollback with a nonempty log prefix and repetition counters.
+Public caller tests cover system-result failure, a later genesis record authorization failure, precharge failure, and ordinary user-failure receipts.
+The custom system fixture does not generate a resting rendezvous.
+Conversion refusal reaches the shared helper after actual runtime effects.
+
+Offered-log properties check exact Resting payloads, duplicate producer order, and native-to-Casper shape agreement.
+They test exact and insufficient limits for events, items, bytes, and clone bytes, plus arithmetic overflow.
+These are logical capacity checks.
+They do not measure allocator usage or resident memory.
+The existing adopted epoch, byte-charge calculation, and clone checks remain unchanged.
+The focused validation passed 18 distinct tests across the retained runs.
+These include six settlement properties, three offered-log checks, and nine converter checks.
+The [evidence index](../../../../formal/rocq/cost_accounted_rho/evidence/20261122-settlement-rollback-r1/index.json) records each passing selector and its source hashes.
+The index retains the initial fixture failures and their successful focused reruns.
+
 ## Reproduction
 
 Run the focused model tests from the node workspace:
@@ -167,6 +225,20 @@ Run the native converter examples and generated properties:
 
 ```bash
 cargo test --locked -p casper --lib rust::util::event_converter::tests:: -- --nocapture
+```
+
+Run the settlement properties and existing offered-log control:
+
+```bash
+cargo test --locked -p casper --lib rust::rholang::runtime::settlement_tests:: -- --nocapture
+cargo test --locked -p casper --lib rust::util::rholang::costacc::offered_candidate::tests:: -- --nocapture
+```
+
+Check the local composition proof with bounded resources:
+
+```bash
+systemd-run --user --scope -p MemoryMax=2G -p MemorySwapMax=0 -p CPUQuota=100% \
+  python3 formal/rocq/cost_accounted_rho/evidence/20261122-settlement-rollback-r1/check-proof.py
 ```
 
 Run the existing authenticated-version property when its source or policy implementation changes:

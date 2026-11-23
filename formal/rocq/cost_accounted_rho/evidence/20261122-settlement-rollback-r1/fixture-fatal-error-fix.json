@@ -1,0 +1,26 @@
+{
+  "task_id": 12037,
+  "cause": "The malformed source returns an ordinary user-failure receipt. It does not produce the fatal Result error required by this property.",
+  "correction": "Keep the first signed send valid. Change the second signed send timestamp after signing. ProcessedDeploy::empty then returns the expected signature verification error after evaluation. Assert the exact error and rollback of both sends.",
+  "scope": "One generated test fixture and its documentation. Production and formal model unchanged.",
+  "source": "casper/src/rust/rholang/runtime/settlement_tests.rs",
+  "source_sha256": "e0c47e70f114437ebac38e7b2653d2664c37cdfa477c9bcd91a44f801e8d4930",
+  "prior_result": "rust-r2.json",
+  "rerun_command": [
+    "cargo",
+    "test",
+    "--locked",
+    "-p",
+    "casper",
+    "--lib",
+    "--",
+    "rust::rholang::runtime::settlement_tests::generated_genesis_batch_restores_prior_success_on_fatal_error",
+    "--exact",
+    "--test-threads=1"
+  ],
+  "checks": [
+    "rustfmt passed",
+    "git diff --check passed"
+  ],
+  "status": "pending_shared_rerun"
+}

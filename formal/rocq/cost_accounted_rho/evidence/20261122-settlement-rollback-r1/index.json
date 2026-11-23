@@ -1,0 +1,86 @@
+{
+  "task_id": 12037,
+  "status": "focused-checks-passed",
+  "passing_tests": 18,
+  "formal": {
+    "receipt": "formal/rocq/cost_accounted_rho/evidence/20261122-settlement-rollback-r1/proof-receipt.json",
+    "receipt_sha256": "f0605f6944c647f3c3accc3a10ae76b4cbeaa7bbcc13ae8564f8ad6e62252da9",
+    "closed_declarations": 10,
+    "property_map": "formal/rocq/cost_accounted_rho/property-maps/SettlementConversionRollback.json",
+    "property_map_sha256": "b4637e5fdb24725fb1536809ecd0cc2c61b9e93a2d2332b3bbe3ab3d7162fad6"
+  },
+  "tests": [
+    {
+      "receipt": "formal/rocq/cost_accounted_rho/evidence/20261122-settlement-rollback-r1/rust-r1.json",
+      "receipt_sha256": "1c0b184a72891e12d60f564362a91921efdf1a17ffee2a5edccf3c29eb998cb8",
+      "stage_exit_code": 101,
+      "selected_passing_tests": 12,
+      "passing_selectors": [
+        "rust::util::event_converter::tests::cost_v2_resting_roundtrip_preserves_ordered_store_address",
+        "rust::util::event_converter::tests::historical_conversion_is_identical_across_epochs",
+        "rust::util::event_converter::tests::legacy_converter_refuses_resting_without_aliasing_comm",
+        "rust::util::event_converter::tests::ordinary_produce_keeps_its_conversion_identity",
+        "rust::util::event_converter::tests::resting_conversion_accepts_empty_and_maximum_store_addresses",
+        "rust::util::event_converter::tests::resting_conversion_preserves_duplicate_rows_and_index_order",
+        "rust::util::event_converter::tests::resting_conversion_preserves_full_payload_and_identity",
+        "rust::util::event_converter::tests::resting_conversion_refuses_old_epochs",
+        "rust::util::event_converter::tests::resting_conversion_rejects_invalid_native_and_wire_addresses",
+        "rust::util::rholang::costacc::offered_candidate::tests::generated_resting_log_limits_precede_cloning",
+        "rust::util::rholang::costacc::offered_candidate::tests::generated_resting_log_shape_and_payload_are_exact",
+        "rust::util::rholang::costacc::offered_candidate::tests::native_and_committed_event_shapes_match_after_conversion"
+      ]
+    },
+    {
+      "receipt": "formal/rocq/cost_accounted_rho/evidence/20261122-settlement-rollback-r1/rust-r2.json",
+      "receipt_sha256": "7db2052d4cfd4a3ac17250d73c9fa7ef7aa3d4021c5a8959bba8344d8ad86980",
+      "stage_exit_code": 101,
+      "selected_passing_tests": 5,
+      "passing_selectors": [
+        "rust::rholang::runtime::settlement_tests::generated_conversion_failure_restores_real_runtime",
+        "rust::rholang::runtime::settlement_tests::generated_soft_transaction_restores_prefix_and_counters",
+        "rust::rholang::runtime::settlement_tests::generated_state_batch_restores_precharge_effects",
+        "rust::rholang::runtime::settlement_tests::generated_system_deploy_result_keeps_existing_success_behavior",
+        "rust::rholang::runtime::settlement_tests::generated_user_failure_remains_a_receipt_with_attempted_cost"
+      ]
+    },
+    {
+      "receipt": "formal/rocq/cost_accounted_rho/evidence/20261122-settlement-rollback-r1/rust-r3.json",
+      "receipt_sha256": "33b332704771586ff2cd3732fe01533bf61ec80367aa155cf30677ee89a80089",
+      "stage_exit_code": 0,
+      "selected_passing_tests": 1,
+      "passing_selectors": [
+        "rust::rholang::runtime::settlement_tests::generated_genesis_batch_restores_prior_success_on_fatal_error"
+      ]
+    }
+  ],
+  "source_receipt": "formal/rocq/cost_accounted_rho/evidence/20261122-settlement-rollback-r1/source-receipt.json",
+  "source_receipt_sha256": "cd33fa7522ae1f56d759625702ba5f531af1ae9627a2e5c9ac83fdc257e07d1f",
+  "completion_source_sha256": {
+    "casper/src/rust/rholang/runtime.rs": "d33c2b5ccd250d813885eb5a771f219081a777cdb40f1a113fd1312059a91c87",
+    "casper/src/rust/rholang/runtime/settlement_tests.rs": "e0c47e70f114437ebac38e7b2653d2664c37cdfa477c9bcd91a44f801e8d4930",
+    "casper/src/rust/util/rholang/costacc/offered_candidate.rs": "d43b4d9fa6395413972f8cc2d633da38ed377a8a18c03c4fd265fa0670538625",
+    "formal/rocq/cost_accounted_rho/theories/SettlementConversionRollback.v": "3382f6f4977aa7ef133596ef1e8c821f388acc6c571c37da351e6a9a9b795113",
+    "formal/rocq/cost_accounted_rho/property-maps/SettlementConversionRollback.json": "b4637e5fdb24725fb1536809ecd0cc2c61b9e93a2d2332b3bbe3ab3d7162fad6",
+    "formal/rocq/cost_accounted_rho/_CoqProject": "a191599e97b297cb2cf8fe46f5a630004bed2e63b2e0e7c15b4f5dee9f6dcba7",
+    "docs/casper/theory/cost-accounting-impl/resting-event-wire.md": "42636eb89594740a6e8bd41dca7d5a28b3a32eb7cce38404a60262bbbdbb6dd0",
+    "casper/src/rust/util/event_converter.rs": "6cad9f98d819b41c89f05be4a699fd9073a4009fd9ba57fb4865947d60697209",
+    "casper/proptest-regressions/rust/rholang/runtime/settlement_tests.txt": "e82fd1832fba5ac1a8bdf2b65f2c3825b5726e5da1172b4c8c52113704898129"
+  },
+  "source_snapshot_note": "The production sources are unchanged across all three runs. rust-r2 changed the signing fixture and passed five settlement properties. rust-r3 changed only the genesis property to trigger an actual late authorization error. The other twelve selected tests passed in rust-r1 on unchanged sources. Documentation and maps were finalized after the tests.",
+  "resolved_failures": [
+    {
+      "stage": "rust-r1",
+      "cause": "The fixture used create_unbound, which deliberately fails normal signature verification.",
+      "correction": "formal/rocq/cost_accounted_rho/evidence/20261122-settlement-rollback-r1/fixture-signature-fix.json",
+      "resolved_by": "rust-r2 and rust-r3"
+    },
+    {
+      "stage": "rust-r2",
+      "cause": "The genesis property treated a parser failure receipt as a fatal Result error.",
+      "correction": "formal/rocq/cost_accounted_rho/evidence/20261122-settlement-rollback-r1/fixture-fatal-error-fix.json",
+      "resolved_by": "rust-r3"
+    }
+  ],
+  "scope": "Fatal settlement rollback, existing success behavior, attempted-cost retention, and offered Resting log shape/limits. Replay integration remains12038. Block and merger integration remains12039.",
+  "commit_base": "946e190fd01654dc0d9824a5053da13cd13d46ec"
+}

@@ -641,6 +641,7 @@ theories/StagedGuestFundingObligations.v
 theories/NativeIndexBounds.v
 theories/NativeOperationJournal.v
 theories/RestingCommObserver.v
+theories/SettlementConversionRollback.v
 theories/RestingReplayCursor.v
 theories/NativeReplayDirective.v
 theories/NativeTraceOwnership.v

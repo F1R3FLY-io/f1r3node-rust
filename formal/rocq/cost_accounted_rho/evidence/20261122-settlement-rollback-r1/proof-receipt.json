@@ -1,0 +1,32 @@
+{
+  "source": "formal/rocq/cost_accounted_rho/theories/SettlementConversionRollback.v",
+  "sha256": "3382f6f4977aa7ef133596ef1e8c821f388acc6c571c37da351e6a9a9b795113",
+  "closed_declarations": 10,
+  "checks": [
+    {
+      "name": "compile",
+      "command": [
+        "coqc",
+        "-Q",
+        "/home/dylon/Workspace/f1r3fly.io/f1r3node-rust-f1r3lang/target/scratch/settlement-rollback-proof",
+        "CostAccountedRho",
+        "/home/dylon/Workspace/f1r3fly.io/f1r3node-rust-f1r3lang/target/scratch/settlement-rollback-proof/SettlementConversionRollback.v"
+      ],
+      "exit_code": 0,
+      "seconds": 0.21484068399877287
+    },
+    {
+      "name": "kernel",
+      "command": [
+        "coqchk",
+        "-Q",
+        "/home/dylon/Workspace/f1r3fly.io/f1r3node-rust-f1r3lang/target/scratch/settlement-rollback-proof",
+        "CostAccountedRho",
+        "CostAccountedRho.SettlementConversionRollback"
+      ],
+      "exit_code": 0,
+      "seconds": 0.26465987000847235
+    }
+  ],
+  "rust_tests": "pending_shared_batch"
+}

@@ -148,6 +148,19 @@ pub struct RuntimeOps {
     pub runtime: RhoRuntimeImpl,
 }
 
+async fn restore_on_error<T>(
+    result: Result<T, CasperError>,
+    restore: impl Future<Output = Result<(), CasperError>>,
+) -> Result<T, CasperError> {
+    match result {
+        Ok(value) => Ok(value),
+        Err(error) => {
+            restore.await?;
+            Err(error)
+        }
+    }
+}
+
 impl RuntimeOps {
     pub fn new(runtime: RhoRuntimeImpl) -> Self { Self { runtime } }
 
@@ -478,6 +491,7 @@ impl RuntimeOps {
         // Checked after each deploy, so one always plays and a spent budget
         // defers the rest to the next proposal; the block carries exactly
         // the played prefix.
+        let result = async {
         let budget_started = std::time::Instant::now();
         let total_terms = terms.len();
         let mut res = Vec::with_capacity(total_terms);
@@ -519,6 +533,15 @@ impl RuntimeOps {
             tracing::debug!(target: "f1r3fly.casper.mem_profile", step = "after_final_checkpoint", rss_kb);
         }
         Ok((final_root, res))
+        }
+        .await;
+        restore_on_error(result, async {
+            self.runtime
+                .reset(&Blake2b256Hash::from_bytes_prost(start_hash))
+                .await
+                .map_err(CasperError::InterpreterError)
+        })
+        .await
     }
 
     /**
@@ -535,13 +558,23 @@ impl RuntimeOps {
             .reset(&Blake2b256Hash::from_bytes_prost(start_hash))
             .await?;
 
-        let mut res = Vec::with_capacity(terms.len());
-        for deploy in terms {
-            res.push(self.process_deploy_with_mergeable_data(deploy).await?);
-        }
+        let result = async {
+            let mut res = Vec::with_capacity(terms.len());
+            for deploy in terms {
+                res.push(self.process_deploy_with_mergeable_data(deploy).await?);
+            }
 
-        let final_checkpoint = self.runtime.create_checkpoint().await;
-        Ok((final_checkpoint.root.to_bytes_prost(), res))
+            let final_checkpoint = self.runtime.create_checkpoint().await;
+            Ok((final_checkpoint.root.to_bytes_prost(), res))
+        }
+        .await;
+        restore_on_error(result, async {
+            self.runtime
+                .reset(&Blake2b256Hash::from_bytes_prost(start_hash))
+                .await
+                .map_err(CasperError::InterpreterError)
+        })
+        .await
     }
 
     /**
@@ -918,58 +951,68 @@ impl RuntimeOps {
             .reset(&Blake2b256Hash::from_bytes_prost(state_hash))
             .await?;
 
-        let (event_log, result, mergeable_channels) =
-            self.play_system_deploy_internal(system_deploy).await?;
+        let result = async {
+            let (event_log, result, mergeable_channels) =
+                self.play_system_deploy_internal(system_deploy).await?;
 
-        let final_state_hash = {
-            let checkpoint = self.runtime.create_checkpoint().await;
-            checkpoint.root.to_bytes_prost()
-        };
+            let final_state_hash = {
+                let checkpoint = self.runtime.create_checkpoint().await;
+                checkpoint.root.to_bytes_prost()
+            };
 
-        match result {
-            Either::Right(system_deploy_result) => {
-                let mcl = self.get_number_channels_data(&mergeable_channels).await?;
-                if let Some(SlashDeploy {
-                    invalid_block_hash,
-                    pk,
-                    target_activation_epoch,
-                    initial_rand: _,
-                }) = system_deploy.as_any().downcast_ref::<SlashDeploy>()
-                {
-                    Ok(SystemDeployResult::play_succeeded(
-                        final_state_hash,
-                        event_log,
-                        SystemDeployData::create_slash(
-                            invalid_block_hash.clone(),
-                            pk.clone(),
-                            *target_activation_epoch,
-                        ),
-                        mcl,
-                        system_deploy_result,
-                    ))
-                } else if let Some(CloseBlockDeploy { .. }) =
-                    system_deploy.as_any().downcast_ref::<CloseBlockDeploy>()
-                {
-                    Ok(SystemDeployResult::play_succeeded(
-                        final_state_hash,
-                        event_log,
-                        SystemDeployData::create_close(),
-                        mcl,
-                        system_deploy_result,
-                    ))
-                } else {
-                    Ok(SystemDeployResult::play_succeeded(
-                        final_state_hash,
-                        event_log,
-                        SystemDeployData::Empty,
-                        mcl,
-                        system_deploy_result,
-                    ))
+            match result {
+                Either::Right(system_deploy_result) => {
+                    let mcl = self.get_number_channels_data(&mergeable_channels).await?;
+                    if let Some(SlashDeploy {
+                        invalid_block_hash,
+                        pk,
+                        target_activation_epoch,
+                        initial_rand: _,
+                    }) = system_deploy.as_any().downcast_ref::<SlashDeploy>()
+                    {
+                        Ok(SystemDeployResult::play_succeeded(
+                            final_state_hash,
+                            event_log,
+                            SystemDeployData::create_slash(
+                                invalid_block_hash.clone(),
+                                pk.clone(),
+                                *target_activation_epoch,
+                            ),
+                            mcl,
+                            system_deploy_result,
+                        ))
+                    } else if let Some(CloseBlockDeploy { .. }) =
+                        system_deploy.as_any().downcast_ref::<CloseBlockDeploy>()
+                    {
+                        Ok(SystemDeployResult::play_succeeded(
+                            final_state_hash,
+                            event_log,
+                            SystemDeployData::create_close(),
+                            mcl,
+                            system_deploy_result,
+                        ))
+                    } else {
+                        Ok(SystemDeployResult::play_succeeded(
+                            final_state_hash,
+                            event_log,
+                            SystemDeployData::Empty,
+                            mcl,
+                            system_deploy_result,
+                        ))
+                    }
                 }
-            }
 
-            Either::Left(usr_err) => Ok(SystemDeployResult::play_failed(event_log, usr_err)),
+                Either::Left(usr_err) => Ok(SystemDeployResult::play_failed(event_log, usr_err)),
+            }
         }
+        .await;
+        restore_on_error(result, async {
+            self.runtime
+                .reset(&Blake2b256Hash::from_bytes_prost(state_hash))
+                .await
+                .map_err(CasperError::InterpreterError)
+        })
+        .await
     }
 
     pub async fn play_system_deploy_internal<S: SystemDeployTrait>(
@@ -1261,7 +1304,13 @@ impl RuntimeOps {
         let fallback = self.runtime.create_soft_checkpoint().await;
 
         // Execute action
-        let (a, success) = action().await?;
+        let (a, success) = match action().await {
+            Ok(result) => result,
+            Err(error) => {
+                self.runtime.revert_to_soft_checkpoint(fallback).await;
+                return Err(error);
+            }
+        };
 
         // Revert the state if failed
         if !success {
@@ -1912,6 +1961,9 @@ impl RuntimeOps {
         .collect::<Result<Vec<_>, _>>()
     }
 }
+
+#[cfg(test)]
+mod settlement_tests;
 
 #[cfg(test)]
 mod tests {

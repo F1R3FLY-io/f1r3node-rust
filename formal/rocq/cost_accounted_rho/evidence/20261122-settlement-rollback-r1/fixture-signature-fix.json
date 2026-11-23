@@ -1,0 +1,25 @@
+{
+  "task_id": 12037,
+  "cause": "The signed deploy fixture used create_unbound, which appends pk bytes to the signing preimage. CheckedLegacyDeploy verifies the normal preimage.",
+  "correction": "Use Signed::create with the same DeployData, signing algorithm and private test key.",
+  "scope": "Test fixture only. Production, proof and property predicates are unchanged.",
+  "source": "casper/src/rust/rholang/runtime/settlement_tests.rs",
+  "source_sha256": "559e9f9964cbf8b6874c135c767749fcbb981197efd127925cec976e28a8c0f4",
+  "prior_result": "rust-r1.json",
+  "rerun_command": [
+    "cargo",
+    "test",
+    "--locked",
+    "-p",
+    "casper",
+    "--lib",
+    "--",
+    "rust::rholang::runtime::settlement_tests::",
+    "--test-threads=1"
+  ],
+  "checks": [
+    "rustfmt passed",
+    "git diff --check passed"
+  ],
+  "status": "pending_shared_rerun"
+}

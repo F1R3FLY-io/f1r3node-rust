@@ -1,0 +1,50 @@
+{
+  "task_id": 12037,
+  "started_at": "2026-11-22T19:44:54.198292+00:00",
+  "command": [
+    "/usr/bin/time",
+    "-v",
+    "cargo",
+    "test",
+    "--locked",
+    "-p",
+    "casper",
+    "--lib",
+    "--",
+    "rust::rholang::runtime::settlement_tests::",
+    "--test-threads=1"
+  ],
+  "cwd": "/home/dylon/Workspace/f1r3fly.io/f1r3node-rust-f1r3lang",
+  "environment_overrides": {
+    "CARGO_BUILD_JOBS": "1",
+    "CARGO_INCREMENTAL": "0",
+    "CARGO_PROFILE_DEV_DEBUG": "0",
+    "CARGO_PROFILE_TEST_DEBUG": "0",
+    "RUST_TEST_THREADS": "1",
+    "RUST_MIN_STACK": "8388608",
+    "TMPDIR": "/home/dylon/Workspace/f1r3fly.io/f1r3node-rust-f1r3lang/target/tmp"
+  },
+  "resource_scope": {
+    "MemoryMax": "14G",
+    "MemorySwapMax": 0
+  },
+  "source_sha256": {
+    "casper/src/rust/rholang/runtime.rs": "d33c2b5ccd250d813885eb5a771f219081a777cdb40f1a113fd1312059a91c87",
+    "casper/src/rust/rholang/runtime/settlement_tests.rs": "559e9f9964cbf8b6874c135c767749fcbb981197efd127925cec976e28a8c0f4",
+    "casper/src/rust/util/rholang/costacc/offered_candidate.rs": "d43b4d9fa6395413972f8cc2d633da38ed377a8a18c03c4fd265fa0670538625",
+    "formal/rocq/cost_accounted_rho/theories/SettlementConversionRollback.v": "3382f6f4977aa7ef133596ef1e8c821f388acc6c571c37da351e6a9a9b795113",
+    "formal/rocq/cost_accounted_rho/property-maps/SettlementConversionRollback.json": "df33552053afd09c2ade2315c18a7ba0a9a1073bb6585966ddbb3ca4e413fc8f",
+    "formal/rocq/cost_accounted_rho/_CoqProject": "a191599e97b297cb2cf8fe46f5a630004bed2e63b2e0e7c15b4f5dee9f6dcba7",
+    "docs/casper/theory/cost-accounting-impl/resting-event-wire.md": "48d1dc01fe77484a2774ea9acccd49e53f6b1f5a14e3d5e4d3a4c4624df0943a"
+  },
+  "completed_at": "2026-11-22T19:47:57.261285+00:00",
+  "seconds": 183.062,
+  "exit_code": 101,
+  "passed": 5,
+  "failed": 1,
+  "summary": [
+    "test result: FAILED. 5 passed; 1 failed; 0 ignored; 0 measured; 720 filtered out; finished in 8.72s"
+  ],
+  "log": "rust-r2.log",
+  "log_sha256": "0083083c5d7050f784cc5b4f17c4c50ae6d0d925202b80c885f49e5e80fe44a4"
+}

@@ -1,0 +1,51 @@
+{
+  "task_id": 12037,
+  "started_at": "2026-11-22T19:51:08.905647+00:00",
+  "command": [
+    "/usr/bin/time",
+    "-v",
+    "cargo",
+    "test",
+    "--locked",
+    "-p",
+    "casper",
+    "--lib",
+    "--",
+    "rust::rholang::runtime::settlement_tests::generated_genesis_batch_restores_prior_success_on_fatal_error",
+    "--exact",
+    "--test-threads=1"
+  ],
+  "cwd": "/home/dylon/Workspace/f1r3fly.io/f1r3node-rust-f1r3lang",
+  "environment_overrides": {
+    "CARGO_BUILD_JOBS": "1",
+    "CARGO_INCREMENTAL": "0",
+    "CARGO_PROFILE_DEV_DEBUG": "0",
+    "CARGO_PROFILE_TEST_DEBUG": "0",
+    "RUST_TEST_THREADS": "1",
+    "RUST_MIN_STACK": "8388608",
+    "TMPDIR": "/home/dylon/Workspace/f1r3fly.io/f1r3node-rust-f1r3lang/target/tmp"
+  },
+  "resource_scope": {
+    "MemoryMax": "14G",
+    "MemorySwapMax": 0
+  },
+  "source_sha256": {
+    "casper/src/rust/rholang/runtime.rs": "d33c2b5ccd250d813885eb5a771f219081a777cdb40f1a113fd1312059a91c87",
+    "casper/src/rust/rholang/runtime/settlement_tests.rs": "e0c47e70f114437ebac38e7b2653d2664c37cdfa477c9bcd91a44f801e8d4930",
+    "casper/src/rust/util/rholang/costacc/offered_candidate.rs": "d43b4d9fa6395413972f8cc2d633da38ed377a8a18c03c4fd265fa0670538625",
+    "formal/rocq/cost_accounted_rho/theories/SettlementConversionRollback.v": "3382f6f4977aa7ef133596ef1e8c821f388acc6c571c37da351e6a9a9b795113",
+    "formal/rocq/cost_accounted_rho/property-maps/SettlementConversionRollback.json": "a0929c92246d6ed93310fcce26a39acc8b7bb513e26e7ac539ccc9f73351d339",
+    "formal/rocq/cost_accounted_rho/_CoqProject": "a191599e97b297cb2cf8fe46f5a630004bed2e63b2e0e7c15b4f5dee9f6dcba7",
+    "docs/casper/theory/cost-accounting-impl/resting-event-wire.md": "2b6b1abcc9e4a1d2684f13b18010f757a222bc2408c0e2cab27ee51139cb450f"
+  },
+  "completed_at": "2026-11-22T19:53:39.896693+00:00",
+  "seconds": 150.99,
+  "exit_code": 0,
+  "passed": 1,
+  "failed": 0,
+  "summary": [
+    "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 725 filtered out; finished in 1.74s"
+  ],
+  "log": "rust-r3.log",
+  "log_sha256": "de028eeab72364a86cdd4e19aa693162245c6eb004ab8d5865598c35c4a2f5c6"
+}

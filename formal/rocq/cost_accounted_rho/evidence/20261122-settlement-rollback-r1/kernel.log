@@ -1,0 +1,905 @@
+Welcome to Chicken 9.1.1
+[intern /home/dylon/Workspace/f1r3fly.io/f1r3node-rust-f1r3lang/target/scratch/settlement-rollback-proof/SettlementConversionRollback.vo ...
+ done]
+
+[intern /home/dylon/.opam/default/lib/coq/user-contrib/Stdlib/Bool/Bool.vo ...
+ done]
+
+[intern /home/dylon/.opam/default/lib/coq/user-contrib/Stdlib/Classes/DecidableClass.vo ...
+ done]
+
+[intern /home/dylon/.opam/default/lib/coq/theories/Init/Prelude.vo ...
+ done]
+
+[intern /home/dylon/.opam/default/lib/coq/theories/Init/Sumbool.vo ...
+ done]
+
+[intern /home/dylon/.opam/default/lib/coq/theories/Init/Specif.vo ...
+ done]
+
+[intern /home/dylon/.opam/default/lib/coq/theories/Init/Datatypes.vo ...
+ done]
+
+[intern /home/dylon/.opam/default/lib/coq/theories/Init/Logic.vo ...
+ done]
+
+[intern /home/dylon/.opam/default/lib/coq/theories/Init/Ltac.vo ...
+ done]
+
+[intern /home/dylon/.opam/default/lib/coq/theories/Init/Notations.vo ...
+ done]
+
+[intern /home/dylon/.opam/default/lib/coq/theories/Init/Tauto.vo ...
+ done]
+
+[intern /home/dylon/.opam/default/lib/coq/theories/Init/Tactics.vo ...
+ done]
+
+[intern /home/dylon/.opam/default/lib/coq/theories/Init/Wf.vo ...
+ done]
+
+[intern /home/dylon/.opam/default/lib/coq/theories/Init/Peano.vo ...
+ done]
+
+[intern /home/dylon/.opam/default/lib/coq/theories/Init/Nat.vo ...
+ done]
+
+[intern /home/dylon/.opam/default/lib/coq/theories/Init/Number.vo ...
+ done]
+
+[intern /home/dylon/.opam/default/lib/coq/theories/Init/Hexadecimal.vo ...
+ done]
+
+[intern /home/dylon/.opam/default/lib/coq/theories/Init/Decimal.vo ...
+ done]
+
+[intern /home/dylon/.opam/default/lib/coq/theories/Init/Byte.vo ...
+ done]
+
+
+Ordered list:
+  Corelib.Init.Ltac
+  Corelib.Init.Notations
+  Corelib.Init.Logic
+  Corelib.Init.Datatypes
+  Corelib.Init.Specif
+  Corelib.Init.Sumbool
+  Corelib.Init.Tauto
+  Corelib.Init.Tactics
+  Corelib.Init.Wf
+  Corelib.Init.Decimal
+  Corelib.Init.Hexadecimal
+  Corelib.Init.Number
+  Corelib.Init.Nat
+  Corelib.Init.Peano
+  Corelib.Init.Byte
+  Corelib.Init.Prelude
+  Stdlib.Classes.DecidableClass
+  Stdlib.Bool.Bool
+  CostAccountedRho.SettlementConversionRollback
+  
+Checking library: Corelib.Init.Ltac
+  checking module: Corelib.Init.Ltac
+Checking library: Corelib.Init.Notations
+  checking module: Corelib.Init.Notations
+  checking module: Corelib.Init.Notations.IfNotations
+Checking library: Corelib.Init.Logic
+  checking module: Corelib.Init.Logic
+  checking cst:Corelib.Init.Logic.True_rect
+  checking cst:Corelib.Init.Logic.True_ind
+  checking cst:Corelib.Init.Logic.True_rec
+  checking cst:Corelib.Init.Logic.True_sind
+  checking cst:Corelib.Init.Logic.False_rect
+  checking cst:Corelib.Init.Logic.False_ind
+  checking cst:Corelib.Init.Logic.False_rec
+  checking cst:Corelib.Init.Logic.False_sind
+  checking cst:Corelib.Init.Logic.not
+  checking cst:Corelib.Init.Logic.notT
+  checking cst:Corelib.Init.Logic.and_rect
+  checking cst:Corelib.Init.Logic.and_ind
+  checking cst:Corelib.Init.Logic.and_rec
+  checking cst:Corelib.Init.Logic.and_sind
+  checking cst:Corelib.Init.Logic.proj1
+  checking cst:Corelib.Init.Logic.proj2
+  checking cst:Corelib.Init.Logic.or_ind
+  checking cst:Corelib.Init.Logic.or_sind
+  checking cst:Corelib.Init.Logic.iff
+  checking cst:Corelib.Init.Logic.iff_refl
+  checking cst:Corelib.Init.Logic.iff_trans
+  checking cst:Corelib.Init.Logic.iff_sym
+  checking cst:Corelib.Init.Logic.and_iff_compat_l
+  checking cst:Corelib.Init.Logic.and_iff_compat_r
+  checking cst:Corelib.Init.Logic.or_iff_compat_l
+  checking cst:Corelib.Init.Logic.or_iff_compat_r
+  checking cst:Corelib.Init.Logic.imp_iff_compat_l
+  checking cst:Corelib.Init.Logic.imp_iff_compat_r
+  checking cst:Corelib.Init.Logic.not_iff_compat
+  checking cst:Corelib.Init.Logic.neg_false
+  checking cst:Corelib.Init.Logic.and_cancel_l
+  checking cst:Corelib.Init.Logic.and_cancel_r
+  checking cst:Corelib.Init.Logic.and_comm
+  checking cst:Corelib.Init.Logic.and_assoc
+  checking cst:Corelib.Init.Logic.or_cancel_l
+  checking cst:Corelib.Init.Logic.or_cancel_r
+  checking cst:Corelib.Init.Logic.or_comm
+  checking cst:Corelib.Init.Logic.or_assoc
+  checking cst:Corelib.Init.Logic.iff_and
+  checking cst:Corelib.Init.Logic.iff_to_and
+  checking cst:Corelib.Init.Logic.ex_ind
+  checking cst:Corelib.Init.Logic.ex_sind
+  checking cst:Corelib.Init.Logic.ex_proj1
+  checking cst:Corelib.Init.Logic.ex_proj2
+  checking cst:Corelib.Init.Logic.ex2_ind
+  checking cst:Corelib.Init.Logic.ex2_sind
+  checking cst:Corelib.Init.Logic.ex_of_ex2
+  checking cst:Corelib.Init.Logic.ex_proj3
+  checking cst:Corelib.Init.Logic.all
+  checking cst:Corelib.Init.Logic.inst
+  checking cst:Corelib.Init.Logic.gen
+  checking cst:Corelib.Init.Logic.eq_rect
+  checking cst:Corelib.Init.Logic.eq_ind
+  checking cst:Corelib.Init.Logic.eq_rec
+  checking cst:Corelib.Init.Logic.eq_sind
+  checking cst:Corelib.Init.Logic.absurd
+  checking cst:Corelib.Init.Logic.eq_sym
+  checking cst:Corelib.Init.Logic.eq_trans
+  checking cst:Corelib.Init.Logic.eq_trans_r
+  checking cst:Corelib.Init.Logic.f_equal
+  checking cst:Corelib.Init.Logic.not_eq_sym
+  checking cst:Corelib.Init.Logic.eq_sind_r
+  checking cst:Corelib.Init.Logic.eq_ind_r
+  checking cst:Corelib.Init.Logic.eq_rec_r
+  checking cst:Corelib.Init.Logic.eq_rect_r
+  checking module: Corelib.Init.Logic.EqNotations
+  checking cst:Corelib.Init.Logic.f_equal_dep
+  checking cst:Corelib.Init.Logic.f_equal_dep2
+  checking cst:Corelib.Init.Logic.rew_opp_r
+  checking cst:Corelib.Init.Logic.rew_opp_l
+  checking cst:Corelib.Init.Logic.f_equal2
+  checking cst:Corelib.Init.Logic.f_equal3
+  checking cst:Corelib.Init.Logic.f_equal4
+  checking cst:Corelib.Init.Logic.f_equal5
+  checking cst:Corelib.Init.Logic.f_equal_compose
+  checking cst:Corelib.Init.Logic.eq_trans_refl_l
+  checking cst:Corelib.Init.Logic.eq_trans_refl_r
+  checking cst:Corelib.Init.Logic.eq_sym_involutive
+  checking cst:Corelib.Init.Logic.eq_trans_sym_inv_l
+  checking cst:Corelib.Init.Logic.eq_trans_sym_inv_r
+  checking cst:Corelib.Init.Logic.eq_trans_assoc
+  checking cst:Corelib.Init.Logic.rew_map
+  checking cst:Corelib.Init.Logic.eq_trans_map
+  checking cst:Corelib.Init.Logic.map_subst
+  checking cst:Corelib.Init.Logic.map_subst_map
+  checking cst:Corelib.Init.Logic.rew_swap
+  checking cst:Corelib.Init.Logic.rew_compose
+  checking cst:Corelib.Init.Logic.eq_id_comm_l
+  checking cst:Corelib.Init.Logic.eq_id_comm_r
+  checking cst:Corelib.Init.Logic.eq_refl_map_distr
+  checking cst:Corelib.Init.Logic.eq_trans_map_distr
+  checking cst:Corelib.Init.Logic.eq_sym_map_distr
+  checking cst:Corelib.Init.Logic.eq_trans_sym_distr
+  checking cst:Corelib.Init.Logic.eq_trans_rew_distr
+  checking cst:Corelib.Init.Logic.rew_const
+  checking cst:Corelib.Init.Logic.subrelation
+  checking cst:Corelib.Init.Logic.unique
+  checking cst:Corelib.Init.Logic.uniqueness
+  checking cst:Corelib.Init.Logic.unique_existence
+  checking cst:Corelib.Init.Logic.forall_exists_unique_domain_coincide
+  checking cst:Corelib.Init.Logic.forall_exists_coincide_unique_domain
+  checking cst:Corelib.Init.Logic.inhabited_ind
+  checking cst:Corelib.Init.Logic.inhabited_sind
+  checking cst:Corelib.Init.Logic.exists_inhabited
+  checking cst:Corelib.Init.Logic.inhabited_covariant
+  checking cst:Corelib.Init.Logic.eq_stepl
+  checking cst:Corelib.Init.Logic.iff_stepl
+  checking cst:Corelib.Init.Logic.ex_eta
+  checking cst:Corelib.Init.Logic.ex2_eta
+  checking cst:Corelib.Init.Logic.ex_rect
+  checking cst:Corelib.Init.Logic.ex_rec
+  checking cst:Corelib.Init.Logic.ex_proj1_eq
+  checking cst:Corelib.Init.Logic.ex_proj2_eq
+  checking cst:Corelib.Init.Logic.eq_ex_intro_uncurried
+  checking cst:Corelib.Init.Logic.eq_ex_uncurried
+  checking cst:Corelib.Init.Logic.eq_ex_intro
+  checking cst:Corelib.Init.Logic.eq_ex
+  checking cst:Corelib.Init.Logic.eq_ex_intro_l
+  checking cst:Corelib.Init.Logic.eq_ex_intro_r
+  checking cst:Corelib.Init.Logic.eq_ex_eta
+  checking cst:Corelib.Init.Logic.eq_ex_rect
+  checking cst:Corelib.Init.Logic.eq_ex_rec
+  checking cst:Corelib.Init.Logic.eq_ex_ind
+  checking cst:Corelib.Init.Logic.eq_ex_rect_ex_intro_l
+  checking cst:Corelib.Init.Logic.eq_ex_rect_ex_intro_r
+  checking cst:Corelib.Init.Logic.eq_ex_rect_ex_intro
+  checking cst:Corelib.Init.Logic.eq_ex_rect_uncurried
+  checking cst:Corelib.Init.Logic.eq_ex_rec_uncurried
+  checking cst:Corelib.Init.Logic.eq_ex_ind_uncurried
+  checking cst:Corelib.Init.Logic.eq_ex_hprop
+  checking cst:Corelib.Init.Logic.eq_ex_intro_hprop
+  checking cst:Corelib.Init.Logic.eq_ex_uncurried_iff
+  checking cst:Corelib.Init.Logic.eq_ex_hprop_iff
+  checking cst:Corelib.Init.Logic.rew_ex
+  checking cst:Corelib.Init.Logic.ex2_rect
+  checking cst:Corelib.Init.Logic.ex2_rec
+  checking cst:Corelib.Init.Logic.ex_of_ex2_eq
+  checking cst:Corelib.Init.Logic.ex_proj1_of_ex2_eq
+  checking cst:Corelib.Init.Logic.ex_proj2_of_ex2_eq
+  checking cst:Corelib.Init.Logic.ex_proj3_eq
+  checking cst:Corelib.Init.Logic.eq_ex_intro2_uncurried
+  checking cst:Corelib.Init.Logic.eq_ex2_uncurried
+  checking cst:Corelib.Init.Logic.eq_ex2
+  checking cst:Corelib.Init.Logic.eq_ex_intro2
+  checking cst:Corelib.Init.Logic.eq_ex_intro2_l
+  checking cst:Corelib.Init.Logic.eq_ex_intro2_r
+  checking cst:Corelib.Init.Logic.eq_ex2_hprop
+  checking cst:Corelib.Init.Logic.eq_ex_intro2_hprop_nondep
+  checking cst:Corelib.Init.Logic.eq_ex_intro2_hprop
+  checking cst:Corelib.Init.Logic.eq_ex2_uncurried_iff
+  checking cst:Corelib.Init.Logic.eq_ex2_eta
+  checking cst:Corelib.Init.Logic.eq_ex2_rect
+  checking cst:Corelib.Init.Logic.eq_ex2_rec
+  checking cst:Corelib.Init.Logic.eq_ex2_ind
+  checking cst:Corelib.Init.Logic.eq_ex2_rect_ex_intro2_l
+  checking cst:Corelib.Init.Logic.eq_ex2_rect_ex_intro2_r
+  checking cst:Corelib.Init.Logic.eq_ex2_rect_ex_intro2
+  checking cst:Corelib.Init.Logic.eq_ex2_rect_uncurried
+  checking cst:Corelib.Init.Logic.eq_ex2_rec_uncurried
+  checking cst:Corelib.Init.Logic.eq_ex2_ind_uncurried
+  checking cst:Corelib.Init.Logic.eq_ex2_hprop_iff
+  checking cst:Corelib.Init.Logic.eq_ex2_nondep
+  checking cst:Corelib.Init.Logic.rew_ex2
+Checking library: Corelib.Init.Datatypes
+  checking module: Corelib.Init.Datatypes
+  checking cst:Corelib.Init.Datatypes.Empty_set_rect
+  checking cst:Corelib.Init.Datatypes.Empty_set_ind
+  checking cst:Corelib.Init.Datatypes.Empty_set_rec
+  checking cst:Corelib.Init.Datatypes.Empty_set_sind
+  checking cst:Corelib.Init.Datatypes.unit_rect
+  checking cst:Corelib.Init.Datatypes.unit_ind
+  checking cst:Corelib.Init.Datatypes.unit_rec
+  checking cst:Corelib.Init.Datatypes.unit_sind
+  checking cst:Corelib.Init.Datatypes.bool_rect
+  checking cst:Corelib.Init.Datatypes.bool_ind
+  checking cst:Corelib.Init.Datatypes.bool_rec
+  checking cst:Corelib.Init.Datatypes.bool_sind
+  checking cst:Corelib.Init.Datatypes.reflect_rect
+  checking cst:Corelib.Init.Datatypes.reflect_ind
+  checking cst:Corelib.Init.Datatypes.reflect_rec
+  checking cst:Corelib.Init.Datatypes.reflect_sind
+  checking cst:Corelib.Init.Datatypes.andb
+  checking cst:Corelib.Init.Datatypes.orb
+  checking cst:Corelib.Init.Datatypes.implb
+  checking cst:Corelib.Init.Datatypes.xorb
+  checking cst:Corelib.Init.Datatypes.negb
+  checking cst:Corelib.Init.Datatypes.andb_prop
+  checking cst:Corelib.Init.Datatypes.andb_true_intro
+  checking cst:Corelib.Init.Datatypes.eq_true_rect
+  checking cst:Corelib.Init.Datatypes.eq_true_ind
+  checking cst:Corelib.Init.Datatypes.eq_true_rec
+  checking cst:Corelib.Init.Datatypes.eq_true_sind
+  checking cst:Corelib.Init.Datatypes.is_true
+  checking cst:Corelib.Init.Datatypes.eq_true_ind_r
+  checking cst:Corelib.Init.Datatypes.eq_true_rec_r
+  checking cst:Corelib.Init.Datatypes.eq_true_rect_r
+  checking cst:Corelib.Init.Datatypes.BoolSpec_ind
+  checking cst:Corelib.Init.Datatypes.BoolSpec_sind
+  checking cst:Corelib.Init.Datatypes.nat_rect
+  checking cst:Corelib.Init.Datatypes.nat_ind
+  checking cst:Corelib.Init.Datatypes.nat_rec
+  checking cst:Corelib.Init.Datatypes.nat_sind
+  checking cst:Corelib.Init.Datatypes.option_rect
+  checking cst:Corelib.Init.Datatypes.option_ind
+  checking cst:Corelib.Init.Datatypes.option_rec
+  checking cst:Corelib.Init.Datatypes.option_sind
+  checking cst:Corelib.Init.Datatypes.option_map
+  checking cst:Corelib.Init.Datatypes.sum_rect
+  checking cst:Corelib.Init.Datatypes.sum_ind
+  checking cst:Corelib.Init.Datatypes.sum_rec
+  checking cst:Corelib.Init.Datatypes.sum_sind
+  checking cst:Corelib.Init.Datatypes.result_rect
+  checking cst:Corelib.Init.Datatypes.result_ind
+  checking cst:Corelib.Init.Datatypes.result_rec
+  checking cst:Corelib.Init.Datatypes.result_sind
+  checking cst:Corelib.Init.Datatypes.prod_rect
+  checking cst:Corelib.Init.Datatypes.prod_ind
+  checking cst:Corelib.Init.Datatypes.prod_rec
+  checking cst:Corelib.Init.Datatypes.prod_sind
+  checking cst:Corelib.Init.Datatypes.fst
+  checking cst:Corelib.Init.Datatypes.snd
+  checking cst:Corelib.Init.Datatypes.surjective_pairing
+  checking cst:Corelib.Init.Datatypes.injective_projections
+  checking cst:Corelib.Init.Datatypes.pair_equal_spec
+  checking cst:Corelib.Init.Datatypes.curry
+  checking cst:Corelib.Init.Datatypes.uncurry
+  checking cst:Corelib.Init.Datatypes.rew_pair
+  checking cst:Corelib.Init.Datatypes.list_rect
+  checking cst:Corelib.Init.Datatypes.list_ind
+  checking cst:Corelib.Init.Datatypes.list_rec
+  checking cst:Corelib.Init.Datatypes.list_sind
+  checking cst:Corelib.Init.Datatypes.length
+  checking cst:Corelib.Init.Datatypes.app
+  checking cst:Corelib.Init.Datatypes.comparison_rect
+  checking cst:Corelib.Init.Datatypes.comparison_ind
+  checking cst:Corelib.Init.Datatypes.comparison_rec
+  checking cst:Corelib.Init.Datatypes.comparison_sind
+  checking cst:Corelib.Init.Datatypes.comparison_eq_stable
+  checking cst:Corelib.Init.Datatypes.CompOpp
+  checking cst:Corelib.Init.Datatypes.CompOpp_involutive
+  checking cst:Corelib.Init.Datatypes.CompOpp_inj
+  checking cst:Corelib.Init.Datatypes.CompOpp_iff
+  checking cst:Corelib.Init.Datatypes.CompareSpec_ind
+  checking cst:Corelib.Init.Datatypes.CompareSpec_sind
+  checking cst:Corelib.Init.Datatypes.CompareSpecT_rect
+  checking cst:Corelib.Init.Datatypes.CompareSpecT_ind
+  checking cst:Corelib.Init.Datatypes.CompareSpecT_rec
+  checking cst:Corelib.Init.Datatypes.CompareSpecT_sind
+  checking cst:Corelib.Init.Datatypes.CompareSpec2Type
+  checking cst:Corelib.Init.Datatypes.CompSpec
+  checking cst:Corelib.Init.Datatypes.CompSpecT
+  checking cst:Corelib.Init.Datatypes.CompSpec2Type
+  checking cst:Corelib.Init.Datatypes.ID
+  checking cst:Corelib.Init.Datatypes.id
+  checking cst:Corelib.Init.Datatypes.IDProp
+  checking cst:Corelib.Init.Datatypes.idProp
+Checking library: Corelib.Init.Specif
+  checking module: Corelib.Init.Specif
+  checking cst:Corelib.Init.Specif.sig_rect
+  checking cst:Corelib.Init.Specif.sig_ind
+  checking cst:Corelib.Init.Specif.sig_rec
+  checking cst:Corelib.Init.Specif.sig_sind
+  checking cst:Corelib.Init.Specif.sig2_rect
+  checking cst:Corelib.Init.Specif.sig2_ind
+  checking cst:Corelib.Init.Specif.sig2_rec
+  checking cst:Corelib.Init.Specif.sig2_sind
+  checking cst:Corelib.Init.Specif.sigT_rect
+  checking cst:Corelib.Init.Specif.sigT_ind
+  checking cst:Corelib.Init.Specif.sigT_rec
+  checking cst:Corelib.Init.Specif.sigT_sind
+  checking cst:Corelib.Init.Specif.sigT2_rect
+  checking cst:Corelib.Init.Specif.sigT2_ind
+  checking cst:Corelib.Init.Specif.sigT2_rec
+  checking cst:Corelib.Init.Specif.sigT2_sind
+  checking cst:Corelib.Init.Specif.proj1_sig
+  checking cst:Corelib.Init.Specif.proj2_sig
+  checking cst:Corelib.Init.Specif.sig_of_sig2
+  checking cst:Corelib.Init.Specif.proj3_sig
+  checking cst:Corelib.Init.Specif.projT1
+  checking cst:Corelib.Init.Specif.projT2
+  checking module: Corelib.Init.Specif.SigTNotations
+  checking cst:Corelib.Init.Specif.sigT_of_sigT2
+  checking cst:Corelib.Init.Specif.projT3
+  checking cst:Corelib.Init.Specif.sig_of_sigT
+  checking cst:Corelib.Init.Specif.sigT_of_sig
+  checking cst:Corelib.Init.Specif.sig2_of_sigT2
+  checking cst:Corelib.Init.Specif.sigT2_of_sig2
+  checking cst:Corelib.Init.Specif.ex_of_sig
+  checking cst:Corelib.Init.Specif.ex_of_sigT
+  checking cst:Corelib.Init.Specif.ex2_of_sig2
+  checking cst:Corelib.Init.Specif.ex2_of_sigT2
+  checking cst:Corelib.Init.Specif.sigT_eta
+  checking cst:Corelib.Init.Specif.sig_eta
+  checking cst:Corelib.Init.Specif.sigT2_eta
+  checking cst:Corelib.Init.Specif.sig2_eta
+  checking cst:Corelib.Init.Specif.exists_to_inhabited_sig
+  checking cst:Corelib.Init.Specif.inhabited_sig_to_exists
+  checking cst:Corelib.Init.Specif.sigT_of_prod
+  checking cst:Corelib.Init.Specif.prod_of_sigT
+  checking cst:Corelib.Init.Specif.sigT_prod_sigT
+  checking cst:Corelib.Init.Specif.prod_sigT_prod
+  checking cst:Corelib.Init.Specif.projT1_eq
+  checking cst:Corelib.Init.Specif.projT2_eq
+  checking cst:Corelib.Init.Specif.eq_existT_uncurried
+  checking cst:Corelib.Init.Specif.eq_sigT_uncurried
+  checking cst:Corelib.Init.Specif.eq_existT_curried
+  checking cst:Corelib.Init.Specif.eq_existT_curried_map
+  checking cst:Corelib.Init.Specif.eq_existT_curried_trans
+  checking cst:Corelib.Init.Specif.eq_existT_curried_congr
+  checking cst:Corelib.Init.Specif.eq_sigT
+  checking cst:Corelib.Init.Specif.eq_existT_l
+  checking cst:Corelib.Init.Specif.eq_existT_r
+  checking cst:Corelib.Init.Specif.eq_sigT_hprop
+  checking cst:Corelib.Init.Specif.eq_sigT_uncurried_iff
+  checking cst:Corelib.Init.Specif.eq_sigT_rect
+  checking cst:Corelib.Init.Specif.eq_sigT_rec
+  checking cst:Corelib.Init.Specif.eq_sigT_ind
+  checking cst:Corelib.Init.Specif.eq_sigT_rect_existT_l
+  checking cst:Corelib.Init.Specif.eq_sigT_rect_existT_r
+  checking cst:Corelib.Init.Specif.eq_sigT_rect_existT
+  checking cst:Corelib.Init.Specif.eq_sigT_rect_uncurried
+  checking cst:Corelib.Init.Specif.eq_sigT_rec_uncurried
+  checking cst:Corelib.Init.Specif.eq_sigT_ind_uncurried
+  checking cst:Corelib.Init.Specif.eq_sigT_hprop_iff
+  checking cst:Corelib.Init.Specif.eq_sigT_nondep
+  checking cst:Corelib.Init.Specif.rew_sigT
+  checking cst:Corelib.Init.Specif.proj1_sig_eq
+  checking cst:Corelib.Init.Specif.proj2_sig_eq
+  checking cst:Corelib.Init.Specif.eq_exist_uncurried
+  checking cst:Corelib.Init.Specif.eq_sig_uncurried
+  checking cst:Corelib.Init.Specif.eq_exist_curried
+  checking cst:Corelib.Init.Specif.eq_sig
+  checking cst:Corelib.Init.Specif.eq_exist_l
+  checking cst:Corelib.Init.Specif.eq_exist_r
+  checking cst:Corelib.Init.Specif.eq_sig_rect
+  checking cst:Corelib.Init.Specif.eq_sig_rec
+  checking cst:Corelib.Init.Specif.eq_sig_ind
+  checking cst:Corelib.Init.Specif.eq_sig_rect_exist_l
+  checking cst:Corelib.Init.Specif.eq_sig_rect_exist_r
+  checking cst:Corelib.Init.Specif.eq_sig_rect_exist
+  checking cst:Corelib.Init.Specif.eq_sig_rect_uncurried
+  checking cst:Corelib.Init.Specif.eq_sig_rec_uncurried
+  checking cst:Corelib.Init.Specif.eq_sig_ind_uncurried
+  checking cst:Corelib.Init.Specif.eq_sig_hprop
+  checking cst:Corelib.Init.Specif.eq_sig_uncurried_iff
+  checking cst:Corelib.Init.Specif.eq_sig_hprop_iff
+  checking cst:Corelib.Init.Specif.rew_sig
+  checking cst:Corelib.Init.Specif.sigT_of_sigT2_eq
+  checking cst:Corelib.Init.Specif.projT1_of_sigT2_eq
+  checking cst:Corelib.Init.Specif.projT2_of_sigT2_eq
+  checking cst:Corelib.Init.Specif.projT3_eq
+  checking cst:Corelib.Init.Specif.eq_existT2_uncurried
+  checking cst:Corelib.Init.Specif.eq_sigT2_uncurried
+  checking cst:Corelib.Init.Specif.eq_existT2_curried
+  checking cst:Corelib.Init.Specif.eq_sigT2
+  checking cst:Corelib.Init.Specif.eq_existT2_l
+  checking cst:Corelib.Init.Specif.eq_existT2_r
+  checking cst:Corelib.Init.Specif.eq_sigT2_hprop
+  checking cst:Corelib.Init.Specif.eq_sigT2_uncurried_iff
+  checking cst:Corelib.Init.Specif.eq_sigT2_rect
+  checking cst:Corelib.Init.Specif.eq_sigT2_rec
+  checking cst:Corelib.Init.Specif.eq_sigT2_ind
+  checking cst:Corelib.Init.Specif.eq_sigT2_rect_existT2_l
+  checking cst:Corelib.Init.Specif.eq_sigT2_rect_existT2_r
+  checking cst:Corelib.Init.Specif.eq_sigT2_rect_existT2
+  checking cst:Corelib.Init.Specif.eq_sigT2_rect_uncurried
+  checking cst:Corelib.Init.Specif.eq_sigT2_rec_uncurried
+  checking cst:Corelib.Init.Specif.eq_sigT2_ind_uncurried
+  checking cst:Corelib.Init.Specif.eq_sigT2_hprop_iff
+  checking cst:Corelib.Init.Specif.eq_sigT2_nondep
+  checking cst:Corelib.Init.Specif.rew_sigT2
+  checking cst:Corelib.Init.Specif.sig_of_sig2_eq
+  checking cst:Corelib.Init.Specif.proj1_sig_of_sig2_eq
+  checking cst:Corelib.Init.Specif.proj2_sig_of_sig2_eq
+  checking cst:Corelib.Init.Specif.proj3_sig_eq
+  checking cst:Corelib.Init.Specif.eq_exist2_uncurried
+  checking cst:Corelib.Init.Specif.eq_sig2_uncurried
+  checking cst:Corelib.Init.Specif.eq_exist2_curried
+  checking cst:Corelib.Init.Specif.eq_sig2
+  checking cst:Corelib.Init.Specif.eq_exist2_l
+  checking cst:Corelib.Init.Specif.eq_exist2_r
+  checking cst:Corelib.Init.Specif.eq_sig2_hprop
+  checking cst:Corelib.Init.Specif.eq_sig2_uncurried_iff
+  checking cst:Corelib.Init.Specif.eq_sig2_rect
+  checking cst:Corelib.Init.Specif.eq_sig2_rec
+  checking cst:Corelib.Init.Specif.eq_sig2_ind
+  checking cst:Corelib.Init.Specif.eq_sig2_rect_exist2_l
+  checking cst:Corelib.Init.Specif.eq_sig2_rect_exist2_r
+  checking cst:Corelib.Init.Specif.eq_sig2_rect_exist2
+  checking cst:Corelib.Init.Specif.eq_sig2_rect_uncurried
+  checking cst:Corelib.Init.Specif.eq_sig2_rec_uncurried
+  checking cst:Corelib.Init.Specif.eq_sig2_ind_uncurried
+  checking cst:Corelib.Init.Specif.eq_sig2_hprop_iff
+  checking cst:Corelib.Init.Specif.eq_sig2_nondep
+  checking cst:Corelib.Init.Specif.rew_sig2
+  checking cst:Corelib.Init.Specif.sumbool_rect
+  checking cst:Corelib.Init.Specif.sumbool_ind
+  checking cst:Corelib.Init.Specif.sumbool_rec
+  checking cst:Corelib.Init.Specif.sumbool_sind
+  checking cst:Corelib.Init.Specif.sumor_rect
+  checking cst:Corelib.Init.Specif.sumor_ind
+  checking cst:Corelib.Init.Specif.sumor_rec
+  checking cst:Corelib.Init.Specif.sumor_sind
+  checking cst:Corelib.Init.Specif.Choice
+  checking cst:Corelib.Init.Specif.Choice2
+  checking cst:Corelib.Init.Specif.bool_choice
+  checking cst:Corelib.Init.Specif.dependent_choice
+  checking cst:Corelib.Init.Specif.Exc
+  checking cst:Corelib.Init.Specif.value
+  checking cst:Corelib.Init.Specif.error
+  checking cst:Corelib.Init.Specif.except
+  checking cst:Corelib.Init.Specif.absurd_set
+Checking library: Corelib.Init.Sumbool
+  checking module: Corelib.Init.Sumbool
+  checking cst:Corelib.Init.Sumbool.sumbool_of_bool
+  checking cst:Corelib.Init.Sumbool.bool_eq_rec
+  checking cst:Corelib.Init.Sumbool.bool_eq_ind
+  checking cst:Corelib.Init.Sumbool.sumbool_and
+  checking cst:Corelib.Init.Sumbool.sumbool_or
+  checking cst:Corelib.Init.Sumbool.sumbool_not
+  checking cst:Corelib.Init.Sumbool.bool_of_sumbool
+Checking library: Corelib.Init.Tauto
+  checking module: Corelib.Init.Tauto
+Checking library: Corelib.Init.Tactics
+  checking module: Corelib.Init.Tactics
+  checking cst:Corelib.Init.Tactics.decide_left
+  checking cst:Corelib.Init.Tactics.decide_right
+Checking library: Corelib.Init.Wf
+  checking module: Corelib.Init.Wf
+  checking cst:Corelib.Init.Wf.Acc_rect
+  checking cst:Corelib.Init.Wf.Acc_ind
+  checking cst:Corelib.Init.Wf.Acc_rec
+  checking cst:Corelib.Init.Wf.Acc_sind
+  checking cst:Corelib.Init.Wf.Acc_inv
+  checking cst:Corelib.Init.Wf.well_founded
+  checking cst:Corelib.Init.Wf.well_founded_induction_type
+  checking cst:Corelib.Init.Wf.well_founded_induction
+  checking cst:Corelib.Init.Wf.well_founded_ind
+  checking cst:Corelib.Init.Wf.Fix_F
+  checking cst:Corelib.Init.Wf.Acc_inv_dep
+  checking cst:Corelib.Init.Wf.Fix_F_eq
+  checking cst:Corelib.Init.Wf.Fix
+  checking cst:Corelib.Init.Wf.Fix_F_inv
+  checking cst:Corelib.Init.Wf.Fix_eq
+  checking cst:Corelib.Init.Wf.Fix_F_2
+  checking cst:Corelib.Init.Wf.well_founded_induction_type_2
+  checking cst:Corelib.Init.Wf.Acc_intro_generator
+Checking library: Corelib.Init.Decimal
+  checking module: Corelib.Init.Decimal
+  checking cst:Corelib.Init.Decimal.uint_rect
+  checking cst:Corelib.Init.Decimal.uint_ind
+  checking cst:Corelib.Init.Decimal.uint_rec
+  checking cst:Corelib.Init.Decimal.uint_sind
+  checking cst:Corelib.Init.Decimal.uint_beq
+  checking cst:Corelib.Init.Decimal.internal_uint_dec_bl
+  checking cst:Corelib.Init.Decimal.internal_uint_dec_lb
+  checking cst:Corelib.Init.Decimal.uint_eq_dec
+  checking cst:Corelib.Init.Decimal.signed_int_beq
+  checking cst:Corelib.Init.Decimal.internal_signed_int_dec_bl
+  checking cst:Corelib.Init.Decimal.internal_signed_int_dec_lb
+  checking cst:Corelib.Init.Decimal.signed_int_eq_dec
+  checking cst:Corelib.Init.Decimal.decimal_beq
+  checking cst:Corelib.Init.Decimal.internal_decimal_dec_bl
+  checking cst:Corelib.Init.Decimal.internal_decimal_dec_lb
+  checking cst:Corelib.Init.Decimal.decimal_eq_dec
+  checking cst:Corelib.Init.Decimal.nb_digits
+  checking cst:Corelib.Init.Decimal.nzhead
+  checking cst:Corelib.Init.Decimal.unorm
+  checking cst:Corelib.Init.Decimal.norm
+  checking cst:Corelib.Init.Decimal.opp
+  checking cst:Corelib.Init.Decimal.abs
+  checking cst:Corelib.Init.Decimal.revapp
+  checking cst:Corelib.Init.Decimal.rev
+  checking cst:Corelib.Init.Decimal.app
+  checking cst:Corelib.Init.Decimal.app_int
+  checking cst:Corelib.Init.Decimal.nztail
+  checking cst:Corelib.Init.Decimal.nztail_int
+  checking cst:Corelib.Init.Decimal.del_head
+  checking cst:Corelib.Init.Decimal.del_head_int
+  checking cst:Corelib.Init.Decimal.del_tail
+  checking cst:Corelib.Init.Decimal.del_tail_int
+  checking module: Corelib.Init.Decimal.Little
+  checking cst:Corelib.Init.Decimal.Little.succ
+  checking cst:Corelib.Init.Decimal.Little.double
+  checking cst:Corelib.Init.Decimal.Little.succ_double
+  checking cst:Corelib.Init.Decimal.uint_of_uint
+  checking cst:Corelib.Init.Decimal.int_of_int
+Checking library: Corelib.Init.Hexadecimal
+  checking module: Corelib.Init.Hexadecimal
+  checking cst:Corelib.Init.Hexadecimal.uint_rect
+  checking cst:Corelib.Init.Hexadecimal.uint_ind
+  checking cst:Corelib.Init.Hexadecimal.uint_rec
+  checking cst:Corelib.Init.Hexadecimal.uint_sind
+  checking cst:Corelib.Init.Hexadecimal.uint_beq
+  checking cst:Corelib.Init.Hexadecimal.internal_uint_dec_bl0
+  checking cst:Corelib.Init.Hexadecimal.internal_uint_dec_lb0
+  checking cst:Corelib.Init.Hexadecimal.uint_eq_dec
+  checking cst:Corelib.Init.Hexadecimal.signed_int_beq
+  checking cst:Corelib.Init.Hexadecimal.internal_signed_int_dec_bl0
+  checking cst:Corelib.Init.Hexadecimal.internal_signed_int_dec_lb0
+  checking cst:Corelib.Init.Hexadecimal.signed_int_eq_dec
+  checking cst:Corelib.Init.Hexadecimal.hexadecimal_beq
+  checking cst:Corelib.Init.Hexadecimal.internal_hexadecimal_dec_bl
+  checking cst:Corelib.Init.Hexadecimal.internal_hexadecimal_dec_lb
+  checking cst:Corelib.Init.Hexadecimal.hexadecimal_eq_dec
+  checking cst:Corelib.Init.Hexadecimal.nb_digits
+  checking cst:Corelib.Init.Hexadecimal.nzhead
+  checking cst:Corelib.Init.Hexadecimal.unorm
+  checking cst:Corelib.Init.Hexadecimal.norm
+  checking cst:Corelib.Init.Hexadecimal.opp
+  checking cst:Corelib.Init.Hexadecimal.abs
+  checking cst:Corelib.Init.Hexadecimal.revapp
+  checking cst:Corelib.Init.Hexadecimal.rev
+  checking cst:Corelib.Init.Hexadecimal.app
+  checking cst:Corelib.Init.Hexadecimal.app_int
+  checking cst:Corelib.Init.Hexadecimal.nztail
+  checking cst:Corelib.Init.Hexadecimal.nztail_int
+  checking cst:Corelib.Init.Hexadecimal.del_head
+  checking cst:Corelib.Init.Hexadecimal.del_head_int
+  checking cst:Corelib.Init.Hexadecimal.del_tail
+  checking cst:Corelib.Init.Hexadecimal.del_tail_int
+  checking module: Corelib.Init.Hexadecimal.Little
+  checking cst:Corelib.Init.Hexadecimal.Little.succ
+  checking cst:Corelib.Init.Hexadecimal.Little.double
+  checking cst:Corelib.Init.Hexadecimal.Little.succ_double
+Checking library: Corelib.Init.Number
+  checking module: Corelib.Init.Number
+  checking cst:Corelib.Init.Number.uint_beq
+  checking cst:Corelib.Init.Number.internal_uint_dec_bl1
+  checking cst:Corelib.Init.Number.internal_uint_dec_lb1
+  checking cst:Corelib.Init.Number.uint_eq_dec
+  checking cst:Corelib.Init.Number.signed_int_beq
+  checking cst:Corelib.Init.Number.internal_signed_int_dec_bl1
+  checking cst:Corelib.Init.Number.internal_signed_int_dec_lb1
+  checking cst:Corelib.Init.Number.signed_int_eq_dec
+  checking cst:Corelib.Init.Number.number_beq
+  checking cst:Corelib.Init.Number.internal_number_dec_bl
+  checking cst:Corelib.Init.Number.internal_number_dec_lb
+  checking cst:Corelib.Init.Number.number_eq_dec
+  checking cst:Corelib.Init.Number.uint_of_uint
+  checking cst:Corelib.Init.Number.int_of_int
+Checking library: Corelib.Init.Nat
+  checking module: Corelib.Init.Nat
+  checking cst:Corelib.Init.Nat.t
+  checking cst:Corelib.Init.Nat.zero
+  checking cst:Corelib.Init.Nat.one
+  checking cst:Corelib.Init.Nat.two
+  checking cst:Corelib.Init.Nat.succ
+  checking cst:Corelib.Init.Nat.pred
+  checking cst:Corelib.Init.Nat.add
+  checking cst:Corelib.Init.Nat.double
+  checking cst:Corelib.Init.Nat.mul
+  checking cst:Corelib.Init.Nat.sub
+  checking cst:Corelib.Init.Nat.eqb
+  checking cst:Corelib.Init.Nat.leb
+  checking cst:Corelib.Init.Nat.ltb
+  checking cst:Corelib.Init.Nat.compare
+  checking cst:Corelib.Init.Nat.max
+  checking cst:Corelib.Init.Nat.min
+  checking cst:Corelib.Init.Nat.even
+  checking cst:Corelib.Init.Nat.odd
+  checking cst:Corelib.Init.Nat.pow
+  checking cst:Corelib.Init.Nat.tail_add
+  checking cst:Corelib.Init.Nat.tail_addmul
+  checking cst:Corelib.Init.Nat.tail_mul
+  checking cst:Corelib.Init.Nat.of_uint_acc
+  checking cst:Corelib.Init.Nat.of_uint
+  checking cst:Corelib.Init.Nat.of_hex_uint_acc
+  checking cst:Corelib.Init.Nat.of_hex_uint
+  checking cst:Corelib.Init.Nat.of_num_uint
+  checking cst:Corelib.Init.Nat.to_little_uint
+  checking cst:Corelib.Init.Nat.to_uint
+  checking cst:Corelib.Init.Nat.to_little_hex_uint
+  checking cst:Corelib.Init.Nat.to_hex_uint
+  checking cst:Corelib.Init.Nat.to_num_uint
+  checking cst:Corelib.Init.Nat.to_num_hex_uint
+  checking cst:Corelib.Init.Nat.of_int
+  checking cst:Corelib.Init.Nat.of_hex_int
+  checking cst:Corelib.Init.Nat.of_num_int
+  checking cst:Corelib.Init.Nat.to_int
+  checking cst:Corelib.Init.Nat.to_hex_int
+  checking cst:Corelib.Init.Nat.to_num_int
+  checking cst:Corelib.Init.Nat.divmod
+  checking cst:Corelib.Init.Nat.div
+  checking cst:Corelib.Init.Nat.modulo
+  checking cst:Corelib.Init.Nat.gcd
+  checking cst:Corelib.Init.Nat.square
+  checking cst:Corelib.Init.Nat.sqrt_iter
+  checking cst:Corelib.Init.Nat.sqrt
+  checking cst:Corelib.Init.Nat.log2_iter
+  checking cst:Corelib.Init.Nat.log2
+  checking cst:Corelib.Init.Nat.iter
+  checking cst:Corelib.Init.Nat.div2
+  checking cst:Corelib.Init.Nat.testbit
+  checking cst:Corelib.Init.Nat.shiftl
+  checking cst:Corelib.Init.Nat.shiftr
+  checking cst:Corelib.Init.Nat.bitwise
+  checking cst:Corelib.Init.Nat.land
+  checking cst:Corelib.Init.Nat.lor
+  checking cst:Corelib.Init.Nat.ldiff
+  checking cst:Corelib.Init.Nat.lxor
+Checking library: Corelib.Init.Peano
+  checking module: Corelib.Init.Peano
+  checking cst:Corelib.Init.Peano.eq_S
+  checking cst:Corelib.Init.Peano.f_equal_nat
+  checking cst:Corelib.Init.Peano.f_equal_pred
+  checking cst:Corelib.Init.Peano.pred_Sn
+  checking cst:Corelib.Init.Peano.eq_add_S
+  checking cst:Corelib.Init.Peano.not_eq_S
+  checking cst:Corelib.Init.Peano.IsSucc
+  checking cst:Corelib.Init.Peano.O_S
+  checking cst:Corelib.Init.Peano.n_Sn
+  checking cst:Corelib.Init.Peano.f_equal2_plus
+  checking cst:Corelib.Init.Peano.f_equal2_nat
+  checking cst:Corelib.Init.Peano.plus_n_O
+  checking cst:Corelib.Init.Peano.plus_O_n
+  checking cst:Corelib.Init.Peano.plus_n_Sm
+  checking cst:Corelib.Init.Peano.plus_Sn_m
+  checking cst:Corelib.Init.Peano.f_equal2_mult
+  checking cst:Corelib.Init.Peano.mult_n_O
+  checking cst:Corelib.Init.Peano.mult_n_Sm
+  checking cst:Corelib.Init.Peano.le_ind
+  checking cst:Corelib.Init.Peano.le_sind
+  checking cst:Corelib.Init.Peano.lt
+  checking cst:Corelib.Init.Peano.ge
+  checking cst:Corelib.Init.Peano.gt
+  checking cst:Corelib.Init.Peano.le_pred
+  checking cst:Corelib.Init.Peano.le_S_n
+  checking cst:Corelib.Init.Peano.le_0_n
+  checking cst:Corelib.Init.Peano.le_n_S
+  checking cst:Corelib.Init.Peano.nat_case
+  checking cst:Corelib.Init.Peano.nat_double_ind
+  checking cst:Corelib.Init.Peano.max_l
+  checking cst:Corelib.Init.Peano.max_r
+  checking cst:Corelib.Init.Peano.min_l
+  checking cst:Corelib.Init.Peano.min_r
+  checking cst:Corelib.Init.Peano.nat_rect_succ_r
+  checking cst:Corelib.Init.Peano.nat_rect_plus
+Checking library: Corelib.Init.Byte
+  checking module: Corelib.Init.Byte
+  checking cst:Corelib.Init.Byte.byte_rect
+  checking cst:Corelib.Init.Byte.byte_ind
+  checking cst:Corelib.Init.Byte.byte_rec
+  checking cst:Corelib.Init.Byte.byte_sind
+  checking cst:Corelib.Init.Byte.of_bits
+  checking cst:Corelib.Init.Byte.to_bits
+  checking cst:Corelib.Init.Byte.of_bits_to_bits
+  checking cst:Corelib.Init.Byte.to_bits_of_bits
+  checking cst:Corelib.Init.Byte.byte_of_byte
+  checking module: Corelib.Init.Byte.ByteSyntaxNotations
+Checking library: Corelib.Init.Prelude
+  checking module: Corelib.Init.Prelude
+  checking cst:Corelib.Init.Prelude.ReverseCoercionSource
+  checking cst:Corelib.Init.Prelude.ReverseCoercionTarget
+  checking cst:Corelib.Init.Prelude.reverse_coercion
+Checking library: Stdlib.Classes.DecidableClass
+  checking module: Stdlib.Classes.DecidableClass
+  checking cst:Stdlib.Classes.DecidableClass.Decidable_witness
+  checking cst:Stdlib.Classes.DecidableClass.Decidable_spec
+  checking cst:Stdlib.Classes.DecidableClass.Decidable_sound
+  checking cst:Stdlib.Classes.DecidableClass.Decidable_complete
+  checking cst:Stdlib.Classes.DecidableClass.Decidable_sound_alt
+  checking cst:Stdlib.Classes.DecidableClass.Decidable_complete_alt
+  checking cst:Stdlib.Classes.DecidableClass.decide
+  checking cst:Stdlib.Classes.DecidableClass.Decidable_not_subproof
+  checking cst:Stdlib.Classes.DecidableClass.Decidable_not
+Checking library: Stdlib.Bool.Bool
+  checking module: Stdlib.Bool.Bool
+  checking cst:Stdlib.Bool.Bool.Is_true
+  checking cst:Stdlib.Bool.Bool.bool_dec
+  checking cst:Stdlib.Bool.Bool.diff_true_false
+  checking cst:Stdlib.Bool.Bool.diff_false_true
+  checking cst:Stdlib.Bool.Bool.eq_true_false_abs
+  checking cst:Stdlib.Bool.Bool.not_true_is_false
+  checking cst:Stdlib.Bool.Bool.not_false_is_true
+  checking cst:Stdlib.Bool.Bool.not_true_iff_false
+  checking cst:Stdlib.Bool.Bool.not_false_iff_true
+  checking cst:Stdlib.Bool.Bool.le
+  checking cst:Stdlib.Bool.Bool.le_implb
+  checking cst:Stdlib.Bool.Bool.lt
+  checking cst:Stdlib.Bool.Bool.compare
+  checking cst:Stdlib.Bool.Bool.compare_spec
+  checking cst:Stdlib.Bool.Bool.eqb
+  checking cst:Stdlib.Bool.Bool.eqb_subst
+  checking cst:Stdlib.Bool.Bool.eqb_reflx
+  checking cst:Stdlib.Bool.Bool.eqb_prop
+  checking cst:Stdlib.Bool.Bool.eqb_true_iff
+  checking cst:Stdlib.Bool.Bool.Decidable_eq_bool
+  checking cst:Stdlib.Bool.Bool.eqb_false_iff
+  checking cst:Stdlib.Bool.Bool.ifb
+  checking cst:Stdlib.Bool.Bool.negb_orb
+  checking cst:Stdlib.Bool.Bool.negb_andb
+  checking cst:Stdlib.Bool.Bool.negb_involutive
+  checking cst:Stdlib.Bool.Bool.negb_involutive_reverse
+  checking cst:Stdlib.Bool.Bool.negb_sym
+  checking cst:Stdlib.Bool.Bool.no_fixpoint_negb
+  checking cst:Stdlib.Bool.Bool.eqb_negb1
+  checking cst:Stdlib.Bool.Bool.eqb_negb2
+  checking cst:Stdlib.Bool.Bool.if_negb
+  checking cst:Stdlib.Bool.Bool.negb_true_iff
+  checking cst:Stdlib.Bool.Bool.negb_false_iff
+  checking cst:Stdlib.Bool.Bool.orb_true_iff
+  checking cst:Stdlib.Bool.Bool.orb_false_iff
+  checking cst:Stdlib.Bool.Bool.orb_true_elim
+  checking cst:Stdlib.Bool.Bool.orb_prop
+  checking cst:Stdlib.Bool.Bool.orb_true_intro
+  checking cst:Stdlib.Bool.Bool.orb_false_intro
+  checking cst:Stdlib.Bool.Bool.orb_false_elim
+  checking cst:Stdlib.Bool.Bool.orb_diag
+  checking cst:Stdlib.Bool.Bool.orb_true_r
+  checking cst:Stdlib.Bool.Bool.orb_true_l
+  checking cst:Stdlib.Bool.Bool.orb_false_r
+  checking cst:Stdlib.Bool.Bool.orb_false_l
+  checking cst:Stdlib.Bool.Bool.orb_negb_r
+  checking cst:Stdlib.Bool.Bool.orb_negb_l
+  checking cst:Stdlib.Bool.Bool.orb_comm
+  checking cst:Stdlib.Bool.Bool.orb_assoc
+  checking cst:Stdlib.Bool.Bool.andb_true_iff
+  checking cst:Stdlib.Bool.Bool.andb_false_iff
+  checking cst:Stdlib.Bool.Bool.andb_true_eq
+  checking cst:Stdlib.Bool.Bool.andb_false_intro1
+  checking cst:Stdlib.Bool.Bool.andb_false_intro2
+  checking cst:Stdlib.Bool.Bool.andb_false_r
+  checking cst:Stdlib.Bool.Bool.andb_false_l
+  checking cst:Stdlib.Bool.Bool.andb_diag
+  checking cst:Stdlib.Bool.Bool.andb_true_r
+  checking cst:Stdlib.Bool.Bool.andb_true_l
+  checking cst:Stdlib.Bool.Bool.andb_false_elim
+  checking cst:Stdlib.Bool.Bool.andb_negb_r
+  checking cst:Stdlib.Bool.Bool.andb_negb_l
+  checking cst:Stdlib.Bool.Bool.andb_comm
+  checking cst:Stdlib.Bool.Bool.andb_assoc
+  checking cst:Stdlib.Bool.Bool.andb_orb_distrib_r
+  checking cst:Stdlib.Bool.Bool.andb_orb_distrib_l
+  checking cst:Stdlib.Bool.Bool.orb_andb_distrib_r
+  checking cst:Stdlib.Bool.Bool.orb_andb_distrib_l
+  checking cst:Stdlib.Bool.Bool.absorption_andb
+  checking cst:Stdlib.Bool.Bool.absorption_orb
+  checking cst:Stdlib.Bool.Bool.implb_true_iff
+  checking cst:Stdlib.Bool.Bool.implb_false_iff
+  checking cst:Stdlib.Bool.Bool.implb_orb
+  checking cst:Stdlib.Bool.Bool.implb_negb_orb
+  checking cst:Stdlib.Bool.Bool.implb_true_r
+  checking cst:Stdlib.Bool.Bool.implb_false_r
+  checking cst:Stdlib.Bool.Bool.implb_true_l
+  checking cst:Stdlib.Bool.Bool.implb_false_l
+  checking cst:Stdlib.Bool.Bool.implb_same
+  checking cst:Stdlib.Bool.Bool.implb_contrapositive
+  checking cst:Stdlib.Bool.Bool.implb_negb
+  checking cst:Stdlib.Bool.Bool.implb_curry
+  checking cst:Stdlib.Bool.Bool.implb_andb_distrib_r
+  checking cst:Stdlib.Bool.Bool.implb_orb_distrib_r
+  checking cst:Stdlib.Bool.Bool.implb_orb_distrib_l
+  checking cst:Stdlib.Bool.Bool.xorb_false_r
+  checking cst:Stdlib.Bool.Bool.xorb_false_l
+  checking cst:Stdlib.Bool.Bool.xorb_true_r
+  checking cst:Stdlib.Bool.Bool.xorb_true_l
+  checking cst:Stdlib.Bool.Bool.xorb_nilpotent
+  checking cst:Stdlib.Bool.Bool.xorb_comm
+  checking cst:Stdlib.Bool.Bool.xorb_assoc_reverse
+  checking cst:Stdlib.Bool.Bool.xorb_eq
+  checking cst:Stdlib.Bool.Bool.xorb_move_l_r_1
+  checking cst:Stdlib.Bool.Bool.xorb_move_l_r_2
+  checking cst:Stdlib.Bool.Bool.xorb_move_r_l_1
+  checking cst:Stdlib.Bool.Bool.xorb_move_r_l_2
+  checking cst:Stdlib.Bool.Bool.negb_xorb
+  checking cst:Stdlib.Bool.Bool.negb_xorb_l
+  checking cst:Stdlib.Bool.Bool.negb_xorb_r
+  checking cst:Stdlib.Bool.Bool.xorb_negb_negb
+  checking cst:Stdlib.Bool.Bool.eq_iff_eq_true
+  checking cst:Stdlib.Bool.Bool.eq_true_iff_eq
+  checking cst:Stdlib.Bool.Bool.eq_true_negb_classical
+  checking cst:Stdlib.Bool.Bool.eq_true_negb_classical_iff
+  checking cst:Stdlib.Bool.Bool.eq_true_not_negb
+  checking cst:Stdlib.Bool.Bool.eq_true_not_negb_iff
+  checking cst:Stdlib.Bool.Bool.absurd_eq_bool
+  checking cst:Stdlib.Bool.Bool.absurd_eq_true
+  checking cst:Stdlib.Bool.Bool.trans_eq_bool
+  checking cst:Stdlib.Bool.Bool.Is_true_eq_true
+  checking cst:Stdlib.Bool.Bool.Is_true_eq_left
+  checking cst:Stdlib.Bool.Bool.Is_true_eq_right
+  checking cst:Stdlib.Bool.Bool.eqb_refl
+  checking cst:Stdlib.Bool.Bool.eqb_eq
+  checking cst:Stdlib.Bool.Bool.orb_prop_elim
+  checking cst:Stdlib.Bool.Bool.orb_prop_intro
+  checking cst:Stdlib.Bool.Bool.andb_prop_intro
+  checking cst:Stdlib.Bool.Bool.andb_prop_elim
+  checking cst:Stdlib.Bool.Bool.eq_bool_prop_intro
+  checking cst:Stdlib.Bool.Bool.eq_bool_prop_elim
+  checking cst:Stdlib.Bool.Bool.negb_prop_elim
+  checking cst:Stdlib.Bool.Bool.negb_prop_intro
+  checking cst:Stdlib.Bool.Bool.negb_prop_classical
+  checking cst:Stdlib.Bool.Bool.negb_prop_involutive
+  checking cst:Stdlib.Bool.Bool.andb_if
+  checking cst:Stdlib.Bool.Bool.negb_if
+  checking cst:Stdlib.Bool.Bool.andb_lazy_alt
+  checking cst:Stdlib.Bool.Bool.orb_lazy_alt
+  checking cst:Stdlib.Bool.Bool.reflect_iff
+  checking cst:Stdlib.Bool.Bool.iff_reflect
+  checking cst:Stdlib.Bool.Bool.reflect_dec
+  checking cst:Stdlib.Bool.Bool.eqb_spec
+  checking module: Stdlib.Bool.Bool.BoolNotations
+Checking library: CostAccountedRho.SettlementConversionRollback
+  checking module: CostAccountedRho.SettlementConversionRollback
+  checking module: CostAccountedRho.SettlementConversionRollback.SettlementConversionRollback
+  checking cst:CostAccountedRho.SettlementConversionRollback.SettlementConversionRollback.restore_on_error
+  checking cst:CostAccountedRho.SettlementConversionRollback.SettlementConversionRollback.successful_action_is_unchanged
+  checking cst:CostAccountedRho.SettlementConversionRollback.SettlementConversionRollback.successful_action_is_independent_of_restore
+  checking cst:CostAccountedRho.SettlementConversionRollback.SettlementConversionRollback.successful_restore_preserves_original_error
+  checking cst:CostAccountedRho.SettlementConversionRollback.SettlementConversionRollback.failed_restore_returns_its_error
+  checking cst:CostAccountedRho.SettlementConversionRollback.SettlementConversionRollback.failed_action_cannot_publish_success
+  checking cst:CostAccountedRho.SettlementConversionRollback.SettlementConversionRollback.published_success_requires_same_successful_action
+  checking cst:CostAccountedRho.SettlementConversionRollback.SettlementConversionRollback.restoration_preserves_observation_under_its_premise
+  checking cst:CostAccountedRho.SettlementConversionRollback.SettlementConversionRollback.finish_soft_transaction
+  checking cst:CostAccountedRho.SettlementConversionRollback.SettlementConversionRollback.soft_success_preserves_action_state
+  checking cst:CostAccountedRho.SettlementConversionRollback.SettlementConversionRollback.soft_false_restores_checkpoint_and_returns_value
+  checking cst:CostAccountedRho.SettlementConversionRollback.SettlementConversionRollback.soft_error_restores_checkpoint_and_original_error
+Modules were successfully checked
