@@ -704,7 +704,7 @@ fn test_schedule() -> PhloScheduleV1<'static> {
 
 /// A processed offered deploy whose committed funding case records
 /// `fee_next_cursor`, with consistent evidence and wallet receipt.
-fn offered_deploy(fee_next_cursor: Option<u32>, time_stamp: i64) -> ProcessedUserDeploy {
+pub(crate) fn offered_deploy(fee_next_cursor: Option<u32>, time_stamp: i64) -> ProcessedUserDeploy {
     let protocol = offered_funded_v6_limits();
     let payload_limits = protocol.envelope.payload;
     let schedule = test_schedule();

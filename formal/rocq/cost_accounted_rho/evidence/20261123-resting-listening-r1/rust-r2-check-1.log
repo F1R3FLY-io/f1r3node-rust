@@ -1,0 +1,302 @@
+warning: binary `bench_par_branches` should have a kebab-case name
+  |
+1 | /home/dylon/Workspace/f1r3fly.io/f1r3node-rust-f1r3lang/target/.../bench_par_branches
+  |                                                                    ^^^^^^^^^^^^^^^^^^
+  |
+  = note: `cargo::non_kebab_case_bins` is set to `warn` by default
+help: to change the binary name to `bench-par-branches`, convert the file stem
+  |
+1 - src/bin/bench_par_branches.rs
+1 + src/bin/bench-par-branches.rs
+  |
+warning: binary `bench_par_branches_channel_reuse` should have a kebab-case name
+  |
+1 | /home/dylon/Workspace/f1r3fly.io/f1r3node-rust-f1r3lang/target/.../bench_par_branches_channel_reuse
+  |                                                                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  |
+help: to change the binary name to `bench-par-branches-channel-reuse`, convert the file stem
+  |
+1 - src/bin/bench_par_branches_channel_reuse.rs
+1 + src/bin/bench-par-branches-channel-reuse.rs
+  |
+warning: binary `rspace_plus_plus` should have a kebab-case name
+   |
+ 1 | /home/dylon/Workspace/f1r3fly.io/f1r3node-rust-f1r3lang/target/.../rspace_plus_plus
+   |                                                                    ^^^^^^^^^^^^^^^^
+   |
+help: to change the binary name to `rspace-plus-plus`, convert `package.name`
+  --> rspace++/Cargo.toml:2:8
+   |
+ 2 - name = "rspace_plus_plus"
+ 2 + name = "rspace-plus-plus"
+   |
+help: to change the binary name to `rspace-plus-plus`, specify `bin.name`
+  --> rspace++/Cargo.toml:70:35
+   |
+70 ~ # tempfile = { workspace = true }
+71 + [[bin]]
+72 + name = "rspace-plus-plus"
+73 + path = "src/main.rs"
+   |
+warning: `rspace_plus_plus` (manifest) generated 3 warnings
+warning: binary `bench_par_propose` should have a kebab-case name
+   |
+ 1 | /home/dylon/Workspace/f1r3fly.io/f1r3node-rust-f1r3lang/target/.../bench_par_propose
+   |                                                                    ^^^^^^^^^^^^^^^^^
+   |
+   = note: `cargo::non_kebab_case_bins` is set to `warn` by default
+help: to change the binary name to `bench-par-propose`, convert `bin.name`
+  --> rholang/Cargo.toml:22:8
+   |
+22 - name = "bench_par_propose"
+22 + name = "bench-par-propose"
+   |
+warning: binary `bench_par_reducer` should have a kebab-case name
+   |
+ 1 | /home/dylon/Workspace/f1r3fly.io/f1r3node-rust-f1r3lang/target/.../bench_par_reducer
+   |                                                                    ^^^^^^^^^^^^^^^^^
+   |
+help: to change the binary name to `bench-par-reducer`, convert `bin.name`
+  --> rholang/Cargo.toml:18:8
+   |
+18 - name = "bench_par_reducer"
+18 + name = "bench-par-reducer"
+   |
+warning: `rholang` (manifest) generated 2 warnings
+warning: binary `bench_e3_construction` should have a kebab-case name
+    |
+  1 | /home/dylon/Workspace/f1r3fly.io/f1r3node-rust-f1r3lang/target/.../bench_e3_construction
+    |                                                                    ^^^^^^^^^^^^^^^^^^^^^
+    |
+    = note: `cargo::non_kebab_case_bins` is set to `warn` by default
+help: to change the binary name to `bench-e3-construction`, convert `bin.name`
+   --> /home/dylon/Workspace/f1r3fly.io/mettail-module-dev/mettail-rust/rholang-runtime/Cargo.toml:737:8
+    |
+737 - name = "bench_e3_construction"
+737 + name = "bench-e3-construction"
+    |
+warning: binary `bench_e6a_pathmap_driver` should have a kebab-case name
+    |
+  1 | /home/dylon/Workspace/f1r3fly.io/f1r3node-rust-f1r3lang/target/.../bench_e6a_pathmap_driver
+    |                                                                    ^^^^^^^^^^^^^^^^^^^^^^^^
+    |
+help: to change the binary name to `bench-e6a-pathmap-driver`, convert `bin.name`
+   --> /home/dylon/Workspace/f1r3fly.io/mettail-module-dev/mettail-rust/rholang-runtime/Cargo.toml:769:8
+    |
+769 - name = "bench_e6a_pathmap_driver"
+769 + name = "bench-e6a-pathmap-driver"
+    |
+warning: binary `bench_sa_vs_naive_driver` should have a kebab-case name
+    |
+  1 | /home/dylon/Workspace/f1r3fly.io/f1r3node-rust-f1r3lang/target/.../bench_sa_vs_naive_driver
+    |                                                                    ^^^^^^^^^^^^^^^^^^^^^^^^
+    |
+help: to change the binary name to `bench-sa-vs-naive-driver`, convert `bin.name`
+   --> /home/dylon/Workspace/f1r3fly.io/mettail-module-dev/mettail-rust/rholang-runtime/Cargo.toml:721:8
+    |
+721 - name = "bench_sa_vs_naive_driver"
+721 + name = "bench-sa-vs-naive-driver"
+    |
+warning: binary `observation_depth_probe` should have a kebab-case name
+    |
+  1 | /home/dylon/Workspace/f1r3fly.io/f1r3node-rust-f1r3lang/target/.../observation_depth_probe
+    |                                                                    ^^^^^^^^^^^^^^^^^^^^^^^
+    |
+help: to change the binary name to `observation-depth-probe`, convert `bin.name`
+   --> /home/dylon/Workspace/f1r3fly.io/mettail-module-dev/mettail-rust/rholang-runtime/Cargo.toml:945:8
+    |
+945 - name = "observation_depth_probe"
+945 + name = "observation-depth-probe"
+    |
+warning: binary `stack_depth_probe` should have a kebab-case name
+    |
+  1 | /home/dylon/Workspace/f1r3fly.io/f1r3node-rust-f1r3lang/target/.../stack_depth_probe
+    |                                                                    ^^^^^^^^^^^^^^^^^
+    |
+help: to change the binary name to `stack-depth-probe`, convert `bin.name`
+   --> /home/dylon/Workspace/f1r3fly.io/mettail-module-dev/mettail-rust/rholang-runtime/Cargo.toml:937:8
+    |
+937 - name = "stack_depth_probe"
+937 + name = "stack-depth-probe"
+    |
+warning: `rholang-runtime` (manifest) generated 5 warnings
+warning: `package.homepage` is redundant with `package.repository`
+ --> /home/dylon/Workspace/f1r3fly.io/mettail-module-dev/mettail-rust/grammar-core/Cargo.toml:8:1
+  |
+7 | repository.workspace = true
+  | ----------
+8 | homepage.workspace = true
+  | ^^^^^^^^
+  |
+  = note: `cargo::redundant_homepage` is set to `warn` by default
+help: consider removing `package.homepage`
+warning: `mettail-grammar-core` (manifest) generated 1 warning
+   Compiling models v0.1.0 (/home/dylon/Workspace/f1r3fly.io/f1r3node-rust-f1r3lang/models)
+   Compiling rho-pure-eval v0.1.0 (/home/dylon/Workspace/f1r3fly.io/f1r3node-rust-f1r3lang/rho-pure-eval)
+   Compiling rholang v0.1.0 (/home/dylon/Workspace/f1r3fly.io/f1r3node-rust-f1r3lang/rholang)
+   Compiling comm v0.1.0 (/home/dylon/Workspace/f1r3fly.io/f1r3node-rust-f1r3lang/comm)
+   Compiling block-storage v0.1.0 (/home/dylon/Workspace/f1r3fly.io/f1r3node-rust-f1r3lang/block-storage)
+   Compiling casper v0.1.0 (/home/dylon/Workspace/f1r3fly.io/f1r3node-rust-f1r3lang/casper)
+   Compiling node v0.4.46 (/home/dylon/Workspace/f1r3fly.io/f1r3node-rust-f1r3lang/node)
+    Finished `test` profile [unoptimized] target(s) in 2m 19s
+     Running unittests src/lib.rs (target/debug/build/casper/91f8ca006819b863/out/casper-91f8ca006819b863)
+
+running 5 tests
+test rust::api::block_api::resting_listening_tests::generated_listening_historical_compatibility ... ok
+test rust::api::block_api::resting_listening_tests::generated_listening_scan_preserves_first_match ... FAILED
+test rust::api::block_api::resting_listening_tests::generated_resting_listening_epoch_refusal ... ok
+test rust::api::block_api::resting_listening_tests::generated_resting_listening_selection ... ok
+test rust::api::block_api::resting_listening_tests::listening_callers_use_adopted_epoch_and_propagate_query_refusal ... ok
+
+failures:
+
+---- rust::api::block_api::resting_listening_tests::generated_listening_scan_preserves_first_match stdout ----
+
+thread 'rust::api::block_api::resting_listening_tests::generated_listening_scan_preserves_first_match' (1811341) panicked at casper/src/rust/api/block_api/resting_listening_tests.rs:234:11:
+called `Result::unwrap()` on an `Err` value: resting COMM is not active in this event codec epoch
+
+Location:
+    casper/src/rust/api/block_api.rs:1333:32
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+thread 'rust::api::block_api::resting_listening_tests::generated_listening_scan_preserves_first_match' (1811341) panicked at casper/src/rust/api/block_api/resting_listening_tests.rs:234:11:
+called `Result::unwrap()` on an `Err` value: resting COMM is not active in this event codec epoch
+
+Location:
+    casper/src/rust/api/block_api.rs:1333:32
+
+thread 'rust::api::block_api::resting_listening_tests::generated_listening_scan_preserves_first_match' (1811341) panicked at casper/src/rust/api/block_api/resting_listening_tests.rs:234:11:
+called `Result::unwrap()` on an `Err` value: resting COMM is not active in this event codec epoch
+
+Location:
+    casper/src/rust/api/block_api.rs:1333:32
+
+thread 'rust::api::block_api::resting_listening_tests::generated_listening_scan_preserves_first_match' (1811341) panicked at casper/src/rust/api/block_api/resting_listening_tests.rs:234:11:
+called `Result::unwrap()` on an `Err` value: resting COMM is not active in this event codec epoch
+
+Location:
+    casper/src/rust/api/block_api.rs:1333:32
+
+thread 'rust::api::block_api::resting_listening_tests::generated_listening_scan_preserves_first_match' (1811341) panicked at casper/src/rust/api/block_api/resting_listening_tests.rs:234:11:
+called `Result::unwrap()` on an `Err` value: resting COMM is not active in this event codec epoch
+
+Location:
+    casper/src/rust/api/block_api.rs:1333:32
+
+thread 'rust::api::block_api::resting_listening_tests::generated_listening_scan_preserves_first_match' (1811341) panicked at casper/src/rust/api/block_api/resting_listening_tests.rs:234:11:
+called `Result::unwrap()` on an `Err` value: resting COMM is not active in this event codec epoch
+
+Location:
+    casper/src/rust/api/block_api.rs:1333:32
+
+thread 'rust::api::block_api::resting_listening_tests::generated_listening_scan_preserves_first_match' (1811341) panicked at casper/src/rust/api/block_api/resting_listening_tests.rs:234:11:
+called `Result::unwrap()` on an `Err` value: resting COMM is not active in this event codec epoch
+
+Location:
+    casper/src/rust/api/block_api.rs:1333:32
+
+thread 'rust::api::block_api::resting_listening_tests::generated_listening_scan_preserves_first_match' (1811341) panicked at casper/src/rust/api/block_api/resting_listening_tests.rs:234:11:
+called `Result::unwrap()` on an `Err` value: resting COMM is not active in this event codec epoch
+
+Location:
+    casper/src/rust/api/block_api.rs:1333:32
+
+thread 'rust::api::block_api::resting_listening_tests::generated_listening_scan_preserves_first_match' (1811341) panicked at casper/src/rust/api/block_api/resting_listening_tests.rs:234:11:
+called `Result::unwrap()` on an `Err` value: resting COMM is not active in this event codec epoch
+
+Location:
+    casper/src/rust/api/block_api.rs:1333:32
+
+thread 'rust::api::block_api::resting_listening_tests::generated_listening_scan_preserves_first_match' (1811341) panicked at casper/src/rust/api/block_api/resting_listening_tests.rs:234:11:
+called `Result::unwrap()` on an `Err` value: resting COMM is not active in this event codec epoch
+
+Location:
+    casper/src/rust/api/block_api.rs:1333:32
+
+thread 'rust::api::block_api::resting_listening_tests::generated_listening_scan_preserves_first_match' (1811341) panicked at casper/src/rust/api/block_api/resting_listening_tests.rs:234:11:
+called `Result::unwrap()` on an `Err` value: resting COMM is not active in this event codec epoch
+
+Location:
+    casper/src/rust/api/block_api.rs:1333:32
+
+thread 'rust::api::block_api::resting_listening_tests::generated_listening_scan_preserves_first_match' (1811341) panicked at casper/src/rust/api/block_api/resting_listening_tests.rs:234:11:
+called `Result::unwrap()` on an `Err` value: resting COMM is not active in this event codec epoch
+
+Location:
+    casper/src/rust/api/block_api.rs:1333:32
+
+thread 'rust::api::block_api::resting_listening_tests::generated_listening_scan_preserves_first_match' (1811341) panicked at casper/src/rust/api/block_api/resting_listening_tests.rs:234:11:
+called `Result::unwrap()` on an `Err` value: resting COMM is not active in this event codec epoch
+
+Location:
+    casper/src/rust/api/block_api.rs:1333:32
+
+thread 'rust::api::block_api::resting_listening_tests::generated_listening_scan_preserves_first_match' (1811341) panicked at casper/src/rust/api/block_api/resting_listening_tests.rs:234:11:
+called `Result::unwrap()` on an `Err` value: resting COMM is not active in this event codec epoch
+
+Location:
+    casper/src/rust/api/block_api.rs:1333:32
+
+thread 'rust::api::block_api::resting_listening_tests::generated_listening_scan_preserves_first_match' (1811341) panicked at casper/src/rust/api/block_api/resting_listening_tests.rs:234:11:
+called `Result::unwrap()` on an `Err` value: resting COMM is not active in this event codec epoch
+
+Location:
+    casper/src/rust/api/block_api.rs:1333:32
+
+thread 'rust::api::block_api::resting_listening_tests::generated_listening_scan_preserves_first_match' (1811341) panicked at casper/src/rust/api/block_api/resting_listening_tests.rs:234:11:
+called `Result::unwrap()` on an `Err` value: resting COMM is not active in this event codec epoch
+
+Location:
+    casper/src/rust/api/block_api.rs:1333:32
+
+thread 'rust::api::block_api::resting_listening_tests::generated_listening_scan_preserves_first_match' (1811341) panicked at casper/src/rust/api/block_api/resting_listening_tests.rs:234:11:
+called `Result::unwrap()` on an `Err` value: resting COMM is not active in this event codec epoch
+
+Location:
+    casper/src/rust/api/block_api.rs:1333:32
+proptest: Saving this and future failures in /home/dylon/Workspace/f1r3fly.io/f1r3node-rust-f1r3lang/casper/proptest-regressions/rust/api/block_api/resting_listening_tests.txt
+proptest: If this test was run on a CI system, you may wish to add the following line to your copy of the file. (You may need to create it.)
+cc 1ef2f6bbde5337c90d69826823a18ccb81dd6077a3d449676458965e6e6ea3ae
+
+thread 'rust::api::block_api::resting_listening_tests::generated_listening_scan_preserves_first_match' (1811341) panicked at casper/src/rust/api/block_api/resting_listening_tests.rs:122:1:
+Test failed: called `Result::unwrap()` on an `Err` value: resting COMM is not active in this event codec epoch
+
+Location:
+    casper/src/rust/api/block_api.rs:1333:32.
+minimal failing input: identity = 0, seed = 0, peek = false
+	successes: 0
+	local rejects: 0
+	global rejects: 0
+
+
+
+failures:
+    rust::api::block_api::resting_listening_tests::generated_listening_scan_preserves_first_match
+
+test result: FAILED. 4 passed; 1 failed; 0 ignored; 0 measured; 726 filtered out; finished in 15.29s
+
+error: test failed, to rerun pass `-p casper --lib`
+Command exited with non-zero status 101
+	Command being timed: "cargo test --locked -p casper --lib rust::api::block_api::resting_listening_tests:: -- --test-threads=1"
+	User time (seconds): 147.22
+	System time (seconds): 5.82
+	Percent of CPU this job got: 98%
+	Elapsed (wall clock) time (h:mm:ss or m:ss): 2:34.59
+	Average shared text size (kbytes): 0
+	Average unshared data size (kbytes): 0
+	Average stack size (kbytes): 0
+	Average total size (kbytes): 0
+	Maximum resident set size (kbytes): 3386716
+	Average resident set size (kbytes): 0
+	Major (requiring I/O) page faults: 4400
+	Minor (reclaiming a frame) page faults: 1633530
+	Voluntary context switches: 14173
+	Involuntary context switches: 23584
+	Swaps: 0
+	File system inputs: 709272
+	File system outputs: 2121816
+	Socket messages sent: 0
+	Socket messages received: 0
+	Signals delivered: 0
+	Page size (bytes): 4096
+	Exit status: 101

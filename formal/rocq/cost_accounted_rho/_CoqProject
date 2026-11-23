@@ -681,6 +681,7 @@ theories/PureEvalMeterSchedule.v
 theories/FundingStackTreeAdmission.v
 theories/CostStackCodecEpoch.v
 theories/EpochBoundHistoryIndex.v
+theories/RestingListeningQuery.v
 theories/MatcherRemainderClosure.v
 
 # Added by the merge of feature/cost-accounted-rho (plan step 1.8, F1): two

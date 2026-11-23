@@ -24,6 +24,9 @@ pub(crate) mod ordered;
 #[cfg(test)]
 mod tests;
 
+#[cfg(test)]
+pub(crate) use tests::offered_deploy as test_offered_deploy;
+
 use std::collections::HashSet;
 
 use block_storage::rust::key_value_block_store::KeyValueBlockStore;

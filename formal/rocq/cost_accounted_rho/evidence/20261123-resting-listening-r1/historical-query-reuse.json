@@ -1,0 +1,30 @@
+{
+  "work_item": "mettail-m1-resting-listening-query",
+  "recorded_progress": 30404,
+  "basis": "Existing checked selection applies to COMM key lists. Existing epoch routing supplies the exact same keys as the live event constructors.",
+  "proof_receipt": "formal/rocq/cost_accounted_rho/evidence/20261123-resting-listening-r1/proof-before-rust.json",
+  "source_sha256": {
+    "formal/rocq/cost_accounted_rho/theories/RestingCommObserver.v": "4a6b866f9a68ff4094c946a19859dc76acb894929fdb3e984a2038208e803576",
+    "formal/rocq/cost_accounted_rho/theories/EpochBoundHistoryIndex.v": "66f8af74b123cfefd7073d3f0625c604593a98d994c32546a025ba043149bb07",
+    "formal/rocq/cost_accounted_rho/theories/RestingListeningQuery.v": "9641abb3e817cbb3a6c8b6b934eaf734554bc0bf72702d093c404d284a84750a"
+  },
+  "laws": [
+    "RestingListeningQuery.selection_is_exact",
+    "RestingListeningQuery.selected_singleton_producer_is_visible",
+    "RestingListeningQuery.nonsingleton_uses_exact_consume_group",
+    "EpochBoundHistoryIndex.ordinary_key_is_epoch_independent",
+    "EpochBoundHistoryIndex.legacy_rejects_cost_bearing_channel",
+    "EpochBoundHistoryIndex.typed_and_authenticated_by_hash_read_agree"
+  ],
+  "pre_edit_source_sha256": {
+    "casper/src/rust/api/block_api.rs": "61f7fa061599cc363fbe7271dc2afb158ceb947a72c4a578e5600e83ddf3f818",
+    "casper/src/rust/api/block_api/resting_listening_tests.rs": "663ce5a4cf5ec097467407f92c8d9658f9548fc1756e26845cc2776ec687501c",
+    "rspace++/src/rspace/rspace/ispace_impl.rs": "274b7f2945b742508da7f9d5673b46cddc95e1fdda0e8072cb9dc6044a493e9f",
+    "rspace++/src/rspace/trace/event.rs": "b69e7a8af27712c3565c03f1f9f6bcaf2312b23e36a2b0475320d234d88a6e7c",
+    "rspace++/src/rspace/hashing/stable_hash_provider.rs": "e8d8cf06243bfec56451930185ea3385eb29f4564347e64bc9848c178452d5a5",
+    "casper/src/rust/util/event_converter.rs": "6cad9f98d819b41c89f05be4a699fd9073a4009fd9ba57fb4865947d60697209"
+  },
+  "scope": "Query routing only. Event constructors, stored identities, wire bytes, and ordered first-match scan remain unchanged.",
+  "new_proof": "none",
+  "rust_checks": "pending_shared_batch"
+}

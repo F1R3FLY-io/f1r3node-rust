@@ -1644,7 +1644,17 @@ impl RuntimeManager {
     }
 
     pub async fn get_data(&self, hash: StateHash, channel: &Par) -> Result<Vec<Par>, CasperError> {
-        let mut runtime = self.spawn_runtime().await?;
+        self.get_data_for_epoch(hash, channel, EventCodecEpoch::Legacy)
+            .await
+    }
+
+    pub async fn get_data_for_epoch(
+        &self,
+        hash: StateHash,
+        channel: &Par,
+        epoch: EventCodecEpoch,
+    ) -> Result<Vec<Par>, CasperError> {
+        let mut runtime = self.spawn_runtime_for_epoch(epoch).await?;
 
         runtime
             .reset(&Blake2b256Hash::from_bytes_prost(&hash))
@@ -1660,7 +1670,17 @@ impl RuntimeManager {
         hash: StateHash,
         channels: Vec<Par>,
     ) -> Result<Vec<(Vec<BindPattern>, Par)>, CasperError> {
-        let mut runtime = self.spawn_runtime().await?;
+        self.get_continuation_for_epoch(hash, channels, EventCodecEpoch::Legacy)
+            .await
+    }
+
+    pub async fn get_continuation_for_epoch(
+        &self,
+        hash: StateHash,
+        channels: Vec<Par>,
+        epoch: EventCodecEpoch,
+    ) -> Result<Vec<(Vec<BindPattern>, Par)>, CasperError> {
+        let mut runtime = self.spawn_runtime_for_epoch(epoch).await?;
 
         runtime
             .reset(&Blake2b256Hash::from_bytes_prost(&hash))

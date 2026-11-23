@@ -684,6 +684,9 @@ pub mod test_helpers {
         lfb: BlockMessage,
         pending_deploy_count: usize,
         block_store: KeyValueBlockStore,
+        adopted_policy: Option<
+            crate::rust::util::rholang::costacc::genesis_resource_policy::AdoptedResourcePolicy,
+        >,
     }
 
     impl TestCasperWithSnapshot {
@@ -704,6 +707,7 @@ pub mod test_helpers {
                 lfb,
                 pending_deploy_count: 0,
                 block_store,
+                adopted_policy: None,
             }
         }
 
@@ -721,6 +725,7 @@ pub mod test_helpers {
                 lfb,
                 pending_deploy_count,
                 block_store,
+                adopted_policy: None,
             }
         }
 
@@ -730,6 +735,14 @@ pub mod test_helpers {
             self.block_store
                 .put_block_message(block)
                 .expect("insert test block");
+        }
+
+        pub fn with_adopted_policy(
+            mut self,
+            policy: crate::rust::util::rholang::costacc::genesis_resource_policy::AdoptedResourcePolicy,
+        ) -> Self {
+            self.adopted_policy = Some(policy);
+            self
         }
 
         /// Create an empty CasperSnapshot for testing.
@@ -800,6 +813,14 @@ pub mod test_helpers {
 
     #[async_trait]
     impl Casper for TestCasperWithSnapshot {
+        fn adopted_resource_policy(
+            &self,
+        ) -> Option<
+            &crate::rust::util::rholang::costacc::genesis_resource_policy::AdoptedResourcePolicy,
+        > {
+            self.adopted_policy.as_ref()
+        }
+
         async fn get_snapshot(&self) -> Result<CasperSnapshot, CasperError> {
             Ok(self.snapshot.clone())
         }

@@ -1,0 +1,17 @@
+{
+  "work_item": "mettail-m1-resting-listening-query",
+  "pre_edit_progress": 30382,
+  "existing_receipt": "formal/rocq/cost_accounted_rho/evidence/20261123-resting-listening-r1/proof-before-rust.json",
+  "source": "formal/rocq/cost_accounted_rho/theories/EpochBoundHistoryIndex.v",
+  "source_sha256": "66f8af74b123cfefd7073d3f0625c604593a98d994c32546a025ba043149bb07",
+  "laws": [
+    "typed_and_authenticated_by_hash_read_agree",
+    "ordinary_key_is_epoch_independent",
+    "legacy_rejects_cost_bearing_channel"
+  ],
+  "pre_edit_runtime_manager_sha256": "8ac03c8871e0db337e061533c0792f4b2ca599f8211c15f95534704ac28d5296",
+  "pre_edit_block_api_sha256": "5d7933973fdc4e0bf5eac2d58e637deb7a216452e189f2e0c63e0c945909f893",
+  "connection": "The same adopted epoch is passed from BlockAPI query selection to RuntimeManager::spawn_runtime_for_epoch and the bound RSpace history reader. Existing read signatures delegate with Legacy. No key or decoder algorithm changes.",
+  "caller_control": "listening_callers_use_adopted_epoch_and_propagate_query_refusal",
+  "rust_status": "pending_shared_batch"
+}

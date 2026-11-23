@@ -208,6 +208,59 @@ These include six settlement properties, three offered-log checks, and nine conv
 The [evidence index](../../../../formal/rocq/cost_accounted_rho/evidence/20261122-settlement-rollback-r1/index.json) records each passing selector and its source hashes.
 The index retains the initial fixture failures and their successful focused reruns.
 
+## Resting listening queries
+
+`BlockAPI` obtains the event epoch from its adopted resource policy.
+An absent policy retains `Legacy`.
+Both listening callers propagate query errors through `?`.
+The query rejects a resting event outside `CostV2`.
+Each matching caller passes the same epoch to its `RuntimeManager` history read.
+The existing read signatures remain `Legacy` delegates.
+
+The epoch-specific `channel_hashes_for_epoch` helper computes query channel keys.
+The query compares the complete sorted query group with a sorted copy of the stored consume keys.
+A singleton query also matches any stored producer key.
+A query with multiple channels cannot use the producer alternative.
+The query does not change stored order, repeated rows, or event bytes.
+
+The historical event branches use the same channel keys as the live epoch-specific event constructors.
+`Produce` requires one matching channel. `Consume` requires the exact channel group.
+`COMM` uses the same group-or-singleton selection as the resting branch.
+The query does not use the current structural hash or a tuple hash as a producer key.
+
+The block scan retains its ordered first-match behavior.
+It does not validate an unvisited log suffix after a match.
+The [local model](../../../../formal/rocq/cost_accounted_rho/theories/RestingListeningQuery.v) proves six query laws.
+Its [receipt](../../../../formal/rocq/cost_accounted_rho/evidence/20261123-resting-listening-r1/proof-before-rust.json) checks the model and its two dependencies before Rust edits.
+The [property map](../../../../formal/rocq/cost_accounted_rho/property-maps/RestingListeningQuery.json) records exact implementation boundaries.
+
+Four generated BlockAPI properties cover channel selection, epoch refusal, historical constructor matching, and ordered short-circuit behavior.
+The historical property creates native events through `Produce::create_for_epoch` and `Consume::create_for_epoch`, then uses the existing event converter.
+Its expected matches use the source channel identities, including repeated channels and cost-bearing channels in the supported epochs.
+It checks successful singleton and group queries, unrelated channels, and unchanged event bytes.
+
+The caller control loads a policy from actual genesis state and rebuilds a valid offered receipt.
+The control writes data and a continuation through `checkpoint_for_epoch(CostV2)`.
+The matching resting event reaches both history reads, which return the exact stored payloads.
+The control also checks nonmatching queries and refusal without a policy.
+It establishes query selection, history epoch propagation, and returned payloads, not block replay or state-root equality.
+
+The existing `channel_cost_fold_rejects_malformed_canonical_key` test supplies the malformed-key boundary in `models`.
+The new `generated_malformed_channel_key_routing_refuses` property varies nesting, prefix length, and cost presence.
+It checks that scalar and grouped channel routing preserve the canonical-key error.
+The BlockAPI branch preserves that error text through its existing `eyre!` API conversion before `?`.
+The caller fixture does not use an invalid block or an unchecked channel constructor.
+
+The second Rust batch exposed a historical query-key mismatch. The retained receipts include its failing seed and three integration failures.
+The actual `CostV2` caller control and both malformed-key controls passed that batch.
+The third batch passed all five query checks and all three existing listening API tests.
+Both unchanged malformed-key controls retain their passing second-batch results.
+These ten tests complete the scoped query checks.
+Task 14587 repairs the epoch and raw-row path in state changes.
+Task 14589 rejects empty affected consume groups before history reads.
+Task 14588 covers the remaining block-consumer and replay controls.
+Actual proposed-versus-validated `CostV2` root equality also requires task 12038.
+
 ## Reproduction
 
 Run the focused model tests from the node workspace:
@@ -225,6 +278,15 @@ Run the native converter examples and generated properties:
 
 ```bash
 cargo test --locked -p casper --lib rust::util::event_converter::tests:: -- --nocapture
+```
+
+Run the listening query properties and caller control:
+
+```bash
+cargo test --locked -p casper --lib rust::api::block_api::resting_listening_tests:: -- --nocapture
+cargo test --locked -p models --lib generated_malformed_channel_key_routing_refuses -- --nocapture
+cargo test --locked -p models --lib channel_cost_fold_rejects_malformed_canonical_key -- --nocapture
+cargo test --locked -p casper --test mod api::listening_name_api_test:: -- --nocapture
 ```
 
 Run the settlement properties and existing offered-log control:

@@ -1,0 +1,31 @@
+{
+  "task_id": 14582,
+  "checks": [
+    {
+      "receipt": "rust-r2-check-1.json",
+      "status": "failed",
+      "passed": 4,
+      "failed": 1
+    },
+    {
+      "receipt": "rust-r2-check-2.json",
+      "status": "passed",
+      "passed": 1,
+      "failed": 0
+    },
+    {
+      "receipt": "rust-r2-check-3.json",
+      "status": "passed",
+      "passed": 1,
+      "failed": 0
+    },
+    {
+      "receipt": "rust-r2-check-4.json",
+      "status": "failed",
+      "passed": 0,
+      "failed": 3
+    }
+  ],
+  "total_passed": 6,
+  "total_failed": 4
+}

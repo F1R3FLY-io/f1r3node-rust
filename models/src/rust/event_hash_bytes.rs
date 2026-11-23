@@ -398,6 +398,40 @@ mod tests {
         assert!(channel_contains_cost(&pathmap_par(map)).is_err());
     }
 
+    proptest::proptest! {
+        #![proptest_config(proptest::test_runner::Config::with_cases(64))]
+
+        #[test]
+        fn generated_malformed_channel_key_routing_refuses(
+            depth in 0usize..9,
+            prefix in 0usize..5,
+            include_cost in proptest::bool::ANY,
+        ) {
+            let snapshot = deferred_invalid_utf8_set_snapshot();
+            let mut map = EPathMap::default();
+            map.replace_trie_snapshot_deferred_key_validation(&snapshot).unwrap();
+            let mut malformed = pathmap_par(map);
+            for _ in 0..depth {
+                malformed = Par::default().with_sends(vec![Send {
+                    chan: Some(malformed),
+                    ..Send::default()
+                }]);
+            }
+            if include_cost {
+                malformed.cost_stacks = cost_par().cost_stacks.clone();
+            }
+            for epoch in [EventCodecEpoch::Legacy, EventCodecEpoch::CostV1, EventCodecEpoch::CostV2] {
+                let direct = channel_hash_for_epoch(epoch, &malformed).unwrap_err();
+                let mut channels = vec![Par::default(); prefix];
+                channels.push(malformed.clone());
+                let grouped = crate::rust::event_hash_bytes::StableHashSerialize::stable_hash_contains_cost(&malformed).unwrap_err();
+                proptest::prop_assert_eq!(direct.to_string(), grouped.to_string());
+                let routed = rspace_plus_plus::rspace::hashing::stable_hash_provider::channel_hashes_for_epoch(epoch, &channels).unwrap_err();
+                proptest::prop_assert_eq!(routed.to_string(), direct.to_string());
+            }
+        }
+    }
+
     #[test]
     fn legacy_event_leg_gate_detects_nested_cost_without_payload_sniffing() {
         let cost = cost_par();

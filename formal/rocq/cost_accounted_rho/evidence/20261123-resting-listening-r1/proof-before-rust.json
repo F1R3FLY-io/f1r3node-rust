@@ -1,0 +1,75 @@
+{
+  "source_sha256": {
+    "formal/rocq/cost_accounted_rho/theories/RestingCommObserver.v": "4a6b866f9a68ff4094c946a19859dc76acb894929fdb3e984a2038208e803576",
+    "formal/rocq/cost_accounted_rho/theories/EpochBoundHistoryIndex.v": "66f8af74b123cfefd7073d3f0625c604593a98d994c32546a025ba043149bb07",
+    "formal/rocq/cost_accounted_rho/theories/RestingListeningQuery.v": "9641abb3e817cbb3a6c8b6b934eaf734554bc0bf72702d093c404d284a84750a"
+  },
+  "checks": [
+    {
+      "name": "RestingCommObserver",
+      "command": [
+        "coqc",
+        "-Q",
+        "/home/dylon/Workspace/f1r3fly.io/f1r3node-rust-f1r3lang/target/scratch/resting-listening-proof",
+        "CostAccountedRho",
+        "/home/dylon/Workspace/f1r3fly.io/f1r3node-rust-f1r3lang/target/scratch/resting-listening-proof/RestingCommObserver.v"
+      ],
+      "exit_code": 0,
+      "seconds": 0.31467398500535637,
+      "log": "formal/rocq/cost_accounted_rho/evidence/20261123-resting-listening-r1/RestingCommObserver.log",
+      "log_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "name": "EpochBoundHistoryIndex",
+      "command": [
+        "coqc",
+        "-Q",
+        "/home/dylon/Workspace/f1r3fly.io/f1r3node-rust-f1r3lang/target/scratch/resting-listening-proof",
+        "CostAccountedRho",
+        "/home/dylon/Workspace/f1r3fly.io/f1r3node-rust-f1r3lang/target/scratch/resting-listening-proof/EpochBoundHistoryIndex.v"
+      ],
+      "exit_code": 0,
+      "seconds": 0.16435633599758148,
+      "log": "formal/rocq/cost_accounted_rho/evidence/20261123-resting-listening-r1/EpochBoundHistoryIndex.log",
+      "log_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "name": "RestingListeningQuery",
+      "command": [
+        "coqc",
+        "-Q",
+        "/home/dylon/Workspace/f1r3fly.io/f1r3node-rust-f1r3lang/target/scratch/resting-listening-proof",
+        "CostAccountedRho",
+        "/home/dylon/Workspace/f1r3fly.io/f1r3node-rust-f1r3lang/target/scratch/resting-listening-proof/RestingListeningQuery.v"
+      ],
+      "exit_code": 0,
+      "seconds": 0.21453767898492515,
+      "log": "formal/rocq/cost_accounted_rho/evidence/20261123-resting-listening-r1/RestingListeningQuery.log",
+      "log_sha256": "99a6704258822ca71cbc86001bd22c279bfa19b98dd2513510b2a59528c8e97f"
+    },
+    {
+      "name": "kernel",
+      "command": [
+        "coqchk",
+        "-Q",
+        "/home/dylon/Workspace/f1r3fly.io/f1r3node-rust-f1r3lang/target/scratch/resting-listening-proof",
+        "CostAccountedRho",
+        "CostAccountedRho.RestingListeningQuery"
+      ],
+      "exit_code": 0,
+      "seconds": 6.725504264992196,
+      "log": "formal/rocq/cost_accounted_rho/evidence/20261123-resting-listening-r1/kernel.log",
+      "log_sha256": "b8edee4148114011febe9b001657e07e5c99b206239f40c2ee1b01d386fd04fe"
+    }
+  ],
+  "closed_declarations": 6,
+  "pre_edit_production_sha256": {
+    "casper/src/rust/api/block_api.rs": "74ccbe0add9ffdd90726483d1799aaf70d85cc5bd9e35b3aef6bb95f70b14158"
+  },
+  "resource_limit": {
+    "memory_gib": 2,
+    "swap_bytes": 0,
+    "tmpdir": "/home/dylon/Workspace/f1r3fly.io/f1r3node-rust-f1r3lang/target/scratch/resting-listening-proof/tmp"
+  },
+  "rust_tests": "pending_shared_batch"
+}

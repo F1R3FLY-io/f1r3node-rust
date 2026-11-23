@@ -1,0 +1,56 @@
+{
+  "task_id": 14582,
+  "command": [
+    "/usr/bin/time",
+    "-v",
+    "cargo",
+    "test",
+    "--locked",
+    "-p",
+    "models",
+    "--lib",
+    "generated_malformed_channel_key_routing_refuses",
+    "--",
+    "--test-threads=1"
+  ],
+  "cwd": "/home/dylon/Workspace/f1r3fly.io/f1r3node-rust-f1r3lang",
+  "started_at": "2026-11-23T18:56:34.160515+00:00",
+  "source_sha256": {
+    "casper/src/rust/api/block_api.rs": "89bc5593807153e267b5bd51cc7dc57a5c781afb59e44ae18044f05fc1ea862e",
+    "casper/src/rust/api/block_api/resting_listening_tests.rs": "663ce5a4cf5ec097467407f92c8d9658f9548fc1756e26845cc2776ec687501c",
+    "casper/src/rust/casper.rs": "1a5cfd35eed3a4e965452bf6f9da03d33ea312299932f3212340bf72e9f78529",
+    "casper/src/rust/util/rholang/costacc/v6_merge/mod.rs": "ee4674e198b8a0ece29aeed49737cf3e4aa3d30b043dcf96da8ccea8b9a88941",
+    "casper/src/rust/util/rholang/costacc/v6_merge/tests.rs": "dfd2c728f11d0e15794529a1c2536a54f31f3bd82bf344186c5af6bddc8e2d58",
+    "models/src/rust/event_hash_bytes.rs": "deb0334690d3e96e717bc530c07fe23de31a783307c3d94a9d25ffa50c05f946",
+    "docs/casper/theory/cost-accounting-impl/resting-event-wire.md": "85b7fe6fd1573ea5cce6175b263dc81dfaf6b0f347ea72e9582a640700ff96b9",
+    "formal/rocq/cost_accounted_rho/theories/RestingListeningQuery.v": "9641abb3e817cbb3a6c8b6b934eaf734554bc0bf72702d093c404d284a84750a",
+    "formal/rocq/cost_accounted_rho/property-maps/RestingListeningQuery.json": "5758aba00e5ded58defef8edf34a701d4c7e3e31a6e74449f7a16fa44ac7a231",
+    "formal/rocq/cost_accounted_rho/_CoqProject": "a0c7d1bbd74a53ece3860abe7da800b569ffa9d1f577d912a9918374b920a06b",
+    "casper/src/rust/util/rholang/runtime_manager.rs": "ee88395bae0af1290c15cc8fa76c109fa16e6fc81d941c86553401799297ca79",
+    "casper/tests/api/listening_name_api_test.rs": "64829f124087e86b470baef92486bc8f054e16e19bd4e778545cd96fb737398e"
+  },
+  "resource_scope": {
+    "MemoryMax": "14G",
+    "MemorySwapMax": 0
+  },
+  "environment_overrides": {
+    "CARGO_BUILD_JOBS": "1",
+    "CARGO_INCREMENTAL": "0",
+    "CARGO_PROFILE_DEV_DEBUG": "0",
+    "CARGO_PROFILE_TEST_DEBUG": "0",
+    "RUST_TEST_THREADS": "1",
+    "RUST_MIN_STACK": "8388608",
+    "TMPDIR": "/home/dylon/Workspace/f1r3fly.io/f1r3node-rust-f1r3lang/target/tmp"
+  },
+  "completed_at": "2026-11-23T18:58:15.116375+00:00",
+  "seconds": 100.96,
+  "exit_code": 101,
+  "passed": 0,
+  "failed": 0,
+  "expected_tests": 1,
+  "source_unchanged": true,
+  "status": "failed",
+  "summary": [],
+  "log": "rust-r1-check-2.log",
+  "log_sha256": "00e6ed04798edb4452dedad73f7dc26502214cca351a3489d6148ebd15b42c35"
+}

@@ -1,0 +1,160 @@
+{
+  "work_item": "mettail-m1-resting-listening-query",
+  "parent_work_item": "mettail-m1-component-10792-2",
+  "proof_receipt": "formal/rocq/cost_accounted_rho/evidence/20261123-resting-listening-r1/proof-before-rust.json",
+  "proof_receipt_sha256": "5d46e107c3b5c72ad4909c0b5f6e668676c228e57c948bd5779cef8987070127",
+  "source_sha256": {
+    "casper/src/rust/api/block_api.rs": "c6264f79e5457fa2fb4e83fc9ce89cbf52031fef105ff0ba8ea7160f91b302e5",
+    "casper/src/rust/api/block_api/resting_listening_tests.rs": "7ade212c8a5de1fc08bfaf702675a619e3dd3ee7a6a4995ef7ecb119e57e2e5e",
+    "casper/src/rust/casper.rs": "1a5cfd35eed3a4e965452bf6f9da03d33ea312299932f3212340bf72e9f78529",
+    "casper/src/rust/util/rholang/costacc/v6_merge/mod.rs": "ee4674e198b8a0ece29aeed49737cf3e4aa3d30b043dcf96da8ccea8b9a88941",
+    "casper/src/rust/util/rholang/costacc/v6_merge/tests.rs": "dfd2c728f11d0e15794529a1c2536a54f31f3bd82bf344186c5af6bddc8e2d58",
+    "models/src/rust/event_hash_bytes.rs": "b3ec00dd71a1cd5615b75b4bb40abc824ff1b26d61c344528fef33d9d519acdf",
+    "docs/casper/theory/cost-accounting-impl/resting-event-wire.md": "71d296620ab6f9b65f10ba60f83de2e0c85e23cd2370d3ceaefe71fdf145fea0",
+    "formal/rocq/cost_accounted_rho/theories/RestingListeningQuery.v": "9641abb3e817cbb3a6c8b6b934eaf734554bc0bf72702d093c404d284a84750a",
+    "formal/rocq/cost_accounted_rho/property-maps/RestingListeningQuery.json": "863d70fddba2be9fba72e2129e48d772c86bb043f7998499d9b79d46967eecb9",
+    "formal/rocq/cost_accounted_rho/_CoqProject": "8e2a3387eeaa68300024f1d454ef356d01502e6c7556a3a9367d9dd22e3153bc",
+    "casper/src/rust/util/rholang/runtime_manager.rs": "ee88395bae0af1290c15cc8fa76c109fa16e6fc81d941c86553401799297ca79",
+    "casper/tests/api/listening_name_api_test.rs": "64829f124087e86b470baef92486bc8f054e16e19bd4e778545cd96fb737398e"
+  },
+  "rust_status": "10_passed_8_r3_plus_2_unchanged_r2",
+  "checks": [
+    {
+      "package": "casper",
+      "target": "lib",
+      "filter": "rust::api::block_api::resting_listening_tests::",
+      "expected_tests": 5,
+      "status": "passed_r3"
+    },
+    {
+      "package": "models",
+      "target": "lib",
+      "filter": "generated_malformed_channel_key_routing_refuses",
+      "expected_tests": 1,
+      "status": "passed_r2_unchanged"
+    },
+    {
+      "package": "models",
+      "target": "lib",
+      "filter": "channel_cost_fold_rejects_malformed_canonical_key",
+      "expected_tests": 1,
+      "status": "passed_r2_unchanged"
+    },
+    {
+      "package": "casper",
+      "target": "test:mod",
+      "filter": "api::listening_name_api_test::",
+      "expected_tests": 3,
+      "status": "passed_r3"
+    }
+  ],
+  "scope": "Exact historical and resting-channel query selection, both caller epoch/error joins, and matching CostV2 history data/continuation reads. Event and wire identities, Legacy read signatures, and ordered first-match behavior remain unchanged. No claim of replay or post-state equality.",
+  "format": "New test file formatted. Changed production/test ranges formatted. Scoped git diff --check passed.",
+  "prior_runs": [
+    {
+      "summary": "formal/rocq/cost_accounted_rho/evidence/20261123-resting-listening-r1/rust-r1-summary.json",
+      "summary_sha256": "1efcc274c9792d3bb16e5c09e23182c0d9045ef3f6dade020a19660a88d96ca9",
+      "status": "compile_failed_no_tests_ran",
+      "corrections": [
+        "Map RSpaceError to eyre using its unchanged error text.",
+        "Clone the small cost-stack fixture because Par implements Drop."
+      ],
+      "receipts": [
+        {
+          "path": "formal/rocq/cost_accounted_rho/evidence/20261123-resting-listening-r1/rust-r1-check-1.json",
+          "sha256": "1b9f91e2809b89a9e21f159a05db0d22f23d3b7ced84402f3845041439fb818d"
+        },
+        {
+          "path": "formal/rocq/cost_accounted_rho/evidence/20261123-resting-listening-r1/rust-r1-check-2.json",
+          "sha256": "70872fd615574e8a9fa888014f1cfcfb8b547638a422d1e0831a4916ad98502c"
+        },
+        {
+          "path": "formal/rocq/cost_accounted_rho/evidence/20261123-resting-listening-r1/rust-r1-check-3.json",
+          "sha256": "709c3adf70f8b451ffdc1ddf00c415c54f8c9dbe974c5ddfd1e50138186a9210"
+        },
+        {
+          "path": "formal/rocq/cost_accounted_rho/evidence/20261123-resting-listening-r1/rust-r1-check-4.json",
+          "sha256": "e0fc9bc923e58a48f7e2288784c5ada1da432e77a0b1121caf75371760cd0781"
+        }
+      ]
+    },
+    {
+      "summary": "formal/rocq/cost_accounted_rho/evidence/20261123-resting-listening-r1/rust-r2-summary.json",
+      "summary_sha256": "2af8e48a3cefe0c319cd507e3fa3508cd5664d615f2177973349a5e92e8e3e4e",
+      "status": "six_pass_four_fail",
+      "diagnosis": "Live epoch event keys did not match historical BlockAPI structural hashes. COMM producer matching also used a tuple hash. The separate block-index cache warning is not part of the query path.",
+      "receipts": [
+        {
+          "path": "formal/rocq/cost_accounted_rho/evidence/20261123-resting-listening-r1/rust-r2-check-1.json",
+          "sha256": "a05ab8c062c1c069418bcc3989bc6707be301cd790991991d1da6d26f0ac4574"
+        },
+        {
+          "path": "formal/rocq/cost_accounted_rho/evidence/20261123-resting-listening-r1/rust-r2-check-1.log",
+          "sha256": "29caf746d55bbfc3dc4d90023370aaaafcb8430645c37cc959793bfb3cb58902"
+        },
+        {
+          "path": "formal/rocq/cost_accounted_rho/evidence/20261123-resting-listening-r1/rust-r2-check-2.json",
+          "sha256": "edb5faba7e6cbd03f02f1fabb9f1de66f6521d60ba87cde63c40ef38c7d306d1"
+        },
+        {
+          "path": "formal/rocq/cost_accounted_rho/evidence/20261123-resting-listening-r1/rust-r2-check-2.log",
+          "sha256": "1fd0cce28a117e0b8b4494461893f0cb8ce0fc0810fe950687fcec937131980b"
+        },
+        {
+          "path": "formal/rocq/cost_accounted_rho/evidence/20261123-resting-listening-r1/rust-r2-check-3.json",
+          "sha256": "ed259aa43c1d341294eabcadc801ff05086ab8871a3b18ce6afb39720d7cf26c"
+        },
+        {
+          "path": "formal/rocq/cost_accounted_rho/evidence/20261123-resting-listening-r1/rust-r2-check-3.log",
+          "sha256": "faa0aaff510bc286fbdb337040dc84606e3aa9fef4481aa42be6703630e715d9"
+        },
+        {
+          "path": "formal/rocq/cost_accounted_rho/evidence/20261123-resting-listening-r1/rust-r2-check-4.json",
+          "sha256": "673028c4146afff032938366982861e194b136b412d69a32425dfeae75524ec2"
+        },
+        {
+          "path": "formal/rocq/cost_accounted_rho/evidence/20261123-resting-listening-r1/rust-r2-check-4.log",
+          "sha256": "e96804d70ad3a432f1eb3b954e2e407f809c4ec8c9d2d6673f762c2f1eba78da"
+        }
+      ]
+    }
+  ],
+  "historical_query_reuse": "formal/rocq/cost_accounted_rho/evidence/20261123-resting-listening-r1/historical-query-reuse.json",
+  "historical_query_reuse_sha256": "8022404a796d23a84952db14d367fe8501d31255e4e61546f87f0da565e07f78",
+  "regression_seed": {
+    "path": "casper/proptest-regressions/rust/api/block_api/resting_listening_tests.txt",
+    "sha256": "68bf0ea6909144c8bddcc791ef806fc9b1b6b8ae0424a83b9199eb45ca7d1b9c",
+    "seed": "cc 1ef2f6bbde5337c90d69826823a18ccb81dd6077a3d449676458965e6e6ea3ae",
+    "minimal_input": {
+      "identity": 0,
+      "seed": 0,
+      "peek": false
+    }
+  },
+  "final_checks": [
+    {
+      "path": "formal/rocq/cost_accounted_rho/evidence/20261123-resting-listening-r1/rust-r3-check-1.json",
+      "sha256": "48a2087942e82fe5cb4bff7af20f195697229b34abfc0717ceab10b68bd81656",
+      "passed": 5,
+      "status": "passed"
+    },
+    {
+      "path": "formal/rocq/cost_accounted_rho/evidence/20261123-resting-listening-r1/rust-r3-check-2.json",
+      "sha256": "755e372d17cb4a7f50c928218daf58f6bf329f0d09c0cc0cb586048f958779fa",
+      "passed": 3,
+      "status": "passed"
+    },
+    {
+      "path": "formal/rocq/cost_accounted_rho/evidence/20261123-resting-listening-r1/rust-r2-check-2.json",
+      "sha256": "edb5faba7e6cbd03f02f1fabb9f1de66f6521d60ba87cde63c40ef38c7d306d1",
+      "passed": 1,
+      "status": "passed"
+    },
+    {
+      "path": "formal/rocq/cost_accounted_rho/evidence/20261123-resting-listening-r1/rust-r2-check-3.json",
+      "sha256": "ed259aa43c1d341294eabcadc801ff05086ab8871a3b18ce6afb39720d7cf26c",
+      "passed": 1,
+      "status": "passed"
+    }
+  ]
+}

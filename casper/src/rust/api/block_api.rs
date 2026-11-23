@@ -31,7 +31,7 @@ use models::rust::rholang::sorter::par_sort_matcher::ParSortMatcher;
 use models::rust::rholang::sorter::sortable::Sortable;
 use prost::bytes::Bytes;
 use prost::Message;
-use rspace_plus_plus::rspace::hashing::stable_hash_provider;
+use rspace_plus_plus::rspace::hashing::stable_hash_provider::{self, EventCodecEpoch};
 use rspace_plus_plus::rspace::history::Either;
 use shared::rust::store::key_value_store::KvStoreError;
 use shared::rust::ByteString;
@@ -1200,14 +1200,18 @@ impl BlockAPI {
         use_pre_state_hash: bool,
     ) -> ApiErr<Option<DataWithBlockInfo>> {
         // TODO: Scala For Produce it doesn't make sense to have multiple names
-        if BlockAPI::is_listening_name_reduced(block, &[sorted_listening_name.clone()]) {
+        let epoch = casper.adopted_resource_policy().map_or(
+            EventCodecEpoch::Legacy,
+            AdoptedResourcePolicy::event_codec_epoch,
+        );
+        if BlockAPI::is_listening_name_reduced(block, &[sorted_listening_name.clone()], epoch)? {
             let state_hash = if use_pre_state_hash {
                 proto_util::pre_state_hash(block)
             } else {
                 proto_util::post_state_hash(block)
             };
             let data = runtime_manager
-                .get_data(state_hash, sorted_listening_name)
+                .get_data_for_epoch(state_hash, sorted_listening_name, epoch)
                 .await?;
             let block_info = BlockAPI::get_light_block_info(casper, block).await?;
             Ok(Some(DataWithBlockInfo {
@@ -1225,11 +1229,15 @@ impl BlockAPI {
         sorted_listening_names: &[Par],
         block: &BlockMessage,
     ) -> ApiErr<Option<ContinuationsWithBlockInfo>> {
-        if Self::is_listening_name_reduced(block, sorted_listening_names) {
+        let epoch = casper.adopted_resource_policy().map_or(
+            EventCodecEpoch::Legacy,
+            AdoptedResourcePolicy::event_codec_epoch,
+        );
+        if Self::is_listening_name_reduced(block, sorted_listening_names, epoch)? {
             let state_hash = proto_util::post_state_hash(block);
 
             let continuations = runtime_manager
-                .get_continuation(state_hash, sorted_listening_names.to_vec())
+                .get_continuation_for_epoch(state_hash, sorted_listening_names.to_vec(), epoch)
                 .await?;
 
             let continuation_infos: Vec<_> = continuations
@@ -1252,69 +1260,69 @@ impl BlockAPI {
         }
     }
 
-    fn is_listening_name_reduced(block: &BlockMessage, sorted_listening_name: &[Par]) -> bool {
-        block
+    fn is_listening_name_reduced(
+        block: &BlockMessage,
+        sorted_listening_name: &[Par],
+        epoch: EventCodecEpoch,
+    ) -> ApiErr<bool> {
+        for event in block
             .body
             .deploys
             .iter()
             .flat_map(|pd| pd.deploy_log().iter())
-            .any(|event| match event {
-            Event::Produce(produce) => {
-                // Produce can only have one channel, so skip if searching for multiple
-                // Scala has the same assertion but it works there because exists() finds
-                // matching Consume event before iterating to Produce events
-                if sorted_listening_name.len() != 1 {
-                    return false;
-                }
-                // channelHash == JNAInterfaceLoader.hashChannel(sortedListeningName.head)
-                produce.channels_hash == stable_hash_provider::hash(&sorted_listening_name[0]).to_bytes_prost()
+        {
+            if Self::event_reduces_listening_name(event, sorted_listening_name, epoch)? {
+                return Ok(true);
             }
-            Event::Consume(consume) => {
-                let mut expected_hashes: Vec<_> = sorted_listening_name
-                    .iter()
-                    .map(|name| stable_hash_provider::hash(name).to_bytes_prost())
-                    .collect();
-                expected_hashes.sort();
+        }
+        Ok(false)
+    }
 
+    fn event_reduces_listening_name(
+        event: &Event,
+        sorted_listening_name: &[Par],
+        epoch: EventCodecEpoch,
+    ) -> ApiErr<bool> {
+        if matches!(event, Event::RestingComm(_)) && epoch != EventCodecEpoch::CostV2 {
+            return Err(eyre::eyre!(
+                "resting COMM is not active in this event codec epoch"
+            ));
+        }
+        if matches!(event, Event::Produce(_)) && sorted_listening_name.len() != 1 {
+            return Ok(false);
+        }
+        let expected_hashes: Vec<_> =
+            stable_hash_provider::channel_hashes_for_epoch(epoch, sorted_listening_name)
+                .map_err(|error| eyre::eyre!(error.to_string()))?
+                .into_iter()
+                .map(|hash| hash.to_bytes_prost())
+                .collect();
+        Ok(match event {
+            Event::Produce(produce) => produce.channels_hash == expected_hashes[0],
+            Event::Consume(consume) => {
                 let mut actual_hashes = consume.channels_hashes.clone();
                 actual_hashes.sort();
-
                 actual_hashes == expected_hashes
             }
-
             Event::Comm(comm) => {
-                let mut expected_hashes: Vec<_> = sorted_listening_name
-                    .iter()
-                    .map(|name| stable_hash_provider::hash(name).to_bytes_prost())
-                    .collect();
-                expected_hashes.sort();
-
                 let mut consume_hashes = comm.consume.channels_hashes.clone();
                 consume_hashes.sort();
-
-                let consume_matches = consume_hashes == expected_hashes;
-
-                let produce_matches = comm.produces.iter().any(|produce| {
-                    produce.channels_hash
-                        == stable_hash_provider::hash_from_vec(&sorted_listening_name.to_vec()).to_bytes_prost()
-                });
-
-                consume_matches || produce_matches
+                consume_hashes == expected_hashes
+                    || (expected_hashes.len() == 1
+                        && comm
+                            .produces
+                            .iter()
+                            .any(|produce| produce.channels_hash == expected_hashes[0]))
             }
             Event::RestingComm(resting) => {
-                let mut expected_hashes: Vec<_> = sorted_listening_name
-                    .iter()
-                    .map(|name| stable_hash_provider::hash(name).to_bytes_prost())
-                    .collect();
-                expected_hashes.sort();
                 let mut consume_hashes = resting.consume.channels_hashes.clone();
                 consume_hashes.sort();
                 consume_hashes == expected_hashes
-                    || resting.ordered_produces.iter().any(|produce| {
-                        produce.channels_hash
-                            == stable_hash_provider::hash_from_vec(&sorted_listening_name.to_vec())
-                                .to_bytes_prost()
-                    })
+                    || (expected_hashes.len() == 1
+                        && resting
+                            .ordered_produces
+                            .iter()
+                            .any(|produce| produce.channels_hash == expected_hashes[0]))
             }
         })
     }
@@ -2447,6 +2455,9 @@ impl BlockAPI {
         }
     }
 }
+
+#[cfg(test)]
+mod resting_listening_tests;
 
 #[cfg(test)]
 mod tests {
