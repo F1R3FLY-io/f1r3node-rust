@@ -192,6 +192,17 @@ pub(crate) trait DurableViewOwnerV1<C, P, A, K>: Send + Sync {
         &self,
         root: &Blake2b256Hash,
     ) -> Result<(ViewBaseV1, Box<dyn HotStore<C, P, A, K>>), DurableBackendErrorV1>;
+
+    fn store_on(
+        &self,
+        base: ViewBaseV1,
+        cache: HotStoreState<C, P, A, K>,
+    ) -> Result<Box<dyn HotStore<C, P, A, K>>, DurableBackendErrorV1>
+    where
+        C: Eq + Hash,
+        P: Clone,
+        A: Clone,
+        K: Clone;
 }
 
 pub(crate) struct DurableViewV1<C, P, A, K> {
@@ -1200,6 +1211,7 @@ where
             .map_err(DurableBackendErrorV1::View)?;
         let probe = Arc::new(Self::lazy_store(
             DurableViewReaderV1::new(handle, resolved.roots()),
+            HotStoreState::default(),
             DurableJournalBaseV1 {
                 manifest: resolved.manifest(),
                 registry: view.generation_leases(),
@@ -1241,10 +1253,14 @@ where
             .published
             .read_handle(Some(target))
             .map_err(DurableBackendErrorV1::View)?;
-        Self::lazy_store(DurableViewReaderV1::new(handle, resolved.roots()), DurableJournalBaseV1 {
-            manifest: resolved.manifest(),
-            registry: self.generation_leases.clone(),
-        })
+        Self::lazy_store(
+            DurableViewReaderV1::new(handle, resolved.roots()),
+            HotStoreState::default(),
+            DurableJournalBaseV1 {
+                manifest: resolved.manifest(),
+                registry: self.generation_leases.clone(),
+            },
+        )
     }
 
     pub(crate) fn view_at(
@@ -1260,6 +1276,7 @@ where
             .map_err(DurableBackendErrorV1::View)?;
         let store = Self::lazy_store(
             DurableViewReaderV1::new(handle, resolved.roots()),
+            HotStoreState::default(),
             DurableJournalBaseV1 {
                 manifest: resolved.manifest(),
                 registry: self.generation_leases.clone(),
@@ -1268,16 +1285,32 @@ where
         Ok((ViewBaseV1::new(self.incarnation, resolved), store))
     }
 
+    fn store_on(
+        &self,
+        base: ViewBaseV1,
+        cache: HotStoreState<C, P, A, K>,
+    ) -> Result<Box<dyn HotStore<C, P, A, K>>, DurableBackendErrorV1> {
+        let (resolved, handle) = self
+            .published
+            .read_handle(Some(base.state().root()))
+            .map_err(DurableBackendErrorV1::View)?;
+        Self::lazy_store(
+            DurableViewReaderV1::new(handle, resolved.roots()),
+            cache,
+            DurableJournalBaseV1 {
+                manifest: resolved.manifest(),
+                registry: self.generation_leases.clone(),
+            },
+        )
+    }
+
     fn lazy_store(
         reader: DurableViewReaderV1<RSpaceSemanticProfile<C, P, A, K>>,
+        cache: HotStoreState<C, P, A, K>,
         base: DurableJournalBaseV1,
     ) -> Result<Box<dyn HotStore<C, P, A, K>>, DurableBackendErrorV1> {
-        HotStoreInstances::create_from_durable_reader(
-            Box::new(reader),
-            HotStoreState::default(),
-            base,
-        )
-        .map_err(DurableBackendErrorV1::HotStore)
+        HotStoreInstances::create_from_durable_reader(Box::new(reader), cache, base)
+            .map_err(DurableBackendErrorV1::HotStore)
     }
 }
 
@@ -1330,6 +1363,14 @@ where
     ) -> Result<(ViewBaseV1, Box<dyn HotStore<C, P, A, K>>), DurableBackendErrorV1> {
         Self::view_at(self, root)
     }
+
+    fn store_on(
+        &self,
+        base: ViewBaseV1,
+        cache: HotStoreState<C, P, A, K>,
+    ) -> Result<Box<dyn HotStore<C, P, A, K>>, DurableBackendErrorV1> {
+        Self::store_on(self, base, cache)
+    }
 }
 
 impl<C, P, A, K> DurableViewV1<C, P, A, K> {
@@ -1357,6 +1398,19 @@ impl<C, P, A, K> DurableViewV1<C, P, A, K> {
         root: &Blake2b256Hash,
     ) -> Result<(ViewBaseV1, Box<dyn HotStore<C, P, A, K>>), DurableBackendErrorV1> {
         self.owner.view_at(root)
+    }
+
+    pub(crate) fn store_on_base(
+        &self,
+        cache: HotStoreState<C, P, A, K>,
+    ) -> Result<Box<dyn HotStore<C, P, A, K>>, DurableBackendErrorV1>
+    where
+        C: Eq + Hash,
+        P: Clone,
+        A: Clone,
+        K: Clone,
+    {
+        self.owner.store_on(self.base(), cache)
     }
 
     pub(crate) fn record_base(&self, base: ViewBaseV1) {

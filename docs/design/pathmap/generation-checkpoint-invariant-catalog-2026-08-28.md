@@ -12518,9 +12518,10 @@ history that the store reads from: `HotStore::rebase_pending_deltas`. It
 computes what the function `rebase_journals` of the Rocq model
 [`RSpaceCallerAuthority.v`](../../../formal/rocq/stack_safe_pda/theories/RSpaceCallerAuthority.v)
 defines; the [caller-authority
-contract](#caller-authority-contract-2026-09-06) describes that model. No
-production code calls the operation yet. Its only planned caller is task
-`rspace-soft-revert-durable-rebase` (12429), which builds a store with
+contract](#caller-authority-contract-2026-09-06) describes that model. Its
+only production caller is the
+[durable soft-checkpoint revert](#durable-soft-checkpoint-revert-with-a-journal-rebase-2026-11-17)
+of task `rspace-soft-revert-durable-rebase` (12429), which builds a store with
 `create_from_durable_reader`, runs the rebase and installs the store only
 after the rebase has succeeded. The LMDB path keeps `restore_pending_deltas`,
 which installs captured journals as they are.
@@ -15567,6 +15568,329 @@ content before the fault.
 - the property registry: 326 bindings in 38 families, each ID bound once,
   each with a row of this catalog and a row of the derivation matrix.
 
+### Durable soft-checkpoint revert with a journal rebase (2026-11-17)
+
+Task 12429, leaf G20 `rspace-soft-revert-durable-rebase`, gives
+`revert_to_soft_checkpoint` of `RSpace` and of `ReplayRSpace` their durable
+mode. Before it, the revert of a durable space asked the space's
+[durable history repository](#durable-history-repository-2026-11-11) for a
+history reader at its root, which that repository refuses with
+`HistoryError::BackendMismatch(History)`, so every revert of a durable space
+returned that refusal, before its first change of the space. Ruling D5 of
+the operation gate's design requires every durable revert to rebase. The
+five pending journals of a soft checkpoint state how its records differ from
+the history that the store read when they were captured, and a hard
+checkpoint, a reset, or the passing of the soft checkpoint to another space
+can change that history before the revert. `revert_to_soft_checkpoint` in
+[`rspace.rs`](../../../rspace++/src/rspace/rspace.rs) and in
+[`replay_rspace.rs`](../../../rspace++/src/rspace/replay_rspace.rs) now builds
+a store that holds the soft checkpoint's records over the view's base,
+recomputes the five journals with `HotStore::rebase_pending_deltas` of the
+[hot-store journal rebase](#hot-store-journal-rebase-onto-the-receiving-history-2026-11-12)
+section, and installs the store, the event log and the produce counter only
+after both steps have succeeded. `ReportingRSpace` passes its revert to its
+replay space and so takes the same path. This section builds on the
+[durable reset and clear](#durable-reset-and-clear-as-view-local-operations-2026-11-17)
+section and on the rebase section, and uses their terms.
+
+No persisted byte, record kind, root, identity or wire message changes, and
+the crate gains no dependency. A space whose prefix kept the LMDB backend,
+the in-memory backend, and a durable space that `apply` built without
+`create` run the same statements of the revert as before: the revert tests
+one `Option` field, the space's durable view, and then takes the legacy
+path, which installs the captured journals as they are with
+`restore_pending_deltas`.
+
+**Terms.**
+
+| Term | Meaning |
+|---|---|
+| Soft checkpoint | A `SoftCheckpoint` value. `create_soft_checkpoint` copies the hot store's records into it (`cache_snapshot`), takes the space's event log and produce counter, which it leaves empty, and copies the store's five pending journals. The value holds no root, reader or lease. |
+| Captured member | As in the rebase section: a member for which the soft checkpoint's records hold a list, which may be empty. These are the members that the store had loaded or changed when the soft checkpoint was taken. The records also hold the installed continuations and joins. |
+| Receiving space | The space whose `revert_to_soft_checkpoint` runs: the space that took the soft checkpoint, or another space to which the value was passed. |
+| Receiving base | The state that the receiving space's durable view names as its base when the revert runs, which the space's creation, its last hard checkpoint or its last reset recorded. |
+| Overlay | As in the rebase section, over the receiving base: at a captured member the captured records, at every other member the records of the receiving base. |
+
+For a member $`m`$, write $`C`$ for the set of captured members,
+$`\kappa(m)`$ for the captured records of $`m`$ and $`\beta(m)`$ for the
+records of the receiving base at $`m`$. The overlay is
+
+```math
+\mathrm{overlay}(m) = \begin{cases} \kappa(m) & \text{if } m \in C, \\ \beta(m) & \text{otherwise.} \end{cases}
+```
+
+A member captured with an empty list is in $`C`$, so the overlay hides the
+records that the receiving base holds at it.
+
+**How a durable revert runs.** `revert_to_soft_checkpoint` takes the view
+gate for writing as its first statement, as before, and holds the guard
+until it returns. If the space holds a durable view, it then runs
+`revert_durable_view`, and the legacy statements do not run:
+
+```text
+revert_durable_view(view, s):             -- under the write guard of the view gate
+  store′ ← view.store_on_base(s.cache_snapshot)
+                                          -- one read handle on the view's base: lease the
+                                          --   current generation and resolve the base there
+                                          --   as the current or a retained state; then a lazy
+                                          --   hot store over that handle that holds s's
+                                          --   records, its journal detached at the base's
+                                          --   manifest; a refusal returns here, nothing changed
+  store′.rebase_pending_deltas(the five journals of s)
+                                          -- recompute the journals against store′'s own
+                                          --   reader, that is against the receiving base;
+                                          --   a refusal returns here, store′ and its lease
+                                          --   are dropped, nothing changed
+  install store′                          -- from here on no step returns an error
+  clear the cache of retained-set automata
+                                          -- RSpace only, as in its legacy revert
+  event log ← s.log
+  produce counter ← s.produce_counter
+  return Ok(())
+```
+
+`DurableViewV1::store_on_base`, in
+[`rspace_state_authority.rs`](../../../rspace++/src/rspace/state/rspace_state_authority.rs),
+asks the view's owner handle for a store on the view's base through the new
+trait method `DurableViewOwnerV1::store_on`. The owner slot implements it
+with the two steps of `view_at`: the published core's `read_handle` for the
+base's root, and the slot's private builder `lazy_store`, which calls
+`create_from_durable_reader`. `lazy_store` now takes the records that the
+store starts with: `store_on` passes the soft checkpoint's, and
+`view_store`, `view_at` and the probe store of the slot's constructor pass
+an empty set, so they build the same stores as before.
+`create_from_durable_reader` loads the records with `from_snapshot`, as the
+legacy revert's builder does, and detaches the journal at the base's
+manifest. Nothing in the revert asks the owner for an answer, takes the
+owner mutex, or writes or syncs a file. The revert records no base: the
+view's base is the state that the new store reads, so it stays as it was.
+The next hard checkpoint publishes the rebased journal from that base, as it
+publishes any other journal of the view.
+
+**A revert that does not succeed changes nothing.** The two steps that can
+refuse come before the first installation step, and both act on a store that
+only the revert holds: `store_on_base` returns a new store, and the rebase
+works on that store. A refusal of either step is returned unchanged, and the
+new store is dropped with its lease. The steps after the rebase return no
+error; they can only panic, on a poisoned lock.
+
+```text
+revert_to_soft_checkpoint(s) of a space with a durable view
+
+  take the view gate for writing
+        │
+        ▼
+  store′ ← store_on_base(s's records) ─── refused ───► return the refusal; the space is unchanged
+        │ built
+        ▼
+  rebase the five journals of s ────────── refused ───► return the refusal; the space is unchanged,
+  on store′                                             store′ and its lease are dropped
+        │ rebased
+        ▼
+  install store′, an empty automata cache (RSpace only), s's event log
+  and s's produce counter
+        │
+        ▼
+  return Ok(()); the view gate is released on every path
+```
+
+| Refusal | Step | Error of the revert |
+|---|---|---|
+| A base that is neither the current state nor a retained one of the catalog of the generation that the handle leases | the read handle of `store_on_base` | `HistoryError::RootError(UnknownRootError)` |
+| A manifest that cannot be read or does not match its root | the read handle | `HistoryError::RootError(KvStoreError)` or `HistoryError::RootError(CorruptRootCatalog)` |
+| A generation lease refused: a poisoned registry, a retired generation, or the overflow of the lease counter | the read handle | `HistoryError::RootError(KvStoreError)` with the text of the lease refusal |
+| A captured datum that the data index refuses while the store is built | `create_from_durable_reader` | `RSpaceError::DataIndexError` |
+| A captured journal key that names no member: refusals 1 to 3 of the rebase section | the rebase | `RSpaceError::JournalConflict` |
+| An error of the indexes that the store uses when it loads a member, a failed allocation among them | the rebase | the existing conversion into `RSpaceError` |
+
+The legacy revert builds its store with `from_snapshot` as well, but it
+panics where the durable revert returns `DataIndexError`. OG-37 forces the
+overflow of the lease counter and a malformed key of the captured data
+journal; no test of this section forces the other rows, and the rebase
+section's `a_malformed_captured_key_fails_closed_and_changes_nothing` forces
+refusals 1 to 3 on the operation itself.
+
+**Installation under the view gate.** The whole durable branch runs under
+the write guard that the revert takes as its first statement. The operations
+that take a read permit of the same gate do so before they read or write the
+space's hot store, event log or produce counter, so none of them runs on a
+space whose revert is under way, and a revert does not start while one of
+them runs. `revert_durable_view` is not `async`: once the revert holds the
+guard, the branch runs to its end in the same poll of the future, so a
+revert is either cancelled while it waits for the gate, before it has
+changed anything, or not at all. Besides the gate, the revert takes the
+standard-library locks of the space's own fields, as the legacy revert does,
+the short locks that the read handle takes inside the published core and the
+lease registry, and the state lock of the store that it builds, which no
+other thread can reach before the installation. It never takes the owner
+mutex: OG-37 holds that mutex while the revert runs, and the revert
+completes on its first poll. The operations that take no gate are outside
+this, on the durable route as on the legacy path and as for the reset:
+`get_data`, `get_waiting_continuations`, `get_joins`, `get_root` and
+`to_map` each read one field, so a sequence of them can observe a revert
+under way, for example a record of the superseded store and then one of the
+installed store, and `update_produce` rewrites matching produce events of
+the event log in place.
+
+**Model.** The owner model of the
+[view gates](#view-gates-owner-mutex-and-incarnations-2026-11-01) section
+has no step for the revert: soft-checkpoint restores, which task 7931
+forbids refusing by incarnation, are outside it, as are the operations of a
+view that read and write its store. The durable revert changes no variable
+of that model. It asks the owner for nothing, takes no owner mutex, keeps
+the view's base and the owner's root, and publishes nothing, and its read
+handle comes from the published core, which checks no incarnation. Its
+statements run under the write guard, every other statement that writes the
+space's state waits for the gate, with the exception named above, and what
+it reads outside the space, the receiving base named by its root and leased
+while it is read, does not change; by the reduction argument that the
+[durable hard checkpoint](#durable-hard-checkpoint-through-the-owner-2026-11-13)
+section gives for its installation, the revert is therefore one step of the
+view. That the step reaches the overlay, and that the next hard checkpoint
+publishes it, are properties of the Rust store and of the caller-authority
+model `RSpaceCallerAuthority.v`, whose capstones CA-23 to CA-28 OG-38
+witnesses on the durable path.
+
+**Leases.** The store that a revert installs holds one read handle and with
+it one generation lease, taken when the store is built. The lease names the
+generation that is current then, which is newer than that of the superseded
+store's lease when another view has published in between. The superseded
+store's lease is released when that store is dropped, which happens at the
+installation unless an operation that takes no gate still holds the store;
+OG-37 checks that the registry's count of active leases is the same after a
+revert as before it, and after each refused revert. The revert thus takes a
+lease of its own for the lifetime of its store. Request R2 of the
+[runtime request mapping](gc-protection-matrix-2026-10-01.md#runtime-request-mapping)
+states this since this task; until then it expected a wired revert to take
+no new pin. A read handle cannot be shared: it owns its lease and is not
+`Clone`, and the superseded store owns the reader that holds its handle,
+which a refused revert must leave in place.
+
+**Cost.** Above the legacy revert's steps after its history reader, a
+durable revert takes one read handle, with one lease and one resolution of
+the base, as each handle of a reset does. It builds the store from the
+captured records, in time linear in their number, as the legacy revert does,
+and runs the rebase, which calls the reader once for each member of its
+domain and is linear in the records that the base and the store hold at the
+captured members. No state is enumerated, so neither the time nor the memory
+of a revert grows with the contents of the state beyond the members that the
+soft checkpoint captured.
+
+| ID | Required property | Test |
+|---|---|---|
+| OG-37 | Revert across a hard checkpoint, then publication, cold reopen and reset. For a play space (`RSpace`) and for the replay space of a durable pair (`ReplayRSpace`), each on a store of its own, the space publishes a first state, runs a captured journal of one produce and two consumes, reads every member of the model's universe, and takes a soft checkpoint, whose event log holds one event per captured operation for the play space and none for the replay space. It then runs a superseding journal, which on the play space fires two COMMs on captured records, publishes it with a hard checkpoint, whose root differs from the first, and runs one more produce that it does not publish. While the test thread holds the owner mutex, the revert to the soft checkpoint completes on its first poll and returns `Ok`; the space's root and the published state stay those of the hard checkpoint, the space reads the model's contents of the soft checkpoint, the registry's count of active leases is unchanged, and the store directory is unchanged. The next hard checkpoint returns the soft checkpoint's event log and a root at which the store, the space and the published state hold the soft checkpoint's contents. After one more unpublished produce two reverts are refused, and each leaves the space's root, its reads, the published state, the lease count and the store directory as they were: a revert to a copy of the soft checkpoint whose data journal holds a malformed key, which the rebase refuses with `JournalConflict` after the store has been built, and a revert with the lease counter at its maximum, refused with `KvStoreError` holding the text of the counter's overflow. A soft checkpoint taken next holds the produce count of that produce, and for the play space its event; a revert to it, on the view's current base, succeeds and changes neither the reads, the roots nor the lease count, and the hard checkpoint after it returns that soft checkpoint's log and publishes the contents with the produce. After every view, the owner slot and the authority are dropped, a new authority over the directory opens at that last publication, and a reset to the root returned after the first revert reads the soft checkpoint's contents in the space and at that root. That root is the same for the play and the replay space, and equals the root of an independent run that builds the same contents in one segment on a new store. | `a_durable_revert_across_a_hard_checkpoint_publishes_the_soft_checkpoints_contents` |
+| OG-38 | Durable counterparts of CA-23 to CA-28: a revert restores the captured records over the receiving space's own base. The six members are the data channels `cached`, `cached-empty` and `uncached` and the receive channels `receive-cached`, `receive-cached-empty` and `receive-uncached`, on which a consume stores a continuation whose pattern no datum matches. A source space stores $`c`$ data on `cached` and $`c`$ continuations, each with its own body, on `receive-cached`, reads `cached`, `cached-empty`, and the continuations and joins of the two cached receive channels, and takes a soft checkpoint, which so captures `cached-empty` and `receive-cached-empty` as empty lists. The receiving space is the source itself, a space of another store to which the soft checkpoint is passed, or the source after another view of its store has published past its base. It stores $`l`$ data on each of `cached` and `uncached`, $`l`$ continuations on each of `receive-cached` and `receive-uncached`, one datum on `cached-empty` and one continuation on `receive-cached-empty`, and publishes them with a hard checkpoint; in the third case another view then publishes a datum and a continuation on the uncached members. The receiving space stores one more datum and continuation on those members without publishing them, and reverts. The revert returns `Ok`, keeps the space's root and the published state, and changes no file, and the space reads the overlay: the $`c`$ data and continuations of the source on the cached members, nothing on the two cached-empty members, and the $`l`$ published data and continuations of the receiving space on the uncached members, with joins exactly on the receive channels that hold continuations. A soft checkpoint taken next returns the event log and the produce counter of the source's soft checkpoint, and a second revert gives the same outcome and reads. In the seeded cases the revert then runs in its own thread under each of the sixteen directory failpoints, with the same outcome and reads, and each failpoint is still armed afterwards. The hard checkpoint after the revert returns the soft checkpoint's event log and publishes the overlay, at the root of an independent run that stores the overlay on a new store and publishes it. When the soft checkpoint was passed to another store, the source store's root, published state and files are as they were when it was taken, and the source then publishes its own records. Reopened after all its views are dropped, the receiving store opens at the published root and reads the overlay there and in its new space. Six seeded cases, each receiver with $`(c, l)`$ of $`(2, 3)`$ and $`(0, 1)`$, run for a play space and for a replay space, and 24 generated cases draw $`c`$ from 0 to 6, $`l`$ from 1 to 6, the receiver and the kind of space. | `durable_reverts_restore_captured_records_over_the_receiving_history` |
+
+The tests are in
+[`durable_soft_revert.rs`](../../../rspace++/tests/persistence/durable_soft_revert.rs).
+OG-37 reuses the model of contents, the operations, the observation of reads
+and the store fixtures of the hard checkpoint's tests, so its expected
+contents come from the model and not from the code under test. OG-38 states
+its expected reads directly as the overlay of the counts that it stored. It
+is the durable counterpart of the legacy witnesses
+`soft_restore_cross_hard_checkpoint_preserves_empty_and_missing_cache_distinction`
+and `transferred_soft_payload_preserves_receiving_authority_and_history` in
+[`storage_actions_test.rs`](../../../rspace++/tests/storage_actions_test.rs),
+whose values `before`, `later`, `receiving-history` and `must-be-hidden` it
+keeps, and it adds continuations and joins, the receiver behind the
+published state, the replay space, the failpoints, the hard checkpoint after
+the revert and the reopen. The capstones map onto its assertions as follows:
+CA-24 is the kept root, published state and files and the restored event log
+and produce counter; CA-26 and CA-27 are the reads of the captured and of
+the uncaptured members; CA-23 and CA-25 are the publication of the overlay
+at the independent root and the reopen, which need complete journals; CA-28
+is the unchanged source store of a passed soft checkpoint.
+
+**Not covered.**
+
+- The operations that take no gate, as described above.
+- A soft checkpoint that arrives through the FFI: `revert_to_soft_checkpoint`
+  in `rholang/src/lib.rs` builds one with five empty journals. The rebase
+  computes the journals from the records and the receiving base alone, which
+  OG-05 shows on the hot store; no test of this section passes such a value
+  through a durable space.
+- Counts at the `u64` boundary. OG-03 checks the rebase at the boundary
+  counts on the hot store; the tests of this section store at most six
+  records on a member.
+- Two continuations with one identity in one group. A group holds at most
+  one record for an identity, as the rebase section's *Terms* state, and two
+  identical consumes on one channel, with the same pattern and body, left
+  one waiting continuation in a durable space while these tests were
+  written. OG-38 therefore gives each continuation that it stores its own
+  body. Whether the legacy backends keep two was not checked.
+- The refusals of the table above that no test of this section forces.
+- Whether reclamation can remove the receiving base from the retained
+  states is not established, as for the reset. If it can, a later revert is
+  refused with `UnknownRootError` and changes nothing.
+
+**Red controls.** A red control puts one fault into the revert. The tests
+that state the faulted property must then fail, and every other test of the
+run must pass. Eight faults were each applied to one production file of the
+candidate tree, run once in debug against the two tests of this section, and
+removed. The failing tests of each run were predicted before the first run,
+and each prediction held. After each run the faulted file was restored and
+compared byte for byte with its content before the fault.
+
+| # | Fault | Tests that failed | Failure text |
+|---|---|---|---|
+| 1 | `RSpace::revert_durable_view` installs the store that it has built before it runs the rebase, and runs the rebase on the installed store. | OG-37 | `a revert whose rebase refused a malformed captured key changed the view's repository, the published state, the view's reads or its store lease` |
+| 2 | `RSpace::revert_durable_view` does not run the rebase. | OG-37, OG-38 | OG-37: `the hard checkpoint after a durable revert publishes the soft checkpoint's contents`. OG-38: `CA-25: the hard checkpoint after a durable revert published other contents than the overlay`. |
+| 3 | `RSpace::revert_durable_view` does not install the soft checkpoint's produce counter. | OG-38 | `CA-24: a durable revert did not restore the soft checkpoint's event log and produce counter` |
+| 4 | Fault 1 in `ReplayRSpace::revert_durable_view`. | OG-37 | As under fault 1. |
+| 5 | Fault 2 in `ReplayRSpace::revert_durable_view`. | OG-37, OG-38 | As under fault 2. |
+| 6 | Fault 3 in `ReplayRSpace::revert_durable_view`. | OG-38 | As under fault 3. |
+| 7 | The owner slot's `store_on` takes its read handle on the published state (`read_handle(None)`) in place of the view's base. | OG-38 | `CA-26 and CA-27: a durable revert reads other records than the captured records over the receiver's own base` |
+| 8 | `RSpace::revert_durable_view` does not install the soft checkpoint's event log. | OG-37, OG-38 | OG-37: `the hard checkpoint after a revert returns the soft checkpoint's event log`. OG-38: as under fault 3. |
+
+Fault 1 is the order of the installation. Under it the revert to the copy
+of the soft checkpoint whose data journal holds a malformed key builds its
+store, installs it, and is then refused by the rebase with
+`JournalConflict`. The refused revert thus leaves the space reading the
+soft checkpoint's contents in place of its own, which hold one more datum,
+produced after the space's last hard checkpoint. OG-38 passes under faults
+1 and 4, because none of its reverts is refused, so the order of the
+installation is not observable in it. Fault 2 shows the rebase. The store
+keeps the empty journal that `create_from_durable_reader` gives it, so its
+reads are the overlay, but the next hard checkpoint publishes the view's
+base unchanged. In OG-37 that base is the superseded state. In OG-38's
+first case, whose receiving space is the source, it holds the captured
+records together with the receiving space's own, because that space's hard
+checkpoint published the records that were still pending when the soft
+checkpoint was taken. Faults 3, 6 and 8 show the restored produce counter
+and event log: a soft checkpoint taken after the revert returns the
+receiving space's own counter or log in place of the soft checkpoint's, and
+under fault 8 so does the hard checkpoint after the revert in OG-37. OG-37
+does not observe the counter, because a hard checkpoint, which clears it,
+follows each of its successful reverts. Fault 7 shows the base: in the case
+whose receiving space is behind the published state, the store reads on the
+uncached members the records that the other view published, which the
+receiving space's own base does not hold. OG-37 passes under it, because at
+each of its reverts the view's base is the published state: only the
+reverting space publishes on its store. The replay space does not append to
+its event log, so the replay counterpart of fault 8 keeps the empty log
+that the soft checkpoint holds; it is an equivalent mutant and was not run.
+
+**Verification record.** Each command ran once on the candidate tree, which
+the task's author built on commit `d020d6497`; the counts therefore do not
+include the tests and bindings of the two preceding sections:
+
+- the focused list, `cargo test --locked --offline -j 8 -p rspace_plus_plus
+  --lib` with the filters `durable_replay_checkpoint::`,
+  `durable_rspace_reset::`, `durable_rspace_checkpoint::`,
+  `durable_authority_backend::`, the manifest test,
+  `hot_store::journal_rebase_tests::` and `durable_soft_revert::`: 32
+  passed, 0 failed, 0 ignored, in debug and in release;
+- the whole library target of `rspace_plus_plus`: 1126 tests, 1113 passed,
+  0 failed, 13 ignored, in debug and in release;
+- `cargo clippy --locked --offline -j 8 -p rspace_plus_plus --all-targets`:
+  exit status 0 and no diagnostic in a file that this task changes;
+- `cargo test --locked --offline -j 8 -p rspace_plus_plus --test
+  concurrent_rspace_architecture_repro_tests`: 6 passed;
+- the property registry: 326 bindings in 38 families, each ID bound once,
+  each with a row of this catalog and a row of the derivation matrix.
+
+The owner model is unchanged and was not run for this task.
+
 ## Formal-to-executable derivation matrix
 
 Classification is explicit: **D** is directly entailed at the model's abstraction level, **P** is partially entailed with concrete executable refinement obligations, and **E** is executable-only. `EXEC_ONLY` is deliberate rather than a missing citation. A campaign-complete report may contain D, P, and E rows, but no unresolved mismatch class.
@@ -15902,6 +16226,8 @@ Classification is explicit: **D** is directly entailed at the model's abstractio
 | PI-08 | `EXEC_ONLY` | `EXEC_ONLY` | E | Executable-only (task 14426): a publication of held channels and groups appends nothing and adds no sync, and a sync owed after a failure is paid once, on a reopened handle, before the next append. No model of this matrix counts the writes and syncs of one file. |
 | OG-35 | `OwnerRootIsLastPublication` | `EXEC_ONLY` | P | Partially entailed (task 12427): `OwnerRootIsLastPublication` requires the owner's root to be the target of the last publication, and `ResetView` changes only the base of its view, whichever view it resets; a durable reset, clear or `rig_and_reset` of a replay space is that step on the replay space's view, and the fault "reset-moves-owner" violates the invariant in one step. That these operations perform no write and no sync under each of the sixteen directory failpoints and leave the store directory and the published state unchanged, that they reach the contents of each retained root, and that one that does not succeed changes nothing, are the executable refinement obligation. The model has no store files, syncs, store genesis, leases or replay data. |
 | OG-45 | `PublishedSuccessorIsOfViewBase` | `EXEC_ONLY` | P | Partially entailed (task 12427): the invariant requires the target of a pending record to be `Succ(base, view)`, a function of the record's own base and view; after `rig_and_reset` of a replay space the base is the start root that its view-local reset recorded, whatever state is current, and the view is the journal of the replayed operations. That such a replay space returns the play's root from a start root that is not the store's current state, by a publication from that base when the owner's memo is disabled and from the memo otherwise, is the executable refinement obligation. That `rig_and_reset` loads the log and that the replay's operations have the play's effects are properties of the Rust replay space, which the owner model does not represent. |
+| OG-37 | `EXEC_ONLY` | `EXEC_ONLY` | E | Executable-only (task 12429): after a durable revert across a hard checkpoint a space reads the soft checkpoint's contents, and the hard checkpoint after it publishes them at the root of an independent run that builds them directly, which a reopened store reaches by a reset; a revert whose read handle or rebase is refused changes nothing, and a revert does not wait for the owner mutex. The owner model has no contents, journals or soft checkpoints: soft-checkpoint restores are outside it, as the bounded scope of the view gates section states, and the revert changes none of its variables. That the revert does not wait for the owner mutex is checked by the test, not by the model. |
+| OG-38 | `EXEC_ONLY` | `EXEC_ONLY` | E | Executable-only (task 12429): a durable revert shows and publishes the overlay of the captured records over the receiving space's own base, keeps the space's root, the published state and the store files, restores the event log and the produce counter, and leaves the source store of a passed soft checkpoint unchanged. The row witnesses on the durable path the caller registry's CA-23 to CA-28, `every_legacy_overlay_with_refined_journals_has_a_permitted_restore`, `soft_restore_preserves_durable_authority_log_and_counter`, `soft_restore_requires_receiving_history_and_complete_journals`, `captured_values_override_current_history`, `uncaptured_values_use_receiving_history` and `payload_transfer_never_transfers_mutation_authority` of `RSpaceCallerAuthority.v`; this matrix does not cite them, for the reason given at VR-01. The owner model has no contents or soft checkpoints. |
 
 ## Generator discipline
 
@@ -17557,8 +17883,8 @@ written on 2026-09-06).
 | CA-26 | `captured_values_override_current_history` | Cross-hard and transferred-payload fixtures plus generated multiplicities, including captured empty. |
 | CA-27 | `uncaptured_values_use_receiving_history` | The same fixtures require uncaptured channels to read the receiving current history rather than captured history. |
 | CA-28 | `payload_transfer_never_transfers_mutation_authority` | Old-permit restore control; 7932 validates fresh receiver permits and rejects stale writer/receipt resurrection. |
-| CA-29 | `rebased_journal_reconstructs_exact_restored_count` | `caller_contract_count_rebase_is_exact_over_full_u64_domain` checks the scalar refinement. The reconstruction over the keys of the three count journals is the hot-store witness of CA-37 together with that of CA-39. Its use by the durable soft-checkpoint revert remains 7931 (`rspace-soft-revert-durable-rebase`). |
-| CA-30 | `rebased_journal_has_no_underflow_or_intermediate_overflow` | The same arbitrary-u64 property uses checked subtraction/addition. The production operation `rebase_pending_deltas` takes each addition and removal from a truncating `Bag` subtraction and records it through `BagDelta::record_addition` and `BagDelta::record_removal`, which return an error instead of wrapping; the hot-store witness of CA-39 runs it at the `u64` boundary counts. Its use by the durable soft-checkpoint revert remains 7931. |
+| CA-29 | `rebased_journal_reconstructs_exact_restored_count` | `caller_contract_count_rebase_is_exact_over_full_u64_domain` checks the scalar refinement. The reconstruction over the keys of the three count journals is the hot-store witness of CA-37 together with that of CA-39. The durable soft-checkpoint revert uses it since task 12429 (`rspace-soft-revert-durable-rebase`); OG-37 and OG-38 run that revert with counts of at most six. |
+| CA-30 | `rebased_journal_has_no_underflow_or_intermediate_overflow` | The same arbitrary-u64 property uses checked subtraction/addition. The production operation `rebase_pending_deltas` takes each addition and removal from a truncating `Bag` subtraction and records it through `BagDelta::record_addition` and `BagDelta::record_removal`, which return an error instead of wrapping; the hot-store witness of CA-39 runs it at the `u64` boundary counts. The durable soft-checkpoint revert uses it since task 12429; OG-37 and OG-38 do not run that revert at the boundary counts. |
 | CA-31 | `resolved_namespace_encoding_is_injective` | LMDB witness `scope_layout_namespace_matches_framed_reference` in `rspace++/tests/state/atomic_state_authority.rs`. A layout is an authority's logical prefix with its history, roots and cold database names, and its migration namespace is the byte string computed from those four names. For generated layouts an independent decoder recovers the four names from the namespace, appending a character to any one name changes the namespace, and the default `rspace` and `eval` layouts keep their prefix as namespace, which differs from each generated one. |
 | CA-32 | `rejected_scope_performs_no_database_open` | LMDB witness `scope_layout_preflight_refuses_before_open` in `rspace++/tests/state/atomic_state_authority.rs`: sixteen invalid database mappings, each tried once by acquiring the authority and once by opening an ordinary store, are refused, and the directory that would hold the LMDB environments is never created. The cases include each ground on which the model refuses a mapping except a name whose length does not fit its length field, which a Rust length cannot reach. |
 | CA-33 | `disjoint_physical_footprints_preserve_other_content` | LMDB witnesses `scope_layout_generated_mutations_preserve_other_scopes` and `scope_layout_disjoint_checkpoints_and_reopen` in `rspace++/tests/state/atomic_state_authority.rs`: two authorities keep differently named databases in one LMDB environment. In the first test every generated checkpoint committed to one authority leaves the whole history, roots and cold contents of the other unchanged; in the second a checkpoint of each leaves the other's roots unchanged, and neither cold store holds the other's leaf. |

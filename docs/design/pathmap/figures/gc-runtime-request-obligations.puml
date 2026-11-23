@@ -69,7 +69,7 @@ Cas -[#1565C0]> View : evaluate the deploy
 View -[#2E7D32]> Core : a cache miss reads the base through the handle
 alt the deploy failed
 Cas -[#1565C0]> View : revert_to_soft_checkpoint(value)
-View -[#2E7D32]-> View : rebuild the store over the same reader and\nrebase the journals; no new lease\n<i>rspace-soft-revert-durable-rebase</i>
+View -[#E65100]-> Core : read_handle(base of the view) for the store that the revert builds;\nrebase the journals, install the store, drop the replaced store's handle\n<i>rspace-soft-revert-durable-rebase</i>
 end
 end
 

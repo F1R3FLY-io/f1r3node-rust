@@ -462,6 +462,9 @@ where
         let _operation_guard = self.operation_gate.write().await;
         let _span =
             tracing::info_span!(target: "f1r3fly.rspace", REVERT_SOFT_CHECKPOINT_SPAN).entered();
+        if let Some(view) = self.durable_view.as_deref() {
+            return self.revert_durable_view(view, checkpoint);
+        }
         let history = self.get_history_repository();
         let history_reader = history.get_history_reader(&history.root())?;
         let hot_store = HotStoreInstances::create_from_hs_and_hr(
@@ -960,6 +963,26 @@ where
         self.retained_set_automata.clear();
         view.record_base(base);
         self.restore_installs();
+        Ok(())
+    }
+
+    fn revert_durable_view(
+        &self,
+        view: &DurableViewV1<C, P, A, K>,
+        checkpoint: SoftCheckpoint<C, P, A, K>,
+    ) -> Result<(), RSpaceError> {
+        let reverted = view.store_on_base(checkpoint.cache_snapshot)?;
+        reverted.rebase_pending_deltas(
+            &checkpoint.pending_data_delta,
+            &checkpoint.pending_continuation_delta,
+            &checkpoint.pending_continuation_content,
+            &checkpoint.pending_continuation_source_bytes,
+            &checkpoint.pending_join_delta,
+        )?;
+        *self.store.write().expect("store write lock") = Arc::new(reverted);
+        self.retained_set_automata.clear();
+        *self.event_log.lock().expect("event log lock") = checkpoint.log;
+        *self.produce_counter.lock().expect("produce counter lock") = checkpoint.produce_counter;
         Ok(())
     }
 

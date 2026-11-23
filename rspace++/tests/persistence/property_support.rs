@@ -522,6 +522,8 @@ pub(super) const PROPERTY_BINDINGS: &[(&str, &str)] = &[
     ("PI-08", "a_publication_of_known_channels_appends_nothing_and_adds_no_sync"),
     ("OG-35", "a_replay_reset_clear_and_rig_reach_each_retained_state_and_write_nothing"),
     ("OG-45", "a_rig_and_reset_to_a_superseded_start_root_replays_to_the_plays_root"),
+    ("OG-37", "a_durable_revert_across_a_hard_checkpoint_publishes_the_soft_checkpoints_contents"),
+    ("OG-38", "durable_reverts_restore_captured_records_over_the_receiving_history"),
 ];
 
 pub(super) fn binding_map() -> BTreeMap<&'static str, &'static str> {

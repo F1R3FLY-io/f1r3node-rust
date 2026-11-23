@@ -89,3 +89,4 @@ mod durable_replay_checkpoint;
 #[cfg(unix)]
 mod preimage_publication;
 mod durable_replay_reset;
+mod durable_soft_revert;
