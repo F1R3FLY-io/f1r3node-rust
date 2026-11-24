@@ -170,6 +170,16 @@ pub struct ApiServer {
 pub struct Storage {
     #[serde(rename = "data-dir")]
     pub data_dir: PathBuf,
+    #[serde(rename = "rspace-backend", default)]
+    pub rspace_backend: RSpaceBackend,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum RSpaceBackend {
+    #[default]
+    Lmdb,
+    Durable,
 }
 
 /// TLS configuration
@@ -420,6 +430,115 @@ where D: serde::Deserializer<'de> {
         BytesIn::Num(n) => Ok(n),
         BytesIn::Str(s) => {
             parse_bytes(&s).ok_or_else(|| D::Error::custom(format!("invalid byte size {s:?}")))
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{NodeConf, RSpaceBackend};
+    use crate::rust::configuration::EMBEDDED_DEFAULTS;
+
+    const BACKEND_KEY: &str = "rspace-backend";
+
+    fn parse(documents: &[&str]) -> Result<NodeConf, String> {
+        documents
+            .iter()
+            .try_fold(hocon::HoconLoader::new(), |loader, document| {
+                loader.load_str(document)
+            })
+            .map_err(|error| error.to_string())?
+            .resolve()
+            .map_err(|error| error.to_string())
+    }
+
+    fn is_backend_assignment(line: &str) -> bool { line.trim_start().starts_with(BACKEND_KEY) }
+
+    fn defaults_with_backend(value: Option<&str>) -> String {
+        EMBEDDED_DEFAULTS
+            .lines()
+            .filter_map(|line| match (is_backend_assignment(line), value) {
+                (false, _) => Some(line.to_owned()),
+                (true, Some(value)) => Some(format!("{BACKEND_KEY} = {value}")),
+                (true, None) => None,
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    #[test]
+    fn the_rspace_backend_defaults_to_lmdb_and_a_configuration_without_it_parses() {
+        assert_eq!(RSpaceBackend::default(), RSpaceBackend::Lmdb);
+
+        let assignments = EMBEDDED_DEFAULTS
+            .lines()
+            .filter(|line| is_backend_assignment(line))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            assignments,
+            ["  rspace-backend = lmdb"],
+            "the embedded defaults assign the backend once, to lmdb",
+        );
+        let defaults = parse(&[EMBEDDED_DEFAULTS]).expect("the embedded defaults parse");
+        assert_eq!(defaults.storage.rspace_backend, RSpaceBackend::Lmdb);
+
+        let without_the_key = defaults_with_backend(None);
+        assert_eq!(
+            without_the_key.lines().count() + 1,
+            EMBEDDED_DEFAULTS.lines().count(),
+            "exactly the assignment is removed",
+        );
+        let absent = parse(&[&without_the_key])
+            .expect("a configuration without storage.rspace-backend parses");
+        assert_eq!(absent.storage.rspace_backend, RSpaceBackend::Lmdb);
+        assert_eq!(format!("{absent:?}"), format!("{defaults:?}"));
+
+        for durable in ["durable", "\"durable\""] {
+            let selected = parse(&[&defaults_with_backend(Some(durable))])
+                .expect("durable is a name of the backend");
+            assert_eq!(selected.storage.rspace_backend, RSpaceBackend::Durable);
+        }
+        let lmdb = parse(&[&defaults_with_backend(Some("\"lmdb\""))])
+            .expect("lmdb is a name of the backend");
+        assert_eq!(lmdb.storage.rspace_backend, RSpaceBackend::Lmdb);
+
+        let file_with_the_key = parse(&[EMBEDDED_DEFAULTS, "storage { rspace-backend = durable }"])
+            .expect("a configuration file over the defaults may select the durable backend");
+        assert_eq!(
+            file_with_the_key.storage.rspace_backend,
+            RSpaceBackend::Durable
+        );
+        let file_without_the_key =
+            parse(&[EMBEDDED_DEFAULTS, "storage { data-dir = \"elsewhere\" }"])
+                .expect("a configuration file over the defaults may leave the backend to them");
+        assert_eq!(
+            file_without_the_key.storage.data_dir,
+            std::path::PathBuf::from("elsewhere")
+        );
+        assert_eq!(
+            file_without_the_key.storage.rspace_backend,
+            RSpaceBackend::Lmdb
+        );
+
+        let misspelt = parse(&[&defaults_with_backend(Some("durabel"))])
+            .expect_err("a misspelt backend is refused");
+        assert!(
+            misspelt.contains(BACKEND_KEY)
+                && misspelt.contains("unknown variant `durabel`, expected `lmdb` or `durable`"),
+            "{misspelt}",
+        );
+        for refused in [
+            "LMDB",
+            "Durable",
+            "legacy",
+            "\"\"",
+            "true",
+            "1",
+            "[durable]",
+        ] {
+            let error = parse(&[&defaults_with_backend(Some(refused))])
+                .expect_err("a value other than the two names is refused");
+            assert!(error.contains(BACKEND_KEY), "{refused}: {error}");
         }
     }
 }

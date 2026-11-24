@@ -22,12 +22,16 @@ use comm::rust::rp::connect::ConnectionsCell;
 use comm::rust::transport::transport_layer::TransportLayer;
 use models::rust::block_hash::BlockHash;
 use models::rust::casper::protocol::casper_message::{ApprovedBlock, BlockMessage};
+use rspace_plus_plus::rspace::shared::key_value_store_manager::{
+    KeyValueStoreManager, RSpaceBackendSelection,
+};
 use shared::rust::shared::f1r3fly_events::F1r3flyEvents;
 use tokio::sync::{mpsc, oneshot, RwLock};
 use tracing::{debug, info, trace, warn};
 
 use crate::rust::api::admin_web_api::AdminWebApi;
 use crate::rust::api::web_api::WebApi;
+use crate::rust::configuration::model::RSpaceBackend;
 use crate::rust::configuration::NodeConf;
 use crate::rust::runtime::api_servers::APIServers;
 use crate::rust::runtime::node_runtime::{CasperLoop, EngineInit};
@@ -46,6 +50,22 @@ type ProposerQueueEntry = (
 fn proposer_queue_max_pending() -> usize { PROPOSER_QUEUE_MAX_PENDING }
 
 fn block_processor_queue_max_pending() -> usize { BLOCK_PROCESSOR_QUEUE_MAX_PENDING }
+
+async fn select_configured_rspace_backend(
+    store_manager: &mut impl KeyValueStoreManager,
+    backend: RSpaceBackend,
+) -> Result<(), CasperError> {
+    let selection = match backend {
+        RSpaceBackend::Lmdb => RSpaceBackendSelection::Legacy,
+        RSpaceBackend::Durable => RSpaceBackendSelection::Durable,
+    };
+    store_manager
+        .select_rspace_backend("rspace", selection)
+        .await
+        .map_err(|e| CasperError::Other(format!("Failed to select the RSpace backend: {}", e)))?;
+    info!(rspace_backend = ?backend, "Selected the RSpace backend");
+    Ok(())
+}
 
 pub async fn setup_node_program<T: TransportLayer + Send + Sync + Clone + 'static>(
     rp_connections: ConnectionsCell,
@@ -99,6 +119,7 @@ pub async fn setup_node_program<T: TransportLayer + Send + Sync + Clone + 'stati
 
         new_key_value_store_manager(conf.storage.data_dir, None)
     };
+    select_configured_rspace_backend(&mut rnode_store_manager, conf.storage.rspace_backend).await?;
 
     // Block storage
     let block_store = {
@@ -1006,5 +1027,100 @@ async fn handle_block_finalized(
                 "Block report pre-cache skipped (expected on validators)"
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use casper::rust::test_utils::util::rholang::resources::{
+        create_persisted_temp_dir, mk_test_rnode_store_manager,
+    };
+    use rspace_plus_plus::rspace::shared::lmdb_dir_store_manager::DURABLE_RSPACE_DIRECTORY_NAME;
+
+    use super::*;
+
+    #[tokio::test]
+    async fn the_configured_backend_is_selected_for_the_rspace_stores_before_their_first_use() {
+        let durable_dir = create_persisted_temp_dir("node-rspace-backend-durable-");
+        let mut durable = mk_test_rnode_store_manager(durable_dir.clone());
+        select_configured_rspace_backend(&mut durable, RSpaceBackend::Durable)
+            .await
+            .expect("an unused store manager accepts the durable selection");
+        assert!(
+            !durable_dir.join("rspace").exists(),
+            "a selection creates nothing"
+        );
+        durable
+            .r_space_stores()
+            .await
+            .expect("the RSpace stores open on the durable backend");
+        let durable_store = durable_dir
+            .join("rspace")
+            .join(DURABLE_RSPACE_DIRECTORY_NAME);
+        assert!(
+            durable_store.is_dir(),
+            "the durable store directory of the RSpace state exists"
+        );
+        let rspace_entries = std::fs::read_dir(durable_dir.join("rspace"))
+            .expect("the directory of the rspace prefix is readable")
+            .map(|entry| {
+                entry
+                    .expect("an entry of the rspace prefix is readable")
+                    .file_name()
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            rspace_entries,
+            [std::ffi::OsString::from(DURABLE_RSPACE_DIRECTORY_NAME)],
+            "no LMDB environment of the RSpace state is opened",
+        );
+        durable
+            .eval_stores()
+            .await
+            .expect("the eval stores open on LMDB");
+        assert!(durable_dir.join("eval/history/data.mdb").is_file());
+        assert!(!durable_dir
+            .join("eval")
+            .join(DURABLE_RSPACE_DIRECTORY_NAME)
+            .exists());
+
+        let lmdb_dir = create_persisted_temp_dir("node-rspace-backend-lmdb-");
+        let mut lmdb = mk_test_rnode_store_manager(lmdb_dir.clone());
+        select_configured_rspace_backend(&mut lmdb, RSpaceBackend::Lmdb)
+            .await
+            .expect("an unused store manager accepts the LMDB selection");
+        assert!(
+            !lmdb_dir.join("rspace").exists(),
+            "a selection creates nothing"
+        );
+        lmdb.r_space_stores()
+            .await
+            .expect("the RSpace stores open on LMDB");
+        assert!(lmdb_dir.join("rspace/history/data.mdb").is_file());
+        assert!(!lmdb_dir
+            .join("rspace")
+            .join(DURABLE_RSPACE_DIRECTORY_NAME)
+            .exists());
+
+        let late_dir = create_persisted_temp_dir("node-rspace-backend-late-");
+        let mut late = mk_test_rnode_store_manager(late_dir.clone());
+        late.r_space_stores()
+            .await
+            .expect("the RSpace stores open without a selection");
+        let refusal = select_configured_rspace_backend(&mut late, RSpaceBackend::Durable)
+            .await
+            .expect_err("a durable selection after the first use is refused");
+        assert_eq!(
+            refusal.to_string(),
+            "Other error: Failed to select the RSpace backend: RSpace backend of prefix rspace is \
+             fixed as Legacy and cannot become Durable",
+        );
+        assert!(!late_dir
+            .join("rspace")
+            .join(DURABLE_RSPACE_DIRECTORY_NAME)
+            .exists());
+        select_configured_rspace_backend(&mut late, RSpaceBackend::Lmdb)
+            .await
+            .expect("the selection that the first use recorded is accepted");
     }
 }

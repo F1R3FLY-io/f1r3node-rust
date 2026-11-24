@@ -5913,8 +5913,10 @@ record's last four bytes are always zero: the checksum is a `u32` encoded as a
   with glibc and Apple refuse the rename as `Unsupported`, and the Apple
   branch is not compiled in CI.
 - A torn record written by an earlier binary stays fail-closed. None is
-  expected to exist, because the durable backend has no production caller yet
-  (an inference).
+  expected to exist, because the durable backend had no production caller
+  before the
+  [node configuration switch](#node-configuration-switch-for-the-rspace-backend-2026-11-23)
+  of task 12430, which is later than this slice (an inference).
 - The record under the final name keeps its name, its 88 bytes and its
   format, and no identity changes. The one new name, `reclaim.v1.tmp`, exists
   only before the CAS; a binary built before the fix never opens it, because
@@ -12148,8 +12150,9 @@ The durable backend of the previous section has a constructor and, until
 this slice, no production caller. This slice, leaf G12 of the operation gate
 (task 12421), lets a caller tell a store manager, per store prefix and before
 the prefix is first used, that the prefix's RSpace state lives in the durable
-store instead of LMDB. No production code makes that call yet: the node's
-call is task `rspace-node-durable-backend-switch`.
+store instead of LMDB. When this slice landed, no production code made that
+call. The node makes it since task 12430; see the
+[node configuration switch](#node-configuration-switch-for-the-rspace-backend-2026-11-23).
 
 Three terms are used below.
 
@@ -12327,7 +12330,10 @@ nor a prefix whose LMDB authority has been opened.
 
 **Not in this slice.**
 
-- No production code selects `Durable`.
+- No production code selects `Durable` in this slice. The node's selection
+  is the
+  [node configuration switch](#node-configuration-switch-for-the-rspace-backend-2026-11-23)
+  of task 12430.
 - The constructor is called in the form it has in the previous section;
   task `rspace-hard-checkpoint-durable-wiring` later replaces its limits by
   the limits of a view checkpoint (see
@@ -16750,10 +16756,13 @@ then compared byte for byte with its copy from before the fault:
   reader; PI-08 checks it on the published core.
 - The panics of the generic reads and of the base reader when the view's
   read fails.
-- Casper's use of the readers. No crate outside `rspace_plus_plus` selects
-  the durable backend, so the block computation and the merger do not run on
-  a durable reader in this task; the records that a durable merge writes
-  back belong to task `rspace-durable-merge-checkpoint`.
+- Casper's use of the readers. When this task landed, no crate outside
+  `rspace_plus_plus` selected the durable backend. Since the
+  [node configuration switch](#node-configuration-switch-for-the-rspace-backend-2026-11-23)
+  of task 12430 the node can select it for the store that Casper's runtime
+  manager receives, and still no test runs the block computation or the
+  merger on a durable reader; the records that a durable merge writes back
+  belong to task `rspace-durable-merge-checkpoint`.
 - A space without a durable view that now completes its `spawn`, `reset`,
   `clear` or soft-checkpoint revert, as described above; no test of this
   task runs one.
@@ -17030,9 +17039,11 @@ what OG-36 compares: `durable_view_for_test` of each of the two spaces, and
   section leaves open whether reclamation can remove the store genesis from
   the retained states. If it can, the spawn of a space that stands at the
   store genesis is refused with `UnknownRootError` and changes nothing.
-- Casper's runtimes. No crate outside `rspace_plus_plus` selects the
-  durable backend, so `spawn_runtime` and `spawn_replay_runtime` do not run
-  on a durable space in this task.
+- Casper's runtimes. When this task landed, no crate outside
+  `rspace_plus_plus` selected the durable backend. Since the
+  [node configuration switch](#node-configuration-switch-for-the-rspace-backend-2026-11-23)
+  of task 12430 the node can select it, and still no test runs
+  `spawn_runtime` or `spawn_replay_runtime` on a durable space.
 
 **Red controls.** A red control puts one fault into the spawn. The tests
 that state the faulted property must then fail, and every other test of the
@@ -17100,6 +17111,320 @@ OG-36 reports the run after 30 seconds.
   each with a row of this catalog and a row of the derivation matrix.
 
 The owner model is unchanged and was not run for this task.
+
+### Node configuration switch for the RSpace backend (2026-11-23)
+
+The
+[durable backend selection](#durable-backend-selection-per-store-prefix-2026-11-12)
+gave the store manager a selection per store prefix and left it without a
+production caller. This slice, leaf G21 of the operation gate (task 12430,
+`rspace-node-durable-backend-switch`), adds that caller. The node's
+configuration gains one key, `storage.rspace-backend`, which names the
+backend of the node's RSpace state, and the node's startup hands the
+configured value to its store manager before it requests any store. The key
+defaults to `lmdb`, so a node whose configuration does not name the key
+selects what it used before this slice. The value `durable` exists for the
+integration work of the tasks named under "Not in this slice" and is not
+supported for production use.
+
+*Store manager*, *store prefix*, *first use* and *selection* keep the meaning
+that the selection section gives them. Four more terms are used below.
+
+- The **embedded defaults** are the file
+  [`defaults.conf`](../../../node/src/main/resources/defaults.conf), which is
+  compiled into the node's binary as the constant `EMBEDDED_DEFAULTS` of
+  [`configuration/mod.rs`](../../../node/src/rust/configuration/mod.rs). The
+  file is written in HOCON (Human-Optimized Config Object Notation), the
+  configuration format that the
+  [`hocon`](https://docs.rs/hocon/0.9.0/hocon/) crate parses.
+- The **configuration file** is the optional file `rnode.conf` of the
+  profile's data directory, or the file that the option `--config-file`
+  names.
+- The **merged document** is what the node parses: the embedded defaults
+  with the configuration file loaded over them. A key of the file replaces
+  the same key of the defaults, and every other key keeps the value of the
+  defaults.
+- The **node configuration** is the value of type `NodeConf` of
+  [`model.rs`](../../../node/src/rust/configuration/model.rs) that `serde`
+  builds from the merged document.
+
+**The key.** `storage.rspace-backend` has two values:
+
+| Value | `RSpaceBackend` | Selection for the prefix `rspace` | Where the node's RSpace state lives |
+|---|---|---|---|
+| `lmdb`, the default | `Lmdb` | `RSpaceBackendSelection::Legacy` | The LMDB environments `rspace/history` and `rspace/cold` of the data directory, as before this slice. |
+| `durable` | `Durable` | `RSpaceBackendSelection::Durable` | The durable store in the directory `rspace/durable` of the data directory. |
+
+`Storage`, the type of the `storage` block, gains the field
+`rspace_backend: RSpaceBackend` with
+`#[serde(rename = "rspace-backend", default)]`, and the new enum
+`RSpaceBackend` carries `#[serde(rename_all = "lowercase")]` and
+`#[default]` on `Lmdb`. The two names are therefore matched exactly and in
+lowercase, and a name can be written bare or in quotes. Any other string, a
+number, a boolean and a list are refused when the merged document is
+parsed, which is before the node opens any store, with an error that names
+the key. OG-40 requires this of another spelling, of another case, of the
+empty string, of `1`, of `true` and of `[durable]`, and a misspelt name is
+answered with `` unknown variant `durabel`, expected `lmdb` or `durable` ``.
+No test covers an object as the value; "Not covered" below says what the
+`hocon` crate does with one. This slice adds no command-line option for
+the key.
+
+**Two statements of the default.** The default is stated twice, and each
+statement has a reader of its own.
+
+1. The embedded defaults assign `rspace-backend = lmdb`. The merged
+   document therefore always holds the key, and this line is the one that an
+   operator reads. Its comment names both values, says that the durable
+   store is not supported for production use and that the two stores hold
+   separate states, and says that the store of the Rholang evaluator is
+   always LMDB.
+2. The field has a `serde` default, and `RSpaceBackend::default()` is
+   `Lmdb`. This is what lets a document without the key parse. The node
+   never parses such a document, because of statement 1. A program that
+   builds a `NodeConf` from a document of its own does, for example a test,
+   or a tool that reads a configuration that was written before this slice.
+   Without the `serde` default such a document is refused with
+   `` missing field `rspace-backend` ``, which is red control 1 below.
+
+OG-40 states both: the embedded defaults parse to `Lmdb`, and the same
+document without the key parses to the same node configuration.
+
+**From the key to the store manager.**
+
+```text
+ embedded defaults                configuration file (optional)
+ rspace-backend = lmdb            rspace-backend = durable, or no such key
+        │                                  │
+        └────────────────┬─────────────────┘
+                         ▼  a key of the file replaces the key of the defaults
+                  merged document
+                         │  serde: the name `lmdb` or `durable`; any other
+                         ▼  name is refused and the node does not start
+          NodeConf.storage.rspace_backend
+                         │
+                         ▼  setup_node_program, in this order
+   1. new_key_value_store_manager(data directory)
+   2. select_configured_rspace_backend(manager, value)
+        Lmdb    ──▶ select_rspace_backend("rspace", Legacy)
+        Durable ──▶ select_rspace_backend("rspace", Durable)
+   3. every later request to the manager
+        r_space_stores() ──▶ the selected backend
+        eval_stores()    ──▶ LMDB, whatever the key says
+```
+
+`select_configured_rspace_backend` is a private function of
+[`setup.rs`](../../../node/src/rust/runtime/setup.rs). It maps the
+configured value to the selection and calls `select_rspace_backend` for the
+prefix `rspace`. A refusal of the manager is returned as
+`CasperError::Other` with the text `Failed to select the RSpace backend: `
+followed by the manager's message, and `setup_node_program` passes it on to
+its caller, so the node does not start. After an accepted selection the
+function logs the line `Selected the RSpace backend` at the level `info`,
+with the field `rspace_backend` set to `Lmdb` or to `Durable`, so the
+node's log names the backend that the node runs on.
+
+**Order.** The call is the statement directly after the construction of the
+store manager. No store has been requested from the manager at that point,
+so the prefix `rspace` has no record, which is the state in which the
+manager accepts either value. If a later change of `setup.rs` placed a use
+of the prefix before the call, a `durable` configuration would be refused
+with message 3 of the selection section and the node would not start. It
+would not run on LMDB without saying so. The setup test below states that
+refusal with its text.
+
+**One selection for every constructor.** The manager records the selection
+per prefix, so every later `r_space_stores()` of the same manager returns
+stores over the one selected authority (OG-16). `setup_node_program`
+requests the stores of the prefix `rspace` at two places: for Casper's
+runtime manager, which builds the play space and the replay space from them
+and returns the history repository whose exporter and importer the state
+manager wraps, and, when `api-server.enable-reporting` is set, for the
+reporting runtime. Both requests are served by the selected backend. The
+`eval` prefix, which `eval_stores()` names, stays on LMDB: the manager
+refuses `Durable` for it (refusal 1 of the selection section), and this
+slice makes no selection for it.
+
+**What `lmdb` changes.** Only the node's log, which gains the line above.
+With `lmdb`, the call records `Legacy` for the prefix `rspace` before its
+first use. Before this slice the first use wrote that same record itself.
+`LmdbDirStoreManager` reads the record in three functions.
+`state_authority` takes its durable branch for the record `Durable` and its
+LMDB branch for the record `Legacy` and for no record alike. `store` treats
+`Legacy` and no record as one case. And `select_rspace_backend` refuses a
+later `Durable` for the record `Legacy` where it would accept it for no
+record, a selection that the node does not make. A manager with the record
+`Legacy` therefore answers every request of the node as a manager without a
+record does. The selection creates no file and no directory, and the LMDB
+environments are opened by the same requests as before.
+
+**What `durable` does.** The selection itself creates nothing. The first
+`r_space_stores()` creates the directory `rspace/durable` of the data
+directory and builds the durable authority over it, as the selection
+section describes for the first use of a durable prefix. The manager opens
+no LMDB environment of the prefix `rspace`, so `durable` is then the only
+entry of the directory `rspace`. The store is created or recovered by the
+first `create_history_repo`.
+
+**Not in this slice.**
+
+- A data directory that the other backend wrote. The two stores hold
+  separate states and nothing converts one into the other. With `durable`,
+  the manager of a data directory that only ever ran on LMDB opens a
+  durable store that holds no state of that node, and it does not read the
+  LMDB environments; with `lmdb` on a data directory that ran on the
+  durable store, it is the other way round. The refusal of such a start is
+  task `rspace-node-backend-data-dir-refusal`. Until it lands, the comment
+  in the embedded defaults tells the operator to keep the value with which
+  a data directory was first started.
+- The state hash that Casper expects of an empty store, which is task
+  `casper-backend-empty-state-hash`.
+- A node that runs on the durable store. No test of this slice starts a
+  node, with either value, and this slice does not show that a node
+  completes its startup with `durable`. The first run of a node on the
+  durable store is task `rspace-rc-node-durable-smoke`.
+- A default of `durable`. The default changes only with task
+  `rspace-default-backend-cutover`.
+
+No persisted byte, record kind, root, identity or wire message changes. The
+node configuration gains one field, and no crate gains a dependency.
+
+**Tests.**
+
+1. `the_rspace_backend_defaults_to_lmdb_and_a_configuration_without_it_parses`
+   (OG-40), in the test module of `model.rs`, parses documents the way the
+   node's configuration builder does when no configuration file exists:
+   `HoconLoader::new().load_str(document)` and then `resolve` into
+   `NodeConf`. It builds most of its documents from the embedded defaults by
+   removing or replacing the one line that assigns the key, so each of them
+   differs from the defaults in that line only. For two cases it loads a
+   second document over the embedded defaults with a second `load_str`. The
+   builder applies a configuration file with `load_file`, and both methods
+   add the parsed document to the loader through the same function of the
+   `hocon` crate, `load_from_str_of_conf_file`. The row below lists what the
+   test requires.
+2. `the_configured_backend_is_selected_for_the_rspace_stores_before_their_first_use`,
+   in the test module of `setup.rs`, runs `select_configured_rspace_backend`
+   on three store managers, each over a scratch directory of its own. The
+   managers come from `mk_test_rnode_store_manager` of Casper's test
+   utilities, which uses the node's mapping of store names to LMDB
+   environments and caps each environment at 100 MB. As in the tests of the
+   selection section, an LMDB environment that was opened leaves `data.mdb`
+   in its directory. On the first manager the configured value is
+   `Durable`: after the selection the scratch directory has no `rspace`
+   entry; after `r_space_stores()` the directory `rspace/durable` exists and
+   is the only entry of `rspace`; after `eval_stores()` the file
+   `eval/history/data.mdb` exists and `eval/durable` does not. On the second
+   the value is `Lmdb`: after the selection the scratch directory has no
+   `rspace` entry, and after `r_space_stores()` the file
+   `rspace/history/data.mdb` exists and `rspace/durable` does not. On the
+   third, `r_space_stores()` runs before any selection. The value `Durable`
+   is then refused, and the error's text is
+   `Other error: Failed to select the RSpace backend: RSpace backend of
+   prefix rspace is fixed as Legacy and cannot become Durable`;
+   `rspace/durable` does not exist, and the value `Lmdb` is accepted. The
+   test is bound to no ID.
+3. The two existing values of type `Storage` in the node's tests, in
+   `config_mapper.rs` and in `diagnostics/tests.rs`, name the new field with
+   `Lmdb`. The test of `config_mapper.rs` that applies command-line options
+   to its fixture also requires the backend to be `Lmdb` afterwards.
+
+**The OG row.**
+
+| ID | Required property | Test |
+|---|---|---|
+| OG-40 | The node's RSpace backend defaults to LMDB, and a configuration without the key parses. `RSpaceBackend::default()` is `Lmdb`. The embedded defaults hold exactly one line that assigns the key, `rspace-backend = lmdb`, and parse to a node configuration whose backend is `Lmdb`. The embedded defaults without that line parse to a node configuration whose `Debug` rendering equals that of the defaults, so its backend is `Lmdb` as well. With the value of the line replaced, `durable` and `"durable"` parse to `Durable` and `"lmdb"` parses to `Lmdb`. With the document `storage { rspace-backend = durable }` loaded over the embedded defaults, as a configuration file is, the backend is `Durable`; with a document that names only `storage.data-dir` loaded over them, the data directory is the named one and the backend is `Lmdb`. With the value of the line replaced again, `durabel` is refused with an error that names the key and holds `` unknown variant `durabel`, expected `lmdb` or `durable` ``; and `LMDB`, `Durable`, `legacy`, the empty string, `true`, `1` and `[durable]` are each refused with an error that names the key. | `the_rspace_backend_defaults_to_lmdb_and_a_configuration_without_it_parses` |
+
+The test of OG-40 is in the `node` crate, and the property registry is
+checked by the manifest test of `rspace_plus_plus`. The manifest test
+therefore reads `model.rs` as text, as it reads the test modules of its own
+crate, and requires a function of the bound name in it. It shows that the
+bound test exists. That the test passes is shown by the test run of the
+`node` crate, which the verification record below lists.
+
+**Not covered.**
+
+- The statement of `setup_node_program` that makes the call. No test runs
+  `setup_node_program`, whose only caller is the start of a node in
+  `node_runtime.rs`. That it calls `select_configured_rspace_backend` with
+  the configured value, and that it does so directly after it has built the
+  store manager, is checked by the compiler and by reading. The setup test
+  covers the function that the statement calls, and its third manager shows
+  what a later position of the statement causes.
+- The log line. No test reads the node's log. The smoke test of task
+  `rspace-rc-node-durable-smoke` is its first reader.
+- A configuration file on disk. OG-40 loads its second document from a
+  string. That `load_file` hands the text of a file to the function that
+  `load_str` uses is read from the source of the `hocon` crate, version
+  0.9.0, and no test of this slice reads a file.
+- An object as the value of the key, for example
+  `rspace-backend { durable = 1 }`. By the source of the same crate
+  (`deserialize_enum` in `serde/de.rs`), an object with exactly one key is
+  read as the variant that the key names, whatever value the key has. The
+  example therefore selects `Durable`. An object whose one key is not one
+  of the two names, and an object with no key or with several, is refused.
+  No test states this, and nothing in this catalog relies on it.
+
+**Red controls.** A red control puts one fault into the slice. The tests
+that state the faulted property must then fail, and every other test of the
+run must pass. Five faults were each applied to a copy of the candidate
+tree and run once in debug: controls 1 to 4 against the two tests of this
+section, and control 5 against those two and the manifest test. The failing
+tests and the texts of each run were predicted before the first run, and
+each prediction held. The candidate tree itself was not changed.
+
+| # | Fault | Tests that failed | Failure text |
+|---|---|---|---|
+| 1 | The field loses its `serde` default: its attribute is `#[serde(rename = "rspace-backend")]`. | OG-40 | `a configuration without storage.rspace-backend parses`, with the parser's error ``storage: missing field `rspace-backend` `` |
+| 2 | The embedded defaults assign `rspace-backend = durable`. | OG-40 | `the embedded defaults assign the backend once, to lmdb` |
+| 3 | `select_configured_rspace_backend` maps `Durable` to `RSpaceBackendSelection::Legacy`. | The setup test | `the durable store directory of the RSpace state exists` |
+| 4 | `select_configured_rspace_backend` names the prefix `eval`. | The setup test | `an unused store manager accepts the durable selection`, with the manager's refusal `the durable RSpace backend cannot be selected for the eval prefix` |
+| 5 | The test of OG-40 is renamed to `the_rspace_backend_default_is_lmdb`. | The manifest test | `property ID OG-40 names missing executable target the_rspace_backend_defaults_to_lmdb_and_a_configuration_without_it_parses` |
+
+Control 1 is the red control that the task names. Without the `serde`
+default the embedded defaults still parse, because they hold the key, and
+the test fails at the document without it. Control 2 shows that the test
+pins the value of the embedded defaults and not only the default of the
+type: under it `RSpaceBackend::default()` is still `Lmdb`, and the test
+fails at the line of the defaults. The setup test passes under both,
+because it parses no document. Under control 3 a `durable` configuration
+would run on LMDB without saying so: the selection is accepted, the first
+request opens the LMDB environment, and the test fails because no durable
+directory exists. Under control 4 the manager refuses the selection,
+because the prefix `eval` cannot be durable (refusal 1 of the selection
+section), and the test fails at its first selection. OG-40 passes under
+both, because it runs no selection. Control 5 shows that the registry binds
+OG-40 to the test by its name: the renamed test still passes, and the
+manifest test of `rspace_plus_plus` fails because `model.rs` holds no
+function of the bound name.
+
+**Verification record.** Each command ran once on the candidate tree:
+
+- the focused list, `cargo test --locked --offline -j 16 -p node -p
+  rspace_plus_plus --lib` with the filters `rust::configuration::`,
+  `rust::diagnostics::`, `rust::runtime::setup::` and
+  `model_property_manifest_is_unique_and_exhaustive`: 41 passed, 0 failed,
+  0 ignored, in debug and in release. Forty of them are tests of `node`,
+  which had 38 under these filters before the slice, and one is the
+  manifest test;
+- the whole library test target of `node`: 125 passed, 0 failed, 0
+  ignored, in debug and in release, against 123 before the slice;
+- the whole library test target of `rspace_plus_plus`: 1146 tests, 1132
+  passed, 0 failed, 14 ignored, in debug and in release, as before the
+  slice;
+- `cargo clippy --locked --offline -j 16 -p node --all-targets`: exit
+  status 0. The only diagnostics in a file that this task changes are 17
+  in `config_mapper.rs`, which the tree before the slice has as well;
+- `cargo clippy --locked --offline -j 16 -p rspace_plus_plus
+  --all-targets`: exit status 0 and no diagnostic in the two test files
+  that this task changes;
+- `cargo clippy --locked --offline -j 16 --workspace -- -D warnings`, the
+  form of the pre-commit hook: exit status 0;
+- the property registry: 340 bindings in 39 families, each ID bound once,
+  each with a row of this catalog and a row of the derivation matrix.
+
+No formal model has a configuration document or a node startup, and none
+was changed or run for this task.
 
 ## Formal-to-executable derivation matrix
 
@@ -17446,6 +17771,7 @@ Classification is explicit: **D** is directly entailed at the model's abstractio
 | MG-03 | `EXEC_ONLY` | `EXEC_ONLY` | E | Executable-only (task 14427): a hash that the preimage index does not hold reads as an empty list, a read that resolves a damaged index entry is an error, and a reader at a root that the store does not retain is refused as a reset to that root is. No model of this matrix has the preimage file, its damage or a reader's root. |
 | OG-36 | `SpawnSharesOwner` | `EXEC_ONLY` | P | Partially entailed (task 12428): `SpawnSharesOwner` requires every `CallSpawn` step to leave the other view with the spawning view's incarnation, session and base, and the fault "spawn-copies-base", in which a spawn copies only the base, violates it. The Rust spawn builds the new view from a clone of its source's owner handle and from the root of its source's repository, so the new view holds the owner slot that its source holds, records that slot's incarnation, and stands at the state that its source names; Rust carries no session (premise P3). That the two handles are one `Arc`, that the recorded incarnation and base equal the source's right after the spawn of a play and of a replay space, that two spawned views at two bases publish one after the other under the one owner mutex, each the successor of its own base, that a spawned space alone keeps the directory's writer lease, and that a view spawned from a view of a closed owner records the closed incarnation and is refused, by its own owner as closed and by a reopened owner with `StaleIncarnation`, are the executable refinement obligation. The model's spawn needs both callers idle and both gates free; the Rust spawn takes no gate and reads its source once, which the section on the durable spawn argues by reduction and no test checks. The row witnesses on the durable path the caller registry's CA-07, `spawn_attachment_reuses_owner_and_preserves_view_history` of `RSpaceCallerAuthority.v`; this matrix does not cite it, for the reason given at VR-01. The model has no contents, read handles, leases or replay data. |
 | OG-44 | `OwnerRootIsLastPublication` | `EXEC_ONLY` | P | Partially entailed (task 12428): `OwnerRootIsLastPublication` requires the owner's root to be the target of the last publication, and `CallSpawn` changes only the attachment of the other view and the result of its caller, so no spawn of the model moves the owner's root. That the spawn of a play space and of a replay space performs no write and no sync under each of the sixteen directory failpoints, leaves the store directory, the published state, its generation and the spawn's source unchanged, releases its leases when it is refused or its space is dropped, and completes while another task holds the owner mutex, is the executable refinement obligation. The model's spawn needs both callers idle, so no view holds the mutex at it; that the Rust spawn does not wait for the owner mutex is checked by the test, not by the model. The row witnesses on the durable path the caller registry's CA-15, `full_spawn_attaches_without_publication` of `RSpaceCallerAuthority.v`; this matrix does not cite it, for the reason given at VR-01. The model has no store files, syncs, leases or contents. |
+| OG-40 | `EXEC_ONLY` | `EXEC_ONLY` | E | Executable-only (task 12430): the node's configuration key `storage.rspace-backend` is `lmdb` in the embedded defaults and in a document without the key, and it accepts no name but `lmdb` and `durable`. None of the models that this matrix cites has a configuration document or a node startup. |
 
 ## Generator discipline
 
@@ -19049,6 +19375,36 @@ root, identity or wire message changed, and the crate has no new
 dependency. See the section on the durable spawn as a view of the shared
 owner.
 
+The 2026-11-23 node-configuration slice of task 12430 adds OG-40, so the
+catalog/derivation/binding registry now contains **340** IDs. The manifest
+test's executable sources gain `node/src/rust/configuration/model.rs`, the
+first of them that lies in another crate. The node's configuration gains
+the key `storage.rspace-backend` with the values `lmdb`, the default, and
+`durable`: `Storage` gains the field `rspace_backend`, the embedded
+defaults assign `lmdb`, and `setup_node_program` selects the configured
+backend for the store prefix `rspace` directly after it has built its store
+manager and logs the selection. No file other than `model.rs`,
+`defaults.conf`, `setup.rs`, the two values of type `Storage` in the tests
+of `config_mapper.rs` and `diagnostics/tests.rs`, the manifest test's file,
+the list of property bindings, and this catalog changes. On the candidate
+tree the node's configuration, diagnostics and setup tests with the
+manifest test (41 passed, none ignored; 39 before the slice) and the node's
+library test target (125 passed, none ignored; 123 before the slice) passed
+in debug and in release, and the library test target of `rspace_plus_plus`
+stayed at 1132 passed and 14 ignored. The five controls of the section on
+the node configuration switch were each applied to a copy of the candidate
+tree and run once in debug, and each failed exactly the tests that the
+section names, with its messages. Clippy of `node` with every target lists
+no finding in a file of this slice that the tree before it did not have,
+clippy of `rspace_plus_plus` lists none in the two test files of this
+slice, and `rustfmt --check` passes on its Rust files. The
+workspace-regression registry hashes the manifest test's file, so that
+registry and the PathMap aggregate, which holds the same digest, are
+regenerated when this slice lands. No Rocq or TLA+ file changed, and no
+proof or model was run for this slice. No persisted byte, record kind,
+root, identity or wire message changed, and no crate has a new dependency.
+See the section on the node configuration switch for the RSpace backend.
+
 ## Caller-authority contract (2026-09-06)
 
 **Status: verified abstract contract; legacy caller observations exercised; durable
@@ -19075,7 +19431,7 @@ for another.
 | Replay and reporting | Casper `rholang/runtime.rs`, `replay_runtime.rs`, and `ReportingRSpace` delegate reset/checkpoint/soft operations. `RuntimeOps::with_soft_transaction` rolls back the explicit false result, but its `?` error return does not itself promise rollback. | Preserve actual error, replay-log, COMM and post-state behavior. A replay reset is view-local and writes nothing; a replay checkpoint publishes the successor of its own recorded base at the next publication generation, whatever root is current, also when that successor is the play's target, whose stored objects it reuses. |
 | Readers, exports and imports | `HistoryRepository::get_history_reader`, its legacy-concrete `get_history_reader_struct`, `exporter/importer`, and the state-manager APIs. | Replace the required concrete legacy seam; reader/export snapshots pin their exact objects. Imports use the existing affine seal/admission/publication protocol; an export is not current-state activation. |
 | Installs and teardown | Space constructors, `install`, checkpoint/reset install restoration, and escapable `get_store()` handles. | Preserve installs in the new hot view. Close revokes mutable authority across retained aliases; immutable readers with their own leases remain readable. A retained hot handle must not mutate after whole-owner teardown. |
-| Node startup and CLI/REPL | `node/src/rust/runtime/setup.rs` creates eval, play/replay, reporting and state-manager paths. `api/repl_grpc_service.rs::evaluate` uses the storage printer; `rho_runtime.rs` exposes `to_map`. | All constructors select the same appropriate backend per store. Existing commands and RSpace printing remain supported; no unreviewed root/API format change. |
+| Node startup and CLI/REPL | `node/src/rust/runtime/setup.rs` creates eval, play/replay, reporting and state-manager paths. Since task 12430 it first selects the backend of the `rspace` prefix from the configuration key `storage.rspace-backend`, once, before it requests any store; the `eval` prefix stays on LMDB. `api/repl_grpc_service.rs::evaluate` uses the storage printer; `rho_runtime.rs` exposes `to_map`. | All constructors select the same appropriate backend per store. Existing commands and RSpace printing remain supported; no unreviewed root/API format change. |
 | FFI | Active functions in `rholang/src/lib.rs` serialize/restore soft payloads and expose hard checkpoint/reset/map observations. `rspace++/libs/rspace_rhotypes/src/lib.rs` exposes reset/spawn/history/export/import and replay checkpoint paths. | Audit active ABI paths, not commented-out functions. Snapshot bytes contain no owner-incarnation authority token. Keep owned return-buffer lifetimes and existing supported behavior; versioning requires the separate identity decision. |
 
 RSpace-relative paths in the table are under `rspace++/src/rspace/`.

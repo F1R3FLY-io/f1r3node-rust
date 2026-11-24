@@ -736,6 +736,7 @@ mod tests {
             },
             storage: crate::rust::configuration::model::Storage {
                 data_dir: PathBuf::from("/var/lib/rnode"),
+                rspace_backend: crate::rust::configuration::model::RSpaceBackend::Lmdb,
             },
             tls: crate::rust::configuration::model::TlsConf {
                 certificate_path: PathBuf::from("/var/lib/rnode/node.certificate.pem"),
@@ -940,6 +941,10 @@ mod tests {
         assert_eq!(
             default_config.storage.data_dir,
             PathBuf::from("/var/lib/rnode")
+        );
+        assert_eq!(
+            default_config.storage.rspace_backend,
+            crate::rust::configuration::model::RSpaceBackend::Lmdb
         );
 
         // TLS fields

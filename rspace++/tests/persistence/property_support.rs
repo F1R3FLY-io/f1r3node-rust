@@ -532,6 +532,7 @@ pub(super) const PROPERTY_BINDINGS: &[(&str, &str)] = &[
         "a_spawned_space_shares_its_sources_owner_and_publishes_the_successor_of_its_own_base",
     ),
     ("OG-44", "a_spawn_writes_and_syncs_nothing_and_leaves_the_published_state_unchanged"),
+    ("OG-40", "the_rspace_backend_defaults_to_lmdb_and_a_configuration_without_it_parses"),
     ("MG-01", "hash_keyed_reads_equal_the_typed_reads_of_the_view"),
     ("MG-02", "state_changes_from_durable_readers_equal_the_typed_difference"),
     ("MG-03", "an_unknown_hash_reads_as_empty_and_a_damaged_index_entry_is_an_error"),

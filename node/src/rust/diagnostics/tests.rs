@@ -13,7 +13,7 @@ mod tests {
 
     use crate::rust::configuration::model::{
         ApiServer, DevConf, InfluxDbEndpoint, Metrics, NodeConf, PeersDiscovery, ProtocolClient,
-        ProtocolServer, Storage, TlsConf,
+        ProtocolServer, RSpaceBackend, Storage, TlsConf,
     };
     use crate::rust::diagnostics::initialize_diagnostics;
     use crate::rust::diagnostics::new_prometheus_reporter::NewPrometheusReporter;
@@ -147,6 +147,7 @@ mod tests {
             },
             storage: Storage {
                 data_dir: PathBuf::from("/tmp/test"),
+                rspace_backend: RSpaceBackend::Lmdb,
             },
             tls: TlsConf {
                 certificate_path: PathBuf::from("/tmp/cert.pem"),
