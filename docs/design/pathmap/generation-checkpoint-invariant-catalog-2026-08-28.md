@@ -18484,6 +18484,589 @@ slice. No debug run was made for this slice.
 No formal model has Casper's empty-state hash, and none was changed or run
 for this task.
 
+### Streaming validator of RhoPathV2 keys (2026-11-24)
+
+Task 14395, leaf `rspace-key-grammar-v2-stream-validator` of the key-grammar
+design, adds the type `RhoPathStreamValidatorV2` to
+[`rho_path.rs`](../../../rspace++/src/rspace/rho_path.rs). A value of the
+type reads one RhoPathV2 key in consecutive pieces, keeps a state of fixed
+size whatever the length of the key, and answers what the RhoPathV2 parser
+of the key's namespace answers for the whole key. No caller uses the type
+yet, and this slice changes no call site and no behaviour.
+
+**Why a streaming validator.** The recovery of a durable store does not hold
+a whole mutation in memory. `scan_incremental_mutation_primary` in
+`durable/recovery.rs` passes each mutation of the write-ahead log to
+`stream_mutation_batch_v1` of the mutation codec, whose `stream_key` reads a
+key through a scratch buffer of fixed size and gives every filled part of
+the buffer to a `RhoPathStreamValidatorV1`. That validator knows the V1 keys
+only. The grammar traits name the validator of a grammar as the associated
+type `StreamValidator` of `RhoPathKeySyntax`, and the leaf
+`rspace-key-grammar-v2-trait-impl` of the same design is to implement the
+traits for `RhoPathV2`. It needs a validator of the V2 keys with the contract
+of the V1 validator: the pieces in which a key arrives do not change the
+answer. This slice supplies that validator and the evidence for the
+contract.
+
+The terms *key*, *key grammar*, *frame* and *raw* are those of the section on
+the RhoPath key grammar traits. Six more are used below.
+
+- The bytes of a key are counted from 1: **byte $`i`$** is its $`i`$-th
+  byte, and $`n`$ is the number of its bytes.
+- A **chunk** is the byte string that one call of `push` receives. It may be
+  empty. A **chunking** of a key is a finite sequence of chunks whose
+  concatenation is the key.
+- The **contiguous parser** of a namespace is the function of `RhoPathV2`
+  that takes a whole key as one slice: `parse_datum` for the data bag,
+  `parse_continuation` for the continuation map and `parse_join` for the
+  join bag. It is the oracle of this slice.
+- An **outcome** is `Ok` or one value of `RhoPathError`. The outcome of a
+  contiguous parser is its result without the view that it returns in the
+  `Ok` case.
+- The **length guard** $`g`$ of a namespace is the length below which its
+  contiguous parser refuses every byte string with `InvalidMagic`, whatever
+  its bytes are: 5 for a datum key, 14 for a continuation key and 7 for a
+  join key.
+- A validator **refuses** when a call of `push` returns an error.
+
+**The keys.** The V2 keys are those of the
+[RhoPathV2 outer wire grammar](../rspace/rhopath-v2-wire-grammar.md). This
+slice does not change them.
+
+```text
+ datum          RHP 02 │ 01 │ F(channel image) │ F(datum structure) │ datum identity
+                └─ g = 5 ─┘
+ continuation   RHP 02 │ 02 │ 01 │ count │ F(channel image) … │ 00 01 │ F(continuation identity)
+                └─────── g = 14 ───────┘
+ join           RHP 02 │ 03 │ F(indexed channel image) │ 00 01 │ F(join identity)
+                └─── g = 7 ────┘
+```
+
+Legend: `F(x)` is the frame of `x`, and a field without `F` is raw. `RHP 02`
+is the four magic bytes `52 48 50 02`. The byte after the magic is the kind
+of the key, and the byte `01` after the kind `02` is the collection version.
+`count` is the number of channel frames that follow it, written as eight
+bytes with the most significant byte first, and it is at least 1. `00 01`
+ends the channel group. `│` separates fields and is not a byte, and `…`
+stands for one frame per further channel. The bracket under a key marks its
+first $`g`$ bytes: the magic and the kind of a datum key; the magic, the
+kind, the collection version and the count of a continuation key; and the
+magic, the kind and two more bytes of a join key, two bytes being the length
+of the shortest frame, `00 00`.
+
+**The oracle.** Each contiguous parser makes the checks of the following
+table from top to bottom and returns the refusal of the first check that
+fails. An empty cell means that the parser has no such check.
+
+| Check | `parse_datum` | `parse_continuation` | `parse_join` | Refusal |
+|---|---|---|---|---|
+| 1. Length and magic | The key has fewer than 5 bytes, or bytes 1 to 4 are not `RHP 02`. | The key has fewer than 14 bytes, or bytes 1 to 4 are not `RHP 02`. | The key has fewer than 7 bytes, or bytes 1 to 4 are not `RHP 02`. | `InvalidMagic` |
+| 2. Kind | Byte 5 is not `01`. | Byte 5 is not `02`. | Byte 5 is not `03`. | `InvalidKind` with byte 5 |
+| 3. Collection version | | Byte 6 is not `01`. | | `InvalidCollectionVersion` with byte 6 |
+| 4. Count fits | | The number $`c`$ that bytes 7 to 14 write does not fit the type `usize`. | | `TrailingBytes` |
+| 5. Count is positive | | $`c = 0`$. | | `EmptyChannelGroup` |
+| 6. Frames | Two frames, from byte 6. | $`c`$ frames, from byte 15. | One frame, from byte 6. | The refusal of the frame reader |
+| 7. Group end | | Fewer than two bytes are left, or the next two bytes are not `00 01`. | As for a continuation key. | `TruncatedFrame` |
+| 8. Identity frame | | One frame. | One frame. | The refusal of the frame reader |
+| 9. End of the key | Nothing is refused: the bytes that are left, of which there may be none, are the raw identity. | A byte is left. | A byte is left. | `TrailingBytes` |
+
+The frame reader, `take_frame`, reads a frame from its first byte in units.
+A byte other than `00` is one unit, and so is the pair `00 FF`, the escaped
+zero. The pair `00 00` ends the frame. A pair `00 b` with any other byte
+$`b`$ is refused with `InvalidEscape` carrying $`b`$. If the key ends before
+`00 00`, whether after a whole unit or after a `00` that begins a unit, the
+reader refuses with `TruncatedFrame`.
+
+**The validator.** A validator is built for one namespace by `datum()`,
+`continuation()` or `join()`. It has two operations, and each returns an
+outcome: `push(chunk)` reads the next chunk of the key, and `finish()`
+consumes the validator when the key has ended. A validator has four fields.
+
+| Field | Type | Content |
+|---|---|---|
+| `namespace` | One of three values. | The namespace that the validator was built for. It fixes the kind byte and $`g`$. |
+| `state` | `RhoPathStreamStateV2` | The place in the grammar at which the next byte arrives. The next table lists its thirteen values. |
+| `guarded_bytes` | `u8` | The number of bytes read, counted up to $`g`$ and no further. |
+| `first_error` | An optional `RhoPathError`. | The error of the first refusal, once there is one. |
+
+| State | It carries | The next byte |
+|---|---|---|
+| `Magic` | $`m`$, from 0 to 3. | is byte $`m + 1`$ of the key and must be byte $`m + 1`$ of `RHP 02`. |
+| `Kind` | | is byte 5 and must be the kind of the namespace. |
+| `CollectionVersion` | | is byte 6 of a continuation key and must be `01`. |
+| `ChannelCount` | `read`, from 0 to 7, and the number $`c`$ that the `read` count bytes before it write. | is the next byte of the count. |
+| `ChannelFrame` | The number $`r \ge 1`$ of channel frames that have not ended, and a frame state. | belongs to a channel frame of a continuation key or to the channel frame of a join key. |
+| `GroupEndFirst` | | must be the `00` of the group end. |
+| `GroupEndSecond` | | must be the `01` of the group end. |
+| `IdentityFrame` | A frame state. | belongs to the frame of the continuation identity or of the join identity. |
+| `Done` | | must not exist: the key is complete. |
+| `DatumImageFrame` | A frame state. | belongs to the frame of the channel image of a datum key. |
+| `DatumStructureFrame` | A frame state. | belongs to the frame of the datum structure. |
+| `DatumIdentity` | | belongs to the raw datum identity. |
+| `PendingHeaderError` | An error $`e`$. | comes after a byte before byte $`g`$ at which a check other than the magic failed with $`e`$. |
+
+`Magic`, `Kind`, `CollectionVersion` and `ChannelCount` are the four
+**header states**. A **frame state** of the validator is one of the four
+states that carry a frame state: `ChannelFrame`, `IdentityFrame`,
+`DatumImageFrame` and `DatumStructureFrame`. What they carry is `Data` or
+`Escape`, the two values of `RhoPathFrameStateV1`: `Data` when the bytes of
+the frame that were read are whole units, and `Escape` when they end with a
+`00` that begins a unit. The V1 validator carries the same type, and the
+function `rho_path_frame_step_v1` is the frame step of both validators.
+
+The figure shows the states and the byte that moves the validator from one
+to the next.
+
+![State diagram of the RhoPathV2 stream validator, which takes one step per byte b of the key; g is the length guard of the namespace: 5 for a datum, 14 for a continuation and 7 for a join. In blue, the header. A new validator starts in Magic(m) with m = 0 and stays there for the next byte of RHP 02 while m is below 3; the fourth byte of RHP 02 leads to Kind, and another byte is refused at once with InvalidMagic. Kind expects 01 in a datum validator, 02 in a continuation validator and 03 in a join validator: 01 leads to DatumImageFrame, 02 to CollectionVersion and 03 to ChannelFrame(r) with r = 1, and another byte gives InvalidKind(b). CollectionVersion expects 01, which leads to ChannelCount(read, c), and another byte gives InvalidCollectionVersion(b). ChannelCount reads the eight bytes of the count c, most significant first; at byte 8 a count of at least 1 leads to ChannelFrame(r) with r = c, the count 0 gives EmptyChannelGroup, and a count above the largest usize gives TrailingBytes. In green, the frames. In a datum key, DatumImageFrame leads to DatumStructureFrame when its frame is complete, and DatumStructureFrame leads to DatumIdentity, in teal, which accepts any byte. In a continuation key and in a join key, ChannelFrame(r) returns to itself with r minus 1 when a frame is complete and r is above 1, and leads to GroupEndFirst when a frame is complete and r is 1. In amber, GroupEndFirst expects 00 and leads to GroupEndSecond, which expects 01 and leads to IdentityFrame; when that frame is complete the state is Done, in teal. An inset shows the frame automaton inside every frame state: Data stays for a byte other than 00 and moves to Escape for the byte 00; from Escape the byte FF returns to Data as an escaped zero, the byte 00 completes the frame, and another byte b gives InvalidEscape(b). The errors of Kind, CollectionVersion and ChannelCount, InvalidEscape in a frame, TruncatedFrame for another byte at the group end and TrailingBytes for any byte in Done lead to a choice. When the byte is byte g or a later one, the validator moves to Refused(e), in red, where the first error e is kept and every later push and finish answer e. When the byte comes before byte g, the validator moves to PendingHeaderError(e), in purple, which holds e because the contiguous parser answers InvalidMagic for every key of fewer than g bytes, and which returns to the choice with e for any byte. A legend gives the answer of finish when no push was refused: InvalidMagic when the key ended before byte g, in any state; Ok in DatumIdentity or in Done; TruncatedFrame in a frame state and in GroupEndFirst or GroupEndSecond.](figures/rho-path-v2-stream-validator.svg)
+
+The source of the figure is
+[`rho-path-v2-stream-validator.puml`](figures/rho-path-v2-stream-validator.puml).
+
+**Algorithm.** The validator is the following program. A name in angle
+brackets is a part that is defined under it.
+
+```text
+push(chunk):
+    if first_error holds an error e: return e
+    for each byte b of chunk, in order:
+        ⟨take one step on b⟩
+    return Ok
+
+⟨take one step on b⟩ ≡
+    if guarded_bytes < g: guarded_bytes := guarded_bytes + 1
+    match ⟨the transition of state on b⟩:
+        a state s:                                state := s
+        the error InvalidMagic:                   ⟨refuse with InvalidMagic⟩
+        another error e, and guarded_bytes = g:   ⟨refuse with e⟩
+        another error e, and guarded_bytes < g:   state := PendingHeaderError(e)
+
+⟨refuse with e⟩ ≡
+    first_error := e
+    return e                                      -- from push
+
+⟨the transition of state on b⟩ ≡
+    Magic(m):                b is byte m + 1 of RHP 02, m < 3   →  Magic(m + 1)
+                             b is byte 4 of RHP 02, m = 3       →  Kind
+                             any other b                        →  the error InvalidMagic
+    Kind:                    b is not the kind of the namespace →  the error InvalidKind(b)
+                             otherwise, a datum validator       →  DatumImageFrame(Data)
+                             otherwise, a continuation validator → CollectionVersion
+                             otherwise, a join validator        →  ChannelFrame(1, Data)
+    CollectionVersion:       b = 01                             →  ChannelCount(0, 0)
+                             any other b                        →  the error InvalidCollectionVersion(b)
+    ChannelCount(read, c):   c' := 256 c + b
+                             read < 7                           →  ChannelCount(read + 1, c')
+                             read = 7, c' does not fit usize    →  the error TrailingBytes
+                             read = 7, c' = 0                   →  the error EmptyChannelGroup
+                             read = 7 otherwise                 →  ChannelFrame(c', Data)
+    ChannelFrame(r, f):      ⟨the frame step of f on b⟩ is
+                             pending in f'                      →  ChannelFrame(r, f')
+                             complete, r > 1                    →  ChannelFrame(r − 1, Data)
+                             complete, r = 1                    →  GroupEndFirst
+    GroupEndFirst:           b = 00                             →  GroupEndSecond
+                             any other b                        →  the error TruncatedFrame
+    GroupEndSecond:          b = 01                             →  IdentityFrame(Data)
+                             any other b                        →  the error TruncatedFrame
+    IdentityFrame(f):        ⟨the frame step of f on b⟩ is
+                             pending in f'                      →  IdentityFrame(f')
+                             complete                           →  Done
+    Done:                    any b                              →  the error TrailingBytes
+    DatumImageFrame(f):      ⟨the frame step of f on b⟩ is
+                             pending in f'                      →  DatumImageFrame(f')
+                             complete                           →  DatumStructureFrame(Data)
+    DatumStructureFrame(f):  ⟨the frame step of f on b⟩ is
+                             pending in f'                      →  DatumStructureFrame(f')
+                             complete                           →  DatumIdentity
+    DatumIdentity:           any b                              →  DatumIdentity
+    PendingHeaderError(e):   any b                              →  the error e
+    An error of ⟨the frame step of f on b⟩ is the error of the transition.
+
+⟨the frame step of f on b⟩ ≡                      -- rho_path_frame_step_v1
+    Data,   b ≠ 00    →  pending in Data
+    Data,   b = 00    →  pending in Escape
+    Escape, b = FF    →  pending in Data
+    Escape, b = 00    →  complete
+    Escape, other b   →  the error InvalidEscape(b)
+
+finish():                                         -- the first line that applies
+    1. first_error holds an error e               →  e
+    2. guarded_bytes < g                          →  InvalidMagic
+    3. state is DatumIdentity or Done             →  Ok
+    4. state is a frame state, GroupEndFirst
+       or GroupEndSecond                          →  TruncatedFrame
+    5. state is PendingHeaderError(e)             →  e
+    6. state is a header state                    →  InvalidMagic
+```
+
+`push` gives the chunk boundaries no meaning: it takes one step per byte, an
+empty chunk takes no step, and after a refusal it reads nothing more.
+
+⟨take one step on b⟩ is where this validator differs from the V1 validator.
+A contiguous parser knows the length of the key before it reads a byte, and
+its check 1 refuses a key of fewer than $`g`$ bytes with `InvalidMagic` even
+when the kind or the collection version of that key is wrong as well. The
+validator reads the kind at byte 5 and cannot know then whether byte $`g`$
+will come. It therefore holds an error that it finds before byte $`g`$ in the
+state `PendingHeaderError`, reports it at byte $`g`$, and lets `finish` answer
+`InvalidMagic` when the key ends earlier. A wrong magic byte is the
+exception: check 1 refuses it at every length, so the step refuses it at
+once. For example, `parse_continuation` refuses the 13 bytes `RHP 02`, `02`,
+`07` and seven bytes `00` with `InvalidMagic`, and it refuses the same bytes
+followed by `01` with `InvalidCollectionVersion(7)`. A continuation validator
+holds `InvalidCollectionVersion(7)` from byte 6 on and answers as the parser
+does in both cases.
+
+⟨the transition of state on b⟩ depends on the state, the byte and the
+namespace and on nothing else. It keeps the channel count as the number
+$`r`$ of channel frames that have not ended, so a key with any number of
+channels needs one counter and no list.
+
+Lines 5 and 6 of `finish` are reached by no key; the corollary below shows
+it. They are written because a Rust `match` must cover every state, and each
+gives the answer that lines 1 and 2 give for the same state before byte
+$`g`$.
+
+**Correctness.** Fix a namespace with the length guard $`g`$ and a byte
+string $`k`$ of $`n`$ bytes. $`P(k)`$ is the outcome of the contiguous parser
+of the namespace on $`k`$. The *run* on $`k`$ applies ⟨take one step on b⟩
+to bytes 1, 2 and so on of $`k`$, from a new validator of the namespace, and
+stops at the first step that refuses. $`V(k)`$ is the error of that step when
+there is one, and otherwise the answer of `finish` for the validator after
+byte $`n`$.
+
+*Lemma 1 (chunks).* Let a new validator receive the chunks of a chunking of
+$`k`$ in order and then `finish`. If no step of the run refuses, every `push`
+returns `Ok` and `finish` returns $`V(k)`$. If the run refuses at byte $`i`$,
+every `push` before the chunk that holds byte $`i`$ returns `Ok`, and the
+`push` of that chunk, every later `push` and `finish` return $`V(k)`$.
+
+*Proof.* While `first_error` is empty, `push` applies the step to the bytes
+of its chunk in order and changes the validator in no other way, and an
+empty chunk takes no step. So after any number of chunks without a refusal
+the validator is the one that the run has after the bytes of those chunks.
+If the run does not refuse, no `push` returns an error, the validator after
+the last chunk is the one after byte $`n`$, and `finish`, whose line 1 does
+not apply, answers $`V(k)`$. If the run refuses at byte $`i`$ with the error
+$`e = V(k)`$, the `push` of the chunk that holds byte $`i`$ reaches that step,
+stores $`e`$ in `first_error` and returns $`e`$. No statement of the
+validator empties `first_error`. So every later `push` returns $`e`$ in its
+first line without reading, and `finish` returns $`e`$ in its line 1. ∎
+
+*Lemma 2 (frames).* Let $`w`$ be the bytes of $`k`$ from some byte on, and
+apply ⟨the frame step of f on b⟩ to the bytes of $`w`$ in order, from `Data`,
+until it is complete, returns an error, or $`w`$ ends. Exactly one of three
+cases holds.
+
+- (a) `take_frame` returns a frame of $`\ell`$ bytes, and the frame step is
+  pending on the first $`\ell - 1`$ bytes of $`w`$ and complete on byte
+  $`\ell`$.
+- (b) `take_frame` refuses with `InvalidEscape(x)`, and the frame step is
+  pending on the bytes of $`w`$ before one byte $`j \ge 2`$ and returns the
+  error `InvalidEscape(x)` on byte $`j`$.
+- (c) `take_frame` refuses with `TruncatedFrame`, and the frame step is
+  pending on every byte of $`w`$.
+
+*Proof.* By induction on the units that `take_frame` has read, with this
+invariant: when `take_frame` has read the first $`t`$ bytes of $`w`$ as whole
+units, the frame step is pending in `Data` after these $`t`$ bytes. The
+invariant holds for $`t = 0`$. Let it hold for $`t`$.
+
+- $`w`$ has no byte $`t + 1`$. `take_frame` leaves its loop and refuses with
+  `TruncatedFrame`, and the frame step was pending on every byte: case (c).
+- Byte $`t + 1`$ is not `00`. `take_frame` reads it as a unit, and the frame
+  step stays in `Data`: the invariant holds for $`t + 1`$.
+- Byte $`t + 1`$ is `00`. The frame step is pending in `Escape`. If $`w`$
+  has no byte $`t + 2`$, `take_frame` refuses with `TruncatedFrame` and the
+  frame step was pending on every byte: case (c). Otherwise byte $`t + 2`$
+  decides. If it is `00`, `take_frame` returns the frame of
+  $`\ell = t + 2`$ bytes, and the frame step is complete on that byte: case
+  (a). If it is `FF`, `take_frame` reads the pair as a unit, and the frame
+  step returns to `Data`: the invariant holds for $`t + 2`$. If it is
+  another byte $`x`$, both refuse with `InvalidEscape(x)`, the frame step on
+  byte $`j = t + 2`$: case (b).
+
+$`w`$ is finite and a unit has at least one byte, so one of the three cases
+is reached, and only one, because `take_frame` returns one result. ∎
+
+*Lemma 3 (the guard).* In the run, let the transition be applied to byte
+$`i`$.
+
+1. When the result of the transition is matched, `guarded_bytes` is
+   $`\min(i, g)`$. So the test `guarded_bytes = g` holds exactly when
+   $`i \ge g`$.
+2. If the transition returns the error `InvalidMagic`, the step refuses with
+   it.
+3. If the transition returns another error $`e`$ and $`i \ge g`$, the step
+   refuses with $`e`$.
+4. If the transition returns another error $`e`$ and $`i < g`$, the step
+   does not refuse, and the state becomes `PendingHeaderError(e)`. Then the
+   bytes after byte $`i`$ and before byte $`g`$ leave that state as it is,
+   and byte $`g`$, if $`k`$ has one, is refused with $`e`$.
+5. From a state other than `PendingHeaderError`, the transition returns an
+   error other than `InvalidMagic` at a byte $`i < g`$ in two situations
+   only: at byte 5 of a continuation validator or of a join validator, with
+   `InvalidKind`, and at byte 6 of a continuation validator, with
+   `InvalidCollectionVersion`. In both, bytes 1 to 4 are `RHP 02`.
+
+*Proof.* Item 1: the counter starts at 0, and the step raises it by one
+before the match while it is below $`g`$. Items 2 and 3 are the second and
+the third arm of the match, read with item 1. Item 4: the fourth arm sets
+the state, and $`e`$ is not `InvalidMagic`. The transition of
+`PendingHeaderError(e)` returns $`e`$ for every byte, so the fourth arm
+applies again to each byte before byte $`g`$ and sets the same state, and
+the third arm applies to byte $`g`$. Item 5: bytes 1 to 4 are read in
+`Magic`, whose only error is `InvalidMagic`, so a later byte is read only
+when bytes 1 to 4 are the magic, and byte 5 is read in `Kind`. In a datum
+validator $`g = 5`$, so a byte before byte $`g`$ is one of bytes 1 to 4. In a
+join validator $`g = 7`$, and byte 6 is read in `ChannelFrame(1, Data)`,
+where the frame step returns no error because the first byte of a frame is
+read in `Data`. In a continuation validator $`g = 14`$, byte 6 is read in
+`CollectionVersion`, and bytes 7 to 13 are read in `ChannelCount` with
+`read` from 0 to 6, where the transition returns no error. ∎
+
+*Theorem (the property of KG-02).* $`V(k) = P(k)`$ for each of the three
+namespaces and every byte string $`k`$. With Lemma 1, for every chunking of
+$`k`$: the first error that a `push` returns is $`P(k)`$, every later `push`
+and `finish` return it as well, and when no `push` returns an error,
+`finish` returns $`P(k)`$.
+
+*Proof.* There are two cases by the length of $`k`$. The second follows the
+checks of the oracle in their order.
+
+*Case A: $`n < g`$.* By check 1, $`P(k)`$ is `InvalidMagic`. Every byte of
+the run is a byte before byte $`g`$, so by Lemma 3 a step refuses only
+through item 2, with `InvalidMagic`. If no step refuses, `guarded_bytes` is
+$`n < g`$ after the last byte by item 1, and line 2 of `finish` answers
+`InvalidMagic`. Either way $`V(k)`$ is `InvalidMagic`.
+
+*Case B: $`n \ge g`$.* The key has a byte $`g`$. If the run reads all of
+$`k`$, `guarded_bytes` is $`g`$ at the end, and line 2 of `finish` does not
+apply.
+
+- *B1: bytes 1 to 4 are not `RHP 02`.* By check 1, $`P(k)`$ is
+  `InvalidMagic`. Let byte $`i`$ be the first of the four that differs. The
+  run reads the bytes before it in `Magic`, the transition returns
+  `InvalidMagic` on byte $`i`$, and the step refuses with it (Lemma 3,
+  item 2).
+
+In the cases that remain, bytes 1 to 4 are the magic, check 1 passes, and
+the state after byte 4 is `Kind`.
+
+- *B2: byte 5 is not the kind of the namespace.* By check 2, $`P(k)`$ is
+  `InvalidKind` with byte 5. The transition of `Kind` returns that error on
+  byte 5. In a datum validator $`5 = g`$, and the step refuses with it
+  (item 3). In a continuation validator and in a join validator $`5 < g`$:
+  the error is held, and byte $`g`$, which the key has, is refused with it
+  (item 4).
+
+In the cases that remain, byte 5 is the kind and check 2 passes. The state
+after byte 5 is `DatumImageFrame(Data)` in a datum validator,
+`CollectionVersion` in a continuation validator and `ChannelFrame(1, Data)`
+in a join validator.
+
+- *B3, a continuation key: byte 6 is not `01`.* By check 3, $`P(k)`$ is
+  `InvalidCollectionVersion` with byte 6. The transition of
+  `CollectionVersion` returns that error on byte 6. Because $`6 < 14`$ the
+  error is held, and byte 14 is refused with it (item 4).
+- *B4, a continuation key: byte 6 is `01`.* Check 3 passes. Bytes 7 to 13
+  are read in `ChannelCount` without an error, and the state before byte 14
+  is `ChannelCount` with `read` at 7 and with the number $`c_7`$ that bytes
+  7 to 13 write. On byte 14 the transition computes $`c = 256\,c_7 + b`$, the number
+  $`c`$ of checks 4 and 5, and decides as they do and in their order:
+  `TrailingBytes` when $`c`$ does not fit `usize`, and `EmptyChannelGroup`
+  when $`c = 0`$. The step refuses with either at once, because $`14 = g`$
+  (item 3). Otherwise checks 4 and 5 pass, and the state is
+  `ChannelFrame(c, Data)`.
+
+From here on, every error that a transition returns is refused at once by
+item 3, because every byte that is still to be read is byte $`g`$ or a later
+one, with one exception that returns no error. In a datum validator the
+bytes to be read are bytes 6 and later, and $`g = 5`$. In a continuation
+validator they are bytes 15 and later, and $`g = 14`$. In a join validator
+they are bytes 6 and later, and $`g = 7`$: the exception is byte 6, the first
+byte of the channel frame, on which the frame step returns no error. It
+remains to compare the transitions with checks 6 to 9.
+
+- *B5: the frames of check 6.* The parser reads its frames one after
+  another with `take_frame`: two for a datum key, $`c`$ for a continuation
+  key and one for a join key. The validator reads as many: in
+  `DatumImageFrame` and then in `DatumStructureFrame`, or in `ChannelFrame`
+  with $`r`$ counting down from $`c`$ to 1, or with $`r = 1`$ for a join
+  key. Apply Lemma 2 to each frame in turn, with $`w`$ the bytes from the
+  byte at which the parser and the validator begin the frame. In case (b)
+  both refuse with the same `InvalidEscape`. In case (c) the parser refuses
+  with `TruncatedFrame`; the run reads the rest of the key without a
+  refusal and ends in a frame state, and line 4 of `finish` answers
+  `TruncatedFrame`. In case (a) both go on at the byte after the frame. The
+  state is then the next frame state with `Data`, and after the last frame
+  it is `DatumIdentity` for a datum key and `GroupEndFirst` for the other
+  two.
+- *B6, a datum key: check 9.* The parser returns `Ok` whatever bytes are
+  left. `DatumIdentity` stays for every byte, and line 3 of `finish`
+  answers `Ok`.
+- *B7, a continuation key or a join key: the group end of check 7.* If no
+  byte is left, the parser refuses with `TruncatedFrame`, and line 4 of
+  `finish` answers `TruncatedFrame` in `GroupEndFirst`. If the next byte is
+  not `00`, the parser refuses with `TruncatedFrame`, whether one byte is
+  left or more, and the transition of `GroupEndFirst` returns
+  `TruncatedFrame`. If the next byte is `00`, the state is
+  `GroupEndSecond`. Then, if no byte is left, the parser refuses with
+  `TruncatedFrame` and line 4 of `finish` answers the same; if the next
+  byte is not `01`, the parser refuses with `TruncatedFrame` and the
+  transition returns it; and if it is `01`, check 7 passes and the state is
+  `IdentityFrame(Data)`.
+- *B8, a continuation key or a join key: the frame of check 8.* Lemma 2
+  once more, with `IdentityFrame`. Cases (b) and (c) are as in B5, and in
+  case (a) the state is `Done`.
+- *B9, a continuation key or a join key: check 9.* If a byte is left, the
+  parser refuses with `TrailingBytes`, and the transition of `Done` returns
+  `TrailingBytes` on that byte. If none is left, the parser returns `Ok`,
+  and line 3 of `finish` answers `Ok`.
+
+Cases A and B cover every length. Within case B the cases follow the checks
+in the order in which the parser makes them, and every case ends either with
+the same refusal on both sides or with both sides at the next check, so
+every key ends in exactly one of them. ∎
+
+*Corollary (lines 5 and 6 of `finish`).* No key reaches them. Both need
+`guarded_bytes = g`, so a key of at least $`g`$ bytes that the run has read
+to its end. By Lemma 3, item 4, an error that is held is refused at byte
+$`g`$, so the state is not `PendingHeaderError` then. By cases B1 to B4, a
+run that has read byte $`g`$ without a refusal has left the header states: a
+datum validator at byte 5, a continuation validator at byte 14 and a join
+validator at byte 5. No transition leads back to a header state.
+
+**Cost.** A key of $`n`$ bytes takes $`n`$ steps of bounded work, and no
+step allocates. The validator is a `Copy` value without a destructor, and
+test 5 below requires it to take at most 32 bytes. Its size does not depend
+on the key: a frame of any length needs the two frame states, and a channel
+group of any size needs the counter $`r`$.
+
+**Formal counterparts.**
+[`StreamingCodecPDA.v`](../../../formal/rocq/stack_safe_pda/theories/StreamingCodecPDA.v)
+models the frame step as `frame_step`. Its states `FrameOpen` and
+`FrameSawEscape` are `Data` and `Escape`, and `FrameComplete` and
+`FrameInvalid` are the complete step and the error of the Rust function.
+Its theorem `chunked_frame_pda_refines_contiguous_frame_parser` states for
+one frame what Lemma 1 states for a key: folding the step over the chunks
+gives the outcome of folding it over their concatenation. The key shapes of
+that file, `rho_path_accepts`, are the V1 shapes. The file also defines the
+auxiliary bytes of the streaming codec as its scratch buffer and a state of
+fixed size, which `streaming_codec_auxiliary_memory_has_zero_input_slope`
+states to be the same for every length of input, key and object, and it
+proves `malformed_key_precedes_order_and_transition_errors`: a mutation with
+a malformed key is refused for that key before its key order and its
+transition are judged.
+[`RhoPathV2.v`](../../../formal/rocq/stack_safe_pda/theories/RhoPathV2.v)
+models the contiguous V2 grammar, with the theorems
+`datum_identity_is_the_raw_suffix`, `empty_continuation_is_rejected`,
+`continuation_zero_count_bytes_are_rejected`,
+`continuation_count_mismatch_is_rejected`, `join_identity_is_framed` and
+`join_trailing_bytes_are_rejected` among others, and it has no chunks. No
+theorem relates a chunked reader of V2 keys to the V2 parsers. KG-02 is
+therefore executable-only, and the argument above is its derivation.
+
+**Not in this slice.**
+
+- No caller: `stream_key` still builds a `RhoPathStreamValidatorV1`, and no
+  store writes V2 keys.
+- The trait `RhoPathStreamValidate` is not implemented for the new type, and
+  `RhoPathV2` does not implement the grammar traits. Both belong to the leaf
+  `rspace-key-grammar-v2-trait-impl`.
+- The validator checks what the contiguous parsers check, the outer grammar.
+  It does not decode a channel image, a datum structure or an identity.
+
+No persisted byte, record kind, root, identity or wire message changes.
+
+**Tests.** The module
+[`rho_path_v2_streaming_properties.rs`](../../../rspace++/tests/persistence/rho_path_v2_streaming_properties.rs)
+compares the validator with the oracle. To *stream* a byte string under a
+list of widths is to give a new validator of the namespace one chunk per
+width, in order and cut off at the end of the string, then the bytes that
+are left as one more chunk, and then to call `finish`; the result is the
+first error that a `push` returns, or else the result of `finish`. Each of
+the two generated properties runs 256 cases.
+
+1. `v2_arbitrary_bytes_match_the_contiguous_oracle_under_chunk_schedules`.
+   The inputs of a case are arbitrary bytes, up to 255 of them, and fifteen
+   envelopes that end with one generated tail of up to 47 bytes, in which
+   `00`, `01` and `FF` are favoured: the magic with the kinds `01` and `03`
+   and with a generated kind, and the continuation header with the version
+   `01` and with a generated version, each with the counts 0, 1, 2,
+   $`2^{32} - 1`$, $`2^{64} - 1`$ and a generated count. Every input is cut
+   at its whole length, at a generated length and at 4, 5, 6, 7, 13 and 14
+   bytes, the lengths next to the three guards. For every cut and every
+   namespace, streaming under up to 95 generated widths of 0 to 95 bytes and
+   streaming by single bytes give the outcome of the oracle. It is bound to
+   no ID.
+2. `v2_streaming_matches_the_contiguous_oracle_for_all_namespaces_partitions_and_prefixes`
+   (KG-02). From one to three generated channel images, a datum structure
+   and an identity, each of up to 11 bytes, the builders of `RhoPathV2`
+   build a datum key of the first channel, a continuation key of all the
+   channels and a join key of the first channel. Each key is accepted by the
+   oracle of its own namespace, and its first $`g - 1`$ bytes are refused
+   with `InvalidMagic` by that oracle and by the validator. Then, for each
+   key and for each of the three namespaces, the key's own and the two
+   others, the outcome of the oracle is the result of streaming the key as
+   one chunk, by single bytes, between two empty chunks and under every
+   split into two chunks; of streaming every proper prefix of the key,
+   between two empty chunks and by single bytes; and of streaming the key
+   with each of its bytes in turn replaced by `00`, by `01`, by `FF` and by
+   its complement, as one chunk and by single bytes.
+3. `v2_frame_group_and_count_truth_tables_match_the_contiguous_parsers`. A
+   table of 41 byte strings, 11 for the datum parser, 21 for the
+   continuation parser and 9 for the join parser, each with the outcome that
+   it must have. The oracle returns that outcome, and so does streaming in
+   chunks of every width from one byte to the length of the string. Among
+   the strings are a key with the V1 magic, the header alone, a wrong kind
+   and a wrong version with 13 and with 14 bytes, the counts 0,
+   $`2^{32} - 1`$ and $`2^{64} - 1`$, a group end inside a frame, each way
+   in which a group end is cut short or wrong, a trailing byte, and three
+   empty channel frames. The test requires the table to hold every outcome
+   that a contiguous V2 parser returns: `Ok`, `InvalidMagic`, `InvalidKind`,
+   `InvalidCollectionVersion`, `EmptyChannelGroup`, `TruncatedFrame`,
+   `InvalidEscape` and `TrailingBytes`. It is bound to no ID.
+4. `v2_namespace_kind_matrix_and_sticky_first_error_are_exact`. Five parts.
+   A long key and the shortest key of each namespace are accepted by the
+   validator of their own namespace and refused by the two others with the
+   outcome of the oracle, under the widths 0, 4, 1 and 0 and the rest as one
+   chunk. A V1 datum key, a V1 continuation key and a V1 join prefix are
+   refused with `InvalidMagic` by every oracle and every validator. After
+   the byte `X`, a validator of each namespace has refused with
+   `InvalidMagic`, and a valid key, an empty chunk and `finish` are answered
+   with `InvalidMagic` again. A continuation validator with a wrong kind,
+   with a wrong version and with both, and a join validator with a wrong
+   kind, accept every cut of the key from 5 bytes to $`g - 1`$ bytes with
+   `Ok`, and `finish` and the oracle then answer `InvalidMagic`; the `push`
+   that brings byte $`g`$ returns the error that was held, `finish` returns
+   it after that, and the oracle returns it for $`g`$ and for $`g + 1`$
+   bytes; with both wrong the error is that of the kind. A datum validator
+   that has refused the bytes `RHP 02`, `01`, `00` and `05` with
+   `InvalidEscape(5)` answers the chunk `00 06` and `finish` with
+   `InvalidEscape(5)`. It is bound to no ID.
+5. `v2_stream_validator_has_constant_retained_state`. The type takes at
+   most 32 bytes and needs no destructor. For each namespace, a validator
+   that has read the shortest key and a validator that has read a long key,
+   byte by byte with `Ok` for every byte, are equal, and `finish` answers
+   `Ok` for both. The long keys have fields of 65,537 bytes, and the long
+   continuation key has 1,025 channels. It is bound to no ID.
+
+Three controls each put one fault into the validator, and the five tests
+were run on each; the verification record gives the results.
+
+1. A count of 0 leads to `GroupEndFirst` and not to the error
+   `EmptyChannelGroup`. Tests 1, 2 and 3 must fail.
+2. The step refuses every error at once, as if every byte were byte $`g`$
+   or a later one. Tests 1 to 4 must fail.
+3. `push` does not store the error of the first refusal. Test 4 must fail,
+   and no other.
+
+**The KG-02 row.**
+
+| ID | Required property | Test |
+|---|---|---|
+| KG-02 | The stream validator of RhoPathV2 keys returns the outcome of the contiguous `RhoPathV2` parser of its namespace. For a datum key, a continuation key and a join key built from generated fields, and for each of the three namespaces, the outcome of `parse_datum`, `parse_continuation` or `parse_join` is the result of the validator for the whole key as one chunk, by single bytes, between two empty chunks and under every split into two chunks; for every proper prefix of the key; and for the key with each byte replaced by `00`, `01`, `FF` and its complement. Each key is accepted in its own namespace, and its prefix one byte shorter than the length guard is refused with `InvalidMagic`. Tests 1, 3, 4 and 5 of the module check arbitrary bytes, the fixed table, the first error and the fixed size of the state. | `v2_streaming_matches_the_contiguous_oracle_for_all_namespaces_partitions_and_prefixes` |
+
 ## Formal-to-executable derivation matrix
 
 Classification is explicit: **D** is directly entailed at the model's abstraction level, **P** is partially entailed with concrete executable refinement obligations, and **E** is executable-only. `EXEC_ONLY` is deliberate rather than a missing citation. A campaign-complete report may contain D, P, and E rows, but no unresolved mismatch class.
@@ -18830,6 +19413,7 @@ Classification is explicit: **D** is directly entailed at the model's abstractio
 | OG-36 | `SpawnSharesOwner` | `EXEC_ONLY` | P | Partially entailed (task 12428): `SpawnSharesOwner` requires every `CallSpawn` step to leave the other view with the spawning view's incarnation, session and base, and the fault "spawn-copies-base", in which a spawn copies only the base, violates it. The Rust spawn builds the new view from a clone of its source's owner handle and from the root of its source's repository, so the new view holds the owner slot that its source holds, records that slot's incarnation, and stands at the state that its source names; Rust carries no session (premise P3). That the two handles are one `Arc`, that the recorded incarnation and base equal the source's right after the spawn of a play and of a replay space, that two spawned views at two bases publish one after the other under the one owner mutex, each the successor of its own base, that a spawned space alone keeps the directory's writer lease, and that a view spawned from a view of a closed owner records the closed incarnation and is refused, by its own owner as closed and by a reopened owner with `StaleIncarnation`, are the executable refinement obligation. The model's spawn needs both callers idle and both gates free; the Rust spawn takes no gate and reads its source once, which the section on the durable spawn argues by reduction and no test checks. The row witnesses on the durable path the caller registry's CA-07, `spawn_attachment_reuses_owner_and_preserves_view_history` of `RSpaceCallerAuthority.v`; this matrix does not cite it, for the reason given at VR-01. The model has no contents, read handles, leases or replay data. |
 | OG-44 | `OwnerRootIsLastPublication` | `EXEC_ONLY` | P | Partially entailed (task 12428): `OwnerRootIsLastPublication` requires the owner's root to be the target of the last publication, and `CallSpawn` changes only the attachment of the other view and the result of its caller, so no spawn of the model moves the owner's root. That the spawn of a play space and of a replay space performs no write and no sync under each of the sixteen directory failpoints, leaves the store directory, the published state, its generation and the spawn's source unchanged, releases its leases when it is refused or its space is dropped, and completes while another task holds the owner mutex, is the executable refinement obligation. The model's spawn needs both callers idle, so no view holds the mutex at it; that the Rust spawn does not wait for the owner mutex is checked by the test, not by the model. The row witnesses on the durable path the caller registry's CA-15, `full_spawn_attaches_without_publication` of `RSpaceCallerAuthority.v`; this matrix does not cite it, for the reason given at VR-01. The model has no store files, syncs, leases or contents. |
 | OG-40 | `EXEC_ONLY` | `EXEC_ONLY` | E | Executable-only (task 12430): the node's configuration key `storage.rspace-backend` is `lmdb` in the embedded defaults and in a document without the key, and it accepts no name but `lmdb` and `durable`. None of the models that this matrix cites has a configuration document or a node startup. |
+| KG-02 | `EXEC_ONLY` | `EXEC_ONLY` | E | Executable-only (task 14395): the stream validator of RhoPathV2 keys returns, for every chunking of a key, the outcome of the contiguous `RhoPathV2` parser of its namespace. This matrix cites no model of a chunked reader of RhoPathV2 keys: `StreamingCodecPDA.v` proves that chunks do not change the outcome of one frame and has the V1 key shapes only, and `RhoPathV2.v` models the contiguous V2 grammar without chunks, as the section on the streaming validator of RhoPathV2 keys explains. |
 
 ## Generator discipline
 
@@ -20519,6 +21103,39 @@ this slice. No persisted byte, record kind, root, identity or wire message
 changed, and no crate has a new dependency. See the paragraphs on the time
 and memory of the two walks in the section on the retained state endpoint
 difference.
+
+The 2026-11-24 stream validator slice of task 14395 adds KG-02, so the
+catalog/derivation/binding registry now contains **341** IDs. The manifest
+test's executable sources gain `rho_path_v2_streaming_properties.rs`. The
+slice adds the type `RhoPathStreamValidatorV2` to `rho_path.rs`, which no
+production code calls yet, the test module with its five tests, and one
+figure with its source. On the candidate tree the five tests of the new
+module, the five tests of `rho_path_streaming_properties` and the manifest
+test passed in debug and in release (11 passed, none ignored), and the
+library test target passed in both profiles with 1139 passed and 15 ignored
+(1134 and 15 before the slice). The three controls of the section on the
+streaming validator of RhoPathV2 keys were each applied to a copy of the
+candidate tree and run once in debug against the five tests of the module
+with `PROPTEST_DISABLE_FAILURE_PERSISTENCE=1`. With a count of 0 accepted,
+tests 1, 2 and 3 failed and tests 4 and 5 passed; test 3 failed at case 12
+of its table in chunks of one byte, the continuation header with the count
+0, for which the validator answered `TruncatedFrame` and the parser
+`EmptyChannelGroup`. With no error held before the length guard, tests 1 to
+4 failed and test 5 passed; test 3 failed at case 15, the first 13 bytes of
+a continuation key with the collection version 7, for which the validator
+answered `InvalidCollectionVersion(7)` and the parser `InvalidMagic`, and
+test 4 failed for the datum key of nine bytes under the continuation
+validator, which answered `InvalidKind(1)`. With the first error not stored,
+test 4 alone failed: after a refused byte, the push of a valid key returned
+`Ok`. Clippy of `rspace_plus_plus` with every target lists 120 findings
+before and after the slice and none in a file of this slice, and
+`rustfmt --check` passes on its Rust files. The PathMap,
+workspace-regression and ordered-receive-view registries hash files that
+change, so those registries are regenerated with this slice. No Rocq or TLA+
+file changed, and no proof or model was run for this slice. No persisted
+byte, record kind, root, identity or wire message changed, and no crate has
+a new dependency. See the section on the streaming validator of RhoPathV2
+keys.
 
 ## Caller-authority contract (2026-09-06)
 

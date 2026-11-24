@@ -95,3 +95,4 @@ mod durable_soft_revert;
 mod transfer_import_adoption;
 #[cfg(unix)]
 mod durable_hash_keyed_reader;
+mod rho_path_v2_streaming_properties;

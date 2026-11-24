@@ -1949,6 +1949,249 @@ impl RhoPathV2 {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RhoPathNamespaceV2 {
+    Datum,
+    Continuation,
+    Join,
+}
+
+impl RhoPathNamespaceV2 {
+    const fn kind(self) -> u8 {
+        match self {
+            Self::Datum => RhoPathV2::DATUM_KIND,
+            Self::Continuation => RhoPathV2::CONTINUATION_KIND,
+            Self::Join => RhoPathV2::JOIN_KIND,
+        }
+    }
+
+    const fn length_guard(self) -> u8 {
+        match self {
+            Self::Datum => 5,
+            Self::Continuation => 14,
+            Self::Join => 7,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RhoPathStreamStateV2 {
+    Magic {
+        matched: u8,
+    },
+    Kind,
+    CollectionVersion,
+    ChannelCount {
+        read: u8,
+        count: u64,
+    },
+    ChannelFrame {
+        remaining: usize,
+        frame: RhoPathFrameStateV1,
+    },
+    GroupEndFirst,
+    GroupEndSecond,
+    IdentityFrame {
+        frame: RhoPathFrameStateV1,
+    },
+    Done,
+    DatumImageFrame {
+        frame: RhoPathFrameStateV1,
+    },
+    DatumStructureFrame {
+        frame: RhoPathFrameStateV1,
+    },
+    DatumIdentity,
+    PendingHeaderError {
+        error: RhoPathError,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RhoPathStreamValidatorV2 {
+    namespace: RhoPathNamespaceV2,
+    state: RhoPathStreamStateV2,
+    guarded_bytes: u8,
+    first_error: Option<RhoPathError>,
+}
+
+impl RhoPathStreamValidatorV2 {
+    const fn new(namespace: RhoPathNamespaceV2) -> Self {
+        Self {
+            namespace,
+            state: RhoPathStreamStateV2::Magic { matched: 0 },
+            guarded_bytes: 0,
+            first_error: None,
+        }
+    }
+
+    pub const fn datum() -> Self { Self::new(RhoPathNamespaceV2::Datum) }
+
+    pub const fn continuation() -> Self { Self::new(RhoPathNamespaceV2::Continuation) }
+
+    pub const fn join() -> Self { Self::new(RhoPathNamespaceV2::Join) }
+
+    pub fn push(&mut self, chunk: &[u8]) -> Result<(), RhoPathError> {
+        if let Some(error) = self.first_error {
+            return Err(error);
+        }
+        for &byte in chunk {
+            if let Err(error) = self.step(byte) {
+                self.first_error = Some(error);
+                return Err(error);
+            }
+        }
+        Ok(())
+    }
+
+    pub fn finish(self) -> Result<(), RhoPathError> {
+        match (self.first_error, self.guarded_bytes < self.namespace.length_guard(), self.state) {
+            (Some(error), _, _) => Err(error),
+            (None, true, _) => Err(RhoPathError::InvalidMagic),
+            (None, false, RhoPathStreamStateV2::DatumIdentity | RhoPathStreamStateV2::Done) => {
+                Ok(())
+            }
+            (None, false, RhoPathStreamStateV2::PendingHeaderError { error }) => Err(error),
+            (
+                None,
+                false,
+                RhoPathStreamStateV2::Magic { .. } |
+                RhoPathStreamStateV2::Kind |
+                RhoPathStreamStateV2::CollectionVersion |
+                RhoPathStreamStateV2::ChannelCount { .. },
+            ) => Err(RhoPathError::InvalidMagic),
+            (
+                None,
+                false,
+                RhoPathStreamStateV2::ChannelFrame { .. } |
+                RhoPathStreamStateV2::GroupEndFirst |
+                RhoPathStreamStateV2::GroupEndSecond |
+                RhoPathStreamStateV2::IdentityFrame { .. } |
+                RhoPathStreamStateV2::DatumImageFrame { .. } |
+                RhoPathStreamStateV2::DatumStructureFrame { .. },
+            ) => Err(RhoPathError::TruncatedFrame),
+        }
+    }
+
+    fn step(&mut self, byte: u8) -> Result<(), RhoPathError> {
+        let guard = self.namespace.length_guard();
+        if self.guarded_bytes < guard {
+            self.guarded_bytes += 1;
+        }
+        match (self.transition(byte), self.guarded_bytes == guard) {
+            (Ok(state), _) => {
+                self.state = state;
+                Ok(())
+            }
+            (Err(error @ RhoPathError::InvalidMagic), _) | (Err(error), true) => Err(error),
+            (Err(error), false) => {
+                self.state = RhoPathStreamStateV2::PendingHeaderError { error };
+                Ok(())
+            }
+        }
+    }
+
+    fn transition(&self, byte: u8) -> Result<RhoPathStreamStateV2, RhoPathError> {
+        match self.state {
+            RhoPathStreamStateV2::Magic { matched } => {
+                let index = usize::from(matched);
+                match (byte == RhoPathV2::MAGIC[index], index + 1 == RhoPathV2::MAGIC.len()) {
+                    (false, _) => Err(RhoPathError::InvalidMagic),
+                    (true, true) => Ok(RhoPathStreamStateV2::Kind),
+                    (true, false) => Ok(RhoPathStreamStateV2::Magic {
+                        matched: matched + 1,
+                    }),
+                }
+            }
+            RhoPathStreamStateV2::Kind => match (byte == self.namespace.kind(), self.namespace) {
+                (false, _) => Err(RhoPathError::InvalidKind(byte)),
+                (true, RhoPathNamespaceV2::Datum) => Ok(RhoPathStreamStateV2::DatumImageFrame {
+                    frame: RhoPathFrameStateV1::Data,
+                }),
+                (true, RhoPathNamespaceV2::Continuation) => {
+                    Ok(RhoPathStreamStateV2::CollectionVersion)
+                }
+                (true, RhoPathNamespaceV2::Join) => Ok(RhoPathStreamStateV2::ChannelFrame {
+                    remaining: 1,
+                    frame: RhoPathFrameStateV1::Data,
+                }),
+            },
+            RhoPathStreamStateV2::CollectionVersion => match byte {
+                RhoPathV2::COLLECTION_VERSION => {
+                    Ok(RhoPathStreamStateV2::ChannelCount { read: 0, count: 0 })
+                }
+                byte => Err(RhoPathError::InvalidCollectionVersion(byte)),
+            },
+            RhoPathStreamStateV2::ChannelCount { read, count } => {
+                let count = (count << 8) | u64::from(byte);
+                match (read, usize::try_from(count)) {
+                    (7, Err(_)) => Err(RhoPathError::TrailingBytes),
+                    (7, Ok(0)) => Err(RhoPathError::EmptyChannelGroup),
+                    (7, Ok(remaining)) => Ok(RhoPathStreamStateV2::ChannelFrame {
+                        remaining,
+                        frame: RhoPathFrameStateV1::Data,
+                    }),
+                    (read, _) => Ok(RhoPathStreamStateV2::ChannelCount {
+                        read: read + 1,
+                        count,
+                    }),
+                }
+            }
+            RhoPathStreamStateV2::ChannelFrame { remaining, frame } => {
+                match (rho_path_frame_step_v1(frame, byte)?, remaining) {
+                    (RhoPathFrameStepV1::Pending(frame), remaining) => {
+                        Ok(RhoPathStreamStateV2::ChannelFrame { remaining, frame })
+                    }
+                    (RhoPathFrameStepV1::Complete, 1) => Ok(RhoPathStreamStateV2::GroupEndFirst),
+                    (RhoPathFrameStepV1::Complete, remaining) => {
+                        Ok(RhoPathStreamStateV2::ChannelFrame {
+                            remaining: remaining - 1,
+                            frame: RhoPathFrameStateV1::Data,
+                        })
+                    }
+                }
+            }
+            RhoPathStreamStateV2::GroupEndFirst => (byte == GROUP_END[0])
+                .then_some(RhoPathStreamStateV2::GroupEndSecond)
+                .ok_or(RhoPathError::TruncatedFrame),
+            RhoPathStreamStateV2::GroupEndSecond => (byte == GROUP_END[1])
+                .then_some(RhoPathStreamStateV2::IdentityFrame {
+                    frame: RhoPathFrameStateV1::Data,
+                })
+                .ok_or(RhoPathError::TruncatedFrame),
+            RhoPathStreamStateV2::IdentityFrame { frame } => {
+                match rho_path_frame_step_v1(frame, byte)? {
+                    RhoPathFrameStepV1::Pending(frame) => {
+                        Ok(RhoPathStreamStateV2::IdentityFrame { frame })
+                    }
+                    RhoPathFrameStepV1::Complete => Ok(RhoPathStreamStateV2::Done),
+                }
+            }
+            RhoPathStreamStateV2::Done => Err(RhoPathError::TrailingBytes),
+            RhoPathStreamStateV2::DatumImageFrame { frame } => {
+                match rho_path_frame_step_v1(frame, byte)? {
+                    RhoPathFrameStepV1::Pending(frame) => {
+                        Ok(RhoPathStreamStateV2::DatumImageFrame { frame })
+                    }
+                    RhoPathFrameStepV1::Complete => Ok(RhoPathStreamStateV2::DatumStructureFrame {
+                        frame: RhoPathFrameStateV1::Data,
+                    }),
+                }
+            }
+            RhoPathStreamStateV2::DatumStructureFrame { frame } => {
+                match rho_path_frame_step_v1(frame, byte)? {
+                    RhoPathFrameStepV1::Pending(frame) => {
+                        Ok(RhoPathStreamStateV2::DatumStructureFrame { frame })
+                    }
+                    RhoPathFrameStepV1::Complete => Ok(RhoPathStreamStateV2::DatumIdentity),
+                }
+            }
+            RhoPathStreamStateV2::DatumIdentity => Ok(RhoPathStreamStateV2::DatumIdentity),
+            RhoPathStreamStateV2::PendingHeaderError { error } => Err(error),
+        }
+    }
+}
+
 fn append_frame(output: &mut Vec<u8>, bytes: &[u8]) {
     append_frame_prefix(output, bytes);
     output.extend_from_slice(&[ESCAPE, FRAME_END]);

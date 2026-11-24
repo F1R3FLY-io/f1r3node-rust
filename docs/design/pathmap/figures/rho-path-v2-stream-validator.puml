@@ -1,0 +1,116 @@
+@startuml rho-path-v2-stream-validator
+' ============================================================================
+' The states of RhoPathStreamValidatorV2 (task 14395), the chunked validator
+' of one RhoPathV2 key in rspace++/src/rspace/rho_path.rs. One transition is
+' taken per byte of the key; the chunks in which the bytes arrive do not
+' appear, because push steps through its chunk byte by byte.
+'
+' Diagram type: a STATE DIAGRAM. The validator is a finite control with two
+' counters (the bytes read up to the length guard, and the channel frames
+' still to come), so its states and the byte that moves it between them are
+' the whole design. A sequence diagram would show one key only.
+'
+' Colour convention:
+'   BLUE   #1565C0 / #BBDEFB  the header: magic, kind, collection version and
+'                             channel count
+'   GREEN  #2E7D32 / #C8E6C9  frames: zero-escaped fields that end with 00 00
+'   AMBER  #EF6C00 / #FFE0B2  the group end 00 01
+'   TEAL   #00695C / #80CBC4  accepting states: finish answers Ok in them
+'   PURPLE #6A1B9A / #E1BEE7  an error found before the length guard, held
+'   RED    #C62828 / #FFCDD2  refusals; the first one is kept for good
+' ============================================================================
+skinparam backgroundColor #FAFAFA
+skinparam defaultFontName "DejaVu Sans"
+skinparam shadowing false
+skinparam ArrowThickness 1.4
+skinparam StateBorderColor #455A64
+skinparam StateFontSize 13
+skinparam NoteBorderColor #455A64
+
+title <b>The RhoPathV2 stream validator</b>\none step per byte <latex>b</latex> of the key; <latex>g</latex> is the length guard of the namespace: 5 for a datum, 14 for a continuation, 7 for a join
+
+state "Header" as Header #FFFFFF {
+  state "Magic(m)" as Magic #BBDEFB : <latex>m</latex> of the four bytes\nRHP 02 are matched
+  state "Kind" as Kind #BBDEFB : expects 01 in a datum validator,\n02 in a continuation validator,\n03 in a join validator
+  state "CollectionVersion" as Version #BBDEFB : continuation only:\nexpects 01
+  state "ChannelCount(read, c)" as Count #BBDEFB : continuation only: the count <latex>c</latex>\nof channel frames, eight bytes,\nmost significant first
+}
+
+state "Datum key" as DatumBody #FFFFFF {
+  state "DatumImageFrame" as DatumImage #C8E6C9 : the frame of the\nchannel image
+  state "DatumStructureFrame" as DatumStructure #C8E6C9 : the frame of the\ndatum structure
+  state "DatumIdentity" as DatumIdentity #80CBC4 : the raw identity:\nevery byte belongs to it
+}
+
+state "Continuation key and join key" as GroupBody #FFFFFF {
+  state "ChannelFrame(r)" as ChannelFrame #C8E6C9 : <latex>r</latex> frames of channel images\nare still to end, this one included
+  state "GroupEndFirst" as GroupFirst #FFE0B2 : expects 00
+  state "GroupEndSecond" as GroupSecond #FFE0B2 : expects 01
+  state "IdentityFrame" as IdentityFrame #C8E6C9 : the frame of the\ncontinuation or join identity
+  state "Done" as Done #80CBC4 : the key is complete
+}
+
+state "Inside every frame state: the frame automaton" as FrameAutomaton #FFFFFF {
+  state "Data" as FrameData #C8E6C9 : no escape is open
+  state "Escape" as FrameEscape #C8E6C9 : the last byte was 00
+  state "InvalidEscape(b)" as FrameError #FFCDD2 : refused
+  [*] -[#2E7D32]down-> FrameData : a frame begins
+  FrameData -[#2E7D32]-> FrameData : a byte other than 00:\na byte of the field
+  FrameData -[#2E7D32]down-> FrameEscape : the byte 00
+  FrameEscape -[#2E7D32]up-> FrameData : the byte FF:\nan escaped zero
+  FrameEscape -[#2E7D32]down-> [*] : the byte 00:\nthe frame is complete
+  FrameEscape -[#C62828]down-> FrameError : another byte <latex>b</latex>
+}
+
+state Guard <<choice>>
+state "PendingHeaderError(e)" as Pending #E1BEE7 : <latex>e</latex> is held: the contiguous parser\nanswers InvalidMagic for every key\nof fewer than <latex>g</latex> bytes
+state "Refused(e)" as Refused #FFCDD2 : the first error <latex>e</latex> is kept: every later\npush and finish answer <latex>e</latex>
+
+[*] -[#1565C0]-> Magic : a new validator: <latex>m = 0</latex>
+Magic -[#1565C0]-> Magic : the next byte of RHP 02\nwhile <latex>m < 3</latex>
+Magic -[#1565C0]-> Kind : the fourth byte of RHP 02
+Magic -[#C62828]-> Refused : another byte:\nInvalidMagic, at once
+Kind -[#1565C0]-> DatumImage : 01, datum
+Kind -[#1565C0]-> Version : 02, continuation
+Kind -[#1565C0]-> ChannelFrame : 03, join: <latex>r = 1</latex>
+Kind -[#C62828]-> Guard : another byte:\nInvalidKind(b)
+Version -[#1565C0]-> Count : 01
+Version -[#C62828]-> Guard : another byte:\nInvalidCollectionVersion(b)
+Count -[#1565C0]-> Count : bytes 1 to 7 of the count:\n<latex>c \leftarrow 256\,c + b</latex>
+Count -[#1565C0]-> ChannelFrame : byte 8 and <latex>c \geq 1</latex>:\n<latex>r = c</latex>
+Count -[#C62828]-> Guard : byte 8 and <latex>c = 0</latex>: EmptyChannelGroup;\n<latex>c</latex> above the largest usize: TrailingBytes
+
+DatumImage -[#2E7D32]-> DatumStructure : the frame is complete
+DatumStructure -[#2E7D32]-> DatumIdentity : the frame is complete
+DatumIdentity -[#00695C]-> DatumIdentity : any byte
+
+ChannelFrame -[#2E7D32]-> ChannelFrame : the frame is complete and <latex>r > 1</latex>:\n<latex>r \leftarrow r - 1</latex>
+ChannelFrame -[#EF6C00]-> GroupFirst : the frame is complete\nand <latex>r = 1</latex>
+GroupFirst -[#EF6C00]-> GroupSecond : 00
+GroupSecond -[#EF6C00]-> IdentityFrame : 01
+IdentityFrame -[#2E7D32]-> Done : the frame is complete
+
+DatumBody -[#C62828]-> Guard : InvalidEscape(b)\nin a frame
+GroupBody -[#C62828]-> Guard : InvalidEscape(b) in a frame;\nTruncatedFrame for another byte\nat the group end;\nTrailingBytes for any byte in Done
+
+Guard -[#6A1B9A]-> Pending : the byte comes\nbefore byte <latex>g</latex>
+Guard -[#C62828]-> Refused : the byte is byte <latex>g</latex>\nor a later one
+Pending -[#6A1B9A]-> Guard : any byte:\n<latex>e</latex> again
+
+legend bottom left
+  <b>finish</b>, when no push was refused
+  |= the key ended |= answer |
+  | before byte <latex>g</latex>, in any state | InvalidMagic |
+  |<#80CBC4> in DatumIdentity or in Done | Ok |
+  |<#C8E6C9> in a frame state | TruncatedFrame |
+  |<#FFE0B2> in GroupEndFirst or GroupEndSecond | TruncatedFrame |
+
+  <b>Colours</b>
+  |<#BBDEFB> header: magic, kind, collection version, channel count |
+  |<#C8E6C9> a frame: a zero-escaped field that ends with 00 00 |
+  |<#FFE0B2> the group end 00 01 |
+  |<#80CBC4> accepting state |
+  |<#E1BEE7> an error found before byte <latex>g</latex>, held |
+  |<#FFCDD2> refusal: the first error is kept |
+endlegend
+@enduml

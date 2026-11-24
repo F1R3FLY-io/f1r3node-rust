@@ -536,6 +536,10 @@ pub(super) const PROPERTY_BINDINGS: &[(&str, &str)] = &[
     ("MG-01", "hash_keyed_reads_equal_the_typed_reads_of_the_view"),
     ("MG-02", "state_changes_from_durable_readers_equal_the_typed_difference"),
     ("MG-03", "an_unknown_hash_reads_as_empty_and_a_damaged_index_entry_is_an_error"),
+    (
+        "KG-02",
+        "v2_streaming_matches_the_contiguous_oracle_for_all_namespaces_partitions_and_prefixes",
+    ),
 ];
 
 pub(super) fn binding_map() -> BTreeMap<&'static str, &'static str> {
