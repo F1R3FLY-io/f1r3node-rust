@@ -630,8 +630,8 @@ fn recursive_family_cursor_resource_probe() {
         let target = target.clone();
         let pattern = pattern.clone();
         let start = Instant::now();
-        let (result, allocations, allocated_bytes) =
-            counting_alloc::measure(|| context.spatial_match(target, pattern));
+        let (result, allocations, allocated_bytes, peak_live_bytes) =
+            counting_alloc::measure_with_peak_live_bytes(|| context.spatial_match(target, pattern));
         let elapsed_ns = start.elapsed().as_nanos();
         assert_eq!(result, Some(()));
         if depth > 0 && matches!(family, Family::ConnectiveNot | Family::ConnectiveOr) {
@@ -641,7 +641,7 @@ fn recursive_family_cursor_resource_probe() {
         }
         if sample >= 3 {
             println!(
-                "CURSOR_RESOURCE\t{}\t{depth}\t{input_bytes}\t{}\t{elapsed_ns}\t{allocations}\t{allocated_bytes}",
+                "CURSOR_RESOURCE\t{}\t{depth}\t{input_bytes}\t{}\t{elapsed_ns}\t{allocations}\t{allocated_bytes}\t{peak_live_bytes}",
                 family.name(),
                 sample - 3
             );
@@ -954,4 +954,73 @@ fn unordered_collection_fixture(map: bool, depth: usize, pattern_terminal: Par) 
             .finish(pattern)
             .expect("finish collection pattern"),
     )
+}
+
+#[test]
+fn peak_live_bytes_count_the_largest_simultaneous_heap_footprint() {
+    const BLOCK: usize = 1 << 20;
+
+    let ((), allocations, allocated_bytes, peak_live_bytes) =
+        counting_alloc::measure_with_peak_live_bytes(|| {
+            for _ in 0..4 {
+                drop(std::hint::black_box(vec![0_u8; BLOCK]));
+            }
+        });
+    assert_eq!((allocations, allocated_bytes), (4, 4 * BLOCK));
+    assert_eq!(
+        peak_live_bytes, BLOCK,
+        "a freed block must leave the live count before the next one is allocated"
+    );
+
+    let (blocks, allocations, allocated_bytes, peak_live_bytes) =
+        counting_alloc::measure_with_peak_live_bytes(|| {
+            let mut blocks = Vec::with_capacity(4);
+            for _ in 0..4 {
+                blocks.push(std::hint::black_box(vec![0_u8; BLOCK]));
+            }
+            blocks
+        });
+    assert_eq!(blocks.len(), 4);
+    assert_eq!(
+        (allocations, allocated_bytes),
+        (5, 4 * BLOCK + 4 * std::mem::size_of::<Vec<u8>>())
+    );
+    assert_eq!(
+        peak_live_bytes, allocated_bytes,
+        "blocks the closure returns stay live to its end"
+    );
+    drop(blocks);
+
+    let ((), allocations, allocated_bytes, peak_live_bytes) =
+        counting_alloc::measure_with_peak_live_bytes(|| {
+            let mut buffer = std::hint::black_box(Vec::<u8>::with_capacity(BLOCK));
+            buffer.reserve_exact(2 * BLOCK);
+            drop(std::hint::black_box(buffer));
+        });
+    assert_eq!((allocations, allocated_bytes), (2, 3 * BLOCK));
+    assert_eq!(
+        peak_live_bytes,
+        3 * BLOCK,
+        "a reallocation holds the new block before it frees the old one"
+    );
+
+    let (((), _, _, inner_peak), _, _, outer_peak) =
+        counting_alloc::measure_with_peak_live_bytes(|| {
+            let inner = counting_alloc::measure_with_peak_live_bytes(|| {
+                drop(std::hint::black_box(vec![0_u8; 2 * BLOCK]));
+            });
+            drop(std::hint::black_box(vec![0_u8; BLOCK]));
+            inner
+        });
+    assert_eq!(inner_peak, 2 * BLOCK);
+    assert_eq!(
+        outer_peak,
+        2 * BLOCK,
+        "an enclosing window keeps the peak of a nested window"
+    );
+
+    let ((), allocations, allocated_bytes) = counting_alloc::measure(|| {
+        drop(std::hint::black_box(vec![0_u8; BLOCK]));
+    });
+    assert_eq!((allocations, allocated_bytes), (1, BLOCK));
 }

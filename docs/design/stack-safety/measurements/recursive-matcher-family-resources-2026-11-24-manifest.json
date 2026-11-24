@@ -1,0 +1,79 @@
+{
+  "source_tree": "14e9704e070e186109f87b310e3fd8a5e7836fd7",
+  "matcher_source_sha256": {
+    "models/build.rs": "eb41e1a7bc154e303718a752dbc37deb4ab44da5920cfcd5aa645894e5915b96",
+    "models/src/main/protobuf/RhoTypes.proto": "57c0a7c7d0a06636750d0ca44a5a98b1f11eff0c6a0f0b04eb6bc5e7ca42b7d1",
+    "models/src/rust/par_bag.rs": "2ec384dcbf4dea2ee9e95b1f2f76da3e543a9274bc0f77cbcf283cefb9238c5a",
+    "models/src/rust/rholang/match_path.rs": "fd7cc9c66f39ae4c4c35d8757e46ad09e23e8ab14696989048f80ee529322501",
+    "models/src/rust/rholang/match_path_cursor.rs": "8c3cf07491472cc78d43944e15412906b2f55a39ba7aaa229f39f75fd1874471",
+    "models/src/rust/rholang/match_region_path.rs": "34648f5cb7777540a8123f8f287105639c00abeca3e10571ec99aae6c686ae36",
+    "models/src/rust/rholang/match_schema.rs": "700b4770f0bcc186e2b0d75b830a70aa29dc0982dc4ba7bb1815490eb28f304a",
+    "models/src/rust/rholang/mod.rs": "15fa03e99f2438e2fc4a991811d6f8019f04096f7dc697a2f49dbc05d3b9aee9",
+    "rholang/src/rust/interpreter/matcher/match.rs": "6429ac7863f917fefac694780c5d9865161832f2a633fa6ef5a94e54dfebf608",
+    "rholang/src/rust/interpreter/matcher/spatial_matcher.rs": "e5eb8a1faec7976b23a05db2eac4598651205694330ace857cf019cb629c9e38",
+    "rholang/src/rust/interpreter/matcher/spatial_matcher_pda.rs": "b8b5fc68cdd9e04f0d9778fedd796b0ccd98ca325ebdcd70915c1bfc9aff9ba4",
+    "rholang/tests/matcher_recursive_family_cursor.rs": "c5dd297ec5e5ebe22ecbb258ed26403991a62958f4d2140ec38b044939935a76",
+    "rholang/tests/support/counting_alloc.rs": "49e8f990073528f8198a4ae9a15c1abf8c2913606469de63c6febd23828ffc60",
+    "scripts/bench/measure-matcher-recursive-family.py": "44b9864bc08e01588551af82b8ae90a9eb46380a6252d79718dad142957c5c8c"
+  },
+  "experiment_id": 508,
+  "notes": [
+    "peak_live_bytes is the maximum, over one measured matcher call, of the bytes the calling thread allocated minus the bytes it freed since the call began; a reallocation counts its new block before it releases the old one",
+    "the study ran pinned to CPU 8 with taskset in a systemd user scope with MemoryMax=8G and no swap; idle-cores gate of scripts/bench/benchmark_host.py before the study: cpu 8: admitted=True siblings_idle={8: 99.0} governor=performance driver=amd-pstate-epp epp=performance cur_khz=3569021 max_khz=4561833 cpuinfo_max_khz=4561833 boost=1"
+  ],
+  "host": {
+    "uname": {
+      "system": "Linux",
+      "release": "7.3.5-arch1-1",
+      "version": "#1 SMP PREEMPT_DYNAMIC Tue, 17 Nov 2026 22:28:33 +0000",
+      "machine": "x86_64",
+      "processor": ""
+    },
+    "cpu_model": "AMD Ryzen Threadripper PRO 5975WX 32-Cores",
+    "affinity": [
+      8
+    ],
+    "governor": "performance",
+    "scaling_driver": "amd-pstate-epp"
+  },
+  "seed": 5866,
+  "families": [
+    "New",
+    "Send",
+    "Receive",
+    "Match",
+    "ENot",
+    "EPlus",
+    "EList",
+    "ETuple",
+    "EMethod",
+    "EMatches",
+    "ESet",
+    "EMap",
+    "Connective::Not",
+    "Connective::And",
+    "Connective::Or"
+  ],
+  "depths": [
+    0,
+    128,
+    512,
+    2048,
+    4096
+  ],
+  "samples": 31,
+  "warmups": 3,
+  "bootstraps": 10000,
+  "threshold": 1.2,
+  "heap_floor_bytes": 4096,
+  "heap_bound_bytes": 1048576,
+  "rss_floor_kib": 4,
+  "binaries": {
+    "release": "release/deps/matcher_recursive_family_cursor-61415c64bf33c941",
+    "debug": "debug/deps/matcher_recursive_family_cursor-77cbb83200cc9bee"
+  },
+  "binary_sha256": {
+    "release": "e4f942708ff6d15011a0303ffc84009ec2c31ec00c4946652eb1b4f3a8a3dedc",
+    "debug": "de335948a35343dc89a0fdf3b968593de2e02e0f47f54675ddb7993fc30e7454"
+  }
+}
