@@ -7931,11 +7931,11 @@ that no test binds.
 | `PermitProvenance`, `NoViewMutationWhilePending` | OG-09 | G08, in [checkpoint views](#durable-owner-checkpoint-views-under-caller-held-permits-2026-11-01) |
 | `CapturedPredecessorIsOwnerRoot` | OG-10 | G08, in the same section |
 | `PublishedSuccessorIsOfViewBase`, `NeverPublishedAcrossBases` | XB-01, whose seeded scenarios must publish from another base, OG-42, OG-32 and OG-45 | Task 14349, in [cross-base view checkpoint](#cross-base-view-checkpoint-through-the-durable-owner-2026-11-12); leaf G15, `rspace-hard-checkpoint-durable-wiring` (task 12424), adds OG-42 on the hard checkpoint path, in [durable hard checkpoint](#durable-hard-checkpoint-through-the-owner-2026-11-13); leaf G16, `rspace-replay-checkpoint-durable-wiring` (task 12425), adds OG-32 on the replay hard checkpoint path, in [durable replay checkpoint](#durable-replay-checkpoint-through-the-owner-2026-11-17); leaf G18, `rspace-replay-reset-durable-wiring` (task 12427), adds OG-45 on the replay reset path, in [durable replay reset](#durable-replay-reset-clear-and-rig-as-view-local-operations-2026-11-17) |
-| `OwnerRootIsLastPublication` | OG-43 and OG-35 | Leaf G17, `rspace-reset-durable-wiring` (task 12426), in [durable reset and clear](#durable-reset-and-clear-as-view-local-operations-2026-11-17); leaf G18, `rspace-replay-reset-durable-wiring` (task 12427), adds OG-35 for the replay space, in [durable replay reset](#durable-replay-reset-clear-and-rig-as-view-local-operations-2026-11-17) |
+| `OwnerRootIsLastPublication` | OG-43, OG-35 and OG-44 | Leaf G17, `rspace-reset-durable-wiring` (task 12426), in [durable reset and clear](#durable-reset-and-clear-as-view-local-operations-2026-11-17); leaf G18, `rspace-replay-reset-durable-wiring` (task 12427), adds OG-35 for the replay space, in [durable replay reset](#durable-replay-reset-clear-and-rig-as-view-local-operations-2026-11-17); leaf G19, `rspace-spawn-durable-attachment` (task 12428), adds OG-44 for the spawn of a play and of a replay space, in [durable spawn](#durable-spawn-as-a-view-of-the-shared-owner-2026-11-23) |
 | `LockOrder` | OG-11 and OG-31 | G08, in the same section; leaf G15 (task 12424) adds OG-31 on the hard checkpoint path, in [durable hard checkpoint](#durable-hard-checkpoint-through-the-owner-2026-11-13) |
 | `NoViewOperationOnSupersededStore`, `NeverInstalledAnswer` | OG-47 and OG-48 | Leaf G15, `rspace-hard-checkpoint-durable-wiring` (task 12424), in [durable hard checkpoint](#durable-hard-checkpoint-through-the-owner-2026-11-13); leaf G16, `rspace-replay-checkpoint-durable-wiring` (task 12425), adds OG-48 on the replay hard checkpoint path, in [durable replay checkpoint](#durable-replay-checkpoint-through-the-owner-2026-11-17) |
 | `AckOnce` | JO-13 | G08 migrated the owner's acknowledgement tests |
-| `SpawnSharesOwner` | None yet | Leaf G19, `rspace-spawn-durable-attachment`, adds its row when spawn attaches through the owner |
+| `SpawnSharesOwner` | OG-36 | Leaf G19, `rspace-spawn-durable-attachment` (task 12428), in [durable spawn](#durable-spawn-as-a-view-of-the-shared-owner-2026-11-23) |
 | `PendingResolves`, `NeverReconciledByOtherView` | None yet | The owner's handling of another view's record is decided with the view layer, as the row for `ReconcileFirst` in the checkpoint views section records |
 
 `ViewTypeInvariant` constrains only the model's own domains and has no row.
@@ -15033,9 +15033,12 @@ one field, so a sequence of them can observe a reset under way, for example
 the target root together with the superseded store, and `update_produce`
 rewrites matching produce events of the event log in place. `spawn` reads
 only the repository, an `Arc` that a reset replaces whole, so it starts from
-the repository before the reset or from the one after it; a durable
-repository then gives it a history reader, and it returns a space without a
-view, as *Not covered* below says.
+the repository before the reset or from the one after it. Since task 12428
+the spawn of a space that holds a durable view returns a space with a view
+of its own at that repository's root, as the
+[durable spawn](#durable-spawn-as-a-view-of-the-shared-owner-2026-11-23)
+section describes; the spawn of a space without a view is under *Not
+covered* below.
 
 **Model.** In the model of the
 [view gates](#view-gates-owner-mutex-and-incarnations-2026-11-01) section the
@@ -15098,7 +15101,7 @@ and published state added to what is compared.
   same way.
 - A durable space without a view, which `apply` builds from the repository
   and hot store that `create_history_repo` returns, as a test of the hard
-  checkpoint does, and which `spawn` of a durable space returns since task
+  checkpoint does, and which the `spawn` of such a space returns since task
   14427. Until that task the durable repository refused its history reader:
   `spawn` was refused with `BackendMismatch(History)` before it returned a
   space, and the reset and the clear of such a space, which take the legacy
@@ -15107,8 +15110,12 @@ and published state added to what is compared.
   phase-lock maps, with the hot store unchanged. Since task 14427 its reset
   and its clear complete on a hot store over the history reader of their
   target, which is the store genesis for a clear, and its hard checkpoint is
-  still refused with `BackendMismatch(History)`. Task
-  `rspace-spawn-durable-attachment` attaches spawned spaces to the owner.
+  still refused with `BackendMismatch(History)`. From task 14427 until task
+  12428 the `spawn` of a space that holds a view also returned a space
+  without one; since task 12428 it returns a space with a view of its own,
+  as the
+  [durable spawn](#durable-spawn-as-a-view-of-the-shared-owner-2026-11-23)
+  section describes.
 - `ReplayRSpace` and `ReportingRSpace` keep their own `reset` and `clear`;
   the replay space's clear still reset to the legacy empty radix root until
   the
@@ -16634,8 +16641,12 @@ this task they ended at the reader's refusal. They now receive the reader
 and build a hot store over its base, which reads the pinned state by typed
 channels. Such a space still cannot publish: its hard checkpoint reaches
 the repository's `checkpoint`, which refuses with
-`BackendMismatch(History)`. Task
-`rspace-spawn-durable-attachment` attaches spawned spaces to the owner. A
+`BackendMismatch(History)`. Task 12428 then gave the `spawn` of a space that
+holds a durable view a branch of its own, which asks for no history reader
+and returns a space with a view, as the
+[durable spawn](#durable-spawn-as-a-view-of-the-shared-owner-2026-11-23)
+section describes; the `spawn` of a space without a view still runs the
+statements described here. A
 red control of an earlier section whose recorded text is the refusal of a
 history reader, fault 2 of the
 [durable replay reset](#durable-replay-reset-clear-and-rig-as-view-local-operations-2026-11-17)
@@ -16746,6 +16757,349 @@ then compared byte for byte with its copy from before the fault:
 - A space without a durable view that now completes its `spawn`, `reset`,
   `clear` or soft-checkpoint revert, as described above; no test of this
   task runs one.
+
+### Durable spawn as a view of the shared owner (2026-11-23)
+
+Task 12428, leaf G19 `rspace-spawn-durable-attachment`, gives `spawn` of a
+durable space its durable mode. `RSpace::spawn` and `ReplayRSpace::spawn`
+return a new space at the state that their source names; Casper's
+`RuntimeManager` calls them in `spawn_runtime` and `spawn_replay_runtime`
+(`runtime_manager.rs`), once for each runtime that these build. Before this
+task the spawn of a durable space returned a space that could read and could
+not publish. Since task 14427 (the
+[hash-keyed history reads](#hash-keyed-history-reads-of-a-durable-view-2026-11-23)
+section) the durable repository gave the spawn a history reader, and the
+spawned space read the source's state through it, but it held no durable
+view, so its hard checkpoint reached the repository's `checkpoint` and was
+refused with `HistoryError::BackendMismatch(History)`; before task 14427 the
+spawn itself was refused with that error. Under ruling Q1 option A (the
+user, 2026-11-12) a reset is local to the view and writes nothing, and the
+model of the
+[view gates](#view-gates-owner-mutex-and-incarnations-2026-11-01) section
+derives from it that a spawn copies the spawning view's attachment and
+changes nothing else. A spawned space of a durable store is now a view of
+its own at the state that its source names, and it shares its source's
+owner, so the store keeps one owner and one writer lease however many spaces
+are spawned. `spawn` in
+[`rspace.rs`](../../../rspace++/src/rspace/rspace.rs) and in
+[`replay_rspace.rs`](../../../rspace++/src/rspace/replay_rspace.rs) does that
+for every space that holds a durable view. This section builds on the
+[durable hard checkpoint](#durable-hard-checkpoint-through-the-owner-2026-11-13)
+and the
+[durable reset](#durable-reset-and-clear-as-view-local-operations-2026-11-17)
+sections and uses their terms.
+
+No persisted byte, record kind, root, identity or wire message changes, and
+the crate gains no dependency. A space whose prefix kept the LMDB backend,
+the in-memory backend, and a durable space that `apply` built without
+`create` run the same statements of `spawn` as before: `spawn` resets the
+repository to the repository's own root, as before, tests one `Option`
+field and then takes the legacy statements.
+
+**Terms.**
+
+| Term | Meaning |
+|---|---|
+| Source | The space on which `spawn` is called. |
+| Spawned space | The space that `spawn` returns: a new object with its own view gate, hot store, event log and produce counters, and with no installed continuation. |
+| Owner slot | The `DurableOwnerSlotV1` of an opened store: the owner behind the owner mutex, the published core, the generation-lease registry and the slot's incarnation. The owner holds the writer lease of the store directory. The store's authority builds one slot, when the store is first opened through it, and never replaces it. |
+| Owner handle | The `Arc<dyn DurableViewOwnerV1>` that a `DurableViewV1` holds. Its target is the owner slot. |
+| Owner incarnation | The number that a process-wide allocator gave the slot's owner when the store was opened. A slot keeps its number, also after its owner is closed, and a store that is opened again receives a later one. |
+| Base | The `ViewBaseV1 { incarnation, state }` that a view records: the incarnation of the owner slot that it is attached to, and the resolved state that it reads. A hard checkpoint of the view publishes the successor of that state. |
+
+**How a durable spawn runs.** `spawn` enters its tracing span and resets
+the source's repository to that repository's own root, as on the legacy
+path. If the source holds a durable view, the durable branch then runs, and
+the legacy statements do not:
+
+```text
+spawn() of a space that holds a durable view:  -- takes no view gate and no owner mutex
+  history  ← the source's repository           -- one read of the field's Arc
+  history′ ← history.reset(history.root())     -- read handle 1: lease the current
+                                               --   generation and resolve the root there;
+                                               --   a refusal returns here, nothing was built
+  (view′, store′) ← view.spawned_view_at(history′.root())
+                                               -- read handle 2 on the same state, a lazy
+                                               --   hot store over it with an empty journal,
+                                               --   and a view that holds a clone of the
+                                               --   source's owner handle and the base
+                                               --   (incarnation of the slot, that state);
+                                               --   a refusal returns here, history′ is dropped
+  space′ ← a new space over history′ and store′ with the source's matcher
+  attach view′ to space′
+  return Ok(space′)
+```
+
+`spawned_view_at(root)` of `DurableViewV1` calls `view_at(root)` of the
+view's owner handle, the function that also builds the store and the base of
+a durable reset and of a hard checkpoint's installation, and wraps the base
+in a new `DurableViewV1` over a clone of the same handle. Both read handles
+come from the owner's published core, as "The published core" in the
+[durable history repository](#durable-history-repository-2026-11-11)
+section describes: each pins the generation that is current when it is
+taken, with one lease, and resolves the root in that generation's catalog.
+The spawned space is built by the constructor that every space of its kind
+uses, so it starts with an empty event log, empty produce counters, no
+installed continuation and, for a replay space, no replay data. Restoring
+its installed continuations therefore restores none, as on the legacy path.
+The source's hot store, its unpublished journal, its event log and its
+installed continuations are not read.
+
+**What a spawned space shares.** The two spaces share one thing, the owner
+slot of the opened store, and through it the owner behind its mutex, the
+writer lease of the directory, the published core, the generation-lease
+registry and the incarnation. Everything else is the spawned space's own.
+
+```text
+  source                                  spawned space
+ ┌───────────────────────────────────┐   ┌───────────────────────────────────┐
+ │ view gate                         │   │ view gate                         │
+ │ event log, produce counters,      │   │ empty event log and counters,     │
+ │   installed continuations         │   │   no installed continuation       │
+ │ hot store and journal: one lease  │   │ hot store, no journal: one lease  │
+ │ repository at root r: one lease   │   │ repository at root r: one lease   │
+ │ view: owner handle, base (i, r)   │   │ view: owner handle, base (i, r)   │
+ └─────────────────┬─────────────────┘   └─────────────────┬─────────────────┘
+                   │           clones of one Arc           │
+                   ▼                                       ▼
+ ┌───────────────────────────────────────────────────────────────────────────┐
+ │ owner slot of the opened store                                            │
+ │   incarnation i                                                           │
+ │   owner mutex around the owner, which holds the directory's writer lease  │
+ │   published core: the current state and its generation                    │
+ │   generation-lease registry: holds the four leases above                  │
+ └───────────────────────────────────────────────────────────────────────────┘
+```
+
+A space holds no directory path, no limits and no authority, so a spawn has
+nothing to open a second owner with: all that it takes from the store are
+its two read handles. The spawned view's handle keeps the slot alive like
+every other view's. The slot, and with it the owner and the writer lease, is
+dropped when the store's authority and the last view have been dropped,
+whichever space that view belongs to. OG-36 checks both statements: the
+handles of a source and of the spaces spawned from it are clones of one
+`Arc` (`Arc::ptr_eq`), and with the source and the authority dropped, a
+spawned space alone still keeps a second authority from opening the
+directory, which is refused with `WriterLockContended`, and still
+publishes.
+
+**The base of a spawned view.** A spawn reads its source once: the
+repository, an `Arc` that a hard checkpoint and a reset replace whole. The
+spawned repository is that repository reset to its own root, and
+`spawned_view_at` is given the root that the spawned repository resolved,
+so the spawned repository, the spawned store and the spawned base name one
+state, whatever the source does meanwhile. The spawned base holds the
+incarnation of the owner slot. That is the incarnation which the source's
+base holds, because both views hold the same slot and a slot keeps its
+incarnation. The source's recorded base is not read. While the source's
+view gate is free, its base names the state of its repository, so the
+spawned base equals the source's, which OG-36 checks right after each
+spawn. A spawn that runs while a hard checkpoint or a reset of the source is
+being installed reads the repository before that installation or the one
+after it: it starts from the state at which the source stood before the
+operation or from the one at which it stands after it, and never from a
+mixture of the two.
+
+**A spawn that does not succeed changes nothing.** The two steps that can
+refuse build new values and touch neither the source nor the store. A
+refusal of either is returned unchanged, and what was built is dropped with
+its lease.
+
+| Refusal | Step | Error of the spawn |
+|---|---|---|
+| A manifest that cannot be read or does not match its root | either read handle | `HistoryError::RootError(KvStoreError)` or `HistoryError::RootError(CorruptRootCatalog)` |
+| A generation lease refused: a poisoned registry, a retired generation, or the overflow of the lease counter | either read handle | `HistoryError::RootError(KvStoreError)` with the text of the lease refusal |
+| A root that the store does not retain | either read handle | `HistoryError::RootError(UnknownRootError)` |
+| A hot store that cannot be built over the handle | `spawned_view_at` | `RSpaceError::DataIndexError` |
+
+The lease row can occur at the second handle after the first was granted,
+since each handle takes its own lease; OG-44 forces that case through the
+lease counter and checks that the lease of the spawned repository is
+released. The row of an unretained root is not expected to occur: the root
+is the one that the source's repository resolved when it was built, and
+retention is keep-all, so a state that was resolved once stays retained;
+*Not covered* names the one open point. The last row cannot occur:
+`create_from_durable_reader` returns an error only for a datum of its
+initial snapshot, and `view_at` passes it an empty one.
+
+**No gate and no mutex.** `spawn` takes no view gate, on the durable route
+as on the legacy path, and it never takes the owner mutex, so the order that
+`LockOrder` prescribes for the two is not involved. It is not `async` and
+contains no await point. What it locks, each for one step and none while it
+holds another:
+
+- the read side of the `RwLock` around the source's repository field, which
+  every other reader of the field shares, for the clone of one `Arc`;
+- in each read handle, the read side of the `RwLock` around the published
+  core's current core, shared in the same way, for the clone of one `Arc`,
+  and then the mutex of the generation-lease registry, for the insertion of
+  one lease;
+- the mutex of the spawned space's own map of installed continuations,
+  which is empty and which no other thread can reach yet.
+
+The root is resolved on the pinned core after these locks are released.
+Spawns of one source therefore run in parallel with one another, with the
+operations of the source and of every other view, and with a publication
+that holds the owner mutex. OG-44 runs a spawn while another task holds
+that mutex.
+
+**Model.** In the model of the
+[view gates](#view-gates-owner-mutex-and-incarnations-2026-11-01) section the
+spawn is the single step `CallSpawn(view)`: the other view's attachment
+becomes a copy of the spawning view's incarnation, session and base, and
+the owner, the owner mutex, the pending record and `lastPublished` stay as
+they are. The step property `SpawnSharesOwner` requires that of every spawn
+step, and the fault "spawn-copies-base", in which a spawn copies only the
+base, violates it. In Rust the copy of the incarnation is the shared slot:
+the spawned view holds the slot that its source holds and records the
+slot's incarnation, and Rust carries no session (premise P3). The copy of
+the base is the resolution of the root of the source's repository, as
+described above. The model's step needs both callers idle and both gates
+free, and the Rust spawn takes no gate. It is one step of the model by
+reduction: no other thread can reach the spawned space until `spawn`
+returns; of the state of its source that changes, the spawn reads one
+`Arc`, once; and what it reads outside the space, a retained state named by
+its root and leased while it is read, does not change. A spawn during an
+operation of its source is thus the model's spawn before that operation or
+the one after it. The model also has the spawn after a close: `CallSpawn`
+then copies an incarnation that is no longer the owner's, and
+`CheckRequest` refuses the checkpoints of the spawned view. OG-36 checks
+the Rust form. A space spawned after `close()` records the closed slot's
+incarnation; its own owner refuses its hard checkpoint as `Closed`, which
+premise P5 calls the Rust form of the failed incarnation test; and an owner
+that reopens the directory refuses the same base with `StaleIncarnation`.
+The invariant `OwnerRootIsLastPublication` requires the owner's root to be
+the target of the last publication, and `CallSpawn` does not change the
+root. OG-44 checks the executable side: no spawn moves the published state,
+writes a store file or syncs one.
+
+**Leases.** A spawned space holds two generation leases, like every durable
+space: one for its repository's read handle and one for its store's.
+Dropping the space releases both, each under the registry's mutex. Each
+names the generation that was current when its handle was taken, not a
+generation in which the state was published. OG-44 counts them: a spawned
+play space and a spawned replay space that are kept add four leases to the
+registry, and their drop returns the count to its value before.
+
+**Cost.** A durable spawn takes two read handles, each one lease and one
+resolution of the source's root: one lookup in the closure ledger of the
+pinned generation, one read of the state's manifest, bounded by
+`SEMANTIC_MANIFEST_MAX_CANONICAL_LEN`, and its parse. It builds one hot
+store with an empty cache, one view and one space with empty maps. No state
+is enumerated, and the source's journal is not read, so neither the time
+nor the memory of a spawn grows with the contents of the state or with the
+operations that the source has not published. Before this task the spawn of
+a durable space took two read handles as well, one for the repository's
+reset and one for the history reader.
+
+| ID | Required property | Test |
+|---|---|---|
+| OG-36 | A spawned space shares its source's owner and publishes the successor of its own base. (a) A play space of a durable store publishes a first state and spawns; it publishes a second state, runs an unpublished produce and spawns again. Right after each spawn the spawned view's recorded incarnation and base equal its source's. The three views hold one owner handle, the store's owner slot (`Arc::ptr_eq`). Each spawned space names the root at which its source stood and reads that state's contents, without the source's unpublished produce, and the source's root and reads are as before. (b) On a second store, on a current-thread runtime, two spaces are spawned at two successive states of their source, and each runs a journal. While the hard checkpoint of the first is inside the owner's publication, at the hook `AfterCapture`, the owner mutex is locked and the first poll of the second's hard checkpoint is pending; once the first has returned, the second completes. Each returns the root that an independent store reaches by publishing the same journals from the same base, and the store names that root as current when it is returned; both published states and both spaces then read the model's contents, the owner mutex is free, and the source's root and reads are as before. A watchdog reports a run that takes more than 30 seconds. (c) With the source and the store's authority dropped, a spawned space alone keeps the owner: `RSpace::create` over a second authority of the same directory is refused with `WriterLockContended`, the spawned space publishes, and after its drop the second authority opens the store at that root with its contents. (d) After `close()` of the owner, the hard checkpoint of a space spawned before the close is refused with `HistoryError::ActionError` whose text names the refusal `Closed`. A spawn from that space still succeeds: the new view records the closed slot's incarnation and its source's base and reads that state, and its hard checkpoint is refused in the same way. An authority that then reopens the directory has a later incarnation, and its owner refuses a checkpoint from the closed view's base with `StaleIncarnation`, naming the closed incarnation as attached and its own as current. (e) A replay space spawned from the replay space of `create_with_replay` holds the same owner slot and its source's base. After the play space has published a journal with a COMM event, the spawned replay space is rigged with the play's event log, replays the journal with the same effects, leaves no COMM of the log unused, returns the play's root from its hard checkpoint, which is the store's current root, and reads the model's contents. | `a_spawned_space_shares_its_sources_owner_and_publishes_the_successor_of_its_own_base` |
+| OG-44 | A spawn writes nothing and moves nothing. The first publication of a new durable store changes the directory image, which shows that the image detects a write. With the store at its second published state, three sources each hold one unpublished produce: a play space at the second state, a play space at the first state, and the replay space of `create_with_replay`. A spawn of each returns a space that names its source's root and reads that state's contents without the unpublished produce. The same three spawns then run once in their own thread under each of the sixteen directory failpoints, with the same roots and reads, and each failpoint is still armed afterwards. A spawned play space and a spawned replay space that are kept hold four generation leases between them. With the lease counter one below its maximum, a spawn is refused with `KvStoreError` holding the text of the counter's overflow, and the counter shows that the read handle of the spawned repository took the last lease, so that the store's read handle was the one refused. On a current-thread runtime a spawn completes while another task holds the owner mutex, which is still held when the spawn has returned, and the spawned space reads its source's state; a watchdog reports a spawn that takes more than 30 seconds. After each of these steps the directory image, the store's current root and generation, the root and the reads of each source, its unpublished produce included, and the lease count are as before the first spawn. Last, a publishing hard checkpoint in a thread with `PhysicalWrite` armed is refused with the injected failure and clears the failpoint, which shows that an armed failpoint catches a write. | `a_spawn_writes_and_syncs_nothing_and_leaves_the_published_state_unchanged` |
+
+The tests are in
+[`durable_rspace_spawn.rs`](../../../rspace++/tests/persistence/durable_rspace_spawn.rs).
+They reuse the model of contents, the operations and the observation of
+reads of the hard checkpoint's tests, the publication step and the lease
+observation of the reset's tests, the directory image and the list of
+failpoints of the cross-base checkpoint's tests, and the play and replay
+pair of the replay checkpoint's tests, so the expected contents of a state
+come from the model and not from the code under test. Four helpers of those
+modules become visible to their sibling test modules for it,
+`single_view_roots`, `publish`, `observe_space` and
+`store_without_replay_data`; their bodies are unchanged. The successor
+roots that OG-36 expects come from `single_view_roots`, which publishes the
+journals on a store of its own with one view, so they do not come from the
+spaces under test. Three accessors that are compiled only for tests expose
+what OG-36 compares: `durable_view_for_test` of each of the two spaces, and
+`owner_for_test` and `base_for_test` of the view.
+
+**Not covered.**
+
+- A spawn that runs while a hard checkpoint or a reset of its source is
+  being installed. The argument above is by reduction; no test starts a
+  spawn inside that window.
+- A durable space without a view, which `apply` builds from the repository
+  and hot store that `create_history_repo` returns. Its `spawn` takes the
+  legacy statements, which since task 14427 receive a history reader, and
+  returns a space without a view, whose hard checkpoint is refused with
+  `BackendMismatch(History)`.
+- A source whose root the store no longer retains. Retention is keep-all,
+  and the
+  [durable reset](#durable-reset-and-clear-as-view-local-operations-2026-11-17)
+  section leaves open whether reclamation can remove the store genesis from
+  the retained states. If it can, the spawn of a space that stands at the
+  store genesis is refused with `UnknownRootError` and changes nothing.
+- Casper's runtimes. No crate outside `rspace_plus_plus` selects the
+  durable backend, so `spawn_runtime` and `spawn_replay_runtime` do not run
+  on a durable space in this task.
+
+**Red controls.** A red control puts one fault into the spawn. The tests
+that state the faulted property must then fail, and every other test of the
+run must pass. Five faults were each applied to a copy of the candidate
+tree, run once in debug against the two tests of this section, and removed.
+The failing tests of each run were predicted before the first run, and each
+prediction held. After each run the faulted file was restored and compared
+byte for byte with its content before the fault.
+
+| # | Fault | Tests that failed | Failure text |
+|---|---|---|---|
+| 1 | `RSpace::spawn` never takes its durable branch: it runs the statements of before this task and returns a space without a view. | OG-36 | `a play space of a durable store, created or spawned, holds a durable view` |
+| 2 | `RSpace::spawn` first runs a hard checkpoint of its source. | OG-36, OG-44 | OG-36: `a spawned play space names the base of its source and reads that state, without the unpublished operations of its source`. OG-44: `a spawn changed a file of the store`. |
+| 3 | `ReplayRSpace::spawn` never takes its durable branch. | OG-36 | `a replay space of a durable store, created or spawned, holds a durable view` |
+| 4 | `ReplayRSpace::spawn` first runs a hard checkpoint of its source. | OG-44 | `a spawn changed a file of the store` |
+| 5 | `view_at`, which builds the spawned store and base from the owner's published core, waits for the owner mutex, trying it every millisecond, and holds it while it builds them. This is fault 2 of the [durable reset](#durable-reset-and-clear-as-view-local-operations-2026-11-17) section. | OG-36, OG-44 | OG-36: `the hard checkpoints of two spawned views did not complete within 30 s`. OG-44: `a durable spawn while another task holds the owner mutex did not complete within 30 s`. |
+
+Faults 1 and 3 are the spawn of before this task. OG-36 fails at its first
+use of the spawned view. OG-44 passes under both, because that spawn wrote
+nothing either: it read the same state through the history reader, held two
+leases as well, the repository's and the reader's, met the refusal of the
+lease counter at its second handle with the same error, and took no owner
+mutex. What it lacked is the view, and with it the ability to publish,
+which OG-36 states. Faults 2 and 4 are the spawn that publishes. Under
+fault 2 the second spawn of OG-36 publishes its source's unpublished
+produce and stands at a third state, and the first spawn of OG-44 changes
+the store's files. Under fault 4 the spawn of the replay source of OG-44,
+which holds an unpublished produce, changes the files. OG-36 passes under
+fault 4, because its replay source has no unpublished operation when it
+spawns, so the added checkpoint publishes nothing. Fault 5 shows why a
+spawn must not take the owner mutex. In the step of OG-44 under a held
+owner mutex, another task of the same current-thread runtime holds the
+mutex until the spawn has returned, so a spawn that waits for it blocks the
+only thread, neither completes, and the watchdog reports it after 30
+seconds. OG-36 fails under fault 5 at another place, because `view_at` is
+also what the installation of a hard checkpoint calls. When the publication
+of the first spawned view releases the owner mutex, the mutex, which serves
+its waiters in the order in which they asked
+([`tokio::sync::Mutex`](https://docs.rs/tokio/latest/tokio/sync/struct.Mutex.html)),
+passes to the waiting checkpoint of the second view. That checkpoint is
+parked and is not polled before the first one has returned, so the
+installation of the first never obtains the mutex, and the watchdog of
+OG-36 reports the run after 30 seconds.
+
+**Verification record.** Each command ran once on the candidate tree:
+
+- the focused list, `cargo test --locked --offline -j 8 -p rspace_plus_plus
+  --lib` with the filters `durable_rspace_spawn::`,
+  `durable_rspace_checkpoint::`, `durable_rspace_reset::`,
+  `durable_replay_checkpoint::`, `durable_replay_reset::` and the manifest
+  test: 22 passed, 0 failed, 0 ignored, in debug and in release;
+- the whole library target of `rspace_plus_plus`: 1146 tests, 1132 passed,
+  0 failed, 14 ignored, in debug and in release;
+- `cargo clippy --locked --offline -j 8 -p rspace_plus_plus --all-targets`:
+  exit status 0 and no diagnostic in a file that this task changes;
+- `cargo clippy --locked --offline -j 8 -p rspace_plus_plus -- -D warnings`,
+  the form of the pre-commit hook: exit status 0;
+- `cargo test --locked --offline -j 8 -p rspace_plus_plus --test
+  storage_actions_test`, the integration target whose tests
+  `spawn_attaches_the_source_view_root_without_writing_the_shared_authority`
+  and `views_reset_to_different_roots_both_checkpoint` spawn spaces of the
+  in-memory store, which hold no durable view: 47 passed, 0 failed, 0
+  ignored;
+- the property registry: 339 bindings in 39 families, each ID bound once,
+  each with a row of this catalog and a row of the derivation matrix.
+
+The owner model is unchanged and was not run for this task.
 
 ## Formal-to-executable derivation matrix
 
@@ -17090,6 +17444,8 @@ Classification is explicit: **D** is directly entailed at the model's abstractio
 | MG-01 | `EXEC_ONLY` | `EXEC_ONLY` | E | Executable-only (task 14427): the binary records of a durable history reader decode to the typed reads of the view for each channel and each ordered group, every continuation record names its ordered group, and the hash-keyed, generic and base reads equal the typed reads. No model of this matrix has channel hashes, records or the preimage index; that a key resolves to its channel and that a record encodes one element are properties of the Rust reader and of the serializers. |
 | MG-02 | `EXEC_ONLY` | `EXEC_ONLY` | E | Executable-only (task 14427): `StateChange::new` over the durable readers of two retained states equals the typed difference of the states, and a continuation moved between two orders of one channel set is reported as a removal and an addition. No model of this matrix has the merger's state change; that a continuation record names its ordered group is a property of the Rust reader. |
 | MG-03 | `EXEC_ONLY` | `EXEC_ONLY` | E | Executable-only (task 14427): a hash that the preimage index does not hold reads as an empty list, a read that resolves a damaged index entry is an error, and a reader at a root that the store does not retain is refused as a reset to that root is. No model of this matrix has the preimage file, its damage or a reader's root. |
+| OG-36 | `SpawnSharesOwner` | `EXEC_ONLY` | P | Partially entailed (task 12428): `SpawnSharesOwner` requires every `CallSpawn` step to leave the other view with the spawning view's incarnation, session and base, and the fault "spawn-copies-base", in which a spawn copies only the base, violates it. The Rust spawn builds the new view from a clone of its source's owner handle and from the root of its source's repository, so the new view holds the owner slot that its source holds, records that slot's incarnation, and stands at the state that its source names; Rust carries no session (premise P3). That the two handles are one `Arc`, that the recorded incarnation and base equal the source's right after the spawn of a play and of a replay space, that two spawned views at two bases publish one after the other under the one owner mutex, each the successor of its own base, that a spawned space alone keeps the directory's writer lease, and that a view spawned from a view of a closed owner records the closed incarnation and is refused, by its own owner as closed and by a reopened owner with `StaleIncarnation`, are the executable refinement obligation. The model's spawn needs both callers idle and both gates free; the Rust spawn takes no gate and reads its source once, which the section on the durable spawn argues by reduction and no test checks. The row witnesses on the durable path the caller registry's CA-07, `spawn_attachment_reuses_owner_and_preserves_view_history` of `RSpaceCallerAuthority.v`; this matrix does not cite it, for the reason given at VR-01. The model has no contents, read handles, leases or replay data. |
+| OG-44 | `OwnerRootIsLastPublication` | `EXEC_ONLY` | P | Partially entailed (task 12428): `OwnerRootIsLastPublication` requires the owner's root to be the target of the last publication, and `CallSpawn` changes only the attachment of the other view and the result of its caller, so no spawn of the model moves the owner's root. That the spawn of a play space and of a replay space performs no write and no sync under each of the sixteen directory failpoints, leaves the store directory, the published state, its generation and the spawn's source unchanged, releases its leases when it is refused or its space is dropped, and completes while another task holds the owner mutex, is the executable refinement obligation. The model's spawn needs both callers idle, so no view holds the mutex at it; that the Rust spawn does not wait for the owner mutex is checked by the test, not by the model. The row witnesses on the durable path the caller registry's CA-15, `full_spawn_attaches_without_publication` of `RSpaceCallerAuthority.v`; this matrix does not cite it, for the reason given at VR-01. The model has no store files, syncs, leases or contents. |
 
 ## Generator discipline
 
@@ -18660,6 +19016,38 @@ this slice lands. No Rocq or TLA+ file changed, and no proof or model was
 run for this slice. No persisted byte, record kind, root, identity or wire
 message changed, and the crate has no new dependency. See the section on
 hash-keyed history reads of a durable view.
+
+The 2026-11-23 spawn slice of task 12428 adds OG-36 and OG-44, so the
+catalog/derivation/binding registry now contains **339** IDs. The manifest
+test's executable sources gain the module `durable_rspace_spawn.rs`.
+`RSpace::spawn` and `ReplayRSpace::spawn` of a space that holds a durable
+view now return a space with a view of its own, which shares its source's
+owner slot and records its source's base; `DurableViewV1` gains
+`spawned_view_at`. No file other than `rspace.rs`, `replay_rspace.rs`,
+`rspace_state_authority.rs`, the new test module and the line of
+`tests/persistence/mod.rs` that declares it, the four test modules of which
+one helper each becomes visible to its sibling modules, the manifest test's
+file, the list of property bindings, and this catalog changes. On the
+candidate tree the two tests of `durable_rspace_spawn`, the tests of the
+four modules whose helpers it shares and the manifest test (22 passed, none
+ignored; 20 before the slice) and the library test target (1132 passed and
+14 ignored; 1130 and 14 before the slice) passed in debug and in release.
+The five controls of the section on the durable spawn were applied one at a
+time, each run against `durable_rspace_spawn` in debug and removed, and
+each failed exactly the tests that the section names, with its messages.
+Each faulted file was restored and compared with the candidate tree after
+the run. Clippy of `rspace_plus_plus` with every target lists no finding in
+the files of this slice, and `rustfmt --check` passes on its Rust files.
+The workspace-regression registry hashes the manifest test's file,
+`tests/persistence/mod.rs` and `rspace_state_authority.rs`, and the
+atomic-checkpoint and affine-import registries hash
+`rspace_state_authority.rs`. These three files change, so the three
+registries and the PathMap aggregate, which holds the same digests, are
+regenerated when this slice lands. No Rocq or TLA+ file changed, and no
+proof or model was run for this slice. No persisted byte, record kind,
+root, identity or wire message changed, and the crate has no new
+dependency. See the section on the durable spawn as a view of the shared
+owner.
 
 ## Caller-authority contract (2026-09-06)
 

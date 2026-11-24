@@ -567,7 +567,7 @@ fn holds_the_installed_continuation(view: &Space) -> bool {
         .any(|stored| stored.persist && stored.continuation.as_str() == INSTALLED_BODY)
 }
 
-fn single_view_roots(segments: &[&[Operation]]) -> Vec<Blake2b256Hash> {
+pub(super) fn single_view_roots(segments: &[&[Operation]]) -> Vec<Blake2b256Hash> {
     let twin = DurableStore::open("durable-rspace-checkpoint-twin-");
     let mut contents = Contents::default();
     segments

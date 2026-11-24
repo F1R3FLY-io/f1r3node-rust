@@ -56,7 +56,7 @@ pub(super) fn hash_of(digest: ObjectDigest) -> Blake2b256Hash {
     Blake2b256Hash::from_bytes(digest.as_bytes().to_vec())
 }
 
-fn publish(view: &Space, contents: &mut Contents, journal: &[Operation]) -> Retained {
+pub(super) fn publish(view: &Space, contents: &mut Contents, journal: &[Operation]) -> Retained {
     run(view, contents, journal);
     Retained {
         root: hard_checkpoint(view).root,

@@ -1400,6 +1400,14 @@ impl<C, P, A, K> DurableViewV1<C, P, A, K> {
         self.owner.view_at(root)
     }
 
+    pub(crate) fn spawned_view_at(
+        &self,
+        root: &Blake2b256Hash,
+    ) -> Result<(Self, Box<dyn HotStore<C, P, A, K>>), DurableBackendErrorV1> {
+        let (base, store) = self.owner.view_at(root)?;
+        Ok((Self::new(Arc::clone(&self.owner), base), store))
+    }
+
     pub(crate) fn store_on_base(
         &self,
         cache: HotStoreState<C, P, A, K>,
@@ -1427,6 +1435,13 @@ impl<C, P, A, K> DurableViewV1<C, P, A, K> {
             Err(poisoned) => *poisoned.into_inner(),
         }
     }
+}
+
+#[cfg(test)]
+impl<C, P, A, K> DurableViewV1<C, P, A, K> {
+    pub(crate) fn owner_for_test(&self) -> &Arc<dyn DurableViewOwnerV1<C, P, A, K>> { &self.owner }
+
+    pub(crate) fn base_for_test(&self) -> ViewBaseV1 { self.base() }
 }
 
 impl Display for DurableBackendErrorV1 {

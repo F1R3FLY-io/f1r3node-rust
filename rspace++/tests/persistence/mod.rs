@@ -86,6 +86,7 @@ mod preimage_index;
 mod durable_gc_wal_admission;
 mod durable_rspace_reset;
 mod durable_replay_checkpoint;
+mod durable_rspace_spawn;
 #[cfg(unix)]
 mod preimage_publication;
 mod durable_replay_reset;

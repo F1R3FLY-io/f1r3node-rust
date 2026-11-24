@@ -1465,6 +1465,15 @@ where
 
         let history_repo = self.get_history_repository();
         let next_history = history_repo.reset(&history_repo.root())?;
+        if let Some(view) = self.durable_view.as_deref() {
+            let (spawned_view, hot_store) = view.spawned_view_at(&next_history.root())?;
+            let rspace =
+                Self::apply(Arc::new(next_history), Arc::new(hot_store), self.matcher.clone())
+                    .with_durable_view(spawned_view);
+            rspace.restore_installs();
+            event!(Level::DEBUG, mark = "finished-spawn", "spawn");
+            return Ok(rspace);
+        }
         let history_reader = next_history.get_history_reader(&next_history.root())?;
         let hot_store = HotStoreInstances::create_from_hr(history_reader.base());
         let rspace = Self::apply(Arc::new(next_history), Arc::new(hot_store), self.matcher.clone());
@@ -1473,6 +1482,11 @@ where
         // Mark the completion of spawn operation
         event!(Level::DEBUG, mark = "finished-spawn", "spawn");
         Ok(rspace)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn durable_view_for_test(&self) -> Option<&DurableViewV1<C, P, A, K>> {
+        self.durable_view.as_deref()
     }
 
     /* RSpaceOps */

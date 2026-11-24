@@ -162,7 +162,7 @@ fn play_fixed_segment(
     segment
 }
 
-fn observe_space<S: ISpace<String, String, String, String>>(space: &S) -> Observed {
+pub(super) fn observe_space<S: ISpace<String, String, String, String>>(space: &S) -> Observed {
     observe(
         |key| first_poll(space.get_data(key)),
         |key| first_poll(space.get_waiting_continuations(key.to_vec())),

@@ -310,7 +310,11 @@ pub(super) fn recurring_trace() -> Vec<Vec<Operation>> {
     ]
 }
 
-fn store_without_replay_data(replay: &Replay, contents: &mut Contents, operations: &[Operation]) {
+pub(super) fn store_without_replay_data(
+    replay: &Replay,
+    contents: &mut Contents,
+    operations: &[Operation],
+) {
     let segment = admit(contents, operations);
     assert_eq!(segment.left_out, 0, "the operations of a scenario are admissible");
     for &(operation, fired) in &segment.admitted {
