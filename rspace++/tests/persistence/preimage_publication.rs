@@ -25,11 +25,12 @@ use crate::rspace::hot_store::{DurableHotStoreBootstrapLimits, HotStoreInstances
 use crate::rspace::persistence::LogPackDecodeLimits;
 use crate::rspace::persistence::durable::journal_owner_hooks::{self, JournalOwnerHookPoint};
 use crate::rspace::persistence::durable::{
-    DurableAdmissionLimitsV1, DurableIoError, DurablePublishedCoreV1, DurableRSpaceAuthorityV1,
-    DurableRSpaceTransactionError, DurableStateRootV1, DurableViewReaderV1,
-    GenerationCheckpointPublicationHookPointV1, PREIMAGE_FILE_NAME_V1, PreimageIndexError,
-    PreimageLookupErrorV1, PreimageWriteCountsV1, arm_generation_checkpoint_publication_hook,
-    recover_read_authority,
+    DurableAdmissionLimitsV1, DurableIoError, DurableIoOperation, DurablePublishedCoreV1,
+    DurableRSpaceAuthorityV1, DurableRSpaceTransactionError, DurableStateRootV1,
+    DurableViewReaderV1, GenerationCheckpointPublicationHookPointV1, PREIMAGE_FILE_NAME_V1,
+    PreimageIndexError, PreimageLookupErrorV1, PreimageWriteCountsV1,
+    arm_generation_checkpoint_publication_hook, arm_preimage_sync_loss, recover_read_authority,
+    take_preimage_sync_loss,
 };
 
 type Owner = DurableRSpaceAuthorityV1<Profile>;
@@ -569,9 +570,10 @@ fn a_publication_of_known_channels_appends_nothing_and_adds_no_sync() {
         .expect("the retry publishes once preimage.v1 syncs");
     assert_eq!(
         (counts(&core), trial.owner.current_root()),
-        (counted(0, 1), retried.root()),
-        "the retry must reopen the index under the held lease and pay the owed sync before it \
-         appends, and must append nothing for the channel that the refused publication appended"
+        (counted(1, 2), retried.root()),
+        "the retry must cut the tail of preimage.v1 that no successful sync covered, reopen the \
+         index under the held lease and pay the owed sync, and append the channel of the refused \
+         publication again"
     );
     assert_covered(
         &core,
@@ -614,4 +616,92 @@ fn a_publication_of_known_channels_appends_nothing_and_adds_no_sync() {
         "the published state",
         "the second owner's publication",
     );
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Retry {
+    SameOwner,
+    NextOwner,
+}
+
+#[test]
+fn a_failed_preimage_sync_leaves_no_unsynced_entry_trusted() {
+    let journal = [Step::put("c", "v0"), Step::install(&["c", "a", "b"], "k1")];
+    let refused_group = group_of(&["c", "a", "b"]);
+    for retry in [Retry::SameOwner, Retry::NextOwner] {
+        let context = format!("{retry:?} retry after a failed sync of preimage.v1");
+        let mut trial = Trial::open();
+        trial.publish(&[Step::put("a", "v0"), Step::install(&["a", "b"], "k0")]);
+        let (current, contents) = trial
+            .states
+            .last()
+            .cloned()
+            .expect("the trial records its current state");
+        let mut view = trial.view(current, contents.clone());
+        apply_all(&view.hot, &mut view.contents, &journal);
+        arm_preimage_sync_loss();
+        let refused = trial.checkpoint_with(view.base, &view.hot, view_limits());
+        assert!(
+            matches!(
+                refused.as_ref().map_err(|refusal| &**refusal),
+                Err(DurableRSpaceTransactionError::Preimage(PreimageIndexError::Io(
+                    DurableIoError::Io {
+                        operation: DurableIoOperation::SyncFile,
+                        ..
+                    }
+                )))
+            ),
+            "a publication whose sync of preimage.v1 fails must be refused ({context}): \
+             {refused:?}"
+        );
+        assert_eq!(
+            trial.owner.current_root(),
+            current,
+            "the refused publication must leave the current state unchanged ({context})"
+        );
+        let acknowledged = match retry {
+            Retry::SameOwner => trial
+                .checkpoint_with(view.base, &view.hot, view_limits())
+                .expect("the same owner publishes the refused journal again")
+                .root(),
+            Retry::NextOwner => {
+                trial
+                    .owner
+                    .close()
+                    .expect("an owner without a pending publication closes");
+                let (next_hot, mut next) = owner_over(trial.path());
+                let mut next_contents = contents;
+                apply_all(&next_hot, &mut next_contents, &journal);
+                let gate = Arc::new(RwLock::new(()));
+                poll_checkpoint_with(&mut next, &gate, &next_hot, publication_limits())
+                    .expect("the next owner publishes the journal of the refused publication");
+                next.current_root()
+            }
+        };
+        let lost = take_preimage_sync_loss()
+            .expect("the failed sync recorded the bytes that no successful sync covered");
+        let mut files = every_store_file(trial.path());
+        let preimage = files
+            .get_mut(PREIMAGE_FILE_NAME_V1)
+            .expect("the store holds preimage.v1");
+        let end = usize::try_from(lost.end)
+            .expect("a preimage offset fits usize")
+            .min(preimage.len());
+        let start = usize::try_from(lost.start)
+            .expect("a preimage offset fits usize")
+            .min(end);
+        preimage[start..end].fill(0);
+        let copy = copy_of(&files);
+        let (_recovered_hot, recovered) = owner_over(copy.path());
+        let selected = recovered.current_root();
+        let core = recovered.published_core();
+        let present = present_preimages(&core, selected);
+        assert_eq!(
+            (selected, present.channels.contains("c"), present.groups.contains(&refused_group)),
+            (acknowledged, true, true),
+            "recovery after a crash must select the acknowledged state, which holds the channel c \
+             and the group (c,a,b) of the refused publication ({context})"
+        );
+        assert_covered(&core, &present, "the recovered state", &context);
+    }
 }

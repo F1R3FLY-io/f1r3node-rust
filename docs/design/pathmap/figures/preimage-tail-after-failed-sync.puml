@@ -1,0 +1,89 @@
+@startuml preimage-tail-after-failed-sync
+' ============================================================================
+' A failed sync of preimage.v1 and what follows it (bug 14598): before the
+' fix, the reopened index read the entries of the refused publication back
+' from the page cache and trusted them; with the fix, the owner cuts the file
+' to its synced end s at the failure, (a), and again before the reopen, (b).
+'
+' Diagram type: a SEQUENCE DIAGRAM. The defect is an ordering of events
+' across three places that hold the bytes (the index's handle, the page
+' cache and the disk) and two publications, so the interleaving is the
+' whole story. The alternative block shows the two behaviours side by side
+' from the same failure.
+'
+' Colour convention:
+'   BLUE   #1565C0 / #BBDEFB  the owner and its publication hook
+'   GREEN  #2E7D32 / #C8E6C9  the PreimageIndexV1 handle and its lookup
+'   AMBER  #EF6C00 / #FFE0B2  preimage.v1 as the page cache holds it
+'   SLATE  #455A64 / #CFD8DC  the disk
+'   RED    #C62828 / #FFCDD2  the failure and the entries it loses
+'   TEAL   #00695C / #B2DFDB  the cuts that this leaf adds
+' ============================================================================
+skinparam backgroundColor #FAFAFA
+skinparam defaultFontName "DejaVu Sans"
+skinparam shadowing false
+skinparam ArrowThickness 1.4
+skinparam SequenceLifeLineBorderColor #90A4AE
+skinparam SequenceGroupBorderColor #455A64
+skinparam SequenceGroupHeaderFontColor #263238
+skinparam NoteBorderColor #455A64
+
+title <b>The tail of preimage.v1 after a failed sync</b>\n<latex>s</latex> is the owner's synced end; the refused publication appended the entries <latex>E</latex> at <latex>[s, e)</latex>
+
+participant "<b>Owner</b>\npublication hook" as Owner #BBDEFB
+participant "<b>PreimageIndexV1</b>\nhandle and lookup" as Handle #C8E6C9
+participant "<b>preimage.v1</b>\nin the page cache" as Cache #FFE0B2
+participant "<b>Disk</b>" as Disk #CFD8DC
+
+== A publication whose sync fails ==
+Owner -[#1565C0]> Handle : append(<latex>E</latex>)
+Handle -[#2E7D32]> Cache : write <latex>E</latex> at <latex>[s, e)</latex>; the pages are dirty
+Handle -[#2E7D32]> Handle : the lookup holds <latex>E</latex>
+Owner -[#1565C0]> Handle : sync()
+Handle -[#2E7D32]> Cache : fsync
+Cache -[#C62828]>x Disk : write-back of <latex>[s, e)</latex> fails
+note right of Cache #FFCDD2
+  The pages stay in memory, marked clean.
+  The disk keeps its old bytes, and a later
+  fsync finds nothing dirty to write.
+end note
+Cache -[#C62828]-> Handle : error, reported once
+Handle -[#C62828]-> Owner : Err: the publication is refused\nbefore prepare_transaction; a sync is owed
+
+alt <b>before this leaf</b>
+  Owner -[#1565C0]> Handle : drop the handle, open the index again\n(the next owner's open scans the same way)
+  Handle -[#2E7D32]> Cache : scan
+  Cache -[#EF6C00]-> Handle : <latex>E</latex> is whole: the new lookup holds it
+  Handle -[#2E7D32]> Cache : fsync succeeds, nothing is dirty
+  Owner -[#1565C0]> Handle : the retry: append stages nothing for <latex>E</latex>
+  Owner -[#1565C0]> Owner : the publication is acknowledged
+  Disk -[#C62828]> Disk : <b>crash</b>: <latex>E</latex> is not on the disk
+  note over Owner, Disk #FFCDD2
+    Recovery keeps only the entries that precede the end of the file or
+    its first damaged entry: a channel of an acknowledged state has no
+    preimage entry until a later publication names it again.
+  end note
+else <b>with the cuts (this leaf)</b>
+  Owner -[#00695C]> Cache : <b>(a)</b> at the failure: set the length to <latex>s</latex>
+  note right of Cache #B2DFDB
+    The bytes of <latex>[s, e)</latex> leave the file and
+    the page cache; no later scan can find
+    them, in this owner or in the next one.
+  end note
+  Owner -[#00695C]> Cache : <b>(b)</b> the retry: set the length to <latex>s</latex> before the reopen\n(nothing to cut when (a) succeeded)
+  Owner -[#1565C0]> Handle : open the index again
+  Handle -[#2E7D32]> Cache : scan <latex>[0, s)</latex>: no entry of <latex>E</latex> is held
+  Handle -[#2E7D32]> Cache : fsync; the owner keeps the covered end
+  Owner -[#1565C0]> Handle : append(<latex>E</latex>) again
+  Handle -[#2E7D32]> Cache : write <latex>E</latex> at <latex>[s, e')</latex>; the pages are dirty
+  Handle -[#2E7D32]> Cache : fsync
+  Cache -[#455A64]> Disk : write-back of <latex>[s, e')</latex> succeeds
+  Handle -[#2E7D32]-> Owner : Ok(<latex>e'</latex>): the owner sets <latex>s := e'</latex>
+  Owner -[#1565C0]> Owner : the publication is acknowledged
+  Disk -[#455A64]> Disk : <b>crash</b>: <latex>E</latex> is on the disk
+  note over Owner, Disk #B2DFDB
+    Recovery reads every entry back, and every channel and ordered group
+    of the acknowledged state resolves through the index.
+  end note
+end
+@enduml

@@ -99,7 +99,8 @@ pub use pack::{PackFormatError, PackHeaderV1, PackTerminalIdentityV1};
 #[cfg(test)]
 pub(crate) use preimage::{
     PREIMAGE_FILE_NAME_V1, PreimageEntryV1, PreimageIndexError, PreimageIndexV1, PreimageKindV1,
-    PreimageWriteCountsV1, arm_preimage_partial_write_hook,
+    PreimageWriteCountsV1, arm_preimage_partial_write_hook, arm_preimage_sync_loss,
+    take_preimage_sync_loss,
 };
 #[cfg(all(test, unix))]
 pub(crate) use publication::IncrementalAppendErrorV1;

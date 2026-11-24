@@ -315,14 +315,16 @@ pub(crate) enum PreimageLookupErrorV1 {
 struct OwnerPreimageIndexV1 {
     published: PreimageCellV1,
     profile: SemanticProfileId,
+    synced_end: u64,
     sync_owed: bool,
 }
 
 impl OwnerPreimageIndexV1 {
-    fn holding(index: PreimageIndexV1, profile: SemanticProfileId) -> Self {
+    fn holding(index: PreimageIndexV1, profile: SemanticProfileId, synced_end: u64) -> Self {
         Self {
             published: Arc::new(std::sync::RwLock::new(Some(index))),
             profile,
+            synced_end,
             sync_owed: false,
         }
     }
@@ -821,9 +823,9 @@ where P::Channel: Clone + Hash + Eq
         } = view;
         let (lease, source) = writer.into_parts();
         let opened = PreimageIndexV1::open(lease.directory(), P::ID)
-            .and_then(|index| index.sync().map(|()| index));
-        let index = match opened {
-            Ok(index) => index,
+            .and_then(|index| index.sync().map(|synced_end| (index, synced_end)));
+        let (index, synced_end) = match opened {
+            Ok(opened) => opened,
             Err(error) => {
                 let writer = SemanticallyAdmittedDurableWriterV1::from_parts(lease, source)
                     .expect("a writer's own lease and source admit each other again");
@@ -838,7 +840,7 @@ where P::Channel: Clone + Hash + Eq
         };
         let registry = lease.generation_leases();
         let source = source.into_core();
-        let preimages = OwnerPreimageIndexV1::holding(index, P::ID);
+        let preimages = OwnerPreimageIndexV1::holding(index, P::ID, synced_end);
         let published = DurablePublishedCoreV1::new(
             Arc::clone(&source),
             registry.clone(),
@@ -1859,13 +1861,14 @@ fn record_channel_preimages(
     }
     if preimages.sync_owed {
         drop(preimages.release());
+        PreimageIndexV1::discard_unsynced_tail(directory, preimages.synced_end)?;
         let recovered = PreimageIndexV1::open(directory, preimages.profile)?;
-        recovered.sync()?;
+        preimages.synced_end = recovered.sync()?;
         preimages.install(recovered);
         preimages.sync_owed = false;
     }
     preimages.sync_owed = true;
-    {
+    let recorded = {
         let held = match preimages.published.read() {
             Ok(held) => held,
             Err(poisoned) => poisoned.into_inner(),
@@ -1873,8 +1876,25 @@ fn record_channel_preimages(
         let index = held
             .as_ref()
             .expect("an owner that owes no sync of its preimage index holds the index");
-        if index.append(&entries)? {
-            index.sync()?;
+        index.append(&entries).and_then(|appended| match appended {
+            true => index.sync().map(Some),
+            false => Ok(None),
+        })
+    };
+    match recorded {
+        Ok(Some(synced_end)) => preimages.synced_end = synced_end,
+        Ok(None) => {}
+        Err(error) => {
+            if let Err(discarded) =
+                PreimageIndexV1::discard_unsynced_tail(directory, preimages.synced_end)
+            {
+                tracing::warn!(
+                    error = %discarded,
+                    "the tail of preimage.v1 that no successful sync covered was not cut after a \
+                     refused publication; the next publication cuts it before it reads the index"
+                );
+            }
+            return Err(error.into());
         }
     }
     preimages.sync_owed = false;

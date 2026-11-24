@@ -523,6 +523,7 @@ pub(super) const PROPERTY_BINDINGS: &[(&str, &str)] = &[
     ("PI-06", "every_channel_and_group_of_a_retained_state_resolves_through_the_index"),
     ("PI-07", "a_crash_at_each_owner_hook_leaves_the_index_covering_the_selected_state"),
     ("PI-08", "a_publication_of_known_channels_appends_nothing_and_adds_no_sync"),
+    ("PI-09", "a_failed_preimage_sync_leaves_no_unsynced_entry_trusted"),
     ("OG-35", "a_replay_reset_clear_and_rig_reach_each_retained_state_and_write_nothing"),
     ("OG-45", "a_rig_and_reset_to_a_superseded_start_root_replays_to_the_plays_root"),
     ("OG-37", "a_durable_revert_across_a_hard_checkpoint_publishes_the_soft_checkpoints_contents"),

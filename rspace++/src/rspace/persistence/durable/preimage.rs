@@ -54,6 +54,90 @@ pub(crate) fn arm_preimage_partial_write_hook(prefix_len: usize, hook: impl FnOn
     });
 }
 
+#[cfg(test)]
+struct PreimageSyncLossV1 {
+    armed: bool,
+    lost: Option<(PathBuf, u64, u64)>,
+}
+
+#[cfg(test)]
+thread_local! {
+    static PREIMAGE_SYNC_LOSS: std::cell::RefCell<PreimageSyncLossV1> =
+        const { std::cell::RefCell::new(PreimageSyncLossV1 { armed: false, lost: None }) };
+}
+
+#[cfg(test)]
+pub(crate) fn arm_preimage_sync_loss() {
+    PREIMAGE_SYNC_LOSS.with(|loss| {
+        let mut loss = loss.borrow_mut();
+        assert!(
+            !loss.armed && loss.lost.is_none(),
+            "a preimage sync loss is already armed or recorded"
+        );
+        loss.armed = true;
+    });
+}
+
+#[cfg(test)]
+pub(crate) fn take_preimage_sync_loss() -> Option<std::ops::Range<u64>> {
+    PREIMAGE_SYNC_LOSS.with(|loss| {
+        let mut loss = loss.borrow_mut();
+        assert!(!loss.armed, "the armed preimage sync loss was never reached");
+        loss.lost.take().map(|(_, start, end)| start..end)
+    })
+}
+
+#[cfg(test)]
+fn lose_unsynced_preimage_bytes(
+    path: &Path,
+    synced_end: u64,
+    end: u64,
+) -> Result<(), DurableIoError> {
+    PREIMAGE_SYNC_LOSS.with(|loss| {
+        let mut loss = loss.borrow_mut();
+        match std::mem::take(&mut loss.armed) {
+            false => Ok(()),
+            true => {
+                loss.lost = Some((path.to_path_buf(), synced_end, end));
+                Err(DurableIoError::Io {
+                    operation: DurableIoOperation::SyncFile,
+                    path: path.to_path_buf(),
+                    source: io::Error::other(
+                        "injected preimage sync failure: the bytes that no successful sync \
+                         covered are lost",
+                    ),
+                })
+            }
+        }
+    })
+}
+
+#[cfg(test)]
+fn clip_preimage_sync_loss(path: &Path, len: u64) {
+    PREIMAGE_SYNC_LOSS.with(|loss| {
+        if let Some((lost_path, start, end)) = loss.borrow_mut().lost.as_mut() {
+            if lost_path == path {
+                *end = (*end).min(len).max(*start);
+            }
+        }
+    });
+}
+
+#[cfg(test)]
+fn assert_write_outside_preimage_sync_loss(path: &Path, offset: u64, len: usize) {
+    PREIMAGE_SYNC_LOSS.with(|loss| {
+        if let Some((lost_path, start, end)) = loss.borrow().lost.as_ref() {
+            let write_end = offset + len_u64(len);
+            assert!(
+                lost_path != path || write_end <= *start || offset >= *end,
+                "a write of preimage.v1 at {offset}..{write_end} overlaps the bytes \
+                 {start}..{end} that a failed sync lost; the crash model assumes that no write \
+                 repeats them"
+            );
+        }
+    });
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum PreimageKindV1 {
     Channel,
@@ -595,6 +679,8 @@ struct PreimageWriterStateV1 {
     channel_keys: usize,
     group_keys: usize,
     #[cfg(test)]
+    synced_end: u64,
+    #[cfg(test)]
     counts: PreimageWriteCountsV1,
 }
 
@@ -608,6 +694,8 @@ impl PreimageWriterStateV1 {
             records: 0,
             channel_keys: 0,
             group_keys: 0,
+            #[cfg(test)]
+            synced_end: 0,
             #[cfg(test)]
             counts: PreimageWriteCountsV1 {
                 appended_batches: 0,
@@ -654,6 +742,28 @@ impl PreimageIndexV1 {
             lookup,
             writer: Mutex::new(writer),
         })
+    }
+
+    pub(crate) fn discard_unsynced_tail(
+        directory: &DurableDirectoryV1,
+        synced_end: u64,
+    ) -> Result<(), PreimageIndexError> {
+        let path = directory.path().join(PREIMAGE_FILE_NAME_V1);
+        let file = match open_preimage_file(&path, PreimageFileOpenV1::ReadWrite) {
+            Ok(file) => file,
+            Err(DurableIoError::Io { source, .. }) if source.kind() == io::ErrorKind::NotFound => {
+                return Ok(());
+            }
+            Err(error) => return Err(error.into()),
+        };
+        let length = file
+            .metadata()
+            .map_err(io_error(DurableIoOperation::Metadata, &path))?
+            .len();
+        if synced_end < length {
+            set_preimage_len(&file, &path, synced_end)?;
+        }
+        Ok(())
     }
 
     pub(crate) fn append(&self, entries: &[PreimageEntryV1]) -> Result<bool, PreimageIndexError> {
@@ -732,17 +842,19 @@ impl PreimageIndexV1 {
         Ok(true)
     }
 
-    pub(crate) fn sync(&self) -> Result<(), PreimageIndexError> {
+    pub(crate) fn sync(&self) -> Result<u64, PreimageIndexError> {
         let mut writer = self
             .writer
             .lock()
             .map_err(|_| PreimageIndexError::Poisoned)?;
         let Some(file) = self.file.get() else {
-            return Ok(());
+            return Ok(writer.end);
         };
         validate_authority_file(file, DurableIoOperation::SyncFile, &self.path)?;
         #[cfg(test)]
         writer.counts.count_file_sync();
+        #[cfg(test)]
+        lose_unsynced_preimage_bytes(&self.path, writer.synced_end, writer.end)?;
         file.sync_all()
             .map_err(io_error(DurableIoOperation::SyncFile, &self.path))?;
         if writer.directory_unsynced {
@@ -751,7 +863,11 @@ impl PreimageIndexV1 {
                 .map_err(io_error(DurableIoOperation::SyncDirectory, &self.directory_path))?;
             writer.directory_unsynced = false;
         }
-        Ok(())
+        #[cfg(test)]
+        {
+            writer.synced_end = writer.end;
+        }
+        Ok(writer.end)
     }
 
     pub(crate) fn channel(
@@ -881,8 +997,7 @@ impl PreimageIndexV1 {
             }
         };
         if writer.dirty_tail {
-            file.set_len(writer.end)
-                .map_err(io_error(DurableIoOperation::SetLength, &self.path))?;
+            set_preimage_len(file, &self.path, writer.end)?;
             writer.dirty_tail = false;
         }
         Ok(file)
@@ -934,6 +1049,10 @@ fn recover(
     cut_tail(file, path, length, position)?;
     writer.end = position;
     writer.needs_header = false;
+    #[cfg(test)]
+    {
+        writer.synced_end = position;
+    }
     Ok(())
 }
 
@@ -996,11 +1115,18 @@ fn scan_entry(
 
 fn cut_tail(file: &File, path: &Path, length: u64, end: u64) -> Result<(), PreimageIndexError> {
     if end < length {
-        file.set_len(end)
-            .map_err(io_error(DurableIoOperation::SetLength, path))?;
+        set_preimage_len(file, path, end)?;
         file.sync_all()
             .map_err(io_error(DurableIoOperation::SyncFile, path))?;
     }
+    Ok(())
+}
+
+fn set_preimage_len(file: &File, path: &Path, len: u64) -> Result<(), DurableIoError> {
+    file.set_len(len)
+        .map_err(io_error(DurableIoOperation::SetLength, path))?;
+    #[cfg(test)]
+    clip_preimage_sync_loss(path, len);
     Ok(())
 }
 
@@ -1147,6 +1273,8 @@ fn write_batch(file: &File, path: &Path, offset: u64, bytes: &[u8]) -> Result<()
 fn write_all_at(file: &File, path: &Path, offset: u64, bytes: &[u8]) -> Result<(), DurableIoError> {
     use std::os::unix::fs::FileExt;
 
+    #[cfg(test)]
+    assert_write_outside_preimage_sync_loss(path, offset, bytes.len());
     file.write_all_at(bytes, offset)
         .map_err(io_error(DurableIoOperation::PositionalWrite, path))
 }

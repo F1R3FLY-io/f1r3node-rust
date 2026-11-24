@@ -16271,9 +16271,11 @@ validation of a batch reports it.
  publish_captured
    ├─ M ← the final batch; the transaction is staged, sealed, bound to the lease
    ├─ record_channel_preimages(M)
-   │     ├─ a sync is owed: drop the handle, reopen, sync, install the new one
+   │     ├─ a sync is owed: drop the handle, cut the file to the synced end,
+   │     │  reopen, sync, install the new handle
    │     ├─ append E(M) less the entries the index holds
-   │     └─ sync preimage.v1 when the append wrote something
+   │     └─ sync preimage.v1 when the append wrote something; when the append
+   │        or the sync fails, cut the file to the synced end and refuse
    ├─ prepare_transaction ─────────────────────────────── test hook AfterPreparation
    ├─ pending record ← RecoveryRequired
    └─ publish_trusted_incremental_v1: prepare record, store index, commit
@@ -16296,8 +16298,13 @@ the published core can reach it, as long as open cuts no entry from the file.
    and its entry is held by the induction hypothesis, since the index only
    grows. When it is a path of $`M`$, its entry is in $`E(M)`$.
 3. When the hook returns, every entry of $`E(M)`$ is held and synced: the
-   entries it appended by its own sync, the others by an earlier sync or by
-   the owed sync that precedes the append. Every write of the publication to
+   entries it appended by its own sync, the others by an earlier successful
+   sync. An index reopened to pay an owed sync holds no entry whose sync
+   failed, because the owner first cuts the file back to the end of its
+   last successful sync; the section on
+   [the tail of the preimage file after a failed sync](#the-tail-of-the-preimage-file-after-a-failed-sync-2026-11-24)
+   (bug 14598) gives the model of a failed sync and the conditions of this
+   step. Every write of the publication to
    the pack, the store index and the catalog follows `prepare_transaction`;
    the catalog slot write is the step that lets a recovery select $`S_1`$;
    and `acknowledge`, the only step that installs $`S_1`$ in the published
@@ -16327,37 +16334,45 @@ its channels are appended and synced, because the hook precedes the
 installation of the state in the published core (step 3).
 
 **A failed sync.** The owner keeps a flag that a sync is owed: it is set
-before an append and cleared when the append and its sync succeed. A
-publication that finds the flag set first takes the handle out of the cell
-and drops it, opens the index again under the held lease, which reads every
-entry back and cuts a damaged tail, syncs it, puts the new handle in the
-cell, and only then appends. A failed append or sync refuses the publication
-while its pending record is `Captured`, before `prepare_transaction`, so the
-record is dropped, the journal stays, and nothing was written to the pack,
-the store index or the catalog; the next publication pays the owed sync on a
-fresh handle. The owner also syncs the index once when it opens it, so
-entries that an earlier owner appended before a failure are durable before
-this owner publishes. This applies the store's rule for a failed sync of its
-own files: every failed `sync_all` propagates as an error, a failure after
-the first durable write leaves the pending record `RecoveryRequired`, and
-`reconcile` then runs `recover_physical_from_lease_v1`, which reads the
-authority that the catalog appoints, scans the pack within the appointed
-extents, and rebuilds the store index whenever its length differs from the
-appointed tail; the next trusted publication cuts the pack back to its
-appointed tail (`truncate_incremental_pack`) before it appends. No durable
-record appoints a length of `preimage.v1`, so the reopened index keeps every
-whole entry that the file holds.
+before an append and cleared when the append and its sync succeed. It also
+keeps the end of `preimage.v1` that its last successful sync covered (bug
+14598). A failed append or sync refuses the publication while its pending
+record is `Captured`, before `prepare_transaction`, so the record is
+dropped, the journal stays, and nothing was written to the pack, the store
+index or the catalog; before the refusal is returned, the owner cuts the
+file back to that end. A publication that finds the flag set first takes
+the handle out of the cell and drops it, cuts the file back to that end
+again, opens the index under the held lease, which reads every entry below
+that end back, syncs it, puts the new handle in the cell, and only then
+appends; the entries of the refused publication that it needs are appended
+and synced again. The owner also syncs the index once when it opens it, so
+entries that an earlier owner appended and did not sync are durable before
+this owner publishes. A sync cannot do that for entries whose sync failed,
+which is why the owner that saw the failure cuts them; the section on
+[the tail of the preimage file after a failed sync](#the-tail-of-the-preimage-file-after-a-failed-sync-2026-11-24)
+gives the reasons and the remaining limits. This applies the store's rule
+for a failed sync of its own files: every failed `sync_all` propagates as an
+error, a failure after the first durable write leaves the pending record
+`RecoveryRequired`, and `reconcile` then runs
+`recover_physical_from_lease_v1`, which reads the authority that the catalog
+appoints, scans the pack within the appointed extents, and rebuilds the
+store index whenever its length differs from the appointed tail; the next
+trusted publication cuts the pack back to its appointed tail
+(`truncate_incremental_pack`) before it appends. No durable record appoints
+a length of `preimage.v1`: the owner keeps the end of its last successful
+sync in memory, and the reopened index keeps every whole entry below it.
 
-The rule does not cover a sync that reports success after an earlier sync of
-the same file failed. The reopened index reads entries whose sync failed back
-from the page cache and does not write them again, so the owed sync can
-succeed although they never reached the disk. The catalog slot of the store
-has the same exposure, because a slot whose sync failed is read back by
-`reconcile` and not written again. The pack and the store index do not: a
-publication syncs both before the catalog appoints their new tails, and the
-bytes of a failed publication beyond the appointed tails are never read back,
-because the store index is rebuilt to its appointed length and the pack is
-cut back to its appointed tail before the next append.
+Before bug 14598 the rule did not cover a sync that reports success after an
+earlier sync of the same file failed: the reopened index read entries whose
+sync failed back from the page cache and did not write them again, so the
+owed sync could succeed although they never reached the disk. The cuts above
+remove that exposure for `preimage.v1`. The catalog slot of the store has
+the same exposure, because a slot whose sync failed is read back by
+`reconcile` and not written again; it is bug 14606. The pack and the store
+index do not: a publication syncs both before the catalog appoints their new
+tails, and the bytes of a failed publication beyond the appointed tails are
+never read back, because the store index is rebuilt to its appointed length
+and the pack is cut back to its appointed tail before the next append.
 
 **Stores whose states the index does not cover.** The owner never scans a
 state and never backfills the index: entries exist only for the batches of
@@ -16385,7 +16400,9 @@ it stays through both compactions and the death of process A.
 
 **Tests.** The module
 [`preimage_publication.rs`](../../../rspace++/tests/persistence/preimage_publication.rs)
-holds three tests over the universe of the cross-base checkpoint tests: the
+holds three tests of this task, and a fourth of bug 14598 (PI-09, in the
+section on the tail of the preimage file after a failed sync), over the
+universe of the cross-base checkpoint tests: the
 channels a, b and c, the ordered groups (a), (a,b), (b,a) and (c,a,b), and
 the trial, steps and views of `owner_cross_base_checkpoint.rs`. The present
 channels and groups of a state are found with typed reads through a read
@@ -16422,9 +16439,13 @@ the bucket.
    (a,b) and then (b,a). With `preimage.v1` readable by its group (mode
    `0o640`), a publication of the new channel c is refused with
    `Preimage(Io(UnsafePermissions))` after its append, at (3, 2); the
-   current state is unchanged and lookups still answer. With the mode
-   restored, the retry reopens the index, pays the owed sync and appends
-   nothing, (0, 1) on the new handle, and its state is covered. After
+   current state is unchanged and lookups still answer. The cut of the file
+   at the failure is refused by the same check of the mode and logged. With
+   the mode restored, the retry cuts the file back to the end of the last
+   successful sync, which removes the entry of c, reopens the index, pays
+   the owed sync and appends the entry of c again, (1, 2) on the new handle,
+   and its state is covered; before bug 14598 the reopened index read the
+   entry back, and the retry counted (0, 1). After
    `close`, a lookup through the old core is refused with `Unavailable`. A
    second owner over the same directory syncs the index once at open,
    (0, 1), and its publication of a known channel leaves (0, 1).
@@ -16460,7 +16481,7 @@ compared byte for byte with its copy from before the fault:
 |---|---|---|
 | PI-06 | After generated sequences of publications of the bound store and of view checkpoints at and behind the current state, every channel and every ordered group present in any retained state resolves through the index, and the resolved bytes hash to the key. | `every_channel_and_group_of_a_retained_state_resolves_through_the_index` |
 | PI-07 | An unwind at each owner test hook point of a publication (`AfterCapture`, `AfterPreparation`) and at each of the 13 test points of the trusted publication, followed by the recovery of a copy of every file of the store, gives a store whose index covers the state that recovery selects. | `a_crash_at_each_owner_hook_leaves_the_index_covering_the_selected_state` |
-| PI-08 | A publication whose channels and ordered groups the index holds appends nothing and adds no sync, counted through the append and sync counters of the index handle; a sync owed after a failed one is paid once, on a reopened handle, before the next append; and an owner syncs the index once when it opens it. | `a_publication_of_known_channels_appends_nothing_and_adds_no_sync` |
+| PI-08 | A publication whose channels and ordered groups the index holds appends nothing and adds no sync, counted through the append and sync counters of the index handle; a sync owed after a failed one is paid once, on a handle reopened after the file is cut back to the end of the last successful sync, before the next append, which appends the entries of the refused publication again; and an owner syncs the index once when it opens it. | `a_publication_of_known_channels_appends_nothing_and_adds_no_sync` |
 ### Durable replay reset, clear and rig as view-local operations (2026-11-17)
 
 Task 12427, leaf G18 `rspace-replay-reset-durable-wiring`, gives `reset`,
@@ -19067,6 +19088,416 @@ were run on each; the verification record gives the results.
 |---|---|---|
 | KG-02 | The stream validator of RhoPathV2 keys returns the outcome of the contiguous `RhoPathV2` parser of its namespace. For a datum key, a continuation key and a join key built from generated fields, and for each of the three namespaces, the outcome of `parse_datum`, `parse_continuation` or `parse_join` is the result of the validator for the whole key as one chunk, by single bytes, between two empty chunks and under every split into two chunks; for every proper prefix of the key; and for the key with each byte replaced by `00`, `01`, `FF` and its complement. Each key is accepted in its own namespace, and its prefix one byte shorter than the length guard is refused with `InvalidMagic`. Tests 1, 3, 4 and 5 of the module check arbitrary bytes, the fixed table, the first error and the fixed size of the state. | `v2_streaming_matches_the_contiguous_oracle_for_all_namespaces_partitions_and_prefixes` |
 
+### The tail of the preimage file after a failed sync (2026-11-24)
+
+Bug 14598, `rspace-durable-sync-after-failed-sync-trusts-unsynced-tail`,
+changes what the durable owner `DurableRSpaceAuthorityV1` in
+[`rspace_authority.rs`](../../../rspace++/src/rspace/persistence/durable/rspace_authority.rs)
+does after a failed append or sync of `preimage.v1`. The owner now keeps the
+end of the file that its last successful sync covered, and it cuts the file
+back to that end at two points: **(a)** at the failure, before the refusal of
+the publication is returned, and **(b)** before it opens the index again to
+pay the sync that the failure left owed. Before this slice the entries of the
+refused publication stayed in the file. The index that the same owner opened
+again, or that the next owner opened over the store in the same boot, read
+them back and trusted them, and the sync that followed could succeed without
+writing them, so a crash could leave a channel of an acknowledged state
+without its preimage entry. The section also answers, for each of the five
+files that the store syncs, whether bytes that no successful sync covered
+can be read back and trusted. No file format changes.
+
+**Why the bytes of a failed sync cannot be trusted.** The section on
+[channel preimages recorded before each publication](#channel-preimages-recorded-before-each-publication-2026-11-17)
+treated a failed sync as a sync still to be paid: the next publication
+reopened the index, synced it, and took every entry that the reopened index
+read for an entry on the disk. Linux does not support that reading. When the
+write-back of a page of a file fails, the error is reported once, to the
+next `fsync` of the file, and the page can stay in the page cache marked
+clean: every process of the same boot reads the new bytes, the disk keeps
+what it held before, and a later `fsync` finds no dirty page to write and
+succeeds (Rebello et al., 2020; the PostgreSQL wiki page "Fsync Errors").
+The index scans its file through the page cache. The upper branch of the
+figure below shows the consequence: the reopened index holds the entries of
+the refused publication, the owed sync succeeds, the retry appends nothing
+for them and is acknowledged, and after a crash recovery keeps only the
+entries that precede the end of the file or its first damaged entry, so a
+channel of the acknowledged state has no entry until a later publication
+names it again.
+
+**Terms.**
+
+- $`F`$ is the content of `preimage.v1` as the processes of one boot read
+  it, through the page cache, and $`D`$ is the content that the disk holds,
+  which a recovery after a crash reads. $`|F|`$ is the length of $`F`$, and
+  $`F[i, j)`$ is its bytes from offset $`i`$ up to offset $`j`$, which is
+  excluded.
+- A byte of $`F`$ is **lost** when, in the current boot, a sync of the file
+  failed after the byte was written and before any sync of the file
+  succeeded, and no write has covered the byte since: $`F`$ holds it,
+  $`D`$ need not, and no later successful sync writes it. A byte that a
+  successful sync covered before the failure is not lost: no later
+  write-back can change it on the disk (fact M3 below).
+- The **synced end** $`s`$ of an owner is the length of the file at the
+  owner's last successful `sync` of the index. `PreimageIndexV1::sync` now
+  returns that length, and `OwnerPreimageIndexV1` keeps it as `synced_end`;
+  the sync at the owner's open sets it first.
+- To **cut** the file is to call
+  `PreimageIndexV1::discard_unsynced_tail(directory, s)`. It opens
+  `preimage.v1` under the checks of the store (no symbolic link; a regular
+  file with one link, owned by the effective user, with no permission for
+  the group or others), sets its length to $`s`$ when the file is longer,
+  and neither writes nor syncs; a missing file stays missing.
+- A **scan** is the read of every entry of the file by `recover`
+  (`preimage.rs:1014-1057`) when an index is opened.
+
+![Sequence diagram of a failed sync of preimage.v1, with four participants: the owner's publication hook in blue, the PreimageIndexV1 handle and its lookup in green, preimage.v1 as the page cache holds it in amber, and the disk in slate. s is the owner's synced end, and the refused publication appended the entries E at the range from s to e. First, a publication whose sync fails: the owner appends E, the handle writes E from s to e, which leaves the pages dirty, and its lookup holds E; the owner syncs, the handle calls fsync, and the write-back of the range fails, in red. A note says that the pages stay in memory marked clean, that the disk keeps its old bytes, and that a later fsync finds nothing dirty to write. The error is reported once, and the publication is refused before prepare_transaction with a sync owed. Then two alternatives. Before this leaf: the owner drops the handle and opens the index again, as the next owner's open also does; the scan finds E whole in the page cache and the new lookup holds it; the fsync succeeds with nothing dirty; the retry stages nothing for E and is acknowledged; a crash follows, and E is not on the disk. A red note says that recovery keeps only the entries that precede the end of the file or its first damaged entry, so that a channel of an acknowledged state has no preimage entry until a later publication names it again. With the cuts of this leaf, in teal: at the failure, point (a), the owner sets the length of the file to s, and a note says that the bytes from s to e leave the file and the page cache, so that no later scan finds them, in this owner or in the next one; at the retry, point (b), the owner sets the length to s again before the reopen, which cuts nothing when (a) succeeded. The reopened index scans from 0 to s and holds no entry of E, its fsync succeeds, and the owner keeps the covered end. The owner appends E again, from s to e prime; the fsync succeeds, the write-back reaches the disk, and the owner sets s to e prime. The publication is acknowledged, and after a crash E is on the disk: a teal note says that recovery reads every entry back and that every channel and ordered group of the acknowledged state resolves through the index.](figures/preimage-tail-after-failed-sync.svg)
+
+The source of the figure is
+[`preimage-tail-after-failed-sync.puml`](figures/preimage-tail-after-failed-sync.puml).
+
+**The five files.** The store syncs five files. For each one the question is
+whether, in the boot of a failed sync, bytes that no successful sync covered
+can be read back and trusted. The code lines that decide it are those of
+this commit.
+
+1. **The pack.** A publication syncs the pack after it writes the commit
+   record and before the catalog appoints the new tail
+   (`commit_incremental_successor`, `publication.rs:1197-1275`, the sync at
+   line 1261). The records of a refused publication lie beyond the appointed
+   tail, and nothing reads them: recovery scans the pack within the
+   appointed extents only, and the next trusted publication sets the length
+   of the pack to the appointed tail and syncs it before it appends
+   (`truncate_incremental_pack`, `publication.rs:1183-1195`). Not exposed.
+2. **The store index.** A publication syncs the index before the catalog
+   appoints its tail (`append_planned_incremental_prepare_and_index`,
+   `publication.rs:1410-1486`, the sync at line 1473, and
+   `write_and_sync_index`, lines 1523-1573). Recovery keeps an index only
+   when its length equals the appointed tail and its records are those that
+   the scan of the pack derives (`PhysicalIndexProbeV1::open`,
+   `startup.rs:406-451`, and `verify_against_authority`, lines 453-525). Any
+   other index is rebuilt from the pack into a new file, which is synced and
+   sealed and then replaces the old one by name (`rebuild_index_pass`,
+   lines 630-670). Not exposed.
+3. **The reclamation record.** `write_reclamation_candidate`
+   (`io.rs:1285-1361`) writes a temporary file and syncs it, and only then
+   renames it to its final name and syncs the directory, so a record whose
+   sync failed never carries the final name. `read_reclamation_candidate`
+   (lines 1363-1386) reads the final name only, at its exact length, and
+   `remove_reclamation_temporary` (lines 1403-1421) removes a temporary file
+   that a failure left. Not exposed.
+4. **The catalog.** A publication writes the inactive one of its two slots
+   and syncs the file; a failure of either is `CatalogCommitIndeterminate`
+   (`publish_catalog_compare_and_swap`, `publication.rs:1656-1708`, and
+   `publish_catalog_slot_compare_and_swap`, lines 1710-1750). `reconcile`
+   (`rspace_authority.rs:1354-1415`) then runs
+   `recover_physical_from_lease_v1` (`startup.rs:338-349`), whose
+   `recover_index_bound_v1` (lines 672-795) reads the catalog through the
+   page cache with `read_catalog_token` (lines 559-564), selects the slot
+   whose sync failed and acknowledges its state. The next owner's startup in
+   the same boot selects it the same way, and nothing writes that slot again
+   before a later publication commits the other slot, so a crash in between
+   can lose the acknowledged state. **Exposed.** Its fix is another change, a
+   rewrite and sync of the selected slot before a recovery adopts it, and it
+   is filed as bug 14606.
+5. **`preimage.v1`.** **Exposed before this slice**: the scan of the index
+   that the same owner reopened in `record_channel_preimages`
+   (`rspace_authority.rs:1799-1902`), or that the next owner opened through
+   `PreimageIndexV1::open` (`preimage.rs:718-745`), read the entries of the
+   refused publication back. This slice removes the exposure.
+
+**Algorithm.** `record_channel_preimages` builds the entries $`E`$ of the
+batch as the section on channel preimages describes and then runs the
+following program. A name in angle brackets is a part that is defined under
+it.
+
+```text
+record(owner, directory, E):
+    if owner.sync_owed:
+        ⟨pay the owed sync on a reopened index⟩
+    owner.sync_owed := true
+    match ⟨append E, and sync when the append wrote⟩:
+        Ok(Written(end)):  owner.synced_end := end
+        Ok(NothingStaged): -- nothing was written, and nothing is synced
+        Err(error):        ⟨cut at the failure⟩
+                           return Err(error)
+    owner.sync_owed := false
+    return Ok
+
+⟨pay the owed sync on a reopened index⟩ ≡                       -- point (b)
+    take the handle out of the published cell and drop it  -- readers: Unavailable
+    cut(directory, owner.synced_end)?
+    index := PreimageIndexV1::open(directory, profile)?    -- scans F[0, synced_end)
+    owner.synced_end := index.sync()?
+    put index into the published cell
+    owner.sync_owed := false
+
+⟨append E, and sync when the append wrote⟩ ≡
+    index := the handle in the published cell, under the cell's read lock
+    staged := the entries of E that index does not hold, without repeats
+    if staged is empty: Ok(NothingStaged)
+    otherwise: write staged at the end of index; end := index.sync()?
+               Ok(Written(end))                -- an error of either: Err(error)
+
+⟨cut at the failure⟩ ≡                                          -- point (a)
+    if cut(directory, owner.synced_end) fails with f:
+        tracing::warn!(f)        -- point (b) of the next publication cuts again
+    -- the handle stays in the cell, and the sync stays owed
+
+cut(directory, s) ≡                     -- PreimageIndexV1::discard_unsynced_tail
+    file := open preimage.v1 read-write under the checks of the store
+            (a missing file: return Ok)
+    if s < the length of file: set the length of file to s
+    return Ok
+
+PreimageIndexV1::sync() → end ≡
+    no file yet: return writer.end
+    check the file's type, links, owner and mode
+    sync the file; sync the directory when the file is new to it
+    return writer.end
+```
+
+**Correctness.** The argument uses four facts about the file. The first, the
+second and the fourth describe the operating system, and the third is the
+assumption that the store makes of every positional write.
+
+- (M1) A successful `fsync` of the file writes every dirty page of the file
+  to the disk.
+- (M2) A failed `fsync` may leave pages that it did not write in the page
+  cache, clean: their bytes are lost, and they stay lost until a write
+  covers them again.
+- (M3) When the write-back of a page fails, each sector of the page holds
+  its old bytes or its new bytes on the disk. Below $`s`$ the old and the
+  new bytes of a page are the same, so a failure never changes $`D[0, s)`$.
+- (M4) Setting the length of the file to $`s`$ removes the bytes from
+  offset $`s`$ on from $`F`$, for every process of the boot.
+
+Between two publications the owner is in one of two states. In both,
+$`F[0, s)`$ holds no lost byte and $`F[0, s) = D[0, s)`$.
+
+- **settled**: no sync is owed, the owner's last sync of the file
+  succeeded, $`|F| = s`$, and the handle in the published cell holds
+  exactly the entries of $`F[0, s)`$;
+- **owing**: a sync is owed; when the last cut succeeded, also
+  $`|F| = s`$.
+
+**Claim.** Let an owner open the index while $`F`$ holds no lost byte. Then
+
+1. no scan that the owner runs reads a lost byte;
+2. whenever `record_channel_preimages` returns `Ok`, every entry that the
+   handle holds is in $`D`$; and
+3. when the owner ends settled, or owing after a successful cut, $`F`$ holds
+   no lost byte.
+
+*Proof.* By induction over the publications of the owner, the owner is
+settled or owing between any two of them. A run of the hook that returns
+while it parses the batch changes neither the file nor the owner, and a
+publication that fails after the hook returned `Ok` leaves both as the hook
+left them. The other runs are the cases below.
+
+*Base: the open.* The scan reads $`F`$, which holds no lost byte, so
+statement 1 holds for it. `recover` cuts a damaged tail, and the sync at the
+open writes every dirty page (M1). Since no byte of $`F`$ is lost, every byte
+of $`F`$ is then on the disk: $`F = D[0, |F|)`$, $`s = |F|`$, and the handle
+holds exactly the entries of $`F`$. A successful sync makes no byte lost, so
+$`F`$ still holds no lost byte, and the owner is settled. When the sync at
+the open fails, no owner is built; see *Not in this slice*.
+
+*Step from settled.* The hook stages the entries of $`E`$ that the handle
+does not hold.
+
+- Case 1, nothing is staged. Nothing is written or synced, and the owner
+  stays settled.
+- Case 2, the staged entries are written at $`[s, e)`$ and the sync
+  succeeds. These bytes were written after the last successful sync, and no
+  sync has failed since, so they are dirty, the sync writes them (M1), and
+  none of them is lost. Then $`D[0, e) = F[0, e)`$, $`F[0, e)`$ holds no lost
+  byte, the owner sets $`s := e`$, and the handle holds exactly the entries
+  of $`F[0, e)`$: settled.
+- Case 3, the append fails, before its write or during it, or the sync
+  fails. The publication is refused before `prepare_transaction`, and a
+  sync is owed. A failed sync can make lost only bytes written after the
+  last successful sync, which lie at or beyond $`s`$, so $`F[0, s)`$ still
+  holds no lost byte, and $`D[0, s)`$ is unchanged (M3). When the cut at (a)
+  succeeds, $`|F| = s`$ (M4). The owner is owing.
+
+*Step from owing.* Point (b) runs before anything is staged.
+
+- Case 4, the cut fails. The publication is refused, nothing has been
+  scanned, and the owner stays owing.
+- Case 5, the cut succeeds. Now $`|F| = s`$, so $`F = F[0, s)`$ holds no lost
+  byte and equals $`D[0, s)`$: the scan of the reopened index reads no lost
+  byte, and every entry that it holds is in $`D`$. The scan ends at $`s`$:
+  $`F[0, s)`$ held whole entries when a successful sync covered it, so
+  `recover` cuts nothing. If the open and its sync succeed, the new handle
+  is installed, the owner is settled with the same $`s`$, and the
+  publication continues as in cases 1 to 3. If either fails, the
+  publication is refused with the cell empty and the sync still owed, and
+  the owner is owing with $`|F| = s`$; a failed sync here makes no byte
+  lost, since a successful sync covered every byte of $`F`$ before it.
+
+Every scan of the owner is the base or case 5, which gives statement 1.
+`record_channel_preimages` returns `Ok` only in cases 1 and 2, possibly after
+case 5, when the owner is settled and the handle holds exactly the entries
+of $`F[0, s) = D[0, s)`$; this is statement 2. In both states $`F[0, s)`$
+holds no lost byte, and settled, or owing after a successful cut, adds
+$`|F| = s`$; then $`F = F[0, s)`$ holds no lost byte, which is statement 3.
+∎
+
+**The coverage of acknowledged states after a crash.** At the start of a
+boot the page cache is empty, so $`F = D`$ and the first owner of the boot
+opens the index with no lost byte. By statement 3 every later owner of the
+boot does too, as long as each owner that ended owing made a successful cut
+first; *Not in this slice* lists the paths on which that fails. Statement 2
+is then the premise of step 3 of the argument in the section on channel
+preimages, with *synced* read as *on the disk*: when the hook of an
+acknowledged publication returns, every entry of its batch is in $`D`$.
+Within a boot the synced end never decreases: case 2 raises it, the other
+cases keep it, and the next owner's open finds $`|F|`$ no smaller than the
+last owner's $`s`$ and reads whole entries up to it; and $`D[0, s)`$
+consists of whole entries. A recovery after a crash scans $`D`$ and stops
+only at its end or at a damaged entry, both at or beyond the largest synced
+end, so it reads every entry that an acknowledged state needs. Every state
+that an owner acknowledged is therefore covered by the
+index that recovery reads after a crash, which is what PI-09 tests.
+
+**Cost.** On the normal path the owner stores one `u64` after each
+successful sync of the index, and no system call is added. After a failed
+append or sync, the cut at (a) makes at most six system calls: `open`, two
+reads of the file's metadata (`statx` on Linux), one for the checks of the
+store and one for the length, `geteuid`, at most one `ftruncate`, and
+`close`. The cut at (b) makes the same calls again before the reopen, which
+existed before this slice. A later publication that needs the removed
+entries writes them again, where the retry used to write nothing: the retry
+of PI-08 counts (1, 2) instead of (0, 1). The file is never longer than
+before, since a removed entry is written again only when a publication
+needs it, and the owner's memory grows by the one `u64`.
+
+**Locks.** No lock is added, and no critical section grows. The owner
+publishes under `&mut self`, so the cuts and the reopen never run
+concurrently with another publication. The cut at (a) runs while the handle
+stays in the published cell. Lookups keep taking the cell's read lock and
+run concurrently with the cut: entries below $`s`$ are unchanged; a lookup
+that reads a removed entry before the cut answers it, and the entry is a
+true preimage of its key; a lookup that reads it after the cut finds the
+entry's record in the handle, reads past the end of the file and answers an
+error of the index (`PreimageLookupErrorV1::Index`), never *absent*. No
+published state needs a removed entry, because its publication was refused.
+The cut at (b) runs with the handle out of the cell, and lookups answer
+`Unavailable` during that reopen, as they did before this slice. Each cut
+opens its own file description and takes neither the cell's lock nor the
+writer mutex of the index.
+
+**Formal counterparts.** No model of this matrix has the preimage file, and
+PI-01 to PI-08 are executable-only. The publication models treat a failed
+sync as a failure of the step that ran it (for example
+`TrustedSuccessorCapability.v` maps `DirectorySyncFault` to
+`PublishedFailure DirectorySyncFailed`); none has a page cache that keeps
+bytes which a sync failed to write, or a sync that succeeds without writing
+them. PI-09 is therefore executable-only, and the argument above is its
+derivation. The section on faulted trusted histories on real files states
+the same limit for its own tests: nothing there models a lost page cache.
+
+**Not in this slice.**
+
+- The catalog slot is bug 14606.
+- Three paths remain on which an owner can open the index while $`F`$ holds
+  lost bytes, each after a failure in the same boot:
+  1. an earlier owner stopped between a failed sync of the file and the cut
+     at (a), for instance because its process was killed;
+  2. after a failed sync the cut at (a) failed, and the owner ended before
+     a later publication of its own cut the file at (b);
+  3. the sync at an owner's open failed, on bytes that an earlier owner
+     appended and did not sync before it ended, and another owner was
+     opened later.
+
+  The owner opened next then takes the lost bytes for entries on the disk.
+  Closing these paths needs a way for an owner to learn at its open which
+  bytes the disk holds: a durable record of the synced end of
+  `preimage.v1`, which would change the persisted bytes of the store, or a
+  scan that does not read through the page cache. Neither is in this slice.
+- The model is about the bytes of the file. A failed sync of the directory
+  leaves $`s`$ where it was, so the cut at (a) removes everything that the
+  failed call was to cover; the directory's own entries are outside the
+  model.
+
+No persisted byte, record kind, root, identity or wire message changes. A
+cut leaves a prefix of the file that ends at an entry boundary, or an empty
+file when $`s = 0`$, which `recover` reads as an index without entries.
+
+**Tests.** Test builds of `preimage.rs` gain a one-shot fault.
+`arm_preimage_sync_loss` (`preimage.rs:70-79`) makes the next
+`PreimageIndexV1::sync` fail, after it counts the sync and before it calls
+`sync_all`, with `DurableIoError::Io` for the operation `SyncFile`, as a
+failed `fsync` fails. It records the bytes from the synced end of the index
+to its end, the lost bytes of the model (`lose_unsynced_preimage_bytes`,
+lines 91-113); the index tracks its synced end in test builds only, for this
+record. Every cut of the file goes through `set_preimage_len` (lines
+1125-1131), whether it is the cut of this section, the cut of a damaged tail
+in `recover` or the cut of a dirty tail in `writable_file`, and it clips the
+recorded range to the new length (`clip_preimage_sync_loss`, lines 116-124).
+An append lengthens the file with positional writes, and a write that
+overlaps the range panics
+(`assert_write_outside_preimage_sync_loss`, lines 127-139): a write would
+make the lost bytes dirty again and a later sync would write them, so the
+panic checks in every run that the crash image below is the one that the
+model describes. `take_preimage_sync_loss` (lines 82-88) returns the range
+and requires that the armed fault was reached.
+
+Test 4 of the module
+[`preimage_publication.rs`](../../../rspace++/tests/persistence/preimage_publication.rs),
+`a_failed_preimage_sync_leaves_no_unsynced_entry_trusted` (PI-09), runs two
+cases, each on a fresh store and in the universe of the cross-base
+checkpoint tests. The bound store publishes a datum on a and a continuation
+on the group (a,b). A view at the current state then receives a datum on c
+and a continuation on (c,a,b), the fault is armed, and the view's
+checkpoint must be refused with `Preimage(Io(Io { operation: SyncFile, .. }))`
+and leave the current state unchanged. In the case `SameOwner` the same
+owner checkpoints the view again. In the case `NextOwner` the owner is
+closed, a new owner is opened over the same directory, and it publishes the
+same journal from a hot store at the old state. Both must be acknowledged.
+The crash image is a copy of every file of the store in which the recorded
+range of `preimage.v1`, clipped to the file, is set to zeros. No entry
+decodes from zeros, so they stand for every content of the disk other than
+the written bytes, as a shorter file does. A new owner is opened over the
+copy. Its current state must be the acknowledged one and must hold c and
+(c,a,b), and every channel and ordered group present in it must resolve
+through the recovered index. With the cuts both cases pass: the cut at (a)
+removes the range, the retry or the next owner appends the entries of c and
+(c,a,b) again, and their sync writes them. Test 3, PI-08, keeps its counts
+on the run without a failure, and its retry after the refused sync now
+counts (1, 2), as the section on channel preimages records.
+
+Three controls each put one fault into the candidate tree, and the module
+`preimage_publication` was run on each in debug; the verification record
+gives the results.
+
+1. No cut at (a): the cut at the failure is given an end beyond every file.
+   PI-09 must fail in the case `NextOwner`, with a channel of the recovered
+   state that has no preimage entry, and no other test may fail; the same
+   owner's retry is still protected by the cut at (b).
+2. No cut at (b): the cut before the reopen is given an end beyond every
+   file. Test 3 must fail at its retry, which counts (0, 1) because the mode
+   check refused the cut at (a), and no other test may fail; PI-09 is still
+   protected by the cut at (a).
+3. A cut that sets no length: `discard_unsynced_tail` sets the length that
+   the file already has. PI-09 must fail in the case `SameOwner`, and test 3
+   at its retry.
+
+**The PI-09 row.**
+
+| ID | Required property | Test |
+|---|---|---|
+| PI-09 | After a publication whose sync of `preimage.v1` fails is refused, the same owner, or a new owner opened over the same directory after the first is closed, publishes the refused journal and is acknowledged; when the disk image of every store file lacks the bytes that no successful sync covered, the owner recovered over that image selects the acknowledged state, and every channel and ordered group present in it resolves through the recovered index. A write over bytes that a failed sync lost fails the test, so the image is the one that the crash model describes. | `a_failed_preimage_sync_leaves_no_unsynced_entry_trusted` |
+
+Cited works:
+
+- A. Rebello, Y. Patel, R. Alagappan, A. C. Arpaci-Dusseau and R. H.
+  Arpaci-Dusseau, "Can applications recover from fsync failures?", *2020
+  USENIX Annual Technical Conference (USENIX ATC 20)*, 2020,
+  <https://www.usenix.org/conference/atc20/presentation/rebello>.
+- "Fsync Errors", *PostgreSQL Wiki*,
+  <https://wiki.postgresql.org/wiki/Fsync_Errors>.
+
 ## Formal-to-executable derivation matrix
 
 Classification is explicit: **D** is directly entailed at the model's abstraction level, **P** is partially entailed with concrete executable refinement obligations, and **E** is executable-only. `EXEC_ONLY` is deliberate rather than a missing citation. A campaign-complete report may contain D, P, and E rows, but no unresolved mismatch class.
@@ -19402,7 +19833,7 @@ Classification is explicit: **D** is directly entailed at the model's abstractio
 | OG-48 | `NoViewOperationOnSupersededStore` | `EXEC_ONLY` | P | Partially entailed (task 12425): `NoViewOperationOnSupersededStore` requires a view whose checkpoint is acknowledged to hold its own gate until `InstallView`; the replay space's `create_durable_checkpoint` takes its view gate as an owned permit, receives it back from `checkpoint_view_from_base` with every state that the owner answers, and holds it until the answer is installed. As for OG-47, the model takes the installation as one step, and that its statements commute with every concurrent step is argued by reduction, not checked. That a produce of the same replay space, started on a worker thread after the owner has answered and before the installation, waits for the view gate at each of six owner exits, then runs on the installed store, and is returned by the next replay checkpoint, is the executable refinement obligation. The model has no counterpart of the two exits of an empty journal and of the memo hits. |
 | PI-06 | `EXEC_ONLY` | `EXEC_ONLY` | E | Executable-only (task 14426): every channel and ordered group present in a state that the owner published resolves through the preimage index. No model of this matrix has channel hashes or the index; that the entries of the hook cover the batch, and that every path of a successor is a path of its predecessor or of its batch, are properties of the Rust owner and of the mutation batch. |
 | PI-07 | `EXEC_ONLY` | `EXEC_ONLY` | E | Executable-only (task 14426): a crash at each owner hook point and at each test point of the trusted publication leaves files whose recovered state the index of the same files covers. No model of this matrix has the preimage file, so the order of its sync before `prepare_transaction` is a property of the Rust owner. |
-| PI-08 | `EXEC_ONLY` | `EXEC_ONLY` | E | Executable-only (task 14426): a publication of held channels and groups appends nothing and adds no sync, and a sync owed after a failure is paid once, on a reopened handle, before the next append. No model of this matrix counts the writes and syncs of one file. |
+| PI-08 | `EXEC_ONLY` | `EXEC_ONLY` | E | Executable-only (task 14426, amended by task 14598): a publication of held channels and groups appends nothing and adds no sync, and a sync owed after a failure is paid once, on a handle reopened after the file is cut back to the end of the last successful sync, before the next append. No model of this matrix counts the writes and syncs of one file. |
 | OG-35 | `OwnerRootIsLastPublication` | `EXEC_ONLY` | P | Partially entailed (task 12427): `OwnerRootIsLastPublication` requires the owner's root to be the target of the last publication, and `ResetView` changes only the base of its view, whichever view it resets; a durable reset, clear or `rig_and_reset` of a replay space is that step on the replay space's view, and the fault "reset-moves-owner" violates the invariant in one step. That these operations perform no write and no sync under each of the sixteen directory failpoints and leave the store directory and the published state unchanged, that they reach the contents of each retained root, and that one that does not succeed changes nothing, are the executable refinement obligation. The model has no store files, syncs, store genesis, leases or replay data. |
 | OG-45 | `PublishedSuccessorIsOfViewBase` | `EXEC_ONLY` | P | Partially entailed (task 12427): the invariant requires the target of a pending record to be `Succ(base, view)`, a function of the record's own base and view; after `rig_and_reset` of a replay space the base is the start root that its view-local reset recorded, whatever state is current, and the view is the journal of the replayed operations. That such a replay space returns the play's root from a start root that is not the store's current state, by a publication from that base when the owner's memo is disabled and from the memo otherwise, is the executable refinement obligation. That `rig_and_reset` loads the log and that the replay's operations have the play's effects are properties of the Rust replay space, which the owner model does not represent. |
 | OG-37 | `EXEC_ONLY` | `EXEC_ONLY` | E | Executable-only (task 12429): after a durable revert across a hard checkpoint a space reads the soft checkpoint's contents, and the hard checkpoint after it publishes them at the root of an independent run that builds them directly, which a reopened store reaches by a reset; a revert whose read handle or rebase is refused changes nothing, and a revert does not wait for the owner mutex. The owner model has no contents, journals or soft checkpoints: soft-checkpoint restores are outside it, as the bounded scope of the view gates section states, and the revert changes none of its variables. That the revert does not wait for the owner mutex is checked by the test, not by the model. |
@@ -19414,6 +19845,7 @@ Classification is explicit: **D** is directly entailed at the model's abstractio
 | OG-44 | `OwnerRootIsLastPublication` | `EXEC_ONLY` | P | Partially entailed (task 12428): `OwnerRootIsLastPublication` requires the owner's root to be the target of the last publication, and `CallSpawn` changes only the attachment of the other view and the result of its caller, so no spawn of the model moves the owner's root. That the spawn of a play space and of a replay space performs no write and no sync under each of the sixteen directory failpoints, leaves the store directory, the published state, its generation and the spawn's source unchanged, releases its leases when it is refused or its space is dropped, and completes while another task holds the owner mutex, is the executable refinement obligation. The model's spawn needs both callers idle, so no view holds the mutex at it; that the Rust spawn does not wait for the owner mutex is checked by the test, not by the model. The row witnesses on the durable path the caller registry's CA-15, `full_spawn_attaches_without_publication` of `RSpaceCallerAuthority.v`; this matrix does not cite it, for the reason given at VR-01. The model has no store files, syncs, leases or contents. |
 | OG-40 | `EXEC_ONLY` | `EXEC_ONLY` | E | Executable-only (task 12430): the node's configuration key `storage.rspace-backend` is `lmdb` in the embedded defaults and in a document without the key, and it accepts no name but `lmdb` and `durable`. None of the models that this matrix cites has a configuration document or a node startup. |
 | KG-02 | `EXEC_ONLY` | `EXEC_ONLY` | E | Executable-only (task 14395): the stream validator of RhoPathV2 keys returns, for every chunking of a key, the outcome of the contiguous `RhoPathV2` parser of its namespace. This matrix cites no model of a chunked reader of RhoPathV2 keys: `StreamingCodecPDA.v` proves that chunks do not change the outcome of one frame and has the V1 key shapes only, and `RhoPathV2.v` models the contiguous V2 grammar without chunks, as the section on the streaming validator of RhoPathV2 keys explains. |
+| PI-09 | `EXEC_ONLY` | `EXEC_ONLY` | E | Executable-only (task 14598): after a failed sync of `preimage.v1`, neither the owner nor the next owner over the store trusts bytes that no successful sync covered, so the index that recovery reads from a disk image without those bytes covers every acknowledged state. No model of this matrix has a page cache or the preimage file; the publication models treat a failed sync as a failure of the step that ran it, never as bytes that the operating system keeps without writing them. |
 
 ## Generator discipline
 
@@ -21136,6 +21568,36 @@ file changed, and no proof or model was run for this slice. No persisted
 byte, record kind, root, identity or wire message changed, and no crate has
 a new dependency. See the section on the streaming validator of RhoPathV2
 keys.
+
+The 2026-11-24 fix of bug 14598 adds PI-09, so the
+catalog/derivation/binding registry now contains **342** IDs. The durable
+owner keeps the end of `preimage.v1` that its last successful sync covered,
+which `PreimageIndexV1::sync` now returns, and cuts the file back to that end
+with the new `PreimageIndexV1::discard_unsynced_tail` when an append or sync
+of a publication fails and again before it reopens the index to pay an owed
+sync. No file other than `preimage.rs`, `rspace_authority.rs`, the test
+re-exports of `durable/mod.rs`, the module `preimage_publication.rs`, the
+list of property bindings, this catalog and one figure with its source
+changes. On the candidate tree the four tests of `preimage_publication`, the
+five tests of `preimage_index` and the manifest test passed in debug and in
+release (10 passed, none ignored), and the library test target passed in
+both profiles with 1140 passed and 15 ignored (1139 and 15 before the fix);
+the retry of PI-08 counts (1, 2), where it counted (0, 1). The three controls
+of the section on the tail of the preimage file after a failed sync were each
+applied to a copy of the candidate tree and run once in debug against the
+module `preimage_publication`. With no cut at (a), PI-09 alone failed, in the
+case `NextOwner`, with `a channel of the recovered state has no preimage
+entry: "c" (NextOwner retry after a failed sync of preimage.v1)`. With no cut
+at (b), test 3 alone failed, at its retry, which counted no appended batch
+and one sync. With a cut that sets no length, test 3 failed at its retry, and
+PI-09 failed in the case `SameOwner` with the missing entry of c. Clippy
+of `rspace_plus_plus` with every target
+lists 120 findings before and after the fix and none in a file of the fix,
+and `rustfmt --check` passes on its Rust files. No obligation registry hashes
+a file of the fix, so none is regenerated. No Rocq or TLA+ file changed, and
+no proof or model was run for the fix. No persisted byte, record kind, root,
+identity or wire message changed, and no crate has a new dependency. See the
+section on the tail of the preimage file after a failed sync.
 
 ## Caller-authority contract (2026-09-06)
 
