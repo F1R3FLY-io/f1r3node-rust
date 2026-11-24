@@ -822,8 +822,7 @@ where P::Channel: Clone + Hash + Eq
             _generation_lease,
         } = view;
         let (lease, source) = writer.into_parts();
-        let opened = PreimageIndexV1::open(lease.directory(), P::ID)
-            .and_then(|index| index.sync().map(|synced_end| (index, synced_end)));
+        let opened = PreimageIndexV1::open_rewritten(lease.directory(), P::ID);
         let (index, synced_end) = match opened {
             Ok(opened) => opened,
             Err(error) => {

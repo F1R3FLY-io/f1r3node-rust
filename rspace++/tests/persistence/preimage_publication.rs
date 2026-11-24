@@ -1,6 +1,7 @@
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
+use std::ops::Range;
 use std::os::unix::fs::PermissionsExt;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
@@ -22,16 +23,16 @@ use super::support::{PersistenceTrialDir, trial_scratch};
 use crate::rspace::hashing::stable_hash_provider::{StableHashSerialize, hash, hash_from_slice};
 use crate::rspace::history::history_reader::HistoryReaderBase;
 use crate::rspace::hot_store::{DurableHotStoreBootstrapLimits, HotStoreInstances};
-use crate::rspace::persistence::LogPackDecodeLimits;
 use crate::rspace::persistence::durable::journal_owner_hooks::{self, JournalOwnerHookPoint};
 use crate::rspace::persistence::durable::{
-    DurableAdmissionLimitsV1, DurableIoError, DurableIoOperation, DurablePublishedCoreV1,
-    DurableRSpaceAuthorityV1, DurableRSpaceTransactionError, DurableStateRootV1,
-    DurableViewReaderV1, GenerationCheckpointPublicationHookPointV1, PREIMAGE_FILE_NAME_V1,
-    PreimageIndexError, PreimageLookupErrorV1, PreimageWriteCountsV1,
-    arm_generation_checkpoint_publication_hook, arm_preimage_sync_loss, recover_read_authority,
-    take_preimage_sync_loss,
+    DurableAdmissionLimitsV1, DurableDirectoryV1, DurableIoError, DurableIoOperation,
+    DurablePublishedCoreV1, DurableRSpaceAuthorityV1, DurableRSpaceTransactionError,
+    DurableStateRootV1, DurableViewReaderV1, GenerationCheckpointPublicationHookPointV1,
+    PREIMAGE_FILE_NAME_V1, PreimageEntryV1, PreimageIndexError, PreimageIndexV1,
+    PreimageLookupErrorV1, PreimageWriteCountsV1, arm_generation_checkpoint_publication_hook,
+    arm_preimage_sync_loss, recover_read_authority, take_preimage_sync_loss,
 };
+use crate::rspace::persistence::{LogPackDecodeLimits, SemanticProfile};
 
 type Owner = DurableRSpaceAuthorityV1<Profile>;
 type PublishedCore = DurablePublishedCoreV1<Profile>;
@@ -393,7 +394,7 @@ fn copy_of(files: &StoreFiles) -> PersistenceTrialDir {
     scratch
 }
 
-fn owner_over(root: &Path) -> (Store, Owner) {
+fn try_owner_over(root: &Path) -> (Store, Result<Owner, DurableRSpaceTransactionError>) {
     let view = recover_read_authority::<Profile>(
         root,
         limits(),
@@ -405,10 +406,32 @@ fn owner_over(root: &Path) -> (Store, Owner) {
         HotStoreInstances::create_from_durable(&view, DurableHotStoreBootstrapLimits::default())
             .expect("the recovered state loads into a hot store"),
     );
-    let owner = view
-        .into_rspace_authority(&hot)
-        .unwrap_or_else(|failure| panic!("an owner opens over the store: {:?}", failure.1));
+    let owner = view.into_rspace_authority(&hot).map_err(|failure| {
+        let (_, error) = *failure;
+        error
+    });
     (hot, owner)
+}
+
+fn owner_over(root: &Path) -> (Store, Owner) {
+    let (hot, owner) = try_owner_over(root);
+    let owner = owner.unwrap_or_else(|error| panic!("an owner opens over the store: {error:?}"));
+    (hot, owner)
+}
+
+fn crash_image(root: &Path, lost: Range<u64>) -> PersistenceTrialDir {
+    let mut files = every_store_file(root);
+    let preimage = files
+        .get_mut(PREIMAGE_FILE_NAME_V1)
+        .expect("the store holds preimage.v1");
+    let end = usize::try_from(lost.end)
+        .expect("a preimage offset fits usize")
+        .min(preimage.len());
+    let start = usize::try_from(lost.start)
+        .expect("a preimage offset fits usize")
+        .min(end);
+    preimage[start..end].fill(0);
+    copy_of(&files)
 }
 
 #[test]
@@ -680,18 +703,7 @@ fn a_failed_preimage_sync_leaves_no_unsynced_entry_trusted() {
         };
         let lost = take_preimage_sync_loss()
             .expect("the failed sync recorded the bytes that no successful sync covered");
-        let mut files = every_store_file(trial.path());
-        let preimage = files
-            .get_mut(PREIMAGE_FILE_NAME_V1)
-            .expect("the store holds preimage.v1");
-        let end = usize::try_from(lost.end)
-            .expect("a preimage offset fits usize")
-            .min(preimage.len());
-        let start = usize::try_from(lost.start)
-            .expect("a preimage offset fits usize")
-            .min(end);
-        preimage[start..end].fill(0);
-        let copy = copy_of(&files);
+        let copy = crash_image(trial.path(), lost);
         let (_recovered_hot, recovered) = owner_over(copy.path());
         let selected = recovered.current_root();
         let core = recovered.published_core();
@@ -704,4 +716,110 @@ fn a_failed_preimage_sync_leaves_no_unsynced_entry_trusted() {
         );
         assert_covered(&core, &present, "the recovered state", &context);
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum EarlierFailure {
+    InheritedLoss,
+    FailedOpenSync,
+}
+
+#[test]
+fn an_owner_rewrites_the_preimage_file_before_trusting_it() {
+    let journal = [Step::put("c", "v0"), Step::install(&["c", "a", "b"], "k1")];
+    let unsynced_group = group_of(&["c", "a", "b"]);
+    let failures = [EarlierFailure::InheritedLoss, EarlierFailure::FailedOpenSync];
+    let mut outcomes = Vec::with_capacity(failures.len());
+    for failure in failures {
+        let context = format!("{failure:?} before the owner's open");
+        let mut trial = Trial::open();
+        trial.publish(&[Step::put("a", "v0"), Step::install(&["a", "b"], "k0")]);
+        let (_, contents) = trial
+            .states
+            .last()
+            .cloned()
+            .expect("the trial records its current state");
+        trial
+            .owner
+            .close()
+            .expect("an owner without a pending publication closes");
+        let directory = DurableDirectoryV1::open(trial.path()).expect("the store directory opens");
+        let index = PreimageIndexV1::open(&directory, <Profile as SemanticProfile>::ID)
+            .expect("the preimage index of the store opens");
+        let appended = index
+            .append(&[
+                PreimageEntryV1::channel(&"c".to_owned()),
+                PreimageEntryV1::ordered_group(&unsynced_group),
+            ])
+            .expect("the index appends the entries of c and (c,a,b)");
+        assert!(appended, "the index must append the entries of c and (c,a,b) ({context})");
+        match failure {
+            EarlierFailure::InheritedLoss => {
+                arm_preimage_sync_loss();
+                let failed = index.sync();
+                assert!(
+                    matches!(
+                        failed,
+                        Err(PreimageIndexError::Io(DurableIoError::Io {
+                            operation: DurableIoOperation::SyncFile,
+                            ..
+                        }))
+                    ),
+                    "the sync of the appended entries must fail ({context}): {failed:?}"
+                );
+                drop(index);
+            }
+            EarlierFailure::FailedOpenSync => {
+                drop(index);
+                arm_preimage_sync_loss();
+                let refusal = try_owner_over(trial.path()).1.err();
+                assert!(
+                    matches!(
+                        refusal,
+                        Some(DurableRSpaceTransactionError::Preimage(PreimageIndexError::Io(
+                            DurableIoError::Io {
+                                operation: DurableIoOperation::SyncFile,
+                                ..
+                            }
+                        )))
+                    ),
+                    "an owner whose sync of preimage.v1 fails at its open must be refused \
+                     ({context}): {refusal:?}"
+                );
+            }
+        }
+        drop(directory);
+        let (hot, mut owner) = owner_over(trial.path());
+        let mut owner_contents = contents;
+        apply_all(&hot, &mut owner_contents, &journal);
+        let gate = Arc::new(RwLock::new(()));
+        poll_checkpoint_with(&mut owner, &gate, &hot, publication_limits())
+            .expect("the owner publishes the journal over the entries of c and (c,a,b)");
+        let acknowledged = owner.current_root();
+        let lost = take_preimage_sync_loss()
+            .expect("the failed sync recorded the bytes that no successful sync covered");
+        let copy = crash_image(trial.path(), lost);
+        let (_recovered_hot, recovered) = owner_over(copy.path());
+        let selected = recovered.current_root();
+        let core = recovered.published_core();
+        let present = present_preimages(&core, selected);
+        let covered = catch_unwind(AssertUnwindSafe(|| {
+            assert_covered(&core, &present, "the recovered state", &context)
+        }))
+        .map_err(|payload| panic_text(payload.as_ref()).to_owned());
+        outcomes.push((
+            failure,
+            selected == acknowledged,
+            present.channels.contains("c"),
+            present.groups.contains(&unsynced_group),
+            covered,
+        ));
+    }
+    assert_eq!(
+        outcomes,
+        failures.map(|failure| (failure, true, true, true, Ok::<(), String>(()))),
+        "recovery after a crash must select the state that the owner acknowledged, which holds \
+         the channel c and the group (c,a,b), and resolve each of its channels and ordered groups \
+         through the index, whichever earlier failure left the entries of c and (c,a,b) unsynced"
+    );
 }

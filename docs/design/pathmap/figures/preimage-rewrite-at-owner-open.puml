@@ -1,0 +1,97 @@
+@startuml preimage-rewrite-at-owner-open
+' ============================================================================
+' The owner's open of preimage.v1 after an earlier failed sync (bug 14607):
+' before the fix, the open scanned the file and then synced it, so it trusted
+' bytes that the failed sync had left clean in the page cache; a scan followed
+' by a rewrite would race with page reclaim; the fix rewrites every byte of
+' the file, syncs it, and only then scans it.
+'
+' Diagram type: a SEQUENCE DIAGRAM. The defect and its fix are orderings of
+' reads, writes and write-backs across the page cache and the disk, so the
+' interleaving is the whole story. The alternative block shows the three
+' orderings side by side from the same earlier failure.
+'
+' Colour convention:
+'   BLUE   #1565C0 / #BBDEFB  the earlier owner, or an index it opened
+'   GREEN  #2E7D32 / #C8E6C9  the owner's open, PreimageIndexV1::open_rewritten
+'   AMBER  #EF6C00 / #FFE0B2  preimage.v1 as the page cache holds it
+'   SLATE  #455A64 / #CFD8DC  the disk
+'   RED    #C62828 / #FFCDD2  the failure, the lost bytes and their effects
+'   TEAL   #00695C / #B2DFDB  the rewrite and sync that this leaf adds
+' ============================================================================
+skinparam backgroundColor #FAFAFA
+skinparam defaultFontName "DejaVu Sans"
+skinparam shadowing false
+skinparam ArrowThickness 1.4
+skinparam SequenceLifeLineBorderColor #90A4AE
+skinparam SequenceGroupBorderColor #455A64
+skinparam SequenceGroupHeaderFontColor #263238
+skinparam NoteBorderColor #455A64
+
+title <b>The owner's open of preimage.v1 after an earlier failed sync</b>\n<latex>s</latex> is the earlier synced end; the earlier writer appended the entries <latex>E</latex> at <latex>[s, e)</latex>; <latex>O</latex> is what the disk holds there
+
+participant "<b>Earlier owner</b>\nor an index it opened" as Earlier #BBDEFB
+participant "<b>Owner's open</b>\nopen_rewritten" as Open #C8E6C9
+participant "<b>preimage.v1</b>\nin the page cache" as Cache #FFE0B2
+participant "<b>Disk</b>" as Disk #CFD8DC
+
+== An earlier failure leaves lost bytes ==
+Earlier -[#1565C0]> Cache : write <latex>E</latex> at <latex>[s, e)</latex>; the pages are dirty
+Earlier -[#1565C0]> Cache : fsync
+Cache -[#C62828]>x Disk : write-back of <latex>[s, e)</latex> fails
+note right of Cache #FFCDD2
+  The pages stay in memory, marked clean,
+  holding <latex>E</latex>; the disk keeps <latex>O</latex>. A later
+  fsync finds nothing dirty to write.
+end note
+Cache -[#C62828]-> Earlier : error, reported once
+note over Earlier #FFCDD2
+  No cut follows: the process stopped,
+  the cut failed, or the failed sync was
+  the sync at an owner's open.
+end note
+
+alt <b>before this leaf: scan, then sync</b>
+  Open -[#2E7D32]> Cache : scan <latex>[0, e)</latex>
+  Cache -[#EF6C00]-> Open : <latex>E</latex> is whole: the lookup holds it
+  Open -[#2E7D32]> Cache : fsync succeeds, nothing is dirty
+  Open -[#2E7D32]> Open : a publication that needs <latex>E</latex> appends nothing\nand is acknowledged
+  Disk -[#C62828]> Disk : <b>crash</b>: the disk holds <latex>O</latex>, not <latex>E</latex>
+  note over Open, Disk #FFCDD2
+    Recovery keeps only the entries that precede the end of the file or its
+    first damaged entry: a channel of an acknowledged state has no preimage entry.
+  end note
+else <b>rejected: scan, then rewrite</b>
+  Open -[#2E7D32]> Cache : scan <latex>[0, e)</latex>: <latex>E</latex> is whole, the lookup holds it
+  Cache -[#C62828]> Cache : reclaim drops the clean pages of <latex>[s, e)</latex>
+  Open -[#2E7D32]> Cache : the rewrite reads <latex>[s, e)</latex>
+  Disk -[#455A64]-> Cache : the read comes from the disk: <latex>O</latex>
+  Open -[#2E7D32]> Cache : the rewrite writes <latex>O</latex> back; fsync writes <latex>O</latex>
+  note over Open, Disk #FFCDD2
+    The owner trusts <latex>E</latex>, which it read before the reclaim,
+    while the disk holds <latex>O</latex>: the race that the order of this leaf removes.
+  end note
+else <b>with the rewrite (this leaf): rewrite, sync, then scan</b>
+  Open -[#2E7D32]> Cache : metadata: <latex>L := e</latex>
+  loop for each chunk of at most 1 MiB, from offset 0 up to L
+    Open -[#00695C]> Cache : read the chunk: the bytes <latex>R</latex>
+    Open -[#00695C]> Cache : write <latex>R</latex> back at its offset:\nevery block it covers is dirty (M5)
+  end
+  Open -[#00695C]> Cache : fsync the file, then the directory
+  Cache -[#455A64]> Disk : write-back of <latex>[0, L)</latex> succeeds: the disk holds <latex>R</latex>
+  note right of Disk #B2DFDB
+    A reclaim now returns <latex>R</latex>
+    from the disk: the page cache
+    and the disk agree on <latex>[0, L)</latex>.
+  end note
+  Open -[#2E7D32]> Cache : scan <latex>[0, L)</latex>: it reads <latex>R</latex>
+  Cache -[#EF6C00]-> Open : <latex>E</latex> is whole: the lookup holds it; <latex>s := L</latex>
+  Open -[#2E7D32]> Open : a publication that needs <latex>E</latex> appends nothing\nand is acknowledged
+  Disk -[#455A64]> Disk : <b>crash</b>: <latex>E</latex> is on the disk
+  note over Open, Disk #B2DFDB
+    Recovery reads every entry back, and every channel and ordered group of the
+    acknowledged state resolves through the index. A failed read, write or sync
+    refuses the open, and no owner is built.
+  end note
+end
+@enduml
