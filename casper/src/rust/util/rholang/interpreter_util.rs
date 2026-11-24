@@ -928,7 +928,7 @@ pub fn compute_parents_post_state(
     match parents.len() {
         // For genesis, use empty trie's root hash
         0 => {
-            let state = RuntimeManager::empty_state_hash_fixed();
+            let state = runtime_manager.empty_state_hash();
             tracing::debug!(
                 target: "f1r3fly.compute_parents_post_state.timing",
                 "compute_parents_post_state timing: path=genesis, parents=0, total_ms={}",

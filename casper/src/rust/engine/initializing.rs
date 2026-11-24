@@ -948,7 +948,7 @@ impl<T: TransportLayer + Send + Sync + Clone> Initializing<T> {
         let block_data = rholang::rust::interpreter::system_processes::BlockData::from_block(block);
 
         // Genesis starts from empty state
-        let pre_state_hash = RuntimeManager::empty_state_hash_fixed();
+        let pre_state_hash = self.runtime_manager.empty_state_hash();
 
         // Replay genesis - this will save mergeable channels to the store.
         // `Arc<RuntimeManager>` is interior-mutable post rspace++ rewrite, so no

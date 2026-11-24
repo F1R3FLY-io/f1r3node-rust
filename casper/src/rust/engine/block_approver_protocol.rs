@@ -271,7 +271,7 @@ impl<T: TransportLayer + Send + Sync + 'static> BlockApproverProtocol<T> {
         }
 
         // State hash checks
-        let empty_state_hash = RuntimeManager::empty_state_hash_fixed();
+        let empty_state_hash = runtime_manager.empty_state_hash();
         let state_hash = runtime_manager
             .replay_compute_state(
                 &empty_state_hash,

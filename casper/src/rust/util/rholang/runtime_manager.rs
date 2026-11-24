@@ -27,6 +27,7 @@ use rholang::rust::interpreter::rho_runtime::{
 };
 use rholang::rust::interpreter::system_processes::BlockData;
 use rspace_plus_plus::rspace::hashing::blake2b256_hash::Blake2b256Hash;
+use rspace_plus_plus::rspace::history::instances::radix_history::RadixHistory;
 use rspace_plus_plus::rspace::merger::merging_logic::{NumberChannelsDiff, NumberChannelsEndVal};
 use rspace_plus_plus::rspace::replay_rspace::ReplayRSpace;
 use rspace_plus_plus::rspace::rspace::{RSpace, RSpaceStore};
@@ -1379,6 +1380,20 @@ impl RuntimeManager {
         hex::decode("382d0f2821eab27ac0163841f3838bc00a201bed6f8135e0a5746788420dbd51")
             .unwrap()
             .into()
+    }
+
+    pub fn durable_empty_state_hash_fixed() -> StateHash {
+        hex::decode("ccd0b51fa0af8cbd4da90b9bfa7e67aaf4a31d307b6e792718b6b2c0afe696f8")
+            .expect("the pinned durable empty-state hash is hexadecimal")
+            .into()
+    }
+
+    pub fn empty_state_hash(&self) -> StateHash {
+        if self.history_repo.empty_root() == RadixHistory::empty_root_node_hash() {
+            Self::empty_state_hash_fixed()
+        } else {
+            Self::durable_empty_state_hash_fixed()
+        }
     }
 
     pub fn create_with_space(

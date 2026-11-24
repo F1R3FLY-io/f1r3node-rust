@@ -45,7 +45,6 @@ use rholang::rust::interpreter::system_processes::{
 };
 use rspace_plus_plus::rspace::hashing::blake2b256_hash::Blake2b256Hash;
 use rspace_plus_plus::rspace::hashing::stable_hash_provider;
-use rspace_plus_plus::rspace::history::instances::radix_history::RadixHistory;
 use rspace_plus_plus::rspace::history::Either;
 use rspace_plus_plus::rspace::merger::merging_logic::{MergeType, NumberChannelsEndVal};
 
@@ -95,8 +94,11 @@ impl RuntimeOps {
      */
     pub async fn empty_state_hash(&mut self) -> Result<StateHash, CasperError> {
         self.runtime
-            .reset(&RadixHistory::empty_root_node_hash())
-            .await?;
+            .reducer
+            .space
+            .clear()
+            .await
+            .map_err(InterpreterError::from)?;
 
         bootstrap_registry(&self.runtime).await;
         let checkpoint = self.runtime.create_checkpoint().await;

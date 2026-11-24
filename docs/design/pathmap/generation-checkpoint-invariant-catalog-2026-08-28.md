@@ -16760,9 +16760,12 @@ then compared byte for byte with its copy from before the fault:
   `rspace_plus_plus` selected the durable backend. Since the
   [node configuration switch](#node-configuration-switch-for-the-rspace-backend-2026-11-23)
   of task 12430 the node can select it for the store that Casper's runtime
-  manager receives, and still no test runs the block computation or the
-  merger on a durable reader; the records that a durable merge writes back
-  belong to task `rspace-durable-merge-checkpoint`.
+  manager receives. Since task 14429 one test creates and replays the
+  genesis block on a durable runtime manager (EH-02 of the
+  [backend-specific empty-state hash](#backend-specific-empty-state-hash-in-casper-2026-11-23)).
+  Still no test runs a block with parents or the merger on a durable
+  reader; the records that a durable merge writes back belong to task
+  `rspace-durable-merge-checkpoint`.
 - A space without a durable view that now completes its `spawn`, `reset`,
   `clear` or soft-checkpoint revert, as described above; no test of this
   task runs one.
@@ -17042,8 +17045,12 @@ what OG-36 compares: `durable_view_for_test` of each of the two spaces, and
 - Casper's runtimes. When this task landed, no crate outside
   `rspace_plus_plus` selected the durable backend. Since the
   [node configuration switch](#node-configuration-switch-for-the-rspace-backend-2026-11-23)
-  of task 12430 the node can select it, and still no test runs
-  `spawn_runtime` or `spawn_replay_runtime` on a durable space.
+  of task 12430 the node can select it. Since task 14429 the test of the
+  durable genesis (EH-02 of the
+  [backend-specific empty-state hash](#backend-specific-empty-state-hash-in-casper-2026-11-23))
+  runs both on a durable space: the creation of the genesis block spawns a
+  play runtime with `spawn_runtime`, and the replay of the block spawns a
+  replay runtime with `spawn_replay_runtime`.
 
 **Red controls.** A red control puts one fault into the spawn. The tests
 that state the faulted property must then fail, and every other test of the
@@ -17277,8 +17284,9 @@ first `create_history_repo`.
   task `rspace-node-backend-data-dir-refusal`. Until it lands, the comment
   in the embedded defaults tells the operator to keep the value with which
   a data directory was first started.
-- The state hash that Casper expects of an empty store, which is task
-  `casper-backend-empty-state-hash`.
+- The state hash that Casper expects of an empty store. Task 14429,
+  `casper-backend-empty-state-hash`, supplies it; see the
+  [backend-specific empty-state hash](#backend-specific-empty-state-hash-in-casper-2026-11-23).
 - A node that runs on the durable store. No test of this slice starts a
   node, with either value, and this slice does not show that a node
   completes its startup with `durable`. The first run of a node on the
@@ -17425,6 +17433,338 @@ function of the bound name.
 
 No formal model has a configuration document or a node startup, and none
 was changed or run for this task.
+
+### Backend-specific empty-state hash in Casper (2026-11-23)
+
+The
+[node configuration switch](#node-configuration-switch-for-the-rspace-backend-2026-11-23)
+lets a node select the durable store for its RSpace state, and it names one
+thing that such a node still lacks: the state hash that Casper expects of an
+empty store. This slice, task 14429 (`casper-backend-empty-state-hash`),
+supplies it. It changes Casper's sources because a chain cannot start on the
+durable store otherwise: before this slice the genesis block could not be
+created there, and its replay would have started from a state that the
+durable store does not hold. On LMDB and on the in-memory stores nothing
+changes: the same reset runs and the same constant is returned.
+
+*Store manager*, *store prefix* and *selection* keep the meaning of the
+[selection section](#durable-backend-selection-per-store-prefix-2026-11-12),
+and *store genesis* that of the
+[durable reset](#durable-reset-and-clear-as-view-local-operations-2026-11-17)
+section. Six more terms are used below.
+
+- A **state hash** is the 32-byte value by which Casper names a state of the
+  RSpace: the root that a checkpoint returns. A block carries two of them,
+  its **pre-state hash**, which names the state on which its deploys run,
+  and its **post-state hash**, which names the state that they leave. On
+  LMDB and on the in-memory stores a state hash is the root of the radix
+  history. On the durable store it is the
+  [durable state root](#durable-state-roots-2026-11-11), the digest of the
+  state's semantic manifest.
+- The **registry bootstrap** is the fixed set of channels of the Rholang
+  registry that `bootstrap_registry` of
+  [`rho_runtime.rs`](../../../rholang/src/rust/interpreter/rho_runtime.rs)
+  writes into a space.
+- The **empty state** is the state of a space that holds the registry
+  bootstrap and nothing else. It is the pre-state of the genesis block,
+  which is the only block without parents. `RuntimeOps::empty_state_hash` of
+  [`runtime.rs`](../../../casper/src/rust/rholang/runtime.rs) builds it: the
+  function empties its runtime's space, runs the registry bootstrap, takes a
+  checkpoint and returns the checkpoint's root.
+- The **empty-state hash** is the state hash of the empty state.
+- The **LMDB constant** is
+  `382d0f2821eab27ac0163841f3838bc00a201bed6f8135e0a5746788420dbd51`, the
+  empty-state hash on LMDB and on the in-memory stores.
+  `RuntimeManager::empty_state_hash_fixed()` of
+  [`runtime_manager.rs`](../../../casper/src/rust/util/rholang/runtime_manager.rs)
+  returns it.
+- The **durable constant** is
+  `ccd0b51fa0af8cbd4da90b9bfa7e67aaf4a31d307b6e792718b6b2c0afe696f8`, the
+  empty-state hash on the durable store under the semantic profile
+  `RSpace.Rust.V1`. The new `RuntimeManager::durable_empty_state_hash_fixed()`
+  returns it.
+
+**Who needs the value.** Building the empty state takes a runtime and
+publishes a checkpoint. One place of Casper builds it, and three places read
+a pinned constant instead, because each of them needs only the name of the
+state.
+
+| Place | What it does with the empty-state hash |
+|---|---|
+| `RuntimeOps::compute_genesis` of `runtime.rs`, which `RuntimeManager::compute_genesis` runs on a runtime that it spawned | Builds the empty state with `RuntimeOps::empty_state_hash`, plays the genesis deploys on it, and returns the built value as the pre-state hash of the genesis block. |
+| `compute_parents_post_state` of [`interpreter_util.rs`](../../../casper/src/rust/util/rholang/interpreter_util.rs) | Returns the pinned value as the post-state of the parents of a block that has none. `validate_block_checkpoint` compares that value with the block's pre-state hash. When the two differ it ends without a post-state hash, and the block is not replayed. |
+| `BlockApproverProtocol::validate_candidate` of [`block_approver_protocol.rs`](../../../casper/src/rust/engine/block_approver_protocol.rs) | Replays the deploys of a genesis candidate from the pinned value and requires the result to be the candidate's post-state hash, before the validator approves the candidate. |
+| `Initializing::replay_genesis_block` of [`initializing.rs`](../../../casper/src/rust/engine/initializing.rs) | Replays the genesis block from the pinned value after a joining node has received the approved state, which regenerates the block's mergeable channels. |
+
+The first row computes what the other three rows pin. On every backend the
+pinned value must therefore equal the computed one, or a node cannot replay
+the genesis block that it or another node created.
+
+**Two defects on a durable store.** Before this slice:
+
+1. `RuntimeOps::empty_state_hash` emptied the space by resetting it to
+   `RadixHistory::empty_root_node_hash()`, the root of an empty radix
+   history. No durable store holds that root, so the reset was refused with
+   `UnknownRootError` (see the durable reset section) and no genesis block
+   could be created. Red control 2 below restores this statement and shows
+   the refusal.
+2. The three readers took the LMDB constant. The durable state root of the
+   same contents is another value, because it is the digest of a semantic
+   manifest and not the root of a radix history. A genesis block that was
+   created on a durable store would not have had the pinned value as its
+   pre-state hash.
+
+**What changes.**
+
+1. `RuntimeOps::empty_state_hash` empties the space with `ISpace::clear`.
+   `clear` resets a space to the root that `HistoryRepository::empty_root()`
+   of the space's repository names. The durable repository names the store
+   genesis. Every other repository answers with the trait's provided method,
+   which returns `RadixHistory::empty_root_node_hash()`. On LMDB and on the
+   in-memory stores the function therefore runs the reset that it ran
+   before, with the same argument, and then the same registry bootstrap and
+   the same checkpoint. A refusal still reaches the caller as a
+   `CasperError` through `RSpaceError` and `InterpreterError`.
+2. `RuntimeManager` gains two functions. `durable_empty_state_hash_fixed()`
+   returns the durable constant. `empty_state_hash(&self)` returns the
+   constant of the manager's own backend, by the rule of the table below.
+3. The three readers call `empty_state_hash()` of the runtime manager that
+   they hold. `empty_state_hash_fixed()` keeps the LMDB value for its
+   callers in tests. Within `casper/src` its only caller is now
+   `RuntimeManager::empty_state_hash`.
+
+`RuntimeManager::empty_state_hash` decides by one comparison. The manager
+holds the history repository of its play space, and it asks that repository
+for `empty_root()`:
+
+| Backend of the prefix `rspace` | `empty_root()` of the repository | `RuntimeManager::empty_state_hash()` |
+|---|---|---|
+| LMDB, in-memory | `RadixHistory::empty_root_node_hash()` | The LMDB constant, `382d0f28…0dbd51`. |
+| Durable | The store genesis, another value. | The durable constant, `ccd0b51f…e696f8`. |
+
+The comparison needs no new field and no new parameter: `empty_root()` is a
+provided method of `HistoryRepository`, and the durable repository is the
+only one that overrides it. The store genesis is the Blake2b-256 digest of
+a manifest's canonical bytes, and the radix empty root is the Blake2b-256
+digest of the encoding of the empty radix node. The rule relies on these
+two digests being different values, and EH-03 below fails if they are
+equal. The function reads no store, takes no lock and waits for nothing.
+The durable repository returns a field that was set when it was built.
+Every other repository builds the empty radix node, which has 256 empty
+items, and hashes its encoding. Each reader calls the function once per
+validation or replay of a genesis block.
+
+**The two paths that must agree.**
+
+```text
+ creation of the genesis block              replay of the genesis block
+ ─────────────────────────────              ───────────────────────────
+ RuntimeManager::compute_genesis            compute_parents_post_state, no parents
+   │ spawn_runtime()                        BlockApproverProtocol::validate_candidate
+   ▼                                        Initializing::replay_genesis_block
+ RuntimeOps::empty_state_hash                 │
+   1. space.clear()                           ▼
+        resets to empty_root():             RuntimeManager::empty_state_hash()
+          LMDB, in-memory ─▶ radix root       history_repo.empty_root()
+          durable         ─▶ store genesis      is the radix root ─▶ 382d0f28…
+   2. bootstrap_registry                        is another value  ─▶ ccd0b51f…
+   3. create_checkpoint returns the root      │
+          LMDB, in-memory ─▶ 382d0f28…        │
+          durable         ─▶ ccd0b51f…        │
+   │                                          │
+   ▼                                          ▼
+ pre-state hash of the genesis block  ═════  state from which the block is replayed
+                                (the same value)
+```
+
+**Why the durable value can be pinned.** A durable state root is the digest
+of the state's semantic manifest. The manifest holds the schema epoch, the
+semantic profile and the three namespace roots, and a namespace root is the
+digest of a canonical radix DAG, which is a function of the set of endpoints
+that the DAG holds (see the section on durable state roots). No generation
+number, time, directory or store identity enters the digest. Two durable
+stores with the same contents therefore have the same root. The contents of
+the empty state are the registry bootstrap, which is fixed, so the durable
+empty-state hash is one value per semantic profile. Three stores gave it
+when this slice was verified: two in one process and one in a child process.
+
+The pinned value was measured and not derived. EH-01 below was first run
+with 64 zeros in the place of the value, and its failure named the value
+that the executable computes. The same procedure applies whenever the value
+changes, and it changes with each of these:
+
+- the registry bootstrap, which changes the LMDB constant as well;
+- the semantic profile or the encoding of channel keys, because the profile
+  ID is part of the manifest and the keys determine the namespace roots;
+- the schema epoch or the canonical bytes of the manifest.
+
+A task that changes one of them pins the value again. EH-01 fails until it
+does, and its message names the new value.
+
+**Consensus.** The durable constant is the pre-state hash of every genesis
+block that is created on the durable store, so it is part of a block and is
+visible to consensus. It applies only when `storage.rspace-backend` is
+`durable`, which is off by default and is not supported for production use.
+The entry of the consensus change register is task
+`rspace-dag-backend-consensus-register-entry`, which cites this slice. With
+`lmdb`, no persisted byte, record kind, root, identity or wire message
+changes. No crate gains a dependency.
+
+**Tests.** The tests are in
+[`runtime_spec.rs`](../../../casper/tests/util/rholang/runtime_spec.rs).
+Each store manager comes from `mk_test_rnode_store_manager` of Casper's test
+utilities over a scratch directory of its own. A *durable manager* is such a
+manager on which the test ran `select_rspace_backend("rspace",
+RSpaceBackendSelection::Durable)` before its first use, which is the call
+that the node makes for `storage.rspace-backend = durable`. The block store
+and the DAG storage of such a manager stay on LMDB. The labels EH-01 to
+EH-03 name the tests in this section and in the task. They are not IDs of
+the property registry: the manifest test knows no family `EH`, so the labels
+have no binding and no row in the derivation matrix.
+
+| Label | Test | What it requires |
+|---|---|---|
+| EH-01 | `durable_empty_state_hash_is_the_pinned_durable_constant` | The executable gives the durable constant, in the test's process and in another one. In its own process the test opens the RSpace stores of a durable manager, builds a runtime over them with `create_runtime_from_kv_store`, as the existing test of the LMDB constant does over in-memory stores, and requires `RuntimeOps::empty_state_hash` to return the durable constant. Then it starts its own test binary as a child process with `--ignored --exact util::rholang::runtime_spec::durable_empty_state_hash_child` and with the environment variable `CASPER_DURABLE_EMPTY_STATE_HASH_FILE` set to a file in a scratch directory. The child test computes the value in the same way over a durable store of its own and writes it to the file. The parent requires the child to end successfully within 300 seconds and the file to hold the durable constant. |
+| EH-02 | `durable_genesis_is_created_and_replayed` | A genesis block is created and replayed on one durable runtime manager, and the two agree. The test sets the replay cache and the state-hash cache of the runtime manager to `None`, as the archive tests of Casper do, so that no cache can answer the replay. `Genesis::create_genesis_block` builds the block from the default genesis parameters of Casper's tests. `RuntimeManager::empty_state_hash()` must equal the block's pre-state hash; the message of this assertion is `the durable genesis replay did not start from the durable empty state`. The test then stores the block, inserts it into a DAG and runs `validate_block_checkpoint`, which takes the pre-state from `compute_parents_post_state` and replays the block. The result must be `Right(Some(hash))` with the block's post-state hash. |
+| EH-03 | `each_backend_reports_its_own_empty_state_hash` | `RuntimeManager::empty_state_hash()` of a runtime manager over an LMDB manager equals `empty_state_hash_fixed()`, that of a runtime manager over a durable manager equals `durable_empty_state_hash_fixed()`, and the two values differ. |
+
+EH-01 uses a child process because a pinned value must not depend on the
+process that computed it. A second process has its own hash seeds, addresses
+and allocation order, so a root that depended on one of them, for example on
+the iteration order of a hash map, would differ there. A child that runs no
+test also ends successfully, and it writes nothing. The parent's read of the
+file is what keeps the child's half from passing without a computation, and
+red control 5 shows it. `durable_empty_state_hash_child` is marked
+`#[ignore]`, so an ordinary run lists it as ignored and it computes only as
+the child of EH-01.
+
+EH-03 states the rule of the table and not the values: both of its expected
+values are the pinned functions themselves. The values are stated by EH-01,
+which computes the durable one, by EH-02, which compares it with a genesis
+block, and by the existing test
+`empty_state_hash_should_be_the_same_as_hard_coded_cached_value`, which
+computes the LMDB one over in-memory stores and passes unchanged.
+
+**Not covered.**
+
+- The two engine readers on a durable manager. No test runs
+  `BlockApproverProtocol::validate_candidate` or
+  `Initializing::replay_genesis_block` with a durable runtime manager. That
+  each of them calls `empty_state_hash()` of its runtime manager is checked
+  by the compiler and by a search: within `casper/src`, a search for
+  `empty_state_hash_fixed()` finds four lines, all in `runtime_manager.rs`,
+  which are the definitions of the two pinned functions and their two calls
+  inside `RuntimeManager::empty_state_hash`. What the call returns on each
+  backend is EH-03. That a replay from the returned value reproduces a
+  genesis block of the durable store is EH-02, through the third reader. On
+  LMDB the tests of `engine::block_approver_protocol_test`, which call
+  `validate_candidate`, and of `engine::initializing_spec` pass as they did
+  before the slice. Whether a test of `engine::initializing_spec` reaches
+  `replay_genesis_block` was not established for this slice.
+- A block with parents on a durable runtime manager. EH-02 creates and
+  replays the genesis block and no other block. Casper's runtime and
+  genesis suites on the durable backend are task
+  `casper-durable-runtime-suite`, and its merge and multi-node suites are
+  task `casper-durable-merge-suite`. The records that a durable merge
+  writes back belong to task `rspace-durable-merge-checkpoint`.
+- A node that runs on the durable store. No test of this slice starts a
+  node. The first run of a node on the durable store is task
+  `rspace-rc-node-durable-smoke`.
+- Another semantic profile. The durable constant is the value of
+  `RSpace.Rust.V1`.
+- Another host. Every run of this slice was on one x86-64 Linux host. The
+  digest is defined over canonical bytes, so no dependence on the host is
+  expected, and none was tested.
+
+**Red controls.** A red control puts one fault into the slice. The tests
+that state the faulted property must then fail, and every other test of the
+run must pass. Five faults were each applied to a copy of the candidate tree
+and run in release with the filter `util::rholang::runtime_spec::`,
+which selects EH-01 to EH-03, the child test and the two tests that the file
+had before. The failing tests and the failure texts of each control were
+predicted before its first run, and each prediction held. The candidate
+tree itself was not changed.
+
+| # | Fault | Tests that failed | Failure text |
+|---|---|---|---|
+| 1 | The durable branch of `RuntimeManager::empty_state_hash` returns `Self::empty_state_hash_fixed()`, so the function returns the LMDB constant on every backend. | EH-02, EH-03 | EH-02: `the durable genesis replay did not start from the durable empty state`, with the LMDB constant on the manager's side and the durable constant on the block's. EH-03: `a durable runtime manager reports the durable empty-state hash`. |
+| 2 | `RuntimeOps::empty_state_hash` resets the space to `RadixHistory::empty_root_node_hash()`, as before the slice, in place of `clear()`. | EH-01, EH-02 | EH-01: `the durable empty state is computed`. EH-02: `the genesis block is created on the durable runtime manager`. Both carry the store's refusal `UnknownRootError("durable state root 0e5751c026e543b2e8ab2eb06099daa1d1e5df47778f7787faab45cdf12fe3a8 is not a current or retained state of this store")`. |
+| 3 | The first digit of the pinned durable value is `d` in place of `c`. | EH-01, EH-02 | EH-01: `the executable empty-runtime constructor gives the pinned durable constant in this process`. EH-02: `the durable genesis replay did not start from the durable empty state`. |
+| 4 | `compute_parents_post_state` takes `RuntimeManager::empty_state_hash_fixed()`, as before the slice. | EH-02 | `the durable genesis replay gave no post-state hash` |
+| 5 | The child test is renamed to `durable_empty_state_hash_in_a_child`. | EH-01 | `the child process wrote the hash that it computed`, with the error of the file that does not exist. |
+
+Control 1 is the red control that the task names. Under it the genesis
+block still carries the durable constant, because its creation computes the
+value. The runtime manager names the LMDB constant, and EH-02 fails at its
+first comparison, before any replay. EH-01 passes, because it does not call
+the function that the fault changes.
+
+Control 2 restores the first defect. The root in the refusal,
+`0e5751c0…f12fe3a8`, is the radix empty root, which the durable store does
+not hold. EH-03 passes, because it builds no empty state, and the existing
+test of the LMDB constant passes, because on an in-memory store the reset
+of the fault is the reset that `clear` runs.
+
+Control 3 shows that the pinned value is compared with a computed one at
+two places: by EH-01 with the value of the executable, and by EH-02 with
+the pre-state hash of a block that was just created. EH-03 passes under it.
+It states the rule and not the value, so both of its sides change together.
+
+Control 4 restores the second defect at the reader that EH-02 runs. The
+first comparison of EH-02 passes, because the runtime manager names the
+durable constant. `compute_parents_post_state` then returns the LMDB
+constant, `validate_block_checkpoint` finds it different from the block's
+pre-state hash and ends without a post-state hash, and the block is not
+replayed. The control shows that EH-02 runs the reader and not only the
+function that the reader calls.
+
+Under control 5 the child process finds no test of the exact name, runs
+none and ends successfully. The parent then finds no file, so a child
+without a computation does not let EH-01 pass.
+
+**Verification record.** Every run was in release, in the campaign's cargo
+lane, on a tree built from the tip of the branch and the files of this
+slice. No debug run was made for this slice.
+
+- the baseline, on the tree before the slice: `cargo test --locked
+  --offline -j 16 -p casper --release --test mod` with the four filters
+  `util::rholang::runtime_spec::`, `genesis::genesis_test::`,
+  `engine::block_approver_protocol_test::` and
+  `engine::initializing_spec::`: 18 tests, 17 passed, 0 failed, 1 ignored.
+  With the filter
+  `util::rholang::async_driver_differential::replay_archive::`: 14 tests,
+  13 passed, 0 failed, 1 ignored;
+- the candidate tree, the same command with the five filters: 36 tests, 33
+  passed, 0 failed, 3 ignored. Each of the 32 tests of the baseline has the
+  result that it has there. The four new functions are EH-01 to EH-03,
+  which passed, and the child test, which an ordinary run lists as ignored.
+  The other two ignored tests are ignored before the slice as well: a
+  genesis test that is marked `Scala ignore`, and the explicit capture of
+  the replay archive;
+- the archive tests are the direct evidence for LMDB. Their helper
+  `fresh_bootstrapped_runtime` runs `RuntimeOps::empty_state_hash`, which
+  this slice changes, on a runtime over an LMDB store manager, and it
+  requires the result to be `RuntimeManager::empty_state_hash_fixed()`
+  before a test replays the archived genesis. The existing test of
+  `runtime_spec.rs` requires the same over in-memory stores;
+- the measurement of the durable constant: with 64 zeros in the place of
+  the pinned value, EH-01 failed at the comparison in its own process, and
+  its message named `ccd0b51f…e696f8` as the value that the executable
+  computes. EH-02 failed at its first comparison, with the same value as
+  the block's pre-state hash, and EH-03 passed;
+- `cargo clippy --locked --offline -j 16 -p casper --all-targets`: exit
+  status 0 on the tree before the slice and on the candidate tree, 344
+  located diagnostics on each, and none of them in a Rust file that this
+  task changes;
+- the recursion census of `rholang`, `cargo test --locked --offline -j 16
+  -p rholang --release --test handwritten_recursion_census`, which reads
+  `runtime.rs`, `runtime_manager.rs` and `initializing.rs` as text: 13
+  passed, 0 failed, 0 ignored, before the slice and after it;
+- `rustfmt --check` passes on the six Rust files of the slice;
+- the property registry is unchanged: 340 bindings in 39 families.
+
+No formal model has Casper's empty-state hash, and none was changed or run
+for this task.
 
 ## Formal-to-executable derivation matrix
 
@@ -19405,6 +19745,34 @@ proof or model was run for this slice. No persisted byte, record kind,
 root, identity or wire message changed, and no crate has a new dependency.
 See the section on the node configuration switch for the RSpace backend.
 
+The 2026-11-23 empty-state slice of task 14429 adds no ID, so the
+catalog/derivation/binding registry still contains **340** IDs. Casper gains
+a second pinned empty-state hash, the durable constant
+`ccd0b51fa0af8cbd4da90b9bfa7e67aaf4a31d307b6e792718b6b2c0afe696f8` of the
+semantic profile `RSpace.Rust.V1`, and `RuntimeManager::empty_state_hash`,
+which returns the constant of the runtime manager's backend. The three
+places that read the pinned value call that function, and
+`RuntimeOps::empty_state_hash` empties its space with `clear` where it reset
+the space to the radix empty root before. No file other than `runtime.rs`,
+`runtime_manager.rs`, `interpreter_util.rs`, `block_approver_protocol.rs`
+and `initializing.rs` of Casper, the test file `runtime_spec.rs`, and this
+catalog changes. On the candidate tree the tests of `runtime_spec`, the
+genesis and engine tests that run on LMDB and the archive tests (36 tests
+with 33 passed and 3 ignored; 32 tests with 30 passed and 2 ignored before
+the slice) passed in release. The five controls of the section on the
+backend-specific empty-state hash were each applied to a copy of the
+candidate tree and run in release, and each failed exactly the tests that
+the section names, with its messages. Clippy of `casper` with every target
+lists 344 findings before and after the slice and none in a file of this
+slice, and `rustfmt --check` passes on its Rust files. No obligation
+registry hashes a file of this slice, so none is regenerated. No Rocq or
+TLA+ file changed, and no proof or model was run for this slice. With the
+LMDB backend no persisted byte, record kind, root, identity or wire message
+changes. With the durable backend, which is off by default, the pre-state
+hash of a genesis block is the durable constant. No crate has a new
+dependency. See the section on the backend-specific empty-state hash in
+Casper.
+
 ## Caller-authority contract (2026-09-06)
 
 **Status: verified abstract contract; legacy caller observations exercised; durable
@@ -19425,7 +19793,7 @@ for another.
 |---|---|---|
 | Current and known roots | `history/history_repository.rs` and `state/rspace_state_authority.rs`: exact `CurrentRoot`; private known-root capability bound to the authority. `HistoryRepository::root()` is view-local. | One backend-discriminated authority; preserve explicit view-local versus backend-current distinction. Never consult an independently current legacy repository. |
 | Hard checkpoint and reset | `rspace.rs::create_checkpoint/reset`, `replay_rspace.rs`, `history/history_repository_impl.rs::checkpoint/checkpoint_at/reset`, `state/rspace_state_authority.rs::commit_local_checkpoint`. Reset checks that its target is a known verified root and resets only the view's history: it writes nothing and leaves the current root and the publication generation unchanged. A checkpoint publishes the successor of the view's own verified base at the next publication generation, whatever root is current, with its objects and membership under one lock or one LMDB write transaction; a base that is not a verified root is refused with nothing written, and a checkpoint that changes nothing writes nothing and keeps the generation. `checkpoint_at` stays a same-base entry point: it refuses with `RootCatalogConflict` unless the current root and generation equal the expected pair. | Reset is view-local: it resolves its target to a retained, semantically admitted state and leases it, with no write, no sync and no owner mutex. A checkpoint names the view's base and publishes that base's successor in one durable transaction built on the current state, after checking that the base is still retained. Reuse the existing no-op and ABA proofs/tests. |
-| Clear | `RSpace::clear` resets to its repository's `empty_root()`, the legacy empty-root identity on LMDB and the store genesis on the durable route; replay clear resets to the legacy empty-root identity on LMDB and to the store genesis on the durable route. | Resolve the agreed empty-state bridge under the selected authority; never manufacture an empty legacy history as a durable fallback. Root/epoch policy is task 7941's contract, not silently selected here. |
+| Clear | `RSpace::clear` resets to its repository's `empty_root()`, the legacy empty-root identity on LMDB and the store genesis on the durable route; replay clear resets to the legacy empty-root identity on LMDB and to the store genesis on the durable route. Since task 14429 Casper's `RuntimeOps::empty_state_hash` clears its play space before it runs the registry bootstrap, where it reset the space to the legacy empty root before. | Resolve the agreed empty-state bridge under the selected authority; never manufacture an empty legacy history as a durable fallback. Root/epoch policy is task 7941's contract, not silently selected here. |
 | Spawn and runtime pools | `rspace.rs::spawn`, `replay_rspace.rs::spawn`, and `casper/src/rust/util/rholang/runtime_manager.rs::spawn_runtime/spawn_replay_runtime`. Spawn calls reset on the source view's root; that reset writes nothing, so spawn leaves the shared current root and publication generation unchanged. Its new hot view currently has a separate gate. | Model full spawn as view attachment to the same owner followed by a view-local reset to the source's history root, with no publication. Reuse the one writer/commit owner; do not acquire an independent writer lease. Attachment preserves owner identity and source history, and full spawn preserves the publication generation. |
 | Soft capture and restoration | `checkpoint.rs::SoftCheckpoint`, both space implementations, `reporting_rspace.rs`, and `rho_runtime.rs`. Cache, log, produce counter and five journal domains are captured. Restore uses the receiving view's current history, not the capture-time durable root. | Transferable retained payload is data, not mutation authority. Fresh receiving-owner permission, an authenticated receiving-view reader and complete journal refinement are required. No public same-base or same-generation precondition is added. |
 | Replay and reporting | Casper `rholang/runtime.rs`, `replay_runtime.rs`, and `ReportingRSpace` delegate reset/checkpoint/soft operations. `RuntimeOps::with_soft_transaction` rolls back the explicit false result, but its `?` error return does not itself promise rollback. | Preserve actual error, replay-log, COMM and post-state behavior. A replay reset is view-local and writes nothing; a replay checkpoint publishes the successor of its own recorded base at the next publication generation, whatever root is current, also when that successor is the play's target, whose stored objects it reuses. |
