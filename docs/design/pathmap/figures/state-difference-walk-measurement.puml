@@ -1,0 +1,89 @@
+@startuml state-difference-walk-measurement
+' ============================================================================
+' How one cell of the measurement of the two state-difference walks is
+' collected and how the tables become the decision (task 14599, pgmcp
+' experiment 507).
+'
+' Diagram type: a SEQUENCE DIAGRAM with repetition frames. The protocol is a
+' fact about which process runs how often and in which order: one build child
+' per cell, ten pairs of time children in alternating order, 58 walks per
+' time child, and an admission by the idle-cores gate before every child. A
+' sequence diagram shows the multiplicities and the order together; an
+' activity diagram would hide which process does the work.
+'
+' Colour convention:
+'   PURPLE #6A1B9A / #E1BEE7  the registered experiment: predictions, decision
+'   BLUE   #1565C0 / #BBDEFB  the driver and its analysis
+'   AMBER  #EF6C00 / #FFE0B2  admission by the idle-cores gate
+'   GREEN  #2E7D32 / #C8E6C9  the measured code: children of the test binary
+'   GREY   #90A4AE / #ECEFF1  the cell's store on disk
+'   TEAL   #00695C / #B2DFDB  the tables
+' ============================================================================
+skinparam backgroundColor #FAFAFA
+skinparam defaultFontName "DejaVu Sans"
+skinparam shadowing false
+skinparam ArrowThickness 1.4
+skinparam sequenceArrowThickness 1.4
+skinparam ParticipantBorderColor #455A64
+skinparam DatabaseBorderColor #455A64
+skinparam CollectionsBorderColor #455A64
+skinparam NoteBorderColor #455A64
+skinparam SequenceLifeLineBorderColor #90A4AE
+skinparam SequenceGroupBorderColor #455A64
+
+title <b>The measurement of the two state-difference walks</b>\none cell of 22: one build child, ten pairs of time children on one pinned CPU, then the analysis of all cells
+
+participant "**experiment 507**\npredictions and\ndecision rule" as X #E1BEE7
+participant "**driver**\n<font:monospaced>state-difference-</font>\n<font:monospaced>walks.py</font>" as D #BBDEFB
+participant "**idle-cores gate**\n<font:monospaced>cpu_snapshot</font>" as G #FFE0B2
+participant "**build child**\n<font:monospaced>walk_child</font>\nmode build" as B #C8E6C9
+participant "**time child**\n<font:monospaced>walk_child</font>\nmode time" as T #C8E6C9
+database "**cell's store**\ndurable directory" as S #ECEFF1
+collections "**tables**\nfixtures, processes,\nsamples, gate decisions,\ncommand lines, host" as R #B2DFDB
+
+note over X #F3E5F5
+  registered before the first build:
+  18 predictions, 312 checks
+end note
+
+group#1565C0 #E3F2FD **for each of the 22 cells**
+  D -[#EF6C00]> G : snapshot of CPU 8
+  G -[#EF6C00]-> D : admitted
+  note right of G #FFF3E0
+    admitted when CPU 8 is at least 90 % idle
+    and three cores are more than half idle;
+    after 30 refused snapshots the run stops
+  end note
+  D -[#2E7D32]> B : plan: cell and directory
+  activate B #C8E6C9
+  B -> S : genesis image, then one checkpoint of the\ndurable owner for each state that holds data
+  B -> S : enumerate the node occurrences of both states
+  B -> B : walk with both walks under ample caps,\nthen the worklist walk under its own peaks
+  B -[#2E7D32]-> D : <font:monospaced>WALK_FIXTURE</font>: roots, <latex>L</latex>, <latex>W</latex>, <latex>P</latex>, <latex>R</latex>, <latex>B</latex>, <latex>n</latex>, <latex>h_F</latex>, <latex>h_T</latex>
+  deactivate B
+
+  group#2E7D32 #E8F5E9 **10 pairs**; the frame walk runs first in the even pairs, second in the odd ones
+    group#2E7D32 #F1F8E9 **for each of the two walks, in its own process**
+      D -[#EF6C00]> G : snapshot of CPU 8
+      G -[#EF6C00]-> D : admitted
+      D -[#2E7D32]> T : plan: walk, roots, <latex>L</latex>, caps <latex>W</latex> and <latex>P</latex>
+      activate T #C8E6C9
+      T -> S : recover a read view
+      T -> T : reset the peak resident set;\n1 walk: resident set before, peak after
+      T -> T : 5 walks unmeasured, then **51 walks timed**
+      T -> T : 1 walk under the counting allocator:\npeak live heap bytes, allocations
+      T -[#2E7D32]-> D : 51 <font:monospaced>WALK_SAMPLE</font>, 1 <font:monospaced>WALK_PROCESS</font>
+      deactivate T
+    end
+  end
+  D -[#00695C]> R : the cell's rows, only when all 21 children succeeded
+end
+
+group#6A1B9A #F3E5F5 **once, from the tables alone**
+  R -[#00695C]> D : every row
+  D -> D : per process the median of its 51 walks; per cell the medians,\nthe median ratio of the 10 pairs with its 99 % interval, the heap ratio;\nper shape the exponents over its three sizes
+  D -[#00695C]> R : <font:monospaced>checks.csv</font>: 312 rows, one per check;\n<font:monospaced>fits.csv</font>, <font:monospaced>summary.tsv</font>
+  R -[#6A1B9A]> X : one sample of <font:monospaced>contradicted_prediction</font> per check;\nthe tables as artifacts
+  X -[#6A1B9A]> X : accepted when no measured check is contradicted;\na contradicted check is reported and explained
+end
+@enduml

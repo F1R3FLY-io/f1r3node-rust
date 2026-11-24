@@ -11282,7 +11282,7 @@ two fixed schedules must together show every listed case.
 | DF-02 | Reads only unshared nodes. The node occurrences of each state are enumerated independently of the walk. For every ordered pair of states, the walk reads through a counting store exactly as many objects as its report counts, never more than the unshared node occurrences of the two states, and in fact exactly that many; a state against itself reads zero objects; and the visits are still exactly the endpoint difference. Observed: pairs of a state with itself, pairs that read objects, pairs that skip a namespace with equal roots, and pairs that skip a shared subtree below differing roots. | `a_difference_reads_only_the_nodes_the_two_states_do_not_share` |
 | DF-03 | Both orders of a group are distinct endpoints. A published state holds a continuation and its joins under the group `(a,b)` only, and its successor holds the same body under `(b,a)` only. In both directions the walk visits exactly two continuation endpoints, at two distinct paths, each below its own group's literal ordered prefix and decoding to that group's record, one only in from and one only in to; it visits the four join endpoints of the two groups and no data endpoint, six differences in all. | `both_orders_of_a_receive_group_are_visited_as_distinct_endpoints` |
 
-Seven more tests bind no ID. Durable keys are RhoPath keys, which are
+Nine more tests bind no ID. Durable keys are RhoPath keys, which are
 prefix-free, so no durable state has an endpoint at the empty key or on a node
 with children.
 `arbitrary_canonical_pairs_visit_their_exact_difference_and_read_only_unshared_nodes`
@@ -11339,6 +11339,20 @@ $`L + e + 1`$ frames and $`L + e`$ path bytes; for generated pairs whose base
 is longer it requires the visits of the worklist walk, the reservation for
 the current state's longest key, a peak path equal to the base's longest key
 and at most one frame more than that key's length.
+`the_walk_measurement_runs_both_walks_on_the_same_difference` runs the two
+steps of the measurement harness at the end of this section (**The harness**)
+on a durable cell of 16 channels and on an in-memory cell of 16 keys: it
+builds each cell with its fixture record and walks it with both walks as a
+time child does. Both walks must report the same reads, read bytes,
+differences and peak path; the reads must equal the unshared occurrences of
+the independent enumeration and the differences the 16 changed endpoints; and
+the worklist walk must fill exactly the caps that it was given.
+`a_frame_takes_88_bytes_and_a_pending_item_104` measures the size of one
+frame and of one pending item through each walk's reservation and requires 88
+and 104 bytes on a 64-bit target, the sizes with which the memory bounds of
+that part are stated. The file's tenth test without an ID, `walk_child`, is
+ignored: it is the child process of the measurement and returns at once when
+no plan is set.
 
 Three tests of
 [`object_codec.rs`](../../../rspace++/tests/persistence/object_codec.rs)
@@ -11359,6 +11373,710 @@ a refusal of the empty node's bytes.
 `only_a_validating_parse_is_counted_and_a_rebuild_is_not` requires that the
 counter counts each validating parse, a refused one included, and no rebuild
 and no step.
+
+**Time and memory of the two walks (2026-11-24, task 14599).** Task 12424
+replaced the worklist of the first delivery by the frames on two statements
+that nobody had measured: that the two walks take the same time, and that the
+frames need about 40 % of the peak memory that a worklist needs in its worst
+case. One later run of one in-memory fixture, 65,536 two-byte keys on a busy
+host, gave 28.55 ms for the frame walk and 26.18 ms for the worklist walk;
+memory was not measured. The rest of this section derives the time and the
+peak memory of both walks from the code, lists the predictions that the
+derivation makes, and reports the measurement that tested them, pgmcp
+experiment 507 (`state-difference-walks-time-memory-14599`), which was
+registered with every prediction before the first build. No production file
+changes with it. Line numbers are those of the measured commit; this slice
+changes neither
+[`difference.rs`](../../../rspace++/src/rspace/persistence/difference.rs) nor
+[`pre_frame_walk.rs`](../../../rspace++/tests/persistence/state_difference/pre_frame_walk.rs).
+
+**Terms of the comparison.**
+
+- The *from* state is the store's current state, and the *to* state is the
+  state that it is compared with: a view's base at the cross-base checkpoint
+  and the imported state at an adoption, the two production calls
+  (`durable/rspace_authority.rs:1174`, `:1515`).
+- Occurrences and unshared occurrences are those of **Cost**. $`R`$ is the
+  number of unshared occurrences of the two states together, $`B`$ the sum of
+  the encoded lengths of their objects, $`n`$ the largest of those lengths, and
+  $`D`$ the number of endpoints whose two values differ.
+- $`h_F`$ is the largest number of unshared occurrences of the from state on
+  one downward path of one namespace, and $`h_T`$ is the same number for the to
+  state. Either is 0 for a state without an unshared occurrence.
+- $`L`$ is `longest_current_key_bytes`: the length in bytes of the from
+  state's longest key at the checkpoint, and the larger of that and the
+  imported state's longest key at an adoption. $`P`$ is the peak length of the
+  path buffer, the
+  report's `maximum_path_bytes`; both walks append the same bytes to one
+  buffer in the same order, so they have the same $`P`$.
+- $`K`$ is the peak number of frames of the frame walk, `maximum_frames`, and
+  $`W`$ the peak number of pending items of the worklist walk,
+  `maximum_worklist`.
+- $`s_F`$ and $`s_W`$ are the sizes in bytes of one frame and of one pending
+  item. On a 64-bit target $`s_F = 88`$ and $`s_W = 104`$: a frame is at most
+  two nodes, each a 16-byte object handle with the layout and the position of
+  its children, and a path length (`difference.rs:109-133`); a pending item
+  is at most a 40-byte reference, a 16-byte object handle and an offset, with
+  a path length and an optional edge (`pre_frame_walk.rs:63-84`). The object
+  handle is a pointer and a length on both stores, `Arc<[u8]>` in memory
+  (`store.rs:427`) and `Box<[u8]>` on the durable store
+  (`durable/admission.rs:1037`), so the sizes do not depend on the store.
+- The *peak heap* of a walk is the largest number of bytes that it has
+  requested from the allocator and not yet freed, at any moment between its
+  call and its return. $`m_F`$ is the frame walk's peak heap and $`m_W`$ the
+  worklist walk's.
+
+**What each walk keeps.** Both walks enter the same nodes in the same order
+(**Order**). They differ in what they remember of the nodes that are still to
+be walked. The frame walk remembers the nodes that it is inside:
+
+1. ⟨Reserve⟩. Allocate room for $`L + 1`$ frames and $`L`$ path bytes
+   (`difference.rs:156-177`).
+2. ⟨Open a namespace⟩. For each namespace whose two roots differ, ⟨enter⟩ the
+   pair of the roots and ⟨resume⟩ until no frame is left (`:51-55`,
+   `:179-197`).
+3. ⟨Enter⟩. Read the node, or read and align the two nodes of a pair, visit
+   their endpoints and push the frame of every node read. A frame owns the
+   object of its node, and a pair's frame both objects (`:199-323`).
+4. ⟨Resume⟩. Take the next lower child of the top frame and ⟨enter⟩ it. A
+   frame without a child left is popped, and its object is freed with it
+   (`:325-371`).
+
+The worklist walk remembers the subtrees that it has not entered yet:
+
+1. ⟨Reserve⟩. Allocate room for $`c_W`$ pending items and $`c_P`$ path bytes,
+   the two limits that its caller sets (`pre_frame_walk.rs:107-134`).
+2. ⟨Open a namespace⟩. For each namespace whose two roots differ, push the
+   pair of the roots and repeat ⟨step⟩ until the list is empty (`:49-53`,
+   `:142-150`).
+3. ⟨Step⟩. Pop the item pushed last. Read the node that it names, or read and
+   align the two nodes of a pair, visit their endpoints, and push one item for
+   each child that is still to be walked, in ascending edge order
+   (`:150-172`, `:176-350`). An item names its subtree by reference; only the
+   remainder of a divergence carries the object of its node (`:240-249`). The
+   objects that the step has read are freed when it ends.
+
+The figure shows what each walk holds for a comb of four channels at the
+moment at which its deepest leaf has been read. Blue marks the nodes of the
+current path and the frames that own them, green the node just read, amber
+the siblings that are not read yet and the items that name them, grey what is
+reserved and never written, and purple the path buffer.
+
+![Object diagram in three panels for a durable store whose current state holds the four channels a, ba, bba and bbba and is compared with the empty state; both walks take children from the highest edge down. Left panel, the data namespace of the current state: a root whose prefix is the magic and the datum kind, with children at the edges a and b; below it node b and node bb, each with children at a and b; the leaves a, ba and bba hang at the a edges and are not read yet; the leaf bbba at the bottom holds the rest of the key and one endpoint and has just been read. Middle panel, the frame walk, one frame per node of the path: frame 5 owns the copy of leaf bbba, frame 4 that of node bb, frame 3 that of node b, frame 2 that of the root, each of the last three with the child at a still to take, and frame 1 owns the empty root of the base; below them L + 1 - 5 reserved frames of 88 bytes that are never written and a path buffer of L reserved and P written bytes; the peak heap is 88 (L + 1) + L plus the five node copies. Right panel, the worklist walk, one item per sibling still to be walked: the popped leaf bbba, whose copy is freed after the visit, and the pending items 3, 2 and 1, which name the leaves bba, ba and a by reference, with a path buffer of P bytes; the peak heap is 104 W + P plus at most three node copies, with W = 4 items one step earlier, when node bb had pushed both of its children, and W = 2 when the deep child lies on the lower edge.](figures/state-difference-walk-memory.svg)
+
+**What each walk allocates.** Neither walk allocates anything else: a parsed
+node is a view of the object's bytes, and a visit borrows the path.
+
+| Allocation | Frame walk | Worklist walk | Source |
+|---|---|---|---|
+| Bookkeeping, before the first read | $`L + 1`$ frames, $`s_F (L + 1)`$ bytes | $`c_W`$ items, $`s_W c_W`$ bytes, where the cap $`c_W`$ is the limit `max_worklist` | `difference.rs:156-177`, `:574-580`; `pre_frame_walk.rs:107-134` |
+| Path, before the first read | $`L`$ bytes | $`c_P`$ bytes, the limit `max_path_bytes` | the same lines |
+| Beyond the reservation | `try_reserve` grows the buffer geometrically; only a failing allocation refuses | refused with `ResourceLimit`; the buffers never grow | `difference.rs:448-463`, `:465-483`; `pre_frame_walk.rs:407-427`, `:429-443` |
+| One object per read, durable store | a private copy of exactly the object's encoded length, freed when the frame that owns it is popped | the same copy, freed when the step that read it ends; the from node of a divergence lives in its remainder item until that item has been processed | `durable/admission.rs:919-942` |
+| One object per read, in-memory store | none: the store hands out a shared handle | none | `store.rs:425-450` |
+
+So a walk of a durable store makes its two reservations and one allocation
+for each of its $`R`$ reads, $`R + 2`$ allocations, and a walk of the
+in-memory store makes 2.
+
+**Time.** Both walks read every unshared occurrence exactly once and no other
+object: **Cost** shows it for the frame walk, and the worklist walk enters the
+same nodes by the same case distinction, pair by pair and child by child
+(`pre_frame_walk.rs:176-254` against `difference.rs:224-323`). One read costs
+
+- one lookup of the 32-byte digest, on the durable store a descent of at most
+  32 bytes in a PathMap of the index records, whatever their number
+  (`durable/index.rs:199-218`, `durable/admission.rs:832-849`);
+- on the durable store, one allocation and one positioned read of the object's
+  bytes (`durable/admission.rs:919-942`);
+- one digest of the bytes, compared with the reference
+  (`semantic.rs:1696-1723`);
+- one validating parse, linear in the bytes (`object.rs:504`).
+
+Taking the children of a node is constant time per child for the pair
+encodings and one sweep of the slot table or of the bitmap per node otherwise
+(**Resuming**); the worklist walk iterates the children once when it reaches
+the node (`pre_frame_walk.rs:256-350`). Each of the $`D`$ differing endpoints
+calls the visitor once. An object is at least its header, so $`R`$ is at most
+a constant times $`B`$, and with a visitor of cost $`v`$ per call
+
+```math
+T_F = \Theta(B) + D\,v, \qquad T_W = \Theta(B) + D\,v .
+```
+
+The walks differ only in bookkeeping of constant cost per node: the frame walk
+moves one frame of 88 bytes onto its stack per entered node and rebuilds a
+children view each time it returns to a frame; the worklist walk moves one
+item of 104 bytes per pending child, and it parses the from node of a
+divergence a second time when it takes the remainder (`pre_frame_walk.rs:168`).
+The derivation therefore predicts an exponent of 1 of time against $`B`$ for
+both walks and a ratio $`T_F / T_W`$ near 1.
+
+**The frames hold one chain per side.** Two lemmas give the frame walk's
+memory.
+
+*Lemma 1 (unshared occurrences are closed under the parent).* If an
+occurrence of a state, other than a root's, is unshared, then the occurrence of
+its parent node is unshared.
+
+*Proof.* Let the parent's occurrence be $`(N, p, q)`$, with end path $`e`$,
+and the child's $`(N, e\,b, r)`$: the child hangs at edge $`b`$ and has the
+reference $`r`$. If the other state had the occurrence $`(N, p, q)`$, it would
+hold the same object at the same start path, so the same prefix and end path
+$`e`$ and the same reference $`r`$ at edge $`b`$, and with them the occurrence
+$`(N, e\,b, r)`$. That contradicts the assumption. $`\blacksquare`$
+
+In each namespace the unshared occurrences of one state are therefore either
+none or a set of nodes that holds the root and, with every node, its parent;
+$`h_F`$ and $`h_T`$ are the heights of these sets, counted in nodes.
+
+*Lemma 2 (one chain per side).* At every moment of a frame walk, the objects
+that the walk owns, in its frames and in the local variables of `align`,
+belong to pairwise different unshared occurrences. Those of the from state
+lie on one downward path, and so do those of the to state. Every frame owns at
+least one object.
+
+*Proof.* The walk obtains an object only from `read`, at `difference.rs:207`,
+`:231`, `:235`, `:277` and `:304`, and every read is of an unshared occurrence
+(**Cost**). Every object read is moved into a frame: a `Pair` frame takes the
+two nodes that end at one path (`:246-252`); a `OneSided` frame takes a whole
+one-sided node (`:207-210`), the node that ends inside the other prefix
+(`:256-264`, `:283-291`), or the remainder of the other node when no child
+continues (`:265-272`, `:292-299`) or after a divergence (`:317-319`); a
+`FromRemainder` frame takes the from node of a divergence (`:309-316`), and
+the frame pushed at `:219` takes over the object of the `FromRemainder` frame
+that `resume` has just popped. So every frame owns one object and a `Pair`
+frame two.
+
+A frame leaves the stack only at the `pop` of `:359`. `resume` reaches that
+line only when the top frame has no child left to take or is a
+`FromRemainder` frame, and `enter` replaces a popped `FromRemainder` frame at
+once by the one-sided frame of the same node (`:212-220`). So while the subtree
+of a child is walked, the frame of the node that the child was taken from is
+still on the stack.
+
+A read happens in one of three situations. It reads the two roots of a
+namespace, when no frame exists (`:185-191`). It reads a child that `resume`
+has taken from the top frame (`:330-345`), whose start path extends the end
+path of that frame's node of the same side. Or it reads, inside `align`, the
+child that continues the node which `align` has just moved into a frame
+(`:256-279`, `:283-306`). In each situation the new occurrence is, on its
+side, a descendant of every occurrence of that side that the walk already
+owns. The owned occurrences of one side are therefore totally ordered by
+descent, and they are pairwise different, because the start path grows
+strictly along a descent. $`\blacksquare`$
+
+Lemma 2 bounds the frames and the objects: at most $`h_F + h_T`$ objects are
+owned at once, and
+
+```math
+K \le \min(h_F + h_T,\; P + 1),
+```
+
+where the second bound holds because the frames' path lengths differ pairwise
+and lie between 0 and $`P`$ (step 2 of **The bound**).
+
+**Memory of the frame walk.** When neither state holds a key longer than
+$`L`$, the buffers never grow (**The bound**), and the peak heap is the
+reservation and the node copies:
+
+```math
+m_F = s_F\,(L + 1) + L + H_F, \qquad 0 \le H_F \le (h_F + h_T)\,n .
+```
+
+$`H_F`$ is the largest sum of the lengths of the objects owned at once. On the
+in-memory store it is 0, and $`m_F = 89 L + 88`$ bytes exactly. The
+reservation is $`(s_F + 1) L + s_F = 89 L + 88`$ bytes whatever the
+difference: it follows the longest key of the whole current state, shared
+parts included, and it is requested even when the walk goes on to read three
+nodes. Reserved memory that the walk never writes is address space and not
+resident memory; the walk writes $`K`$ frames and $`P`$ path bytes.
+
+**Memory of the worklist walk.** The list is a stack: `compare_namespace`
+pops the item pushed last (`pre_frame_walk.rs:150`).
+
+*Lemma 3 (pending items).* $`W \le R`$ and $`W \le 1 + 255\,(h_F + h_T)`$.
+For a state against the empty state, $`W`$ is at most 1 plus the sum of
+$`(\text{children} - 1)`$ over the nodes of one downward path.
+
+*Proof.* Call a node *open* when the walk has read it and has not yet finished
+walking the subtrees below it. As in Lemma 2, the open nodes of each side lie
+on one downward path, so there are at most $`h_F + h_T`$ of them. Every
+pending item is the root item, a remainder, or an item that names children of
+open nodes at one edge: `merge_children` pushes one item per edge of two nodes
+that end at one path, a pair for two different references and a whole item for
+a child on one side only (`:256-313`); `push_children_except` and `one_sided`
+push one whole item per child of a single node (`:315-350`). A node has at
+most 256 children, on 256 different edges. Of the items that an open node, or
+an open pair of nodes, has pushed, at most 256 exist; one of them has been
+popped unless the node was opened last; and a node whose child continued an
+alignment never pushed that child, so it pushed at most 255. A remainder
+stands for a from node whose children are not pushed yet. Each open node
+therefore accounts for at most 255 pending items, and the nodes opened last
+for one more, which gives the second bound. For a state against the empty
+state every open node is single and the count is exact: $`\text{children} - 1`$
+items per open node whose child is being walked, and all the children of the
+node opened last.
+
+For the first bound, every pending item other than a remainder names at least
+one unshared occurrence that has not been read, and different items name
+different occurrences, because they differ in their start path or in their
+side. At most one remainder is pending at a time: after `align` has pushed it
+(`:240-249`) only whole items are pushed above it, and a whole item starts no
+alignment, so no second remainder is pushed before the first one is popped.
+While a remainder is pending, its node and the to node of its divergence have
+been read. So $`W`$ is at most the number of unread occurrences, plus one
+while two occurrences are already read. $`\blacksquare`$
+
+The walk reserves its two caps before the first read and never grows, so with
+caps $`c_W \ge W`$ and $`c_P \ge P`$ its peak heap is
+
+```math
+m_W(c_W, c_P) = s_W\,c_W + c_P + H_W, \qquad 0 \le H_W \le 3\,n .
+```
+
+$`H_W`$ is 0 on the in-memory store. On the durable store `align` owns the
+from node and the to node (`:183`, `:187`), and for a moment a third object:
+it reads the child that continues a node before the assignment drops that
+node (`:215`, `:234`). A one-sided step owns one object (`:158`), beside at
+most one pending remainder.
+
+The caps are the worklist walk's difficulty: its caller must choose them
+before the walk has read anything, and a cap below the need refuses the
+walk. Three choices bracket what it can be given.
+
+| Caps | Reservation | Known before the walk |
+|---|---|---|
+| Exactly the need, $`c_W = W`$ and $`c_P = P`$ | $`104\,W + P`$ bytes | no; the measurement learns them from a first walk with ample caps |
+| The first delivery's fixed caps, $`2^{20}`$ items and $`2^{26}`$ path bytes | $`104 \cdot 2^{20} + 2^{26} = 176{,}160{,}768`$ bytes, 168 MiB, on every walk | yes; a walk that needs more is refused |
+| No caps, a list that doubles from empty | under $`2W`$ items once grown, and under $`3W`$ items, $`312\,W`$ bytes, while the old and the new buffer both exist | not needed |
+
+The measurement gives the worklist walk the first row, the least memory that
+it can be given at all. The other two rows are arithmetic and were not
+measured.
+
+**Which walk needs less.** With exact caps and no key longer than $`L`$,
+
+```math
+m_F - m_W = 88\,(L + 1) - 104\,W + (L - P) + (H_F - H_W).
+```
+
+The frame walk reserves by the bytes of the longest key and the worklist walk
+by the pending siblings, so, up to the node copies, the frame walk needs less
+exactly when the pending items outnumber about 85 % of the key bytes,
+$`W > 0.85\,(L + 1)`$. The derivation therefore contradicts the statement of
+2026-11-16 for durable states: a durable datum key holds its channel twice
+and its datum twice, once as structure and once as identity
+(`rho_path.rs:1035-1044`, `:1149-1159`), so keys are a hundred bytes and
+longer, while the pending items of a shallow trie with moderate fan-out stay
+far below that.
+
+| Shape | Frame walk | Worklist walk |
+|---|---|---|
+| Best for both: a small difference in a large state | $`R`$ and $`B`$ follow the difference; the reservation still follows $`L`$ | $`W`$ follows the difference |
+| Worst for the frame walk: one long key anywhere in the current state | $`89\,L + 88`$ bytes are reserved although the key is never read | unchanged unless the difference contains the key |
+| Worst for the worklist walk: a deep chain whose deep child lies on the highest edge of wide nodes | one frame and one node copy per level | $`\text{children} - 1`$ items stay pending per level |
+| The same chain with the deep child on the lowest edge | unchanged: one frame and one node copy per level | the siblings are finished first; a constant number of items |
+| Typical durable state: long keys, few node levels, wide nodes near the root | the reservation dominates, about $`89\,L`$ bytes | a few items per level |
+
+**The cells.** The measurement has 22 cells: 21 durable stores, built as a
+node builds them, and the in-memory fixture of the earlier run. A durable cell
+installs the genesis image of the durable RSpace authority tests and starts a
+hot store and the durable owner on it. A base that holds data is put into the
+hot store and published with one checkpoint; an empty base is the state of
+the genesis image. The data of the current state are then put and published
+with one more checkpoint, and the cell recovers a read view of the directory.
+The checkpoints and the walks run under the limits of production, which bound
+nothing (`shared/lmdb_dir_store_manager.rs:46-58`). Channels and data are
+strings, and every channel of a cell holds the datum `v` unless the table says
+otherwise. The walk runs in the direction of production: from the current
+state to the base.
+
+| Shape and sizes | Base | Current state | What it varies |
+|---|---|---|---|
+| `wide:b`, $`b`$ = 32, 64, 127 | empty | the $`b^2`$ channels of two bytes from 1 to $`b`$ | the fan-out, at two levels |
+| `deep-high:k`, $`k`$ = 256, 1,024, 4,096 | empty | the channels $`\mathtt{b}^i\mathtt{a}`$ for $`0 \le i < k`$, a comb | the depth; the deep child lies on the higher edge and is taken first |
+| `deep-low:k`, the same $`k`$ | empty | the channels $`\mathtt{a}^i\mathtt{b}`$ | the depth; the deep child lies on the lower edge and is taken last |
+| `balanced:d`, $`d`$ = 2, 3, 4 | empty | the $`16^d`$ channels of $`d`$ hexadecimal digits | a whole balanced state |
+| `sparse:d`, the same $`d`$ | `balanced:d` | a second datum `w` on the 16 channels that repeat one digit | a small difference in a large state |
+| `whole:d`, the same $`d`$ | `balanced:d` | a second datum `w` on every channel | a difference at every key of a retained state |
+| `long-key:V`, $`V`$ = 1,024, 32,768, 1,048,576 | `balanced:2` and a channel `z` with one datum of $`V`$ bytes | a second datum `w` on the 16 channels of `sparse:2` | the longest key alone: the long key is shared and never read |
+| `memory:65536` | empty, in the in-memory store | the 65,536 keys of two bytes, each with multiplicity 1 | the fixture of the earlier run |
+
+The in-memory cell exists because its keys cannot be put into a durable
+store: admission parses every data key as a RhoPath datum key
+(`semantic.rs:931-937`). The size $`x`$ of a cell, against which
+the exponents are fitted, is $`b^2`$, $`k`$, $`16^d`$ and, for the long key,
+$`L`$.
+
+The build child enumerates the node occurrences of both states with
+`node_occurrences`, which reads the store independently of both walks, and
+derives $`R`$, $`B`$, $`n`$, $`h_F`$ and $`h_T`$ from the two sets. The
+remaining columns are what the walks reported.
+
+| Cell | $`L`$ | $`R`$ | $`B`$ | $`n`$ | $`h_F`$ | $`h_T`$ | $`K`$ | $`W`$ | $`P`$ |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| `wide:32` | 132 | 1,058 | 239,785 | 1,591 | 3 | 1 | 4 | 63 | 132 |
+| `wide:64` | 132 | 4,162 | 921,353 | 2,647 | 3 | 1 | 4 | 127 | 132 |
+| `wide:127` | 132 | 16,258 | 3,612,398 | 5,167 | 3 | 1 | 4 | 253 | 132 |
+| `deep-high:256` | 640 | 512 | 112,948 | 438 | 256 | 1 | 257 | 256 | 640 |
+| `deep-high:1024` | 2,176 | 2,048 | 844,471 | 1,206 | 1,024 | 1 | 1,025 | 1,024 | 2,176 |
+| `deep-high:4096` | 8,320 | 8,192 | 9,668,803 | 4,278 | 4,096 | 1 | 4,097 | 4,096 | 8,320 |
+| `deep-low:256` | 640 | 512 | 112,948 | 438 | 256 | 1 | 257 | 2 | 640 |
+| `deep-low:1024` | 2,176 | 2,048 | 844,471 | 1,206 | 1,024 | 1 | 1,025 | 2 | 2,176 |
+| `deep-low:4096` | 8,320 | 8,192 | 9,668,803 | 4,278 | 4,096 | 1 | 4,097 | 2 | 8,320 |
+| `balanced:2` | 132 | 274 | 58,905 | 711 | 3 | 1 | 4 | 31 | 132 |
+| `balanced:3` | 134 | 4,370 | 946,457 | 711 | 4 | 1 | 5 | 46 | 134 |
+| `balanced:4` | 136 | 69,906 | 15,208,729 | 711 | 5 | 1 | 6 | 61 | 136 |
+| `sparse:2` | 132 | 98 | 34,542 | 711 | 4 | 3 | 4 | 16 | 132 |
+| `sparse:3` | 134 | 130 | 57,166 | 711 | 5 | 4 | 5 | 16 | 134 |
+| `sparse:4` | 136 | 162 | 79,790 | 711 | 6 | 5 | 6 | 16 | 136 |
+| `whole:2` | 132 | 1,058 | 192,462 | 711 | 4 | 3 | 4 | 31 | 132 |
+| `whole:3` | 134 | 16,930 | 3,088,846 | 711 | 5 | 4 | 5 | 46 | 134 |
+| `whole:4` | 136 | 270,882 | 49,553,870 | 711 | 6 | 5 | 6 | 61 | 136 |
+| `long-key:1024` | 2,176 | 98 | 35,102 | 991 | 4 | 3 | 4 | 16 | 132 |
+| `long-key:32768` | 65,664 | 98 | 35,102 | 991 | 4 | 3 | 4 | 16 | 132 |
+| `long-key:1048576` | 2,097,280 | 98 | 35,102 | 991 | 4 | 3 | 4 | 16 | 132 |
+| `memory:65536` | 2 | 65,794 | 6,453,892 | 10,322 | 3 | 1 | 3 | 511 | 2 |
+
+The peaks $`K`$ and $`W`$ were predicted per shape from the two lemmas.
+Against the empty state the base contributes one node, its empty root; the
+current root carries the prefix that all datum keys share, so the empty root
+ends inside that prefix and keeps a frame of its own below the current
+root's (`difference.rs:281-299`), and $`K = h_F + 1`$. A wide cell has the
+root, one node per first byte and one leaf per channel: $`h_F = 3`$,
+$`K = 4`$ and $`W = (b - 1) + b`$. A comb has $`k - 1`$ branching nodes and
+its deepest leaf on one path: $`h_F = k`$ and $`K = k + 1`$; with the deep
+child taken first one tooth stays pending per level, $`W = k`$, and with the
+deep child taken last each tooth is finished before the walk descends,
+$`W = 2`$. A balanced cell has $`d`$ branching levels and a leaf,
+$`K = d + 2`$ and $`W = 15d + 1`$. In the in-memory cell both roots have empty
+prefixes and share one pair frame, so $`K = 3`$, and $`W = 255 + 256`$.
+
+**The harness.** The frame walk is `pub(crate)` and the worklist walk is a
+test file, so no bench target reaches them. The measurement is the module
+[`walk_measurement.rs`](../../../rspace++/tests/persistence/state_difference/walk_measurement.rs)
+of the library's test tree, built on Linux only. Its ignored test
+`walk_child` does nothing unless the variable `RSPACE_WALK_PLAN` holds a plan
+of tab-separated `key=value` fields, and then runs one of two modes.
+
+- `build` creates the cell in the directory that the plan names, enumerates
+  the occurrences, walks once with each walk under ample caps, $`R + 1`$ items
+  and one byte more than the longer of the two states' longest keys, walks
+  again with the worklist's caps set to the peaks that it just reported,
+  requires the same counts, and writes one `WALK_FIXTURE` record: the roots of
+  both states, $`L`$, the two peaks $`W`$ and $`P`$, the enumeration, the
+  counts of both walks and the two element sizes.
+- `time` recovers a read view of that directory, or rebuilds the in-memory
+  store, and measures one walk, which the plan names. It resets the process's
+  peak resident set (`/proc/self/clear_refs`), reads the resident set, walks
+  once and reads the peak; then it walks 5 times unmeasured and 51 times
+  timed, with `Instant` around the whole call, reservation and release
+  included; then it walks once under the counting allocator of the test
+  binary (`measure_allocations`), which reports the number of allocations,
+  their bytes, the largest one, the peak of the live bytes and the bytes
+  still live at the end. Every walk of a process must report the same counts.
+  It writes one `WALK_SAMPLE` record per timed walk and one `WALK_PROCESS`
+  record. The visitor passes its arguments to `black_box` and returns.
+
+A record is one line of standard output: the tag, the version `v1` and the
+fields. The element sizes are measured and not assumed: on a one-key
+in-memory state the frame walk is given a longest key of 1,023 bytes and the
+worklist walk a cap of 1,024 items, and the largest single allocation of each
+walk, divided by 1,024, is the size of one element (`reserve` of both walks
+allocates exactly that many).
+
+**The driver.**
+[`scripts/bench/state-difference-walks.py`](../../../scripts/bench/state-difference-walks.py)
+runs, per cell, one `build` child and then 10 pairs of `time` children, one
+process per walk, with the frame walk first in the even pairs and second in
+the odd ones. Every child is pinned to one CPU with `taskset` and starts only
+after the idle-cores gate of `scripts/bench/benchmark_host.py` has admitted
+that CPU on a fresh `mpstat` snapshot: the CPU itself at least 90 % idle and
+at least three cores more than half idle. The gate asks for idle cores, not
+for a quiet host. A cell's rows are appended to the tables only when all of
+its 21 children have succeeded, so a failed cell leaves nothing behind and is
+collected again by itself. The tables are `fixtures.csv`, `processes.csv`,
+one file of samples per cell, every gate decision with the idle share of each
+CPU, every child's command line with its plan, status and duration, and the
+host's facts. The analysis reads the tables alone, so `--analyze-only`
+reproduces it. The figure follows one cell through the collection and then
+the analysis of all cells.
+
+![Sequence diagram of the measurement, with the participants experiment 507, the driver, the idle-cores gate, the build child, the time child, the cell's durable store and the tables. Experiment 507 holds 18 predictions and 312 checks, registered before the first build. For each of the 22 cells the driver asks the gate for a snapshot of CPU 8, which is admitted when CPU 8 is at least 90 % idle and three cores are more than half idle, and then starts the build child with a plan that names the cell and its directory. The build child writes the genesis image and one checkpoint of the durable owner for each state that holds data, enumerates the node occurrences of both states, walks with both walks under ample caps and then with the worklist walk under its own peaks, and returns one WALK_FIXTURE record with the roots and L, W, P, R, B, n, h_F and h_T. Then, in 10 pairs, with the frame walk first in the even pairs and second in the odd ones, and for each of the two walks in its own process, the driver asks the gate again and starts a time child with the walk, the roots, L and the caps W and P. The time child recovers a read view, resets the peak resident set and walks once, walks 5 times unmeasured and 51 times timed, walks once under the counting allocator, and returns 51 WALK_SAMPLE records and 1 WALK_PROCESS record. The driver appends the cell's rows to the tables only when all 21 children succeeded. Once, from the tables alone, the driver computes per process the median of its 51 walks, per cell the medians, the median ratio of the 10 pairs with its 99 % interval and the heap ratio, and per shape the exponents over its three sizes, and writes checks.csv with 312 rows, fits.csv and summary.tsv. The experiment receives one sample of contradicted_prediction per check and the tables as artifacts; it is accepted when no measured check is contradicted, and a contradicted check is reported and explained.](figures/state-difference-walk-measurement.svg)
+
+The statistics are fixed by the registration. The time of a process is the
+median of its 51 timed walks. $`T_F`$ and $`T_W`$ of a cell are the medians
+of the 10 process times. The ratio of a cell is the median over the 10 pairs
+of the two process times' quotient, with the 99 % percentile interval of
+10,000 bootstrap resamples of the pairs (seed 14599). An exponent is the
+least-squares slope of the logarithm of a quantity against the logarithm of
+the size over the three sizes of a shape; for time it is fitted to the mean
+logarithm of the 10 process times per size, with the 95 % interval of 10,000
+resamples within each size. The peak heap, the counts and the allocations of
+a walk are deterministic, and the analysis refuses tables in which two
+processes of one cell and walk disagree on any of them.
+
+**The predictions.** Experiment 507 registered 18 predictions before the
+first build, each derived above. The analysis turns them into 312 checks, one
+for every cell, or shape, and walk that a prediction speaks about. A check is
+contradicted when the observed value breaks the registered rule, and the
+experiment is accepted when no measured check is contradicted; a contradicted
+check is a result, to be corrected in the derivation or explained, and no
+prediction was changed after the first run.
+
+| ID | Prediction | Checks | Measured | Contradicted |
+|---|---|---:|---:|---:|
+| S1 | One frame is 88 bytes. | 1 | 1 | 0 |
+| S2 | One pending item is 104 bytes. | 1 | 1 | 0 |
+| E1 | Both walks report the same reads, read bytes and differences, and the reads and read bytes are $`R`$ and $`B`$ of the independent enumeration. | 22 | 22 | 0 |
+| E2 | The frame walk reserves $`L + 1`$ frames and $`L`$ path bytes, and its peak is at most $`L + 1`$ frames. | 22 | 22 | 0 |
+| E3 | Peak frames $`K`$: 4 for a wide cell, $`k + 1`$ for a comb of $`k`$ teeth, $`d + 2`$ for a balanced cell of $`d`$ digits, 3 for the in-memory cell. | 13 | 13 | 0 |
+| E4 | Peak pending items $`W`$: $`2b - 1`$ for a wide cell of alphabet $`b`$, $`k`$ and 2 for the two combs, $`15d + 1`$ for a balanced cell, 511 for the in-memory cell. | 13 | 13 | 0 |
+| E5 | $`K \le \min(h_F + h_T, P + 1)`$ and $`W \le 1 + 255\,(h_F + h_T)`$. | 22 | 22 | 0 |
+| M1 | $`88 (L + 1) + L \le m_F \le 88 (L + 1) + L + (h_F + h_T + 2)\,n`$. | 22 | 22 | 0 |
+| M2 | $`104\,W + P \le m_W \le 104\,W + P + 3n`$. | 22 | 22 | 0 |
+| M3 | In-memory cell: $`m_F = 266`$ and $`m_W = 53{,}146`$ bytes, each in 2 allocations. | 2 | 2 | 0 |
+| M4 | Durable cells: each walk makes $`R + 2`$ allocations. | 42 | 42 | 0 |
+| G1 | Per shape and walk, the exponent of time lies in $`[\min(e_R, e_B) - 0.10,\ \max(e_R, e_B) + 0.15]`$. | 14 | 14 | 0 |
+| G2 | Frame walk: the exponent of the peak heap is in $`[0.95, 1.05]`$ against $`k`$ for both combs and in $`[0.98, 1.02]`$ against $`L`$ for the long key. | 3 | 3 | 0 |
+| G3 | Worklist walk: the exponent of the peak heap is in $`[0.95, 1.05]`$ for the comb with the deep child on the highest edge; $`m_W \le 4k + 1024`$ for the other comb; $`m_W`$ varies by at most 64 bytes over the long keys. | 5 | 5 | 0 |
+| R1 | $`T_F / T_W`$ in $`[0.90, 1.10]`$; in $`[0.90, 1.15]`$ for the combs, $`[0.95, 1.50]`$ for the longest key and $`[1.00, 1.15]`$ for the in-memory cell. | 22 | 22 | 1 |
+| R2 | $`m_F / m_W`$ per shape: above 1.3 at `wide:32`, below 0.9 at `wide:127`, falling with $`b`$; $`[2.3, 3.8]`$ and at least 50 for the two combs; $`[1.7, 4.0]`$ balanced and whole; $`[3, 7]`$ sparse; at least 40 and rising with the key for the long key; $`266 / 53{,}146`$ in memory. | 21 | 21 | 0 |
+| R3 | No durable cell has $`m_F / m_W \le 0.5`$. | 21 | 21 | 0 |
+| V1 | The peak resident set of the first walk exceeds the resident set before it by less than 4 MiB. | 44 | 44 | 0 |
+|  | **All** | 312 | 312 | 1 |
+
+All 312 checks were measured and 311 hold. The experiment is therefore
+rejected under its rule on one check of R1 (**The contradicted prediction**).
+
+**The run.** The collection ran once, on 2026-11-24 from 06:44 to 07:09 UTC.
+It measured all 22 cells with 462 children, none of which failed, and no cell
+was collected twice. The binary is the library's test binary in the release
+profile, built by `rustc 1.95.0-nightly (6efa357bf 2026-02-08)` from commit
+`8ec5b69e2` with the two test files of this slice. The host has an AMD Ryzen
+Threadripper PRO 5975WX, 32 cores with simultaneous multithreading off, and
+runs Linux 7.3.5 with the `amd-pstate-epp` driver, the `performance` governor
+and boost on. Pages are 4 KiB, transparent huge pages are set to `always`,
+and overcommit is heuristic. The allocator is glibc's, below the counting
+allocator of the test binary. Every child ran on CPU 8, and the stores lay on
+ext4 on an NVMe drive. The gate took 465 snapshots and refused 3; each
+refused child was admitted on its next snapshot. In the admitted snapshots
+CPU 8 was at least 90 % idle, 97 % in the median, while the 32 CPUs together
+were between 76 % and 92 % idle: the host was in use throughout.
+
+**The results.** $`m_F`$ and $`m_W`$ are the peak heaps of one walk; all ten
+processes of a cell and walk reported the same value. $`T_F`$ and $`T_W`$ are
+the medians of the ten process times, and the last column is the median of
+the ten pairs' quotients with its 99 % interval.
+
+| Cell | $`m_F`$, bytes | $`m_W`$, bytes | $`m_F / m_W`$ | $`T_F`$ | $`T_W`$ | $`T_F / T_W`$ [99 % interval] |
+|---|---:|---:|---:|---:|---:|---:|
+| `wide:32` | 15,246 | 8,325 | 1.831 | 1.40 ms | 1.35 ms | 1.033 [1.024, 1.041] |
+| `wide:64` | 17,358 | 16,037 | 1.082 | 5.47 ms | 5.33 ms | 1.027 [1.022, 1.030] |
+| `wide:127` | 22,398 | 31,661 | 0.707 | 21.62 ms | 21.06 ms | 1.026 [1.013, 1.032] |
+| `deep-high:256` | 91,201 | 27,702 | 3.292 | 710.0 µs | 674.8 µs | 1.053 [1.040, 1.063] |
+| `deep-high:1024` | 330,049 | 109,878 | 3.004 | 3.13 ms | 3.03 ms | 1.032 [1.027, 1.036] |
+| `deep-high:4096` | 1,285,441 | 438,582 | 2.931 | 17.84 ms | 17.43 ms | 1.024 [1.013, 1.026] |
+| `deep-low:256` | 91,201 | 1,286 | 70.918 | 706.2 µs | 672.2 µs | 1.045 [1.036, 1.061] |
+| `deep-low:1024` | 330,049 | 3,590 | 91.936 | 3.13 ms | 3.03 ms | 1.033 [1.025, 1.036] |
+| `deep-low:4096` | 1,285,441 | 12,806 | 100 | 17.92 ms | 17.47 ms | 1.026 [1.020, 1.027] |
+| `balanced:2` | 13,486 | 4,117 | 3.276 | 351.6 µs | 340.7 µs | 1.031 [1.021, 1.038] |
+| `balanced:3` | 14,371 | 5,679 | 2.531 | 5.72 ms | 5.59 ms | 1.024 [1.017, 1.030] |
+| `balanced:4` | 15,256 | 7,241 | 2.107 | 109.52 ms | 107.40 ms | 1.024 [0.980, 1.063] |
+| `sparse:2` | 15,167 | 3,218 | 4.713 | 153.9 µs | 145.0 µs | 1.061 [1.058, 1.067] |
+| `sparse:3` | 16,759 | 3,220 | 5.205 | 224.7 µs | 208.0 µs | 1.079 [1.075, 1.081] |
+| `sparse:4` | 18,351 | 3,222 | 5.696 | 303.4 µs | 274.2 µs | 1.092 [1.087, 1.126] |
+| `whole:2` | 15,167 | 4,778 | 3.174 | 1.39 ms | 1.35 ms | 1.026 [0.994, 1.037] |
+| `whole:3` | 16,759 | 6,340 | 2.643 | 22.50 ms | 22.00 ms | 1.023 [1.017, 1.026] |
+| `whole:4` | 18,351 | 7,902 | 2.322 | 521.04 ms | 508.63 ms | 1.011 [0.997, 1.036] |
+| `long-key:1024` | 197,643 | 3,778 | 52.314 | 154.8 µs | 145.4 µs | 1.064 [1.059, 1.069] |
+| `long-key:32768` | 5,848,075 | 3,778 | 1,548 | 155.2 µs | 146.0 µs | 1.062 [1.057, 1.067] |
+| `long-key:1048576` | 186,661,899 | 3,778 | 49,408 | 164.2 µs | 145.7 µs | 1.128 [1.123, 1.141] |
+| `memory:65536` | 266 | 53,146 | 0.005 | 22.03 ms | 18.00 ms | 1.223 [1.220, 1.227] |
+
+**Memory, as measured.** The worklist walk was given the least that a
+worklist can be given, its exact need. Against that, the frame walk requested
+more heap in 20 of the 22 cells, as the derivation said it would for durable
+states. The factor is 1.1 to 5.7 in the wide, balanced, sparse and whole
+cells other than `wide:127`, about 3 in the comb with the deep child on the
+highest edge, 71 to 100 in the other comb, and 52, 1,548 and 49,408 with the
+three long keys. The frame walk requested less in two cells: `wide:127`, 0.71
+of the worklist walk's heap, and the in-memory cell, 266 bytes against
+53,146.
+
+$`m_F`$ has three parts. The reservation, $`89L + 88`$ bytes, is 11,836 to
+12,192 bytes in the 12 cells whose longest key has 132 to 136 bytes, and
+186,658,008 of the 186,661,899 bytes of `long-key:1048576`. Of its
+reservation the walk wrote $`K`$ frames and $`P`$ path bytes: 484 to 664
+bytes in those 12 cells, where it used 4 to 6 of 133 to 137 frames, and 484
+bytes in every long-key cell, 4 frames of up to 2,097,281. The third part,
+$`H_F`$, is the node copies of the current path: 1,650 to 10,562 bytes in the
+12 cells and 544,873 bytes in a comb of 4,096 levels, where the worklist walk
+holds one node of 4,278 bytes.
+
+The unwritten part of a reservation stayed address space. Over its first
+walk the resident set of a process grew by at most 1.3 MiB for the frame walk
+and 0.9 MiB for the worklist walk in 21 cells. In `long-key:1048576`, with
+178 MiB reserved, the frame walk's grew by 2.4 MiB, 2.0 MiB more than in the
+two smaller long-key cells. That step has the size of one transparent huge
+page, which the first write into a buffer of that size can bring in whole;
+the measurement did not attribute it.
+
+**Time, as measured.** The frame walk was the slower one in every cell. The
+interval of the ratio lies above 1 in 19 cells and includes 1 in
+`balanced:4`, `whole:2` and `whole:4`. The ratio is 1.011 to 1.033 in the 12
+durable cells with at least 1,000 reads, 1.031 to 1.092 in the 8 durable
+cells with fewer reads and a key of at most 65,664 bytes, 1.128 under the key
+of 2 MiB and 1.223 in the in-memory cell. Per walk the difference is between
+9 µs, at `sparse:2`, and 12.4 ms, at `whole:4`, a walk of half a second.
+Among the durable cells the ratio is largest where the difference is small:
+1.061, 1.079 and 1.092 for the three sparse cells, rising with the depth of
+the state.
+
+**The contradicted prediction.** R1 allowed the in-memory cell a ratio of
+1.00 to 1.15, and the measurement gives 1.223, with the interval 1.220 to
+1.227; the one earlier run of this fixture, on a busy host, had given 1.09.
+The prediction was wrong, and it was a prediction of a constant factor: the
+derivation says that the walks differ by bookkeeping of constant cost per
+node and that the ratio is near 1 where the reads dominate. An in-memory read
+copies nothing, so the same bookkeeping weighs more against it. The numbers
+agree with that reading. They are computed from the table above after the
+run and are no test of a prediction: per read, the frame walk took 61 ns
+longer in the in-memory cell, where a read of the worklist walk costs 274 ns,
+and 30 to 69 ns longer in the 15 durable cells that differ at every key,
+where a read costs 1,243 to 2,133 ns. The same overhead is 22 % of the one
+and 1 % to 5 % of the other. The six cells with a difference at 16 keys show
+more, 91 to 189 ns per read. The measurement did not attribute the overhead
+to instructions: no profile was taken.
+
+**The exponents.** Each row fits one shape over its three sizes: $`e_R`$ and
+$`e_B`$ are the exponents of the reads and of the read bytes, which the walks
+share, $`e_T`$ that of time and $`e_m`$ that of the peak heap.
+
+| Shape | Size $`x`$ | $`e_R`$ | $`e_B`$ | $`e_T`$ frame [95 %] | $`e_T`$ worklist [95 %] | $`e_m`$ frame | $`e_m`$ worklist |
+|---|---|---:|---:|---:|---:|---:|---:|
+| `wide` | $`b^2`$ | 0.991 | 0.984 | 0.993 [0.991, 0.994] | 0.996 [0.994, 0.997] | 0.139 | 0.485 |
+| `deep-high` | $`k`$ | 1.000 | 1.605 | 1.163 [1.161, 1.164] | 1.174 [1.172, 1.176] | 0.954 | 0.996 |
+| `deep-low` | $`k`$ | 1.000 | 1.605 | 1.167 [1.165, 1.170] | 1.175 [1.173, 1.177] | 0.954 | 0.829 |
+| `balanced` | $`16^d`$ | 0.999 | 1.002 | 1.036 [1.033, 1.039] | 1.038 [1.035, 1.041] | 0.022 | 0.102 |
+| `sparse` | $`16^d`$ | 0.091 | 0.151 | 0.122 [0.120, 0.124] | 0.116 [0.115, 0.118] | 0.034 | 0.000 |
+| `whole` | $`16^d`$ | 1.000 | 1.001 | 1.068 [1.066, 1.069] | 1.069 [1.067, 1.071] | 0.034 | 0.091 |
+| `long-key` | $`L`$ | 0.000 | 0.000 | 0.009 [0.008, 0.010] | 0.000 [-0.000, 0.000] | 0.997 | 0.000 |
+
+The bound of time is $`\Theta(B)`$ for both walks, with $`R`$ at most a
+constant times $`B`$. In every shape the two walks have the same exponent of
+time within 0.011, and it lies between $`e_R`$ and $`e_B`$ within the
+registered margins (G1). Where reads and bytes grow alike it is 0.99 for the
+wide cells, 1.04 for the balanced and 1.07 for the whole ones. The excess
+over 1 is common to both walks: a read of the worklist walk costs 1,243 ns in
+`balanced:2` and 1,536 ns in `balanced:4`, 1,280 ns in `whole:2` and 1,878 ns
+in `whole:4`. A read gets dearer as the store grows, which a count of
+operations does not model and neither walk causes. In the combs the bytes
+grow faster than the reads, $`e_B = 1.60`$, because the objects of a comb
+grow with its depth, the largest from 438 to 4,278 bytes, and the time
+follows both: 1.16 to 1.18. In the sparse cells the difference stays at 16
+keys while the state grows 256-fold; the reads grow with the depth alone,
+$`e_R = 0.09`$, and the time with them, 0.12. Under the long key nothing that
+is read changes, and neither does the time: 0.009 and 0.000. The 0.009 is the
+frame walk's reservation, which costs 9 µs more under the longest key than
+under the shortest.
+
+The bound of the frame walk's heap is $`m_F = 89L + 88 + H_F`$, linear in the
+longest key. Against $`L`$ alone, under the long key, the exponent is 0.997.
+In a comb $`L = 2k + 128`$ and the node copies of the path are
+$`133k + 105`$ bytes, so $`m_F = 311k + 11{,}585`$ at all three sizes, and
+the constant holds the fitted exponent at 0.954 over this range (G2). The
+bound of the worklist walk's heap is $`m_W = 104W + P + H_W`$. With the deep
+child on the highest edge $`W = k`$ and $`m_W = 107k + 310`$, exponent 0.996;
+with it on the lowest edge $`W = 2`$ and $`m_W = 3k + 518`$, the path and one
+node beside two items (G3). In the wide cells $`W = 2b - 1`$ grows with the
+square root of the size, exponent 0.48; in the balanced and whole cells
+$`W = 15d + 1`$ grows with its logarithm, 0.10 and 0.09; in the sparse and
+long-key cells nothing grows.
+
+**The two statements of 2026-11-16.** Neither holds as it was made. The
+walks do not take the same time: the frame walk is slower by 1 % to 3 % on a
+durable difference of a thousand reads and more, by up to 9 % on a smaller
+one, by 13 % under a key of 2 MiB and by 22 % in memory. And the frames
+needed about 40 % of a worklist's memory in no cell. Against a worklist with
+exact caps the frame walk requested 0.71 to 49,408 times as much on the
+durable store. Against the first delivery's fixed caps of 176,160,768 bytes
+it requested less in 21 cells, 266 bytes to 5.8 MB, and more in one, 186.7 MB
+under the key of 2 MiB. The statement of 40 % describes the worklist walk's
+worst case, the shape of the table of shapes above in which every level of a
+deep chain is a full node. By the formulas, and not measured: the worklist
+walk then keeps 255 items per level, 26,520 bytes, while the frame walk
+reserves 89 bytes for each key byte of the level and keeps the copy of one
+node of 256 references, together about 10,500 bytes. No cell has that shape.
+The comb that was measured has two children per level, and there the frame
+walk requested 2.9 to 3.3 times as much.
+
+**Computed after the run.** Three more comparisons use the tables of the
+record. They were not registered, so they test no prediction. First, the
+derivation's bound of the node copies is tighter than the one that M1
+registered, and it holds in all 22 cells: $`H_F = m_F - 88(L + 1) - L`$ is at
+most $`(h_F + h_T)\,n`$. Second, $`H_W = m_W - 104W - P`$ is at most $`2n`$
+in every cell, one node of each side. Third, what the frame walk used of its
+heap, the frames and path bytes that it wrote and its node copies,
+$`88K + P + H_F`$ bytes, is less than the worklist walk's $`m_W`$ in the
+wide, balanced and whole cells and in memory, 10 cells, and more in the
+combs, the sparse cells and the long-key cells, 12 cells: by a factor of at
+most 2.1, except in the comb with the deep child on the lowest edge, where
+the factor is 45 to 71.
+
+**What the measurement does not claim.** It measured one processor, one
+allocator and a warm page cache: every object of a cell had been read before
+the first timed walk, so the times are those of the walks' own work and not of
+the disk. Every cell differs in the data namespace only; continuations and
+joins go through the same code with other keys. No cell has a base with a
+longer key than the current state, the one case in which the frame walk's
+buffers grow. No cell has a small difference below nodes of more than 16
+children; the sparse cells show the frame walk's disadvantage rising with the
+depth of the state, and the measurement does not say how it continues in
+deeper or wider states. The worklist walk was given the least memory that it
+can be given at all, caps that only a first walk reveals; what the first
+delivery's fixed caps reserved and what a list that grows by doubling would
+hold are the arithmetic of **Memory of the worklist walk** and were not
+measured. The peak heap is the bytes requested from the allocator; the
+resident-set column bounds how much of a reservation the walk touched.
+
+**The controls.** Two faults were applied, one at a time, to a copy of the
+measured tree, and each failed exactly the test that guards it.
+`#[repr(align(64))]` on `Frame` makes a frame 128 bytes, and
+`a_frame_takes_88_bytes_and_a_pending_item_104` fails with the sizes
+$`(128, 104)`$. One read added to the reads that the harness reports for the
+frame walk makes
+`the_walk_measurement_runs_both_walks_on_the_same_difference` fail with 67
+reads against 66 on its durable cell.
+
+**The record.** The directory
+[`measurements/state-difference-walks-2026-11-24`](measurements/state-difference-walks-2026-11-24)
+holds the two tables that the collection wrote and the analysis reads, and the
+three that the analysis wrote. All byte counts are bytes and all times
+nanoseconds.
+
+| Table | One row per | Columns |
+|---|---|---|
+| `fixtures.csv` | cell | `cell`; `from` and `to`, the three namespace roots of the current state and of the base as `digest:length`; `longest_key`, $`L`$; `longest_base_key`; `worklist` and `path`, the peaks $`W`$ and $`P`$, which are the caps of the time children; `unshared`, `unshared_bytes`, `largest_object`, `chain_from` and `chain_to`, the enumerated $`R`$, $`B`$, $`n`$, $`h_F`$ and $`h_T`$; the reads, read bytes and differences of each walk; `frame_peak`, $`K`$, and `frame_peak_path`; `frame_bytes` and `item_bytes`, the measured $`s_F`$ and $`s_W`$; `fixture`, the name of the store's directory |
+| `processes.csv` | time child | `cell`, `arm` (`frame` or `worklist`), `pair` and `position`, 0 for the walk that ran first in its pair; the walk's `reads`, `read_bytes`, `differences`, `peak_items`, `peak_path`, `reserved_items` and `reserved_path`; of the walk under the counting allocator the `allocations`, their `allocated_bytes`, the `largest_allocation`, `peak_live_bytes`, which is $`m_F`$ or $`m_W`$, and `live_at_end`; `rss_before`, `hwm_after` and `rss_after`, the resident set before the first walk and its peak and value after it; `median_ns`, `minimum_ns` and `maximum_ns` of the 51 timed walks |
+| `checks.csv` | check | `check`, the prediction; `cell`, a cell or a shape; `arm`; `rule`, the registered rule; `observed`; `measured` and `contradicted`, each 0 or 1 |
+| `fits.csv` | shape, walk and quantity | `quantity` (`reads`, `read_bytes`, `time` or `heap`), `exponent`, and for time `lower95` and `upper95` |
+| `summary.tsv` | cell | the size $`x`$, the fixture's numbers, both peak heaps and their ratio, both allocation counts, $`T_F`$ and $`T_W`$, their ratio with the bounds of its 99 % interval, and for each walk the largest increment of the resident set over its 10 processes |
+
+The analysis is a function of the first two tables and of its fixed seed:
+
+```sh
+python3 scripts/bench/state-difference-walks.py --analyze-only \
+    --output docs/design/pathmap/measurements/state-difference-walks-2026-11-24
+```
+
+writes the other three again, byte for byte. A new collection builds the
+library's test binary in release and passes it to the same script with
+`--binary`, `--source` and a new `--output`. Experiment 507 in pgmcp holds
+every timed walk, the process medians and peak heaps, the check rows, the
+host's facts, the command lines of the driver and of its children, a summary
+of the gate's decisions and the SHA-256 of every table of the collection.
 
 ### Lazy durable hot-store bootstrap (2026-11-12)
 
@@ -19772,6 +20490,35 @@ changes. With the durable backend, which is off by default, the pre-state
 hash of a genesis block is the durable constant. No crate has a new
 dependency. See the section on the backend-specific empty-state hash in
 Casper.
+
+The 2026-11-24 measurement slice of task 14599 adds no ID, so the
+catalog/derivation/binding registry still contains **340** IDs. It derives
+the time and the peak memory of the frame walk of the state difference and of
+the worklist walk that the frames replaced, and measures both on 22 cells as
+pgmcp experiment 507, whose 18 predictions were registered before the first
+build. Of the 312 checks 311 hold; the experiment is rejected under its rule
+on the time ratio of the in-memory cell, 1.223 against a predicted 1.15 at
+most. The slice adds the test module `walk_measurement.rs`, which
+`state_difference.rs` declares on Linux, with two tests and the ignored child
+test of the collection; the driver `scripts/bench/state-difference-walks.py`;
+two figures with their sources; and the five tables of the measurement
+record. No file other than these and this catalog changes, and no production
+file changes. On the candidate tree the tests of `state_difference` (12
+passed and 1 ignored; 10 and none before the slice) and the library test
+target (1134 passed and 15 ignored; 1132 and 14 before the slice) passed in
+debug and in release. The two controls of the paragraphs on the time and
+memory of the two walks were each applied to a copy of the candidate tree and
+run once in debug, and each failed exactly the test that the paragraphs name,
+with its message. Clippy of `rspace_plus_plus` with every target lists 120
+findings before and after the slice and none in a file of this slice, and
+`rustfmt --check` passes on its Rust files. The driver's analysis, run again
+on the two collection tables of the record, writes its three analysis tables
+byte for byte. No obligation registry hashes a file of this slice, so none is
+regenerated. No Rocq or TLA+ file changed, and no proof or model was run for
+this slice. No persisted byte, record kind, root, identity or wire message
+changed, and no crate has a new dependency. See the paragraphs on the time
+and memory of the two walks in the section on the retained state endpoint
+difference.
 
 ## Caller-authority contract (2026-09-06)
 

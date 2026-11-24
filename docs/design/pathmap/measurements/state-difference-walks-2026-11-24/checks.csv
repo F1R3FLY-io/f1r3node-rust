@@ -1,0 +1,313 @@
+check,cell,arm,rule,observed,measured,contradicted
+S1,*,,frame_bytes = 88,[88],1,0
+S2,*,,item_bytes = 104,[104],1,0
+E1,wide:32,,"equal reads, read bytes and differences; reads = R; read bytes = B","(1058, 239785, 1024) (1058, 239785, 1024) R, B = (1058, 239785)",1,0
+E1,wide:64,,"equal reads, read bytes and differences; reads = R; read bytes = B","(4162, 921353, 4096) (4162, 921353, 4096) R, B = (4162, 921353)",1,0
+E1,wide:127,,"equal reads, read bytes and differences; reads = R; read bytes = B","(16258, 3612398, 16129) (16258, 3612398, 16129) R, B = (16258, 3612398)",1,0
+E1,deep-high:256,,"equal reads, read bytes and differences; reads = R; read bytes = B","(512, 112948, 256) (512, 112948, 256) R, B = (512, 112948)",1,0
+E1,deep-high:1024,,"equal reads, read bytes and differences; reads = R; read bytes = B","(2048, 844471, 1024) (2048, 844471, 1024) R, B = (2048, 844471)",1,0
+E1,deep-high:4096,,"equal reads, read bytes and differences; reads = R; read bytes = B","(8192, 9668803, 4096) (8192, 9668803, 4096) R, B = (8192, 9668803)",1,0
+E1,deep-low:256,,"equal reads, read bytes and differences; reads = R; read bytes = B","(512, 112948, 256) (512, 112948, 256) R, B = (512, 112948)",1,0
+E1,deep-low:1024,,"equal reads, read bytes and differences; reads = R; read bytes = B","(2048, 844471, 1024) (2048, 844471, 1024) R, B = (2048, 844471)",1,0
+E1,deep-low:4096,,"equal reads, read bytes and differences; reads = R; read bytes = B","(8192, 9668803, 4096) (8192, 9668803, 4096) R, B = (8192, 9668803)",1,0
+E1,balanced:2,,"equal reads, read bytes and differences; reads = R; read bytes = B","(274, 58905, 256) (274, 58905, 256) R, B = (274, 58905)",1,0
+E1,balanced:3,,"equal reads, read bytes and differences; reads = R; read bytes = B","(4370, 946457, 4096) (4370, 946457, 4096) R, B = (4370, 946457)",1,0
+E1,balanced:4,,"equal reads, read bytes and differences; reads = R; read bytes = B","(69906, 15208729, 65536) (69906, 15208729, 65536) R, B = (69906, 15208729)",1,0
+E1,sparse:2,,"equal reads, read bytes and differences; reads = R; read bytes = B","(98, 34542, 16) (98, 34542, 16) R, B = (98, 34542)",1,0
+E1,sparse:3,,"equal reads, read bytes and differences; reads = R; read bytes = B","(130, 57166, 16) (130, 57166, 16) R, B = (130, 57166)",1,0
+E1,sparse:4,,"equal reads, read bytes and differences; reads = R; read bytes = B","(162, 79790, 16) (162, 79790, 16) R, B = (162, 79790)",1,0
+E1,whole:2,,"equal reads, read bytes and differences; reads = R; read bytes = B","(1058, 192462, 256) (1058, 192462, 256) R, B = (1058, 192462)",1,0
+E1,whole:3,,"equal reads, read bytes and differences; reads = R; read bytes = B","(16930, 3088846, 4096) (16930, 3088846, 4096) R, B = (16930, 3088846)",1,0
+E1,whole:4,,"equal reads, read bytes and differences; reads = R; read bytes = B","(270882, 49553870, 65536) (270882, 49553870, 65536) R, B = (270882, 49553870)",1,0
+E1,long-key:1024,,"equal reads, read bytes and differences; reads = R; read bytes = B","(98, 35102, 16) (98, 35102, 16) R, B = (98, 35102)",1,0
+E1,long-key:32768,,"equal reads, read bytes and differences; reads = R; read bytes = B","(98, 35102, 16) (98, 35102, 16) R, B = (98, 35102)",1,0
+E1,long-key:1048576,,"equal reads, read bytes and differences; reads = R; read bytes = B","(98, 35102, 16) (98, 35102, 16) R, B = (98, 35102)",1,0
+E1,memory:65536,,"equal reads, read bytes and differences; reads = R; read bytes = B","(65794, 6453892, 65536) (65794, 6453892, 65536) R, B = (65794, 6453892)",1,0
+E2,wide:32,frame,reserved frames = L + 1; reserved path = L; peak frames <= L + 1,"(133, 132, 4) L = 132",1,0
+E2,wide:64,frame,reserved frames = L + 1; reserved path = L; peak frames <= L + 1,"(133, 132, 4) L = 132",1,0
+E2,wide:127,frame,reserved frames = L + 1; reserved path = L; peak frames <= L + 1,"(133, 132, 4) L = 132",1,0
+E2,deep-high:256,frame,reserved frames = L + 1; reserved path = L; peak frames <= L + 1,"(641, 640, 257) L = 640",1,0
+E2,deep-high:1024,frame,reserved frames = L + 1; reserved path = L; peak frames <= L + 1,"(2177, 2176, 1025) L = 2176",1,0
+E2,deep-high:4096,frame,reserved frames = L + 1; reserved path = L; peak frames <= L + 1,"(8321, 8320, 4097) L = 8320",1,0
+E2,deep-low:256,frame,reserved frames = L + 1; reserved path = L; peak frames <= L + 1,"(641, 640, 257) L = 640",1,0
+E2,deep-low:1024,frame,reserved frames = L + 1; reserved path = L; peak frames <= L + 1,"(2177, 2176, 1025) L = 2176",1,0
+E2,deep-low:4096,frame,reserved frames = L + 1; reserved path = L; peak frames <= L + 1,"(8321, 8320, 4097) L = 8320",1,0
+E2,balanced:2,frame,reserved frames = L + 1; reserved path = L; peak frames <= L + 1,"(133, 132, 4) L = 132",1,0
+E2,balanced:3,frame,reserved frames = L + 1; reserved path = L; peak frames <= L + 1,"(135, 134, 5) L = 134",1,0
+E2,balanced:4,frame,reserved frames = L + 1; reserved path = L; peak frames <= L + 1,"(137, 136, 6) L = 136",1,0
+E2,sparse:2,frame,reserved frames = L + 1; reserved path = L; peak frames <= L + 1,"(133, 132, 4) L = 132",1,0
+E2,sparse:3,frame,reserved frames = L + 1; reserved path = L; peak frames <= L + 1,"(135, 134, 5) L = 134",1,0
+E2,sparse:4,frame,reserved frames = L + 1; reserved path = L; peak frames <= L + 1,"(137, 136, 6) L = 136",1,0
+E2,whole:2,frame,reserved frames = L + 1; reserved path = L; peak frames <= L + 1,"(133, 132, 4) L = 132",1,0
+E2,whole:3,frame,reserved frames = L + 1; reserved path = L; peak frames <= L + 1,"(135, 134, 5) L = 134",1,0
+E2,whole:4,frame,reserved frames = L + 1; reserved path = L; peak frames <= L + 1,"(137, 136, 6) L = 136",1,0
+E2,long-key:1024,frame,reserved frames = L + 1; reserved path = L; peak frames <= L + 1,"(2177, 2176, 4) L = 2176",1,0
+E2,long-key:32768,frame,reserved frames = L + 1; reserved path = L; peak frames <= L + 1,"(65665, 65664, 4) L = 65664",1,0
+E2,long-key:1048576,frame,reserved frames = L + 1; reserved path = L; peak frames <= L + 1,"(2097281, 2097280, 4) L = 2097280",1,0
+E2,memory:65536,frame,reserved frames = L + 1; reserved path = L; peak frames <= L + 1,"(3, 2, 3) L = 2",1,0
+E3,wide:32,frame,peak frames as predicted for the shape,4 predicted 4,1,0
+E3,wide:64,frame,peak frames as predicted for the shape,4 predicted 4,1,0
+E3,wide:127,frame,peak frames as predicted for the shape,4 predicted 4,1,0
+E3,deep-high:256,frame,peak frames as predicted for the shape,257 predicted 257,1,0
+E3,deep-high:1024,frame,peak frames as predicted for the shape,1025 predicted 1025,1,0
+E3,deep-high:4096,frame,peak frames as predicted for the shape,4097 predicted 4097,1,0
+E3,deep-low:256,frame,peak frames as predicted for the shape,257 predicted 257,1,0
+E3,deep-low:1024,frame,peak frames as predicted for the shape,1025 predicted 1025,1,0
+E3,deep-low:4096,frame,peak frames as predicted for the shape,4097 predicted 4097,1,0
+E3,balanced:2,frame,peak frames as predicted for the shape,4 predicted 4,1,0
+E3,balanced:3,frame,peak frames as predicted for the shape,5 predicted 5,1,0
+E3,balanced:4,frame,peak frames as predicted for the shape,6 predicted 6,1,0
+E3,memory:65536,frame,peak frames as predicted for the shape,3 predicted 3,1,0
+E4,wide:32,worklist,peak pending items as predicted for the shape,63 predicted 63,1,0
+E4,wide:64,worklist,peak pending items as predicted for the shape,127 predicted 127,1,0
+E4,wide:127,worklist,peak pending items as predicted for the shape,253 predicted 253,1,0
+E4,deep-high:256,worklist,peak pending items as predicted for the shape,256 predicted 256,1,0
+E4,deep-high:1024,worklist,peak pending items as predicted for the shape,1024 predicted 1024,1,0
+E4,deep-high:4096,worklist,peak pending items as predicted for the shape,4096 predicted 4096,1,0
+E4,deep-low:256,worklist,peak pending items as predicted for the shape,2 predicted 2,1,0
+E4,deep-low:1024,worklist,peak pending items as predicted for the shape,2 predicted 2,1,0
+E4,deep-low:4096,worklist,peak pending items as predicted for the shape,2 predicted 2,1,0
+E4,balanced:2,worklist,peak pending items as predicted for the shape,31 predicted 31,1,0
+E4,balanced:3,worklist,peak pending items as predicted for the shape,46 predicted 46,1,0
+E4,balanced:4,worklist,peak pending items as predicted for the shape,61 predicted 61,1,0
+E4,memory:65536,worklist,peak pending items as predicted for the shape,511 predicted 511,1,0
+E5,wide:32,,"frames <= min(h_F + h_T, P + 1); items <= 1 + 255 (h_F + h_T)","(4, 63) bounds (4, 1021)",1,0
+E5,wide:64,,"frames <= min(h_F + h_T, P + 1); items <= 1 + 255 (h_F + h_T)","(4, 127) bounds (4, 1021)",1,0
+E5,wide:127,,"frames <= min(h_F + h_T, P + 1); items <= 1 + 255 (h_F + h_T)","(4, 253) bounds (4, 1021)",1,0
+E5,deep-high:256,,"frames <= min(h_F + h_T, P + 1); items <= 1 + 255 (h_F + h_T)","(257, 256) bounds (257, 65536)",1,0
+E5,deep-high:1024,,"frames <= min(h_F + h_T, P + 1); items <= 1 + 255 (h_F + h_T)","(1025, 1024) bounds (1025, 261376)",1,0
+E5,deep-high:4096,,"frames <= min(h_F + h_T, P + 1); items <= 1 + 255 (h_F + h_T)","(4097, 4096) bounds (4097, 1044736)",1,0
+E5,deep-low:256,,"frames <= min(h_F + h_T, P + 1); items <= 1 + 255 (h_F + h_T)","(257, 2) bounds (257, 65536)",1,0
+E5,deep-low:1024,,"frames <= min(h_F + h_T, P + 1); items <= 1 + 255 (h_F + h_T)","(1025, 2) bounds (1025, 261376)",1,0
+E5,deep-low:4096,,"frames <= min(h_F + h_T, P + 1); items <= 1 + 255 (h_F + h_T)","(4097, 2) bounds (4097, 1044736)",1,0
+E5,balanced:2,,"frames <= min(h_F + h_T, P + 1); items <= 1 + 255 (h_F + h_T)","(4, 31) bounds (4, 1021)",1,0
+E5,balanced:3,,"frames <= min(h_F + h_T, P + 1); items <= 1 + 255 (h_F + h_T)","(5, 46) bounds (5, 1276)",1,0
+E5,balanced:4,,"frames <= min(h_F + h_T, P + 1); items <= 1 + 255 (h_F + h_T)","(6, 61) bounds (6, 1531)",1,0
+E5,sparse:2,,"frames <= min(h_F + h_T, P + 1); items <= 1 + 255 (h_F + h_T)","(4, 16) bounds (7, 1786)",1,0
+E5,sparse:3,,"frames <= min(h_F + h_T, P + 1); items <= 1 + 255 (h_F + h_T)","(5, 16) bounds (9, 2296)",1,0
+E5,sparse:4,,"frames <= min(h_F + h_T, P + 1); items <= 1 + 255 (h_F + h_T)","(6, 16) bounds (11, 2806)",1,0
+E5,whole:2,,"frames <= min(h_F + h_T, P + 1); items <= 1 + 255 (h_F + h_T)","(4, 31) bounds (7, 1786)",1,0
+E5,whole:3,,"frames <= min(h_F + h_T, P + 1); items <= 1 + 255 (h_F + h_T)","(5, 46) bounds (9, 2296)",1,0
+E5,whole:4,,"frames <= min(h_F + h_T, P + 1); items <= 1 + 255 (h_F + h_T)","(6, 61) bounds (11, 2806)",1,0
+E5,long-key:1024,,"frames <= min(h_F + h_T, P + 1); items <= 1 + 255 (h_F + h_T)","(4, 16) bounds (7, 1786)",1,0
+E5,long-key:32768,,"frames <= min(h_F + h_T, P + 1); items <= 1 + 255 (h_F + h_T)","(4, 16) bounds (7, 1786)",1,0
+E5,long-key:1048576,,"frames <= min(h_F + h_T, P + 1); items <= 1 + 255 (h_F + h_T)","(4, 16) bounds (7, 1786)",1,0
+E5,memory:65536,,"frames <= min(h_F + h_T, P + 1); items <= 1 + 255 (h_F + h_T)","(3, 511) bounds (3, 1021)",1,0
+M1,wide:32,frame,88 (L + 1) + L <= m <= 88 (L + 1) + L + (h_F + h_T + 2) n,"15246 in [11836, 21382]",1,0
+M1,wide:64,frame,88 (L + 1) + L <= m <= 88 (L + 1) + L + (h_F + h_T + 2) n,"17358 in [11836, 27718]",1,0
+M1,wide:127,frame,88 (L + 1) + L <= m <= 88 (L + 1) + L + (h_F + h_T + 2) n,"22398 in [11836, 42838]",1,0
+M1,deep-high:256,frame,88 (L + 1) + L <= m <= 88 (L + 1) + L + (h_F + h_T + 2) n,"91201 in [57048, 170490]",1,0
+M1,deep-high:1024,frame,88 (L + 1) + L <= m <= 88 (L + 1) + L + (h_F + h_T + 2) n,"330049 in [193752, 1432314]",1,0
+M1,deep-high:4096,frame,88 (L + 1) + L <= m <= 88 (L + 1) + L + (h_F + h_T + 2) n,"1285441 in [740568, 18276090]",1,0
+M1,deep-low:256,frame,88 (L + 1) + L <= m <= 88 (L + 1) + L + (h_F + h_T + 2) n,"91201 in [57048, 170490]",1,0
+M1,deep-low:1024,frame,88 (L + 1) + L <= m <= 88 (L + 1) + L + (h_F + h_T + 2) n,"330049 in [193752, 1432314]",1,0
+M1,deep-low:4096,frame,88 (L + 1) + L <= m <= 88 (L + 1) + L + (h_F + h_T + 2) n,"1285441 in [740568, 18276090]",1,0
+M1,balanced:2,frame,88 (L + 1) + L <= m <= 88 (L + 1) + L + (h_F + h_T + 2) n,"13486 in [11836, 16102]",1,0
+M1,balanced:3,frame,88 (L + 1) + L <= m <= 88 (L + 1) + L + (h_F + h_T + 2) n,"14371 in [12014, 16991]",1,0
+M1,balanced:4,frame,88 (L + 1) + L <= m <= 88 (L + 1) + L + (h_F + h_T + 2) n,"15256 in [12192, 17880]",1,0
+M1,sparse:2,frame,88 (L + 1) + L <= m <= 88 (L + 1) + L + (h_F + h_T + 2) n,"15167 in [11836, 18235]",1,0
+M1,sparse:3,frame,88 (L + 1) + L <= m <= 88 (L + 1) + L + (h_F + h_T + 2) n,"16759 in [12014, 19835]",1,0
+M1,sparse:4,frame,88 (L + 1) + L <= m <= 88 (L + 1) + L + (h_F + h_T + 2) n,"18351 in [12192, 21435]",1,0
+M1,whole:2,frame,88 (L + 1) + L <= m <= 88 (L + 1) + L + (h_F + h_T + 2) n,"15167 in [11836, 18235]",1,0
+M1,whole:3,frame,88 (L + 1) + L <= m <= 88 (L + 1) + L + (h_F + h_T + 2) n,"16759 in [12014, 19835]",1,0
+M1,whole:4,frame,88 (L + 1) + L <= m <= 88 (L + 1) + L + (h_F + h_T + 2) n,"18351 in [12192, 21435]",1,0
+M1,long-key:1024,frame,88 (L + 1) + L <= m <= 88 (L + 1) + L + (h_F + h_T + 2) n,"197643 in [193752, 202671]",1,0
+M1,long-key:32768,frame,88 (L + 1) + L <= m <= 88 (L + 1) + L + (h_F + h_T + 2) n,"5848075 in [5844184, 5853103]",1,0
+M1,long-key:1048576,frame,88 (L + 1) + L <= m <= 88 (L + 1) + L + (h_F + h_T + 2) n,"186661899 in [186658008, 186666927]",1,0
+M1,memory:65536,frame,88 (L + 1) + L <= m <= 88 (L + 1) + L + (h_F + h_T + 2) n,"266 in [266, 62198]",1,0
+M2,wide:32,worklist,104 W + P <= m <= 104 W + P + 3 n,"8325 in [6684, 11457]",1,0
+M2,wide:64,worklist,104 W + P <= m <= 104 W + P + 3 n,"16037 in [13340, 21281]",1,0
+M2,wide:127,worklist,104 W + P <= m <= 104 W + P + 3 n,"31661 in [26444, 41945]",1,0
+M2,deep-high:256,worklist,104 W + P <= m <= 104 W + P + 3 n,"27702 in [27264, 28578]",1,0
+M2,deep-high:1024,worklist,104 W + P <= m <= 104 W + P + 3 n,"109878 in [108672, 112290]",1,0
+M2,deep-high:4096,worklist,104 W + P <= m <= 104 W + P + 3 n,"438582 in [434304, 447138]",1,0
+M2,deep-low:256,worklist,104 W + P <= m <= 104 W + P + 3 n,"1286 in [848, 2162]",1,0
+M2,deep-low:1024,worklist,104 W + P <= m <= 104 W + P + 3 n,"3590 in [2384, 6002]",1,0
+M2,deep-low:4096,worklist,104 W + P <= m <= 104 W + P + 3 n,"12806 in [8528, 21362]",1,0
+M2,balanced:2,worklist,104 W + P <= m <= 104 W + P + 3 n,"4117 in [3356, 5489]",1,0
+M2,balanced:3,worklist,104 W + P <= m <= 104 W + P + 3 n,"5679 in [4918, 7051]",1,0
+M2,balanced:4,worklist,104 W + P <= m <= 104 W + P + 3 n,"7241 in [6480, 8613]",1,0
+M2,sparse:2,worklist,104 W + P <= m <= 104 W + P + 3 n,"3218 in [1796, 3929]",1,0
+M2,sparse:3,worklist,104 W + P <= m <= 104 W + P + 3 n,"3220 in [1798, 3931]",1,0
+M2,sparse:4,worklist,104 W + P <= m <= 104 W + P + 3 n,"3222 in [1800, 3933]",1,0
+M2,whole:2,worklist,104 W + P <= m <= 104 W + P + 3 n,"4778 in [3356, 5489]",1,0
+M2,whole:3,worklist,104 W + P <= m <= 104 W + P + 3 n,"6340 in [4918, 7051]",1,0
+M2,whole:4,worklist,104 W + P <= m <= 104 W + P + 3 n,"7902 in [6480, 8613]",1,0
+M2,long-key:1024,worklist,104 W + P <= m <= 104 W + P + 3 n,"3778 in [1796, 4769]",1,0
+M2,long-key:32768,worklist,104 W + P <= m <= 104 W + P + 3 n,"3778 in [1796, 4769]",1,0
+M2,long-key:1048576,worklist,104 W + P <= m <= 104 W + P + 3 n,"3778 in [1796, 4769]",1,0
+M2,memory:65536,worklist,104 W + P <= m <= 104 W + P + 3 n,"53146 in [53146, 84112]",1,0
+M3,memory:65536,frame,m = 266 in 2 allocations,"(266, 2)",1,0
+M3,memory:65536,worklist,m = 53146 in 2 allocations,"(53146, 2)",1,0
+M4,wide:32,frame,allocations = R + 2,1060 R = 1058,1,0
+M4,wide:64,frame,allocations = R + 2,4164 R = 4162,1,0
+M4,wide:127,frame,allocations = R + 2,16260 R = 16258,1,0
+M4,deep-high:256,frame,allocations = R + 2,514 R = 512,1,0
+M4,deep-high:1024,frame,allocations = R + 2,2050 R = 2048,1,0
+M4,deep-high:4096,frame,allocations = R + 2,8194 R = 8192,1,0
+M4,deep-low:256,frame,allocations = R + 2,514 R = 512,1,0
+M4,deep-low:1024,frame,allocations = R + 2,2050 R = 2048,1,0
+M4,deep-low:4096,frame,allocations = R + 2,8194 R = 8192,1,0
+M4,balanced:2,frame,allocations = R + 2,276 R = 274,1,0
+M4,balanced:3,frame,allocations = R + 2,4372 R = 4370,1,0
+M4,balanced:4,frame,allocations = R + 2,69908 R = 69906,1,0
+M4,sparse:2,frame,allocations = R + 2,100 R = 98,1,0
+M4,sparse:3,frame,allocations = R + 2,132 R = 130,1,0
+M4,sparse:4,frame,allocations = R + 2,164 R = 162,1,0
+M4,whole:2,frame,allocations = R + 2,1060 R = 1058,1,0
+M4,whole:3,frame,allocations = R + 2,16932 R = 16930,1,0
+M4,whole:4,frame,allocations = R + 2,270884 R = 270882,1,0
+M4,long-key:1024,frame,allocations = R + 2,100 R = 98,1,0
+M4,long-key:32768,frame,allocations = R + 2,100 R = 98,1,0
+M4,long-key:1048576,frame,allocations = R + 2,100 R = 98,1,0
+M4,wide:32,worklist,allocations = R + 2,1060 R = 1058,1,0
+M4,wide:64,worklist,allocations = R + 2,4164 R = 4162,1,0
+M4,wide:127,worklist,allocations = R + 2,16260 R = 16258,1,0
+M4,deep-high:256,worklist,allocations = R + 2,514 R = 512,1,0
+M4,deep-high:1024,worklist,allocations = R + 2,2050 R = 2048,1,0
+M4,deep-high:4096,worklist,allocations = R + 2,8194 R = 8192,1,0
+M4,deep-low:256,worklist,allocations = R + 2,514 R = 512,1,0
+M4,deep-low:1024,worklist,allocations = R + 2,2050 R = 2048,1,0
+M4,deep-low:4096,worklist,allocations = R + 2,8194 R = 8192,1,0
+M4,balanced:2,worklist,allocations = R + 2,276 R = 274,1,0
+M4,balanced:3,worklist,allocations = R + 2,4372 R = 4370,1,0
+M4,balanced:4,worklist,allocations = R + 2,69908 R = 69906,1,0
+M4,sparse:2,worklist,allocations = R + 2,100 R = 98,1,0
+M4,sparse:3,worklist,allocations = R + 2,132 R = 130,1,0
+M4,sparse:4,worklist,allocations = R + 2,164 R = 162,1,0
+M4,whole:2,worklist,allocations = R + 2,1060 R = 1058,1,0
+M4,whole:3,worklist,allocations = R + 2,16932 R = 16930,1,0
+M4,whole:4,worklist,allocations = R + 2,270884 R = 270882,1,0
+M4,long-key:1024,worklist,allocations = R + 2,100 R = 98,1,0
+M4,long-key:32768,worklist,allocations = R + 2,100 R = 98,1,0
+M4,long-key:1048576,worklist,allocations = R + 2,100 R = 98,1,0
+G1,wide:*,frame,"time exponent in [min(e_R, e_B) - 0.10, max(e_R, e_B) + 0.15]","0.9929 in [0.8838, 1.1410]",1,0
+G1,wide:*,worklist,"time exponent in [min(e_R, e_B) - 0.10, max(e_R, e_B) + 0.15]","0.9957 in [0.8838, 1.1410]",1,0
+G1,deep-high:*,frame,"time exponent in [min(e_R, e_B) - 0.10, max(e_R, e_B) + 0.15]","1.1628 in [0.9000, 1.7549]",1,0
+G2,deep-high:*,frame,"heap exponent in [0.95, 1.05]",0.9543,1,0
+G1,deep-high:*,worklist,"time exponent in [min(e_R, e_B) - 0.10, max(e_R, e_B) + 0.15]","1.1735 in [0.9000, 1.7549]",1,0
+G3,deep-high:*,worklist,"heap exponent in [0.95, 1.05]",0.9962,1,0
+G1,deep-low:*,frame,"time exponent in [min(e_R, e_B) - 0.10, max(e_R, e_B) + 0.15]","1.1675 in [0.9000, 1.7549]",1,0
+G2,deep-low:*,frame,"heap exponent in [0.95, 1.05]",0.9543,1,0
+G1,deep-low:*,worklist,"time exponent in [min(e_R, e_B) - 0.10, max(e_R, e_B) + 0.15]","1.1752 in [0.9000, 1.7549]",1,0
+G1,balanced:*,frame,"time exponent in [min(e_R, e_B) - 0.10, max(e_R, e_B) + 0.15]","1.0362 in [0.8994, 1.1515]",1,0
+G1,balanced:*,worklist,"time exponent in [min(e_R, e_B) - 0.10, max(e_R, e_B) + 0.15]","1.0381 in [0.8994, 1.1515]",1,0
+G1,sparse:*,frame,"time exponent in [min(e_R, e_B) - 0.10, max(e_R, e_B) + 0.15]","0.1221 in [-0.0094, 0.3010]",1,0
+G1,sparse:*,worklist,"time exponent in [min(e_R, e_B) - 0.10, max(e_R, e_B) + 0.15]","0.1160 in [-0.0094, 0.3010]",1,0
+G1,whole:*,frame,"time exponent in [min(e_R, e_B) - 0.10, max(e_R, e_B) + 0.15]","1.0678 in [0.9000, 1.1510]",1,0
+G1,whole:*,worklist,"time exponent in [min(e_R, e_B) - 0.10, max(e_R, e_B) + 0.15]","1.0688 in [0.9000, 1.1510]",1,0
+G1,long-key:*,frame,"time exponent in [min(e_R, e_B) - 0.10, max(e_R, e_B) + 0.15]","0.0088 in [-0.1000, 0.1500]",1,0
+G2,long-key:*,frame,"heap exponent in [0.98, 1.02]",0.9971,1,0
+G1,long-key:*,worklist,"time exponent in [min(e_R, e_B) - 0.10, max(e_R, e_B) + 0.15]","0.0001 in [-0.1000, 0.1500]",1,0
+G3,deep-low:256,worklist,m <= 4 k + 1024,1286,1,0
+G3,deep-low:1024,worklist,m <= 4 k + 1024,3590,1,0
+G3,deep-low:4096,worklist,m <= 4 k + 1024,12806,1,0
+G3,long-key:*,worklist,m differs by at most 64 bytes between the sizes,"[3778, 3778, 3778]",1,0
+R1,wide:32,,time ratio frame/worklist in the predicted range,"1.0330 (99 % interval 1.0236 to 1.0409) in [0.9, 1.1]",1,0
+R1,wide:64,,time ratio frame/worklist in the predicted range,"1.0267 (99 % interval 1.0215 to 1.0296) in [0.9, 1.1]",1,0
+R1,wide:127,,time ratio frame/worklist in the predicted range,"1.0257 (99 % interval 1.0130 to 1.0323) in [0.9, 1.1]",1,0
+R1,deep-high:256,,time ratio frame/worklist in the predicted range,"1.0532 (99 % interval 1.0404 to 1.0635) in [0.9, 1.15]",1,0
+R1,deep-high:1024,,time ratio frame/worklist in the predicted range,"1.0321 (99 % interval 1.0272 to 1.0362) in [0.9, 1.15]",1,0
+R1,deep-high:4096,,time ratio frame/worklist in the predicted range,"1.0238 (99 % interval 1.0132 to 1.0264) in [0.9, 1.15]",1,0
+R1,deep-low:256,,time ratio frame/worklist in the predicted range,"1.0447 (99 % interval 1.0357 to 1.0606) in [0.9, 1.15]",1,0
+R1,deep-low:1024,,time ratio frame/worklist in the predicted range,"1.0325 (99 % interval 1.0255 to 1.0359) in [0.9, 1.15]",1,0
+R1,deep-low:4096,,time ratio frame/worklist in the predicted range,"1.0256 (99 % interval 1.0199 to 1.0272) in [0.9, 1.15]",1,0
+R1,balanced:2,,time ratio frame/worklist in the predicted range,"1.0307 (99 % interval 1.0211 to 1.0384) in [0.9, 1.1]",1,0
+R1,balanced:3,,time ratio frame/worklist in the predicted range,"1.0240 (99 % interval 1.0168 to 1.0300) in [0.9, 1.1]",1,0
+R1,balanced:4,,time ratio frame/worklist in the predicted range,"1.0239 (99 % interval 0.9801 to 1.0627) in [0.9, 1.1]",1,0
+R1,sparse:2,,time ratio frame/worklist in the predicted range,"1.0610 (99 % interval 1.0584 to 1.0672) in [0.9, 1.1]",1,0
+R1,sparse:3,,time ratio frame/worklist in the predicted range,"1.0787 (99 % interval 1.0751 to 1.0815) in [0.9, 1.1]",1,0
+R1,sparse:4,,time ratio frame/worklist in the predicted range,"1.0916 (99 % interval 1.0871 to 1.1259) in [0.9, 1.1]",1,0
+R1,whole:2,,time ratio frame/worklist in the predicted range,"1.0260 (99 % interval 0.9944 to 1.0373) in [0.9, 1.1]",1,0
+R1,whole:3,,time ratio frame/worklist in the predicted range,"1.0230 (99 % interval 1.0172 to 1.0259) in [0.9, 1.1]",1,0
+R1,whole:4,,time ratio frame/worklist in the predicted range,"1.0107 (99 % interval 0.9973 to 1.0356) in [0.9, 1.1]",1,0
+R1,long-key:1024,,time ratio frame/worklist in the predicted range,"1.0645 (99 % interval 1.0588 to 1.0692) in [0.9, 1.1]",1,0
+R1,long-key:32768,,time ratio frame/worklist in the predicted range,"1.0616 (99 % interval 1.0570 to 1.0673) in [0.9, 1.1]",1,0
+R1,long-key:1048576,,time ratio frame/worklist in the predicted range,"1.1275 (99 % interval 1.1231 to 1.1405) in [0.95, 1.5]",1,0
+R1,memory:65536,,time ratio frame/worklist in the predicted range,"1.2234 (99 % interval 1.2198 to 1.2266) in [1.0, 1.15]",1,1
+R2,wide:32,,heap ratio above 1.3,1.8314,1,0
+R2,wide:127,,heap ratio below 0.9,0.7074,1,0
+R2,wide:*,,heap ratio decreasing in b,"[1.8314, 1.0824, 0.7074]",1,0
+R2,deep-high:256,,heap ratio in the predicted range,"3.2922 in [2.3, 3.8]",1,0
+R2,deep-high:1024,,heap ratio in the predicted range,"3.0038 in [2.3, 3.8]",1,0
+R2,deep-high:4096,,heap ratio in the predicted range,"2.9309 in [2.3, 3.8]",1,0
+R2,deep-low:256,,heap ratio in the predicted range,"70.9184 in [50.0, inf]",1,0
+R2,deep-low:1024,,heap ratio in the predicted range,"91.9357 in [50.0, inf]",1,0
+R2,deep-low:4096,,heap ratio in the predicted range,"100.3780 in [50.0, inf]",1,0
+R2,balanced:2,,heap ratio in the predicted range,"3.2757 in [1.7, 4.0]",1,0
+R2,balanced:3,,heap ratio in the predicted range,"2.5306 in [1.7, 4.0]",1,0
+R2,balanced:4,,heap ratio in the predicted range,"2.1069 in [1.7, 4.0]",1,0
+R2,sparse:2,,heap ratio in the predicted range,"4.7132 in [3.0, 7.0]",1,0
+R2,sparse:3,,heap ratio in the predicted range,"5.2047 in [3.0, 7.0]",1,0
+R2,sparse:4,,heap ratio in the predicted range,"5.6955 in [3.0, 7.0]",1,0
+R2,whole:2,,heap ratio in the predicted range,"3.1743 in [1.7, 4.0]",1,0
+R2,whole:3,,heap ratio in the predicted range,"2.6434 in [1.7, 4.0]",1,0
+R2,whole:4,,heap ratio in the predicted range,"2.3223 in [1.7, 4.0]",1,0
+R2,long-key:1024,,heap ratio at least 40,52.3142,1,0
+R2,long-key:*,,heap ratio increasing in V,"[52.3142, 1547.9288, 49407.5963]",1,0
+R2,memory:65536,,heap ratio = 266/53146,266/53146,1,0
+R3,wide:32,,heap ratio above 0.5,1.8314,1,0
+R3,wide:64,,heap ratio above 0.5,1.0824,1,0
+R3,wide:127,,heap ratio above 0.5,0.7074,1,0
+R3,deep-high:256,,heap ratio above 0.5,3.2922,1,0
+R3,deep-high:1024,,heap ratio above 0.5,3.0038,1,0
+R3,deep-high:4096,,heap ratio above 0.5,2.9309,1,0
+R3,deep-low:256,,heap ratio above 0.5,70.9184,1,0
+R3,deep-low:1024,,heap ratio above 0.5,91.9357,1,0
+R3,deep-low:4096,,heap ratio above 0.5,100.3780,1,0
+R3,balanced:2,,heap ratio above 0.5,3.2757,1,0
+R3,balanced:3,,heap ratio above 0.5,2.5306,1,0
+R3,balanced:4,,heap ratio above 0.5,2.1069,1,0
+R3,sparse:2,,heap ratio above 0.5,4.7132,1,0
+R3,sparse:3,,heap ratio above 0.5,5.2047,1,0
+R3,sparse:4,,heap ratio above 0.5,5.6955,1,0
+R3,whole:2,,heap ratio above 0.5,3.1743,1,0
+R3,whole:3,,heap ratio above 0.5,2.6434,1,0
+R3,whole:4,,heap ratio above 0.5,2.3223,1,0
+R3,long-key:1024,,heap ratio above 0.5,52.3142,1,0
+R3,long-key:32768,,heap ratio above 0.5,1547.9288,1,0
+R3,long-key:1048576,,heap ratio above 0.5,49407.5963,1,0
+V1,wide:32,frame,VmHWM after the first walk - VmRSS before it < 4 MiB,458752,1,0
+V1,wide:64,frame,VmHWM after the first walk - VmRSS before it < 4 MiB,462848,1,0
+V1,wide:127,frame,VmHWM after the first walk - VmRSS before it < 4 MiB,458752,1,0
+V1,deep-high:256,frame,VmHWM after the first walk - VmRSS before it < 4 MiB,503808,1,0
+V1,deep-high:1024,frame,VmHWM after the first walk - VmRSS before it < 4 MiB,634880,1,0
+V1,deep-high:4096,frame,VmHWM after the first walk - VmRSS before it < 4 MiB,1167360,1,0
+V1,deep-low:256,frame,VmHWM after the first walk - VmRSS before it < 4 MiB,495616,1,0
+V1,deep-low:1024,frame,VmHWM after the first walk - VmRSS before it < 4 MiB,593920,1,0
+V1,deep-low:4096,frame,VmHWM after the first walk - VmRSS before it < 4 MiB,1331200,1,0
+V1,balanced:2,frame,VmHWM after the first walk - VmRSS before it < 4 MiB,397312,1,0
+V1,balanced:3,frame,VmHWM after the first walk - VmRSS before it < 4 MiB,462848,1,0
+V1,balanced:4,frame,VmHWM after the first walk - VmRSS before it < 4 MiB,425984,1,0
+V1,sparse:2,frame,VmHWM after the first walk - VmRSS before it < 4 MiB,466944,1,0
+V1,sparse:3,frame,VmHWM after the first walk - VmRSS before it < 4 MiB,466944,1,0
+V1,sparse:4,frame,VmHWM after the first walk - VmRSS before it < 4 MiB,462848,1,0
+V1,whole:2,frame,VmHWM after the first walk - VmRSS before it < 4 MiB,491520,1,0
+V1,whole:3,frame,VmHWM after the first walk - VmRSS before it < 4 MiB,466944,1,0
+V1,whole:4,frame,VmHWM after the first walk - VmRSS before it < 4 MiB,704512,1,0
+V1,long-key:1024,frame,VmHWM after the first walk - VmRSS before it < 4 MiB,462848,1,0
+V1,long-key:32768,frame,VmHWM after the first walk - VmRSS before it < 4 MiB,458752,1,0
+V1,long-key:1048576,frame,VmHWM after the first walk - VmRSS before it < 4 MiB,2547712,1,0
+V1,memory:65536,frame,VmHWM after the first walk - VmRSS before it < 4 MiB,843776,1,0
+V1,wide:32,worklist,VmHWM after the first walk - VmRSS before it < 4 MiB,266240,1,0
+V1,wide:64,worklist,VmHWM after the first walk - VmRSS before it < 4 MiB,274432,1,0
+V1,wide:127,worklist,VmHWM after the first walk - VmRSS before it < 4 MiB,245760,1,0
+V1,deep-high:256,worklist,VmHWM after the first walk - VmRSS before it < 4 MiB,286720,1,0
+V1,deep-high:1024,worklist,VmHWM after the first walk - VmRSS before it < 4 MiB,331776,1,0
+V1,deep-high:4096,worklist,VmHWM after the first walk - VmRSS before it < 4 MiB,688128,1,0
+V1,deep-low:256,worklist,VmHWM after the first walk - VmRSS before it < 4 MiB,245760,1,0
+V1,deep-low:1024,worklist,VmHWM after the first walk - VmRSS before it < 4 MiB,262144,1,0
+V1,deep-low:4096,worklist,VmHWM after the first walk - VmRSS before it < 4 MiB,262144,1,0
+V1,balanced:2,worklist,VmHWM after the first walk - VmRSS before it < 4 MiB,262144,1,0
+V1,balanced:3,worklist,VmHWM after the first walk - VmRSS before it < 4 MiB,249856,1,0
+V1,balanced:4,worklist,VmHWM after the first walk - VmRSS before it < 4 MiB,266240,1,0
+V1,sparse:2,worklist,VmHWM after the first walk - VmRSS before it < 4 MiB,262144,1,0
+V1,sparse:3,worklist,VmHWM after the first walk - VmRSS before it < 4 MiB,266240,1,0
+V1,sparse:4,worklist,VmHWM after the first walk - VmRSS before it < 4 MiB,262144,1,0
+V1,whole:2,worklist,VmHWM after the first walk - VmRSS before it < 4 MiB,266240,1,0
+V1,whole:3,worklist,VmHWM after the first walk - VmRSS before it < 4 MiB,266240,1,0
+V1,whole:4,worklist,VmHWM after the first walk - VmRSS before it < 4 MiB,270336,1,0
+V1,long-key:1024,worklist,VmHWM after the first walk - VmRSS before it < 4 MiB,266240,1,0
+V1,long-key:32768,worklist,VmHWM after the first walk - VmRSS before it < 4 MiB,262144,1,0
+V1,long-key:1048576,worklist,VmHWM after the first walk - VmRSS before it < 4 MiB,368640,1,0
+V1,memory:65536,worklist,VmHWM after the first walk - VmRSS before it < 4 MiB,913408,1,0

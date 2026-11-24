@@ -1,0 +1,144 @@
+@startuml state-difference-walk-memory
+' ============================================================================
+' What the two state-difference walks hold on the heap at one moment (task
+' 14599): the walk of a comb of four channels against the empty state, at the
+' moment when the deepest leaf has been read.
+'
+' Diagram type: an OBJECT DIAGRAM in three packages. The memory of a walk is a
+' fact about which objects exist together, so the figure freezes one moment
+' and draws the trie, the frame stack and the pending list side by side. A
+' sequence diagram would show the order of the reads, which is the same for
+' both walks and is not what distinguishes them.
+'
+' Colour convention:
+'   BLUE   #1565C0 / #BBDEFB  nodes on the path that is being walked, and the
+'                             frames that own their copies
+'   GREEN  #2E7D32 / #C8E6C9  the node that has just been read
+'   AMBER  #EF6C00 / #FFE0B2  siblings that are still to be walked, and the
+'                             pending items that name them
+'   GREY   #90A4AE / #ECEFF1  reserved and never written
+'   PURPLE #6A1B9A / #E1BEE7  the path buffer
+' ============================================================================
+skinparam backgroundColor #FAFAFA
+skinparam defaultFontName "DejaVu Sans"
+skinparam shadowing false
+skinparam ArrowThickness 1.4
+skinparam ObjectBorderColor #455A64
+skinparam NoteBorderColor #455A64
+skinparam PackageBorderColor #455A64
+skinparam PackageBackgroundColor #FFFFFF
+skinparam ranksep 26
+skinparam nodesep 30
+
+title <b>What each walk holds when the deepest leaf of a comb has been read</b>\nchannels a, ba, bba and bbba of a durable store against the empty state; both walks take children from the highest edge down
+
+package "The current state, data namespace" as trie {
+  object "root" as r #BBDEFB {
+    prefix: the magic and the datum kind
+    children at a and b
+  }
+  object "node b" as n1 #BBDEFB {
+    children at a and b
+  }
+  object "node bb" as n2 #BBDEFB {
+    children at a and b
+  }
+  object "leaf bbba" as l3 #C8E6C9 {
+    the rest of the key, one endpoint
+    read last
+  }
+  object "leaf a" as t0 #FFE0B2 {
+    not read yet
+  }
+  object "leaf ba" as t1 #FFE0B2 {
+    not read yet
+  }
+  object "leaf bba" as t2 #FFE0B2 {
+    not read yet
+  }
+  r -down-> n1 : <color:#1565C0>b</color>
+  r -right-> t0 : <color:#EF6C00>a</color>
+  n1 -down-> n2 : <color:#1565C0>b</color>
+  n1 -right-> t1 : <color:#EF6C00>a</color>
+  n2 -down-> l3 : <color:#1565C0>b</color>
+  n2 -right-> t2 : <color:#EF6C00>a</color>
+}
+
+package "Frame walk: one frame per node of the path, <latex>K = k + 1 = 5</latex>" as frames {
+  object "frame 5" as f5 #C8E6C9 {
+    owns the copy of leaf bbba
+    no child to take
+  }
+  object "frame 4" as f4 #BBDEFB {
+    owns the copy of node bb
+    next child: a
+  }
+  object "frame 3" as f3 #BBDEFB {
+    owns the copy of node b
+    next child: a
+  }
+  object "frame 2" as f2 #BBDEFB {
+    owns the copy of the root
+    next child: a
+  }
+  object "frame 1" as f1 #BBDEFB {
+    owns the empty root of the base
+    no child to take
+  }
+  object "reserved and never written" as fr #ECEFF1 {
+    <latex>L + 1 - 5</latex> frames of 88 bytes
+  }
+  object "path buffer" as fp #E1BEE7 {
+    <latex>L</latex> bytes reserved
+    <latex>P</latex> bytes written
+  }
+  note as nf #E3F2FD
+    <latex>m_F = 88\,(L + 1) + L + H_F</latex>
+    <latex>H_F</latex>: the five node copies, at most <latex>(h_F + h_T)\,n</latex>
+    The reservation follows the longest key of the
+    current state, <latex>89\,L + 88</latex> bytes, whatever
+    the walk goes on to read.
+  end note
+  f5 -down[hidden]-> f4
+  f4 -down[hidden]-> f3
+  f3 -down[hidden]-> f2
+  f2 -down[hidden]-> f1
+  f1 -down[hidden]-> fr
+  fr -down[hidden]-> fp
+  fp -down[hidden]-> nf
+}
+
+package "Worklist walk: one item per sibling still to be walked" as work {
+  object "leaf bbba, popped" as wl #C8E6C9 {
+    one copy, freed after the visit
+  }
+  object "item 3" as w3 #FFE0B2 {
+    names leaf bba by reference
+  }
+  object "item 2" as w2 #FFE0B2 {
+    names leaf ba by reference
+  }
+  object "item 1" as w1 #FFE0B2 {
+    names leaf a by reference
+  }
+  object "path buffer" as wp #E1BEE7 {
+    <latex>P</latex> bytes reserved
+    <latex>P</latex> bytes written
+  }
+  note as nw #FFF3E0
+    <latex>m_W = 104\,W + P + H_W</latex>, with <latex>H_W \le 3n</latex>
+    <latex>W = k = 4</latex> items were pending one step
+    earlier, when node bb had pushed both of its
+    children. With the deep child on the lower edge
+    each tooth is finished first, and <latex>W = 2</latex>.
+  end note
+  wl -down[hidden]-> w3
+  w3 -down[hidden]-> w2
+  w2 -down[hidden]-> w1
+  w1 -down[hidden]-> wp
+  wp -down[hidden]-> nw
+}
+
+trie -right[hidden]-> frames
+frames -right[hidden]-> work
+@enduml

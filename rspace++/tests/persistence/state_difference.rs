@@ -32,6 +32,8 @@ use crate::rspace::persistence::{
 use crate::rspace::rho_path::{RhoPathEncode, RhoPathV1};
 
 mod pre_frame_walk;
+#[cfg(target_os = "linux")]
+mod walk_measurement;
 
 type View = DurableAuthorityViewV1<Profile>;
 type Continuation = WaitingContinuation<String, String>;
