@@ -717,9 +717,10 @@ does not yet make a PathMap Bag the mutable residual search state.
 
 Checkpoints `bbe91b90f` and `3a70ddc58` generalize this lane without changing its verdict
 authority. The generated cursor and the reused one-walk canonical-bincode encoder now give every
-`MatchValue` variant an exact structural-plus-identity key. Dynamic `Receive` values decline an
-ordered residual query because their `binds` sequence is matched associatively-commutatively;
-ground receives can still take the exact-equality lane. A width-128 `Send` differential therefore
+`MatchValue` variant an exact structural-plus-identity key. At those checkpoints,
+dynamic `Receive` values declined an ordered residual query because their `binds`
+sequence is matched associatively-commutatively, and ground receives could still
+take the exact-equality lane. A width-128 `Send` differential therefore
 cuts 16,384 potential comparisons to 128 and produces the same 128 bindings as the frozen recursive
 oracle. When a target contains byte-identical occurrences, the augmenting search records the
 already-visited prefix of each identity as a `Bag` multiplicity and checks it as a subbag of the
@@ -727,6 +728,11 @@ target. Original positions remain ordering witnesses. When every target is disti
 position lane is strictly smaller and avoids a PathMap lookup that cannot compress any
 multiplicity; the target `Bag` remains authoritative in both cases. This is an explicit
 representation specialization, not an empirical cardinality cutoff.
+Since `2952bab78` dynamic `Receive` roots no longer decline: the `Receive` rows of the projection
+table (`rholang/src/rust/interpreter/matcher/projection_rules.rs`) project `binds` as an unordered
+sequence, compiled to the sequence header and one wildcard per bind, and the final root check of
+`compile_ordered_nested_query` (`rholang/src/rust/interpreter/matcher/match.rs`) admits `Receive`
+roots whether or not they are ground.
 
 Checkpoint `ad5d37a59` avoids rebuilding the exact identity of adjacent byte-identical normalized
 targets. The generated stack-safe total order is the proof gate: unlike Rholang's value-oriented
