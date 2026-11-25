@@ -34,6 +34,7 @@ use crate::rust::errors::CasperError;
 use crate::rust::genesis::genesis::Genesis;
 use crate::rust::storage::rnode_key_value_store_manager::rnode_db_mapping;
 use crate::rust::test_utils::util::genesis_builder::{GenesisBuilder, GenesisContext};
+use crate::rust::test_utils::util::rholang::durable_backend::with_selected_rspace_backend;
 use crate::rust::util::rholang::runtime_manager::RuntimeManager;
 
 static CACHED_GENESIS: OnceLock<Arc<Mutex<Option<GenesisContext>>>> = OnceLock::new();
@@ -227,7 +228,8 @@ pub fn mk_test_rnode_store_manager_with_scope(
         })
         .collect();
 
-    LmdbDirStoreManager::new(dir_path, db_mappings.into_iter().collect())
+    let manager = LmdbDirStoreManager::new(dir_path.clone(), db_mappings.into_iter().collect());
+    with_selected_rspace_backend(manager, &dir_path, scope_id.as_deref())
 }
 
 /// Creates a test store manager using a shared LMDB environment.
@@ -313,7 +315,8 @@ pub fn mk_test_rnode_store_manager_with_dual_scope(
         })
         .collect();
 
-    LmdbDirStoreManager::new(shared_path, db_mappings.into_iter().collect())
+    let manager = LmdbDirStoreManager::new(shared_path.clone(), db_mappings.into_iter().collect());
+    with_selected_rspace_backend(manager, &shared_path, Some(rspace_scope.as_str()))
 }
 
 /// Creates a test store manager with genesis data and shared RSpace scope.

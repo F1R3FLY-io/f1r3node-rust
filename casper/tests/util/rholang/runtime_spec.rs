@@ -8,6 +8,8 @@ use block_storage::rust::dag::block_dag_key_value_storage::InsertMode;
 use block_storage::rust::key_value_block_store::KeyValueBlockStore;
 use casper::rust::genesis::genesis::Genesis;
 use casper::rust::rholang::runtime::RuntimeOps;
+use casper::rust::test_utils::util::rholang::durable_backend::RSPACE_BACKEND_VARIABLE;
+use casper::rust::test_utils::util::rholang::resources as library_resources;
 use casper::rust::test_utils::util::rholang::resources::{
     create_persisted_temp_dir, mk_test_rnode_store_manager,
 };
@@ -19,6 +21,7 @@ use models::rust::block::state_hash::StateHash;
 use rholang::rust::interpreter::accounting::costs::Cost;
 use rholang::rust::interpreter::matcher::r#match::Matcher;
 use rholang::rust::interpreter::rho_runtime::{create_runtime_from_kv_store, RhoRuntime};
+use rspace_plus_plus::rspace::errors::RootError;
 use rspace_plus_plus::rspace::hashing::blake2b256_hash::Blake2b256Hash;
 use rspace_plus_plus::rspace::history::Either;
 use rspace_plus_plus::rspace::shared::in_mem_store_manager::InMemoryStoreManager;
@@ -28,6 +31,7 @@ use rspace_plus_plus::rspace::shared::key_value_store_manager::{
 use shared::rust::test_process::{run_child_probe, ProbeOutcome, ALLOW_EXPECTED_PROBE_CORE};
 
 use crate::util::genesis_builder::GenesisBuilder;
+use crate::util::rholang::resources;
 use crate::util::rholang::resources::{
     block_dag_storage_from_dyn, mk_dummy_casper_snapshot, mk_runtime_manager_at,
 };
@@ -271,4 +275,72 @@ async fn each_backend_reports_its_own_empty_state_hash() {
         lmdb_hash, durable_hash,
         "the two backends have different empty-state hashes"
     );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_durable_seam_serves_one_store_per_rspace_scope() {
+    type SingleScope = fn(String) -> Box<dyn KeyValueStoreManager>;
+    type DualScope = fn(String, String) -> Box<dyn KeyValueStoreManager>;
+    let fixture_copies: [(SingleScope, DualScope); 2] = [
+        (
+            library_resources::mk_test_rnode_store_manager_shared,
+            |node_scope: String, rspace_scope: String| -> Box<dyn KeyValueStoreManager> {
+                Box::new(
+                    library_resources::mk_test_rnode_store_manager_with_dual_scope(
+                        node_scope,
+                        rspace_scope,
+                    ),
+                )
+            },
+        ),
+        (
+            resources::mk_test_rnode_store_manager_shared,
+            |node_scope: String, rspace_scope: String| -> Box<dyn KeyValueStoreManager> {
+                Box::new(resources::mk_test_rnode_store_manager_with_dual_scope(
+                    node_scope,
+                    rspace_scope,
+                ))
+            },
+        ),
+    ];
+    for (single_scope, dual_scope) in fixture_copies {
+        let scope = resources::generate_scope_id();
+        let first = single_scope(scope.clone()).state_authority("rspace").await;
+        let second = dual_scope(resources::generate_scope_id(), scope)
+            .state_authority("rspace")
+            .await;
+        let other = single_scope(resources::generate_scope_id())
+            .state_authority("rspace")
+            .await;
+        let first_root = first
+            .as_ref()
+            .map(|authority| authority.current_verified_root());
+        match std::env::var(RSPACE_BACKEND_VARIABLE).as_deref() {
+            Ok("durable") => {
+                assert!(
+                    matches!(first_root, Ok(Err(RootError::BackendMismatch(_)))),
+                    "the fixture manager did not select the durable backend"
+                );
+                assert!(
+                    matches!(
+                        (&first, &second),
+                        (Ok(first), Ok(second)) if Arc::ptr_eq(first, second)
+                    ),
+                    "a second manager of the scope did not return the scope's durable authority"
+                );
+                assert!(
+                    matches!(
+                        (&first, &other),
+                        (Ok(first), Ok(other)) if !Arc::ptr_eq(first, other)
+                    ),
+                    "a manager of another scope returned the first scope's authority"
+                );
+            }
+            _ => assert!(
+                matches!(first_root, Ok(Ok(_))),
+                "the fixture manager did not serve the legacy backend although the variable \
+                 does not select the durable one"
+            ),
+        }
+    }
 }

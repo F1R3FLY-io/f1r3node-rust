@@ -17634,8 +17634,12 @@ then compared byte for byte with its copy from before the fault:
   manager receives. Since task 14429 one test creates and replays the
   genesis block on a durable runtime manager (EH-02 of the
   [backend-specific empty-state hash](#backend-specific-empty-state-hash-in-casper-2026-11-23)).
-  Still no test runs a block with parents or the merger on a durable
-  reader; the section on
+  Since task 14430 Casper's runtime and genesis suites run on durable
+  readers when `F1R3_RSPACE_BACKEND` is `durable`, and two tests of
+  `util::rholang::runtime_manager_test` merge the post-states of two
+  parents with `DagMerger` there (see the section on
+  [backend selection for Casper's test fixtures](#backend-selection-for-caspers-test-fixtures-2026-11-25)); no
+  workflow sets the variable. The section on
   [Casper merge actions](#casper-merge-actions-as-a-durable-checkpoint-2026-11-23)
   describes what a durable merge writes back.
 - A space without a durable view that now completes its `spawn`, `reset`,
@@ -18534,10 +18538,13 @@ computes the LMDB one over in-memory stores and passes unchanged.
   before the slice. Whether a test of `engine::initializing_spec` reaches
   `replay_genesis_block` was not established for this slice.
 - A block with parents on a durable runtime manager. EH-02 creates and
-  replays the genesis block and no other block. Casper's runtime and
-  genesis suites on the durable backend are task
-  `casper-durable-runtime-suite`, and its merge and multi-node suites are
-  task `casper-durable-merge-suite`. What a durable merge writes back is
+  replays the genesis block and no other block. Since task 14430 Casper's
+  runtime and genesis suites run on the durable backend when
+  `F1R3_RSPACE_BACKEND` is `durable`, and two of their tests merge the
+  post-states of two parents with `DagMerger` there (see the section on
+  [backend selection for Casper's test fixtures](#backend-selection-for-caspers-test-fixtures-2026-11-25)). Casper's
+  merge and multi-node suites on the durable backend are task
+  `casper-durable-merge-suite`. What a durable merge writes back is
   described in the section on
   [Casper merge actions](#casper-merge-actions-as-a-durable-checkpoint-2026-11-23).
 - A node that runs on the durable store. No test of this slice starts a
@@ -21452,9 +21459,12 @@ alone, the test that detects that fault in every run, as the deadlock of
   action of such a channel with its own `TrieInsertBinaryProduce`
   (`rholang_merging_logic.rs`), which the decoder treats as any data insert;
   the tests pass no mergeable channel.
-- Casper's use of the merge. No crate outside `rspace_plus_plus` selects the
-  durable backend, so `DagMerger` does not run on a durable repository in
-  this task; the tests call the repository as `apply_trie_actions_fn` does.
+- Casper's use of the merge. No test of this task runs `DagMerger` on a
+  durable repository; the tests call the repository as
+  `apply_trie_actions_fn` does. Since task 14430 two tests of
+  `util::rholang::runtime_manager_test` run `DagMerger` on a durable
+  repository when `F1R3_RSPACE_BACKEND` is `durable` (see the section on
+  [backend selection for Casper's test fixtures](#backend-selection-for-caspers-test-fixtures-2026-11-25)).
 - A crash inside step 8. It is a crash of a view checkpoint from a base,
   which XB-05 covers at every hook point of the owner; the merge adds no
   write of its own.
@@ -21481,6 +21491,321 @@ alone, the test that detects that fault in every run, as the deadlock of
 - the runner of the owner's lock, with the results under *The runner*;
 - the property registry: 351 bindings in 39 families, each ID bound once,
   each with a row of this catalog and a row of the derivation matrix.
+
+### Backend selection for Casper's test fixtures (2026-11-25)
+
+The
+[node configuration switch](#node-configuration-switch-for-the-rspace-backend-2026-11-23)
+lets a node select the durable store, and the
+[empty-state hash](#backend-specific-empty-state-hash-in-casper-2026-11-23)
+lets a chain start on it. Casper's own tests could not follow. Almost every
+one of them takes its store manager from two fixture modules that build LMDB
+managers, so the only tests of Casper that ran on the durable store were the
+three of the empty-state section, which select the backend themselves. This
+slice, task 14430 (`casper-durable-runtime-suite`), adds a seam to the
+fixture modules. One environment variable, which every fixture store manager
+of a test process reads, selects the backend of the RSpace state. With the
+variable unset, every fixture builds what it built before. No production
+source changes: the seam is a module of Casper's test utilities, which are
+compiled only with the feature `test-utils`.
+
+*Store manager*, *store prefix*, *first use* and *selection* keep the meaning
+of the
+[selection section](#durable-backend-selection-per-store-prefix-2026-11-12).
+Seven more terms are used below.
+
+- The **test utilities** are the module `test_utils` of the Casper library.
+  It is compiled only when the feature `test-utils` of
+  [`casper/Cargo.toml`](../../../casper/Cargo.toml) is on. Casper's tests
+  switch the feature on through a development dependency of the crate on
+  itself. No production build switches it on.
+- The **fixture modules** are two files with the same name and nearly the
+  same contents. The *library copy* is
+  [`casper/src/rust/test_utils/util/rholang/resources.rs`](../../../casper/src/rust/test_utils/util/rholang/resources.rs),
+  a module of the test utilities, which other crates can use. The *test
+  copy* is
+  [`casper/tests/util/rholang/resources.rs`](../../../casper/tests/util/rholang/resources.rs),
+  a module of Casper's integration test target `mod`.
+- The **shared environment** of a fixture module is the one directory that
+  holds every LMDB database of that module in a test process. Each module
+  acquires its directory once per process with `shared_lmdb_dir()`, so a
+  process has at most two shared environments.
+- An **RSpace scope** is the string under which a store manager names its
+  RSpace databases inside a shared environment. Two managers with the same
+  scope read and write the same RSpace state. A test isolates itself by
+  using a scope of its own, which `generate_scope_id()` supplies as a new
+  UUID. A test reaches the genesis state, which is built once per process,
+  by using the scope under which genesis was built.
+- A **fixture store manager** is a store manager that one of the
+  constructors of the next table returns.
+- **The variable** is the environment variable `F1R3_RSPACE_BACKEND`.
+- A **durable scope** is one durable store of a test process together with
+  its state authority. It serves one RSpace scope of one shared environment.
+
+**Which constructors reach the seam.** Both fixture modules have the five
+scoped constructors below. The plain constructor exists in the library copy
+only.
+
+| Constructor | RSpace scope of the manager | Seam |
+|---|---|---|
+| `mk_test_rnode_store_manager(dir)` | None. The manager has a directory of its own. | Not reached. The tests of the empty-state section select the backend themselves on such a manager, and they keep doing so. |
+| `mk_test_rnode_store_manager_with_scope(dir, scope)` | `scope`, which may be absent. | Calls it. |
+| `mk_test_rnode_store_manager_shared(scope)` | `scope`, in the shared environment. | Through `…_with_scope`. |
+| `mk_test_rnode_store_manager_with_dual_scope(node_scope, rspace_scope)` | `rspace_scope`. The block store, the DAG storage and every other store use `node_scope`. | Calls it. |
+| `mk_test_rnode_store_manager_with_shared_rspace(genesis_context, scope)` | `scope`. | Through `…_with_dual_scope`. |
+| `mk_test_rnode_store_manager_from_genesis(genesis_context)` | The scope under which genesis was built. | Through `…_shared`. |
+
+A test that builds its stores with `InMemoryStoreManager` has no durable
+backend to select and runs on the in-memory stores whatever the variable
+says.
+
+**The variable.** It has three kinds of value:
+
+| Value of `F1R3_RSPACE_BACKEND` | What a fixture store manager serves for the prefix `rspace` |
+|---|---|
+| Unset, or `lmdb` | The LMDB state of its scope, as before this slice. |
+| `durable` | The durable scope of its shared environment and RSpace scope. |
+| Any other value | Nothing: the constructor panics, and the message names the variable and the value that it has. |
+
+The variable is read each time a constructor runs. A test process does not
+change it, so every fixture store manager of a process makes the same
+choice.
+
+**The seam.** The new file
+[`durable_backend.rs`](../../../casper/src/rust/test_utils/util/rholang/durable_backend.rs)
+of the test utilities holds it. Its one function,
+`with_selected_rspace_backend(manager, environment, rspace_scope)`, takes
+the LMDB manager that a constructor has built, the directory of the
+manager's environment and the manager's RSpace scope. It returns a store
+manager, called the *wrapper* here, that holds the LMDB manager and, when
+the variable says `durable`, the durable scope. A constructor ends with this
+call, so its callers receive the wrapper. The wrapper implements the same
+four methods of `KeyValueStoreManager` as `LmdbDirStoreManager` (`store`,
+`shutdown`, `state_authority` and `select_rspace_backend`), and it inherits
+the trait's provided methods `r_space_stores`, `eval_stores` and
+`get_stores`, which call `state_authority`.
+
+| Call on the wrapper | Variable unset or `lmdb` | Variable `durable` |
+|---|---|---|
+| `state_authority("rspace")`, which `r_space_stores()` makes | Forwarded to the LMDB manager. | The state authority of the durable scope. |
+| `state_authority` of another prefix, which `eval_stores()` makes with `eval` | Forwarded. | Forwarded. The prefix `eval` stays on LMDB, as it does in a node. |
+| `store(name)` for `rspace-history`, `rspace-cold` or `rspace-roots` | Forwarded. | Refused with the `AuthorityBackendMismatch` of that legacy facet. `LmdbDirStoreManager` gives the same error for these names when the prefix has the durable selection. |
+| `store(name)` for another name | Forwarded. | Forwarded. The block store, the DAG storage and every other store of the manager stay on LMDB. |
+| `select_rspace_backend("rspace", Durable)` | Forwarded. | Accepted. It changes nothing. |
+| `select_rspace_backend("rspace", Legacy)` | Forwarded. | Refused with an `InvalidInput` error whose message names the variable. |
+| `select_rspace_backend` for another prefix | Forwarded. | Forwarded. |
+| `shutdown()` | Forwarded. | Forwarded. The durable scope stays open. |
+
+With the variable unset or `lmdb` the wrapper forwards every call, so each
+call reaches the code that it reached before this slice.
+
+**Why the seam does not make the node's call.** A node selects the durable
+backend with one call, `select_rspace_backend("rspace", Durable)`, on its
+one store manager. The fixtures cannot do the same, for two reasons. An
+`LmdbDirStoreManager` derives the directory of the durable store from its
+own directory and the prefix. Every fixture store manager of a shared
+environment has the same directory, so all RSpace scopes would share one
+store and no test would be isolated. And each manager would build a state
+authority of its own over that store. A durable store has one writer lock
+per directory, which the first authority takes when it opens the store. The
+second authority's open is refused with `WriterLockContended`, while the
+fixtures build a new store manager for every node of a test.
+
+**One durable store per scope and process.** The seam therefore keeps one
+durable scope per pair of shared environment and RSpace scope, in a map
+that lives as long as the process:
+
+```text
+ fixture store managers                 DURABLE_SCOPES                     durable stores
+ ──────────────────────                 ──────────────                     ──────────────
+ A: environment E, scope s ──┐
+                             ├──▶ E/durable-scope-hex(s) ──▶ authority 1 ──▶ E/durable-scope-hex(s)/rspace/durable
+ B: environment E, scope s ──┘
+ C: environment E, scope t ─────▶ E/durable-scope-hex(t) ──▶ authority 2 ──▶ E/durable-scope-hex(t)/rspace/durable
+ D: environment E, no scope ────▶ E ───────────────────────▶ authority 3 ──▶ E/rspace/durable
+```
+
+The key of the map is the directory of the durable scope. For a manager
+with an RSpace scope it is the directory `durable-scope-<hex>` of the
+environment, where `<hex>` is the hexadecimal form of the scope's bytes, so
+that any scope string gives one path component. For a manager without a
+scope it is the environment's directory itself. The durable store lies in
+`rspace/durable` below the key, which is where a node's durable store lies
+below the node's data directory.
+
+The state authority of a durable scope is built on the first call of
+`state_authority("rspace")` by any fixture store manager of the scope. The
+seam builds an `LmdbDirStoreManager` over the scope's directory with no
+LMDB database, tells it `select_rspace_backend("rspace", Durable)`, takes
+its `state_authority("rspace")` and drops the manager. This is the only
+public way to a durable state authority, and it is the way of a node. The
+authority opens its store later, when the first history repository is built
+over it. Managers A and B of the picture receive the same authority, so
+what one of them publishes the other reads: that is how a test reaches the
+genesis state on the durable backend. A durable scope is never removed from
+the map. A test process therefore keeps every durable store that it opened
+until it exits, as it keeps its shared environments.
+
+**Locks.** The seam has two points of coordination, and neither is held
+while a store is read or written.
+
+| What is coordinated | Primitive | Mode | Held for |
+|---|---|---|---|
+| The map `DURABLE_SCOPES` from directory to durable scope | One shard of a `DashMap` | Shared for a directory that is in the map. Exclusive for the first use of a directory. | One lookup, or the insertion of a scope without an authority. No file is touched and nothing is awaited. |
+| The state authority of one durable scope | A `tokio::sync::OnceCell` | Exclusive among the callers that arrive before the authority exists. No lock afterwards: a caller reads the cell. | Creating the directory of the durable store and the authority value. The store is not opened here. |
+
+The map takes its exclusive mode once per durable scope and process, and
+the cell likewise. Every later construction of a fixture store manager of
+the scope takes the shard in shared mode and reads the cell. A failed first
+call leaves the cell empty, and the next caller tries again.
+
+**Start states of three tests.** Three calls of
+[`runtime_manager_test.rs`](../../../casper/tests/util/rholang/runtime_manager_test.rs)
+run a deploy with `capture_results` from the empty state and named that
+state with `RuntimeManager::empty_state_hash_fixed()`, the LMDB constant of
+the empty-state section. They now ask the runtime manager that they hold,
+with `runtime_manager.empty_state_hash()`. On LMDB the value is the same
+constant. On the durable backend it is the durable constant, which is the
+only empty state that a durable store holds.
+
+**Tests.** The new test is in
+[`runtime_spec.rs`](../../../casper/tests/util/rholang/runtime_spec.rs). The
+label CD-01 names it in this section and in the task. It is not an ID of the
+property registry: the manifest test knows no family `CD`, so the label has
+no binding and no row in the derivation matrix.
+
+| Label | Test | What it requires |
+|---|---|---|
+| CD-01 | `the_durable_seam_serves_one_store_per_rspace_scope` | The test runs the same steps on the library copy and on the test copy of the fixture module. It draws a new scope and takes `state_authority("rspace")` from three fixture store managers: the *first* from `mk_test_rnode_store_manager_shared` with the scope, the *second* from `mk_test_rnode_store_manager_with_dual_scope` with a new node scope and the same RSpace scope, and the *other* from `mk_test_rnode_store_manager_shared` with another new scope. It then reads the variable itself. With `durable`, `current_verified_root()` of the first authority must be the `BackendMismatch` refusal, which only a durable authority gives for the legacy root facet; the first and the second must be the same `Arc`; and the first and the other must be different ones. With any other state of the variable, `current_verified_root()` of the first authority must succeed, which it does on an LMDB authority only. |
+
+CD-01 reads the variable with `std::env::var` and does not ask the seam
+which backend it selected, so a seam that ignores the variable cannot make
+the test agree with it; red control 1 shows this. Its three assertions in
+durable mode are the three properties of the seam: the selection, one store
+per scope, and separate stores for separate scopes. Its last assertion is the
+property of the other mode: without `durable` the fixture serves LMDB.
+
+CD-01 compares authorities and publishes nothing. That a state published
+through one fixture store manager is read through another one of the same
+scope is shown by the existing suites when they run in durable mode. Genesis
+is built once per process through one manager of its scope, and
+`with_runtime_manager`, which
+[`runtime_manager_test.rs`](../../../casper/tests/util/rholang/runtime_manager_test.rs)
+calls at 32 places, builds another manager of that scope with
+`mk_test_rnode_store_manager_from_genesis`. The tests then run their deploys
+from the post-state root of genesis, which the first manager published. Such
+a test can pass in durable mode only if both managers serve one durable
+store.
+
+**Not covered.**
+
+- The other suites of Casper. This slice runs
+  `util::rholang::runtime_manager_test`, `util::rholang::runtime_spec` and
+  `genesis::genesis_test` in durable mode. Every scoped constructor reaches
+  the seam, so any other test that uses one would follow the variable, and
+  none was run with it. The merge and multi-node suites are task
+  `casper-durable-merge-suite`.
+- Tests that do not reach the seam. A test on `InMemoryStoreManager`, and a
+  test on the plain constructor `mk_test_rnode_store_manager`, keep their
+  backend whatever the variable says. The three tests of the empty-state
+  section are of the second kind and select the durable backend themselves.
+- Continuous integration. No workflow sets the variable, so the test jobs of
+  [`ci.yml`](../../../.github/workflows/ci.yml) run every fixture on LMDB, as
+  before this slice.
+- Two first uses of one scope at the same instant. No test starts two of
+  them deliberately. That both receive one authority rests on the two
+  primitives of the table of locks: `DashMap::entry` inserts a key once, and
+  `OnceCell::get_or_try_init` runs one initializer at a time.
+- Closing a durable scope. The map keeps each authority until the process
+  exits, so no test closes a durable store and opens it again through the
+  seam. Reopening a durable store is covered by the tests of `rspace++`
+  itself and not by a test of Casper.
+- The prefix `eval`. It stays on LMDB in both modes, as it does in a node.
+- A node that runs on the durable store. No test of this slice starts a
+  node. The first run of a node on the durable store is task
+  `rspace-rc-node-durable-smoke`.
+- Another host. Every run of this slice was on one x86-64 Linux host.
+
+**Red controls.** A red control puts one fault into the slice. The test that
+states the faulted property must then fail, and every other test of the run
+must pass. Each control was run in release with the filter
+`util::rholang::runtime_spec::`, which selects CD-01, the tests of the
+empty-state section and the two tests that the file had before them.
+Control 0 puts its fault into the environment and runs the candidate tree
+unchanged. Controls 1 to 3 were each applied to a copy of the candidate tree
+and run with `F1R3_RSPACE_BACKEND=durable`. The failing test and the failure
+text of each control were predicted before its first run, and each prediction
+held. The candidate tree itself was not changed.
+
+| # | Fault | Test that failed | Failure text |
+|---|---|---|---|
+| 0 | No edit. The variable has the value `bogus`. | CD-01 | The panic of the seam: ``F1R3_RSPACE_BACKEND must be unset, `lmdb` or `durable`, and it is Ok("bogus")`` |
+| 1 | With `durable`, `with_selected_rspace_backend` builds no durable scope, so the wrapper forwards every call to the LMDB manager. | CD-01 | `the fixture manager did not select the durable backend` |
+| 2 | `DurableScope::of` returns a new durable scope for every fixture store manager and does not consult the map. | CD-01 | `a second manager of the scope did not return the scope's durable authority` |
+| 3 | The map key of a manager with an RSpace scope is the environment's directory, without the scope. | CD-01 | `a manager of another scope returned the first scope's authority` |
+
+Control 0 shows that a misspelt value stops the test at the first
+constructor and does not fall back to LMDB. Only CD-01 fails under it,
+because CD-01 is the only test of the filter that calls a scoped
+constructor: the others build their stores on `InMemoryStoreManager` or on
+the plain constructor.
+
+Control 1 is the silent fallback, the fault that the seam exists to prevent:
+a run that was asked for the durable backend and tested LMDB. CD-01 fails at
+its first assertion, because the first authority answers
+`current_verified_root()`.
+
+Control 2 removes the map. The second manager's authority is then another
+`Arc`, and CD-01 fails at its second assertion. The control stops there and
+shows no more: the two authorities name one directory, and the second would
+be refused the writer lock only if both stores were opened, which CD-01 does
+not do.
+
+Control 3 gives every scope of an environment one durable store. The first
+and the second authority are then still the same `Arc`, so the second
+assertion passes, and the other scope's authority is that `Arc` as well, so
+CD-01 fails at its third assertion.
+
+**Verification record.** Every run was in release, in the campaign's cargo
+lane, on a tree built from the tip of the branch and the files of this
+slice. No debug run was made for this slice.
+
+- the baseline, on the tree before the slice: `cargo test --locked
+  --offline -j 16 -p casper --release --test mod` with the filters
+  `util::rholang::runtime_manager_test`, `util::rholang::runtime_spec` and
+  `genesis::genesis_test`, with the variable unset: 51 tests, 48 passed, 0
+  failed, 3 ignored;
+- the candidate tree, the same command with the variable unset: 52 tests,
+  49 passed, 0 failed, 3 ignored. Each of the 51 tests of the baseline has
+  the result that it has there, and the 52nd is CD-01, which passed;
+- the candidate tree, the same command with `F1R3_RSPACE_BACKEND=durable`:
+  52 tests, 49 passed, 0 failed, 3 ignored. The passed tests include the two
+  tests of `runtime_manager_test` that merge the post-states of two parents
+  with `DagMerger`, `bridge_query_survives_multi_parent_merge` and
+  `stale_diff_application_corrupts_merged_state`. On commit `8ec5b69e2`,
+  before task 14428, both failed in durable mode: the durable history
+  repository refused the merge with `BackendMismatch(History)`. The three
+  ignored tests are ignored in both modes and before the slice: a genesis
+  test that is marked `Scala ignore`,
+  `concurrent_registry_inserts_should_not_conflict`, and the child test of
+  the empty-state section;
+- CD-01 alone, with `F1R3_RSPACE_BACKEND=lmdb`: 1 passed;
+- the four red controls above, each in release with the filter
+  `util::rholang::runtime_spec::`: each failed CD-01 alone, with the failure
+  text of its row;
+- `cargo clippy --locked --offline -j 16 -p casper --all-targets`: exit
+  status 0 on the tree before the slice and on the candidate tree, 344
+  located diagnostics on each, and the same number on each file that this
+  slice changes;
+- the recursion census of `rholang`, `cargo test --locked --offline -j 16
+  -p rholang --release --test handwritten_recursion_census`, which reads the
+  sources under `casper/src` as text: 13 passed, 0 failed, 0 ignored, before
+  the slice and after it;
+- `rustfmt --check` passes on the six Rust files of the slice;
+- the property registry is unchanged: 351 bindings in 39 families.
+
+No formal model has Casper's test fixtures, and none was changed or run for
+this task.
 
 ## Formal-to-executable derivation matrix
 
@@ -23664,6 +23989,117 @@ changed, and no proof or model was run for
 the fix. No persisted byte, record kind, root, identity or wire message
 changed, and no crate has a new dependency. See the section on a recovery
 rewriting the catalog image that it verified.
+
+The 2026-11-23 merge slice of task 14428 adds MG-04 to MG-10, so the
+catalog/derivation/binding registry now contains **351** IDs. The manifest
+test's sources gain the test module `durable_merge_checkpoint.rs` and the
+model `RSpaceDurableOwnerLock.tla`. The durable history repository's
+`do_checkpoint` now applies the trie actions of Casper's merger: it decodes
+them into the final contents of the touched channels and ordered groups,
+derives the join memberships from the groups that become empty or
+non-empty, and publishes the result through the owner as a view checkpoint
+from the merge base. A list that it cannot decode is refused before
+anything is written. `DurableOwnerLockV1` replaces the fair mutex of the
+owner slot; with it a merge that waits for the owner returns in the two
+cases in which the fair mutex let it wait forever. No file other than
+`durable_history_repository.rs`, `durable_history_reader.rs`, `rspace.rs`
+and `rspace_state_authority.rs`, the new test module and the line of
+`tests/persistence/mod.rs` that declares it, the test modules
+`durable_history_repository.rs` and `durable_rspace_checkpoint.rs`, the
+manifest test's file, the list of property bindings, the model with its ten
+configurations, its runner `scripts/check-rspace-durable-owner-lock-model.sh`,
+four obligation registries and this catalog changes. On the candidate tree
+the tests of `durable_merge_checkpoint` and `durable_history_repository`,
+the three tests of the holders of the owner slot and the manifest test (20
+passed, none ignored) and the library test target (1149 passed and 15
+ignored; 1142 and 15 before the slice) passed in debug and in release. Each
+control of the section on Casper merge actions was run in debug with its
+fault, and each failed exactly the tests that the section names. TLC finds
+no error in the model's 223 generated and 144 distinct states, with the
+liveness property `EveryUseCompletes`, and each of its three invariant
+mutants and six deadlock mutants fails with a trace that takes a step of its
+fault. Clippy of `rspace_plus_plus` with every target lists 120 findings
+before and after the slice and none in a file of this slice, and
+`rustfmt --check` passes on its Rust files. Four obligation registries were
+regenerated: `formal/workspace_regression_obligations.generated.json`
+records the digests of `rspace_state_authority.rs`,
+`generation_checkpoint_properties.rs` and `tests/persistence/mod.rs`;
+`formal/affine_import_obligations.generated.json` and
+`formal/atomic_checkpoint_obligations.generated.json` record the digest of
+`rspace_state_authority.rs`; and `formal/pathmap_obligations.generated.json`
+aggregates the three. The aggregate check and the workspace-regression check
+pass on the final tree. No Rocq file changed. No persisted byte, record
+kind, root, identity or wire message changed, Casper does not change, and no
+crate has a new dependency. This paragraph was added when task 14430
+landed, because the landing of this slice omitted it. See the section on
+Casper merge actions as a durable checkpoint.
+
+The 2026-11-25 reservation change of task 14608 adds no ID, so the
+catalog/derivation/binding registry still contains **351** IDs. The frame
+walk of the state difference reserved $`L + 1`$ frames and $`L`$ path bytes
+before its first read, $`L`$ being the length of the current state's
+longest key. It now reserves $`\min(L + 1, 64)`$ frames and the $`L`$ path
+bytes, and a walk that needs more frames grows the stack through the
+unchanged fallible growth of `push_frame`; a refused growth is the existing
+`AllocationFailure`. No file other than `difference.rs`, the test modules
+`state_difference.rs` and `walk_measurement.rs`, the five tables of the
+measurement record `state-difference-walk-reservation-2026-11-25` and this
+catalog changes. On the candidate tree the tests of `state_difference` and
+the manifest test (14 passed and 1 ignored) and the library test target
+(1150 passed and 15 ignored; 1149 and 15 before the change) passed in debug
+and in release. With the reservation of $`L + 1`$ frames put back, exactly
+the five changed tests failed, and with `push_frame` refusing to grow past
+the reservation the new comb test failed with
+`AllocationFailure { requested: 65 }`. pgmcp experiment 509 measured 15
+cells with the release binaries of the base and of the change, in 10 AB/BA
+process pairs per cell: the reservation and the peak live heap fell by
+exactly $`88 \cdot (L - 63)`$ bytes in every cell, the median time ratio
+after/before was 0.9436 under the key of 2 097 280 bytes and 0.9972 to
+1.0265 in the other 14 cells, all 105 registered prediction checks held, and
+the registered rule accepted the change. Clippy of `rspace_plus_plus` with
+every target lists 120 findings before and after the change and none in a
+file of it, and `rustfmt --check` passes on its three Rust files. No
+obligation registry hashes a file of this change, so none is regenerated;
+the aggregate check and the workspace-regression check pass on the final
+tree. No Rocq or TLA+ file changed, and no proof or model was run for this
+change. No persisted byte, record kind, root, identity or wire message
+changed, and no crate has a new dependency. This paragraph was added when
+task 14430 landed, because the landing of this change omitted it. See the
+paragraphs "Reservation" and "The bound" in the section on the retained
+state endpoint difference.
+
+The 2026-11-25 fixture slice of task 14430 adds no ID, so the
+catalog/derivation/binding registry still contains **351** IDs. The two
+fixture modules of Casper's tests now end each scoped store-manager
+constructor with the seam `with_selected_rspace_backend` of the new module
+`durable_backend.rs`, which reads the environment variable
+`F1R3_RSPACE_BACKEND`: unset or `lmdb` leaves every fixture on LMDB,
+`durable` gives every fixture store manager of one RSpace scope the one
+durable store of that scope, and any other value stops the constructor. No
+production source changes. No file other than the new module and the line
+of the test utilities' `util/rholang/mod.rs` that declares it, the two
+fixture modules `resources.rs`, `runtime_manager_test.rs`, whose three start
+states now come from the runtime manager, `runtime_spec.rs`, which gains
+CD-01, `casper/Cargo.toml`, `Cargo.lock` and this catalog changes. Casper
+gains an optional dependency on `heed` 0.22.1, which the feature
+`test-utils` switches on, because the methods of `KeyValueStoreManager`
+return `heed::Error`; the workspace already locks that version, so no crate
+enters the lock file. On the candidate tree the suites
+`util::rholang::runtime_manager_test`, `util::rholang::runtime_spec` and
+`genesis::genesis_test` passed in release with the variable unset (52 tests
+with 49 passed and 3 ignored; 51 tests with 48 passed and 3 ignored before
+the slice) and with `durable` (52 tests with 49 passed and 3 ignored), and
+CD-01 passed with `lmdb`. In durable mode the two tests that merge the
+post-states of two parents run `DagMerger` on the durable store. The four
+controls of the section on backend selection for Casper's test fixtures were
+each run in release with the filter `util::rholang::runtime_spec::`, and
+each failed CD-01 alone with its message. Clippy of `casper` with every
+target lists 344 findings before and after the slice and none new in a file
+of this slice, and `rustfmt --check` passes on its Rust files. No obligation
+registry hashes a file of this slice, so none is regenerated. No Rocq or
+TLA+ file changed, and no proof or model was run for this slice. No
+persisted byte, record kind, root, identity or wire message changed. See the
+section on backend selection for Casper's test fixtures.
 
 ## Caller-authority contract (2026-09-06)
 

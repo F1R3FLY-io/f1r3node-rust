@@ -2251,12 +2251,12 @@ async fn capture_result_should_handle_multiple_results_and_no_results_appropriat
             construct_deploy::source_deploy(term_no_res, 0, None, None, None, None, None).unwrap();
 
         let many_results = runtime_manager
-            .capture_results(&RuntimeManager::empty_state_hash_fixed(), &deploy)
+            .capture_results(&runtime_manager.empty_state_hash(), &deploy)
             .await
             .unwrap();
 
         let no_results = runtime_manager
-            .capture_results(&RuntimeManager::empty_state_hash_fixed(), &deploy_no_res)
+            .capture_results(&runtime_manager.empty_state_hash(), &deploy_no_res)
             .await
             .unwrap();
 
@@ -2284,7 +2284,7 @@ async fn capture_result_should_throw_error_if_execution_fails() {
         .unwrap();
 
         let result = runtime_manager
-            .capture_results(&RuntimeManager::empty_state_hash_fixed(), &deploy)
+            .capture_results(&runtime_manager.empty_state_hash(), &deploy)
             .await;
 
         assert!(result.is_err());
