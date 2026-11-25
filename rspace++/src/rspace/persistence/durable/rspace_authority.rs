@@ -1481,7 +1481,8 @@ where P::Channel: Clone + Hash + Eq
         &mut self,
         sealed: DurableSealedImportV1<Q>,
         limits: ViewCheckpointLimitsV1,
-    ) -> Result<ResolvedDurableStateV1, DurableRSpaceTransactionError> {
+    ) -> Result<(DurableStateRootV1, Option<TransferImportErrorV1>), DurableRSpaceTransactionError>
+    {
         let OwnerLifecycleV1::Live { .. } = self.lifecycle else {
             return Err(DurableRSpaceTransactionError::Closed);
         };
@@ -1499,7 +1500,7 @@ where P::Channel: Clone + Hash + Eq
                 .resolve(DurableStateRootV1::of_manifest(binding))
                 .map_err(DurableRSpaceTransactionError::Root)?;
             sealed.abort()?;
-            return Ok(adopted);
+            return Ok((adopted.root(), None));
         }
         let source = Arc::clone(&self.source);
         let predecessor = source.authority().slot();
@@ -1537,7 +1538,7 @@ where P::Channel: Clone + Hash + Eq
             target.require(predecessor.state())?;
             let adopted = self.resolve_state(predecessor.state())?;
             sealed.abort()?;
-            return Ok(adopted);
+            return Ok((adopted.root(), None));
         }
         self.adoption = Some(Box::new(PendingImportPublicationV1 {
             predecessor,
@@ -1577,9 +1578,7 @@ where P::Channel: Clone + Hash + Eq
         let reached = self.acknowledge_adoption()?;
         #[cfg(test)]
         hooks::run(hooks::JournalOwnerHookPoint::AfterAcknowledgement);
-        let adopted = self.resolve_state(reached)?;
-        sealed.abort()?;
-        Ok(adopted)
+        Ok((DurableStateRootV1::of_manifest(reached.manifest()), sealed.abort().err()))
     }
 
     fn reconcile_adoption(

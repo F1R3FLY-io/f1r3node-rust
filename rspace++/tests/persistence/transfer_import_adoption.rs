@@ -1,6 +1,7 @@
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
+use std::io::ErrorKind;
 use std::os::unix::fs::PermissionsExt;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
@@ -36,8 +37,8 @@ use crate::rspace::persistence::durable::{
     DurableAdmissionLimitsV1, DurableImportSessionV1, DurablePublishedCoreV1,
     DurableRSpaceAuthorityV1, DurableRSpacePublicationLimitsV1, DurableRSpaceTransactionError,
     DurableStateRootV1, DurableViewReaderV1, JournalPublicationPhaseV1, PREIMAGE_FILE_NAME_V1,
-    ResolvedDurableStateV1, TransferBindingV1, TransferImportErrorV1, TransferPageLimitsV1,
-    TransferPageViewV1, TransferStagingOutcomeV1, TrustedStateCeilingsV1, TrustedSuccessorPolicyV1,
+    TransferBindingV1, TransferImportErrorV1, TransferPageLimitsV1, TransferPageViewV1,
+    TransferStagingOutcomeV1, TrustedStateCeilingsV1, TrustedSuccessorPolicyV1,
     ViewCheckpointLimitsV1, recover_read_authority,
 };
 use crate::rspace::persistence::{
@@ -52,6 +53,8 @@ type PublishedCore = DurablePublishedCoreV1<Profile>;
 type StoreFiles = BTreeMap<String, Vec<u8>>;
 type StoreImage = BTreeMap<PathBuf, Option<Vec<u8>>>;
 type Adoption = Result<DurableStateRootV1, String>;
+type AdoptionOutcome =
+    Result<(DurableStateRootV1, Option<TransferImportErrorV1>), DurableRSpaceTransactionError>;
 type Sealing<S, Q> = Result<S, Box<(DurableImportSessionV1<Q>, TransferImportErrorV1)>>;
 
 const STAGING: &str = "transfer-import.v1";
@@ -409,9 +412,7 @@ fn legacy_rooted_state(source: &ExportedState, legacy_root: LegacyHistoryRoot) -
     }
 }
 
-fn unresolvable_refusal(
-    result: &Result<ResolvedDurableStateV1, DurableRSpaceTransactionError>,
-) -> Option<String> {
+fn unresolvable_refusal(result: &AdoptionOutcome) -> Option<String> {
     match result {
         Err(DurableRSpaceTransactionError::Root(RootError::UnknownRootError(text))) => {
             Some(text.clone())
@@ -493,9 +494,9 @@ pub(super) fn sealed<S, Q: SemanticProfile>(sealing: Sealing<S, Q>) -> S {
     }
 }
 
-fn adoption_of(result: Result<ResolvedDurableStateV1, DurableRSpaceTransactionError>) -> Adoption {
+fn adoption_of(result: AdoptionOutcome) -> Adoption {
     result
-        .map(|reached| reached.root())
+        .map(|(root, _)| root)
         .map_err(|refusal| format!("{refusal:?}"))
 }
 
@@ -1026,7 +1027,7 @@ fn adoption_is_idempotent_across_a_crash_at_each_owner_hook() {
     }
 }
 
-fn limit_refusal(result: &Result<ResolvedDurableStateV1, DurableRSpaceTransactionError>) -> String {
+fn limit_refusal(result: &AdoptionOutcome) -> String {
     match result {
         Err(DurableRSpaceTransactionError::Adoption(ClosureError::Format(
             CanonicalFormatError::ResourceLimit { resource, .. },
@@ -1140,5 +1141,64 @@ fn a_difference_beyond_the_limits_is_refused_before_any_write() {
         (Ok(source.root()), generation + 1, false, true),
         "the same staging, sealed again, must be adopted within the limits and record the \
          channels that are new to the store"
+    );
+}
+
+#[test]
+fn an_acknowledged_adoption_returns_the_published_state_beside_a_failed_staging_removal() {
+    let sources = exported_states(&[first_source()]);
+    let source = &sources[0];
+    let mut trial = Trial::open();
+    trial.publish(&[Step::put("c", "v1"), Step::install(&["a"], "k0")]);
+    let generation = trial.slot().state().generation();
+    let import =
+        sealed(staged::<Profile>(trial.path(), source).seal(SemanticValidationLimits::unbounded()));
+    let staging = trial.path().join(STAGING);
+    let obstruction = staging.join("obstruction");
+    let hook = journal_owner_hooks::arm(JournalOwnerHookPoint::AfterAcknowledgement, {
+        let obstruction = obstruction.clone();
+        move || {
+            fs::write(&obstruction, b"an entry that the staging removal does not own")
+                .expect("plant an entry in the import staging");
+        }
+    });
+    let adopted = trial.owner.adopt_import(import, view_limits());
+    drop(hook);
+    let reported = match &adopted {
+        Ok((
+            root,
+            Some(TransferImportErrorV1::StagingDirectory {
+                action,
+                path,
+                source: failure,
+            }),
+        )) => Some((*root, *action, path.clone(), failure.kind())),
+        Ok(_) | Err(_) => None,
+    };
+    assert_eq!(
+        (
+            reported,
+            obstruction.exists(),
+            staging_left(trial.path()),
+            trial.owner.current_root(),
+            trial.owner.pending_terminal(),
+            recovered_state(&store_files(trial.path())),
+        ),
+        (
+            Some((source.root(), "remove", staging, ErrorKind::DirectoryNotEmpty)),
+            true,
+            true,
+            source.root(),
+            None,
+            (source.root(), generation + 1),
+        ),
+        "an adoption that passes AfterAcknowledgement and then cannot remove its staging must \
+         return the published state with the clean-up failure beside it: {adopted:?}"
+    );
+    assert_eq!(
+        read_contents(&trial.owner, source.root()),
+        source.contents,
+        "typed reads of the state published by an adoption whose staging was not removed must \
+         equal those of its source"
     );
 }

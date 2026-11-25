@@ -1535,11 +1535,19 @@ where
         let adopted = owner.adopt_import(sealed, self.checkpoint_limits);
         drop(staging);
         let settled = match adopted {
-            Ok(adopted) => {
+            Ok((adopted, staging_removal)) => {
                 witness.record_authoritative_publication();
+                if let Some(failure) = staging_removal {
+                    tracing::warn!(
+                        error = %failure,
+                        root = %adopted,
+                        "the imported state is published, but the removal of its transfer staging \
+                         failed"
+                    );
+                }
                 owner
                     .reconcile(self.checkpoint_limits.publication)
-                    .map(|state| (adopted.root(), state.generation()))
+                    .map(|state| (adopted, state.generation()))
             }
             Err(refusal) => Err(refusal),
         };
