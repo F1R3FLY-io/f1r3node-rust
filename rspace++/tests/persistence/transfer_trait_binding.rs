@@ -58,6 +58,7 @@ const FOREIGN_PROFILE: [u8; PROFILE_LEN] = [0xA5; PROFILE_LEN];
 const ONE_OBJECT_PAGE_BYTES: u64 = 1 << 20;
 const FOLLOWED_PAGE_BUDGET: usize = 4_096;
 const LEGACY_PAGE_STAGED: &str = "a legacy page was staged by the durable importer";
+const WRONG_CURSOR_STAGED: &str = "a page with a wrong advertised cursor was staged";
 
 struct ImportingStore {
     view: Space,
@@ -252,6 +253,39 @@ fn binding_of(root: &Blake2b256Hash) -> TransferBindingV1 {
 
 fn transfer_refusal(refusal: TransferImportErrorV1) -> StateImportError {
     StateImportError::DagTransfer(refusal.to_string())
+}
+
+fn with_advertised_cursor(
+    root: &Blake2b256Hash,
+    (start, page): &ExportedPage,
+    advertised: NodePath,
+) -> (StateImportPage, StateImportError) {
+    let refusal = StateImportError::AdvertisedCursorMismatch {
+        advertised: advertised.clone(),
+        authenticated: page.next_cursor.clone(),
+    };
+    (import_page(start, &advertised, vec![(root.clone(), page.bytes.clone())], Vec::new()), refusal)
+}
+
+fn refused_before_staging<const N: usize>(
+    session: &mut dyn StateImportSession,
+    staging: &Path,
+    cases: [(&'static str, StateImportPage, StateImportError); N],
+) {
+    let before = tree_image(staging);
+    let mut staged = Vec::with_capacity(N);
+    let mut refusals = Vec::with_capacity(N);
+    let mut expected_refusals = Vec::with_capacity(N);
+    for (case, page, refusal) in cases {
+        expected_refusals.push((case, refusal));
+        match session.validate_and_stage_page(page) {
+            Ok(receipt) => staged.push((case, receipt)),
+            Err(error) => refusals.push((case, error)),
+        }
+    }
+    assert!(staged.is_empty(), "{WRONG_CURSOR_STAGED}: {staged:?}");
+    assert_eq!(refusals, expected_refusals);
+    assert_eq!(tree_image(staging), before, "a refused page changed the staging");
 }
 
 fn catalog_generation(store: &Path) -> u64 {
@@ -639,6 +673,64 @@ fn a_legacy_page_is_refused_before_anything_is_staged() {
         expected_receipts(&pages[1..]),
         "the session does not continue the honest stream after the refusals"
     );
+    let publication = publish(session, &spec);
+    assert_eq!(publication.verified_roots, vec![root.clone()]);
+    assert_eq!(observe_root(&target.slot, root), expected(contents));
+}
+
+#[test]
+fn a_page_with_a_wrong_advertised_cursor_is_refused_before_staging() {
+    let (source, states) = published_states(&[&first_operations(), &second_operations()]);
+    let (other_root, _) = &states[0];
+    let (root, contents) = &states[1];
+    let exporter =
+        DurableRSpaceExporterV1::with_limits(source.slot.published_core(), one_object_pages());
+    let pages = exported_state(&exporter, root);
+    let scratch = trial_scratch("transfer-trait-advertised-");
+    let staging = scratch.path().join(STAGING);
+    let target = ImportingStore::open(scratch.path());
+    let spec = one_root(root, StateImportPublicationMode::PreserveCurrent);
+    let mut session = target
+        .importer()
+        .begin_import(spec.clone())
+        .expect("an empty durable store begins an import");
+    let first = &pages[0];
+    let next = position(&first.1.next_cursor);
+    refused_before_staging(
+        session.as_mut(),
+        &staging,
+        [
+            ("the start cursor, which claims that the stream ends", first.0.clone()),
+            ("the cursor of the position after the next", dag_transfer_cursor(root, next + 1)),
+            ("the next position under the other root", dag_transfer_cursor(other_root, next)),
+            ("an empty cursor", Vec::new()),
+        ]
+        .map(|(case, advertised)| {
+            let (page, refusal) = with_advertised_cursor(root, first, advertised);
+            (case, page, refusal)
+        }),
+    );
+    assert_eq!(
+        stage_pages(session.as_mut(), root, &pages[..1]),
+        expected_receipts(&pages[..1]),
+        "the first page with its own cursor was not staged after the refusals"
+    );
+    let (terminal, objects) = pages
+        .split_last()
+        .expect("an exported stream ends with a page");
+    assert_eq!(
+        stage_pages(session.as_mut(), root, &objects[1..]),
+        expected_receipts(&objects[1..])
+    );
+    let beyond_terminal = dag_transfer_cursor(root, position(&terminal.0) + 1);
+    let (page, refusal) = with_advertised_cursor(root, terminal, beyond_terminal);
+    refused_before_staging(session.as_mut(), &staging, [(
+        "the terminal page with the cursor after its start",
+        page,
+        refusal,
+    )]);
+    let terminal = std::slice::from_ref(terminal);
+    assert_eq!(stage_pages(session.as_mut(), root, terminal), expected_receipts(terminal));
     let publication = publish(session, &spec);
     assert_eq!(publication.verified_roots, vec![root.clone()]);
     assert_eq!(observe_root(&target.slot, root), expected(contents));

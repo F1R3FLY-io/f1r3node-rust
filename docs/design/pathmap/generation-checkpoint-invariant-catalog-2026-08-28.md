@@ -14972,8 +14972,11 @@ caller                importer, session              owner slot                 
   │                           │◀──────── session ─────────┤ staging lock freed        │
   │◀──────── session ─────────┤                           │                           │
   │ validate_and_stage_page   │                           │                           │
-  ├──────────────────────────▶│ shape, cursor             │                           │
-  │                           ├─────── stage_page ────────┊──────────────────────────▶│ append, record
+  ├──────────────────────────▶│ shape, start cursor       │                           │
+  │                           │ validate_page: decode,    │                           │
+  │                           │ binding, position         │                           │
+  │                           │ advertised cursor         │                           │
+  │                           ├───── stage_page_view ─────┊──────────────────────────▶│ append, record
   │◀──────── receipt ─────────┤                           │                           │
   │ seal()                    │                           │                           │
   ├──────────────────────────▶├── seal_transfer_import ──▶│                           │
@@ -15052,17 +15055,30 @@ staging as it was:
 | the start cursor parses (`parse_dag_transfer_cursor`) | `InvalidStartPath(text)` |
 | the start cursor's root is $`r`$ | `PageRootOutsideImport(root)` |
 | the start cursor's position is the frontier $`f`$ | `UnexpectedStartPath(start cursor)` |
-| `stage_page` accepts the bytes: a transfer page of the binding, root and profile, at position $`f`$, whose objects the staging admits | `DagTransfer(text)` of the staging's refusal, which changes nothing on disk (TX-02); an I/O failure while the page is written fails the session, as the import staging section describes |
+| `validate_page` decodes the bytes: a transfer page of the binding, root and profile, at position $`f`$ | `DagTransfer(text)` of the staging's refusal; nothing is written |
+| `advertised_next_path` is the cursor of the position at which the page ends: $`f + k`$ for a page of $`k > 0`$ objects, $`f`$ for the empty page that completes the stream (TX-14) | `AdvertisedCursorMismatch { advertised, authenticated }`, with that cursor as `authenticated`; nothing is written |
+| `stage_page_view` admits the page's objects and writes them | `DagTransfer(text)` of the staging's refusal, which changes nothing on disk (TX-02); an I/O failure while the page is written fails the session, as the import staging section describes |
 
-`stage_page` compares the page's own root, profile and position with the
-binding and the frontier, which the cursor has matched, so a page whose
-bytes disagree with its cursor is refused as well. The receipt of a page of
-$`k > 0`$ objects holds the cursor of position $`f + k`$, `terminal` false
-and $`k`$ history objects. The receipt of the empty page that completes the
-stream holds the cursor of $`f`$, which is its start cursor, `terminal` true
-and no object. These are the `next_cursor` and `terminal` of the exporter's
-page. The page's `advertised_next_path`, `skip` and `take` are not read: the
-importer derives the next cursor from what it staged.
+The session stages a page in two steps (`transfer_import.rs`).
+`validate_page` decodes the page and compares its own root, profile and
+position with the binding and the frontier, which the cursor has matched, so
+a page whose bytes disagree with its cursor is refused as well; it writes
+nothing. `stage_page_view` repeats those comparisons, so it stages no page
+that `validate_page` refuses, and then admits and writes the objects. The
+importer compares the advertised cursor between the two steps, so the cursor
+it derives is known before anything is written: the decoded page ends at its
+start position plus its object count (`next_token`). The receipt of a page
+of $`k > 0`$ objects holds the cursor of position $`f + k`$, `terminal`
+false and $`k`$ history objects. The receipt of the empty page that
+completes the stream holds the cursor of $`f`$, which is its start cursor,
+`terminal` true and no object. These are the `next_cursor` and `terminal` of
+the exporter's page, and the page's `advertised_next_path` must equal that
+cursor, as the radix importer requires of the cursor of its own traversal
+(`rspace_importer_store.rs`; bug 14650). For the empty page the rule is
+therefore that it repeats its start cursor, the rule that
+`canonical_advertised_next_path` applies to a terminal response. The cursor
+grammar admits exactly one path for each root and position, so equal paths
+are equal positions. The page's `skip` and `take` are not read.
 
 **Sealing and publishing.** `seal()` runs the import seal of the session
 under the store's semantic limits, which the owner keeps private. A refused
@@ -15178,6 +15194,7 @@ table.
 | TX-11 | An interrupted and resumed transfer equals an uninterrupted one. With one object per page, one store imports the whole stream in mode `Activate`. A second store, which starts at the same catalog generation, stages the first half of the pages and is closed, its session, importer, view and owner dropped; its frontier record names the root at the position of the next page. Reopened from its directory, it resumes on `begin_import`: the resume path is the cursor of that position, and the pages that the source serves from that cursor are the rest of the stream. The receipts of both halves, the publication with its activation generation, and the typed reads equal those of the uninterrupted import, the reopened store's current root is the imported root, and no staging is left. | `an_interrupted_and_resumed_transfer_equals_an_uninterrupted_one` |
 | TX-12 | A specification with two roots is refused. A specification of the two states that the source published is refused with `MultipleTargetRoots { roots: 2 }` in both modes, and every file of the new store, other than the empty file that holds the writer lease, stays as it was. A specification that repeats one root names one root, and `begin_import` then begins its staging at position 0. | `a_specification_with_two_roots_is_refused` |
 | TX-13 | An abandoned staging of another root is replaced and a live one is not. A session of root A stages one page and is dropped. `begin_import` of root B then returns a session without a resume path, the frontier record names B at position 0, the log is empty, and A's next page is refused. An empty staging directory, which a crash after its creation leaves, is replaced in the same way by a session of A. While that session lives with one page staged, `begin_import` of B and of A are refused with `StagingInUse`, and A's staging stays byte for byte; the session then stages the rest of A's stream and publishes it, A's typed reads equal the model, and no staging is left. | `an_abandoned_staging_of_another_root_is_replaced_and_a_live_one_is_not` |
+| TX-14 | A page with a wrong advertised cursor is refused before staging. With one object per page, the first page of the second state is offered with four wrong advertised cursors: its own start cursor, which claims that the stream ends; the cursor of the position after the next; the next position under the first state's root; and an empty path. Each is refused with `AdvertisedCursorMismatch`, whose `authenticated` cursor is the exporter's next cursor, and the staging stays byte for byte. The same page with the exporter's cursor is then staged, and so is the rest of the stream. The empty page that completes the stream, offered with the cursor of the position after its start, is refused in the same way and leaves the staging as it was; with its start cursor it completes the stream. The session seals and publishes, and the typed reads equal the model. | `a_page_with_a_wrong_advertised_cursor_is_refused_before_staging` |
 
 The red control changes one production line: if the importer reads the
 shape of a page without its data items, a page whose only history item is
@@ -15185,6 +15202,13 @@ the next transfer page and which also carries a data item is staged, and
 `a_legacy_page_is_refused_before_anything_is_staged` fails with
 `a legacy page was staged by the durable importer`. The verification record
 gives its result.
+
+Bug 14650 adds a second red control, also of one production line: if the
+importer does not compare the advertised cursor, the first page offered with
+a wrong one is staged, and
+`a_page_with_a_wrong_advertised_cursor_is_refused_before_staging` fails with
+`a page with a wrong advertised cursor was staged`. The verification record
+of the bug gives its result.
 
 ### RCI2 image bridge with first exact legacy representatives (2026-11-13)
 
@@ -23871,6 +23895,7 @@ Classification is explicit: **D** is directly entailed at the model's abstractio
 | TX-11 | `EXEC_ONLY` | `EXEC_ONLY` | E | Executable-only (task 14437): an importing store that is closed after part of a stream and reopened resumes through `begin_import` at the cursor of its persisted frontier, and the transfer ends with the receipts, the publication and the reads of an uninterrupted one. `RSpaceDagStateTransfer.tla` resumes a token at its acknowledged frontier and is not among this matrix's TLA+ sources; no cited model represents the reopening of a store, the trait's resume path or the cursor encoding. |
 | TX-12 | `EXEC_ONLY` | `EXEC_ONLY` | E | Executable-only (task 14437): an import specification that names more than one root is refused before any file of the store changes, because a DAG transfer session binds exactly one state root (ruling D1) and the staging holds one binding at a time. `RSpaceDagStateTransfer.tla` binds each session to one abstract binding digest by construction and is not among this matrix's TLA+ sources; no cited model represents an import specification or its roots. |
 | TX-13 | `EXEC_ONLY` | `EXEC_ONLY` | E | Executable-only (task 14437): `begin_import` replaces a staging that no live session or sealed import holds, whether it is a staging of another root or one that an interrupted begin left incomplete, with a staging of the requested root at frontier 0, and while a live session holds the staging it refuses with `StagingInUse` and changes nothing. `RSpaceDagStateTransfer.tla` states `StagingIsSessionBound` over its one token and is not among this matrix's TLA+ sources; no cited model represents the staging directory, the advisory lock of its log or the owner slot's staging lock. |
+| TX-14 | `EXEC_ONLY` | `EXEC_ONLY` | E | Executable-only (bug 14650): the durable importer refuses a page whose advertised cursor is not the cursor of the position at which the page ends, with `AdvertisedCursorMismatch` and before anything is written; for the empty page that completes the stream that cursor is its start cursor. `RSpaceDagStateTransfer.tla` advances an abstract frontier page by page and is not among this matrix's TLA+ sources; no cited model represents a peer's advertised cursor or the cursor encoding. |
 | HR-01 | `EXEC_ONLY` | `EXEC_ONLY` | E | Executable-only (task 14294): the contents that a view reset to a retained root reads. No model represents a durable view, its reset or its lazy reader's results. |
 | HR-02 | `EXEC_ONLY` | `EXEC_ONLY` | E | Executable-only (task 14294): the refusal, from every view, of roots that the owner's current ledger does not count, with no change to the store directory. No model states a lookup of a retained state by its manifest digest. |
 | HR-03 | `EXEC_ONLY` | `EXEC_ONLY` | E | Executable-only (task 14294): a reset reaches no directory failpoint and changes no file. The failpoints are a test seam of the Rust I/O layer, which no model represents. |
@@ -26080,6 +26105,22 @@ and no proof or model was run for the slice. No persisted byte, record kind,
 root, identity, wire message, event log, COMM order or cost charge changed,
 and no crate has a new dependency. See the section on the durable backend in
 lockstep with the eager reference.
+
+The 2026-11-25 fix of bug 14650 adds TX-14, so the catalog/derivation/binding
+registry now contains **385** IDs: the 379 above, the five OJ rows of task
+14310 and TX-14. The durable importer compares the advertised cursor of a
+page with the cursor of the position at which the page ends and refuses a
+difference before anything is written. For that the import session's
+`stage_page` is split into `validate_page`, which decodes a page, checks its
+binding and position and writes nothing, and `stage_page_view`, which
+repeats those checks and admits and writes the page; `stage_page`, the
+composition of the two, remains for the unit tests that call it. No file
+other than `transfer_import.rs`, `durable_history_repository.rs`, the test
+module `transfer_trait_binding.rs`, the list of property bindings, this
+catalog and the consensus change register changes, and no other test
+changes. No persisted byte, record kind, file name, root, identity or wire
+message changed, and no crate has a new dependency. See the section on DAG
+transfer pages through the RSpace importer trait.
 
 ## Caller-authority contract (2026-09-06)
 

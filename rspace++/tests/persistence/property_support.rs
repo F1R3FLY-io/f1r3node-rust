@@ -476,6 +476,7 @@ pub(super) const PROPERTY_BINDINGS: &[(&str, &str)] = &[
     ("TX-11", "an_interrupted_and_resumed_transfer_equals_an_uninterrupted_one"),
     ("TX-12", "a_specification_with_two_roots_is_refused"),
     ("TX-13", "an_abandoned_staging_of_another_root_is_replaced_and_a_live_one_is_not"),
+    ("TX-14", "a_page_with_a_wrong_advertised_cursor_is_refused_before_staging"),
     ("CB-01", "a_cross_base_capture_is_acknowledged_only_at_the_successor_of_its_publication_base"),
     ("CB-02", "a_wrong_origin_or_registry_is_refused_and_a_changed_journal_fails_validation"),
     ("CB-03", "a_cross_base_capture_observes_what_a_same_base_capture_at_the_origin_observes"),

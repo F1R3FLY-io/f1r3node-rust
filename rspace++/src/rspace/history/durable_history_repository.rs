@@ -705,6 +705,7 @@ where RSpaceSemanticProfile<C, P, A, K>:
     ) -> Result<StateImportPageReceipt, StateImportError> {
         let StateImportPage {
             start_path,
+            advertised_next_path,
             history_items,
             data_items,
             ..
@@ -730,7 +731,18 @@ where RSpaceSemanticProfile<C, P, A, K>:
         if position != start {
             return Err(StateImportError::UnexpectedStartPath(start_path));
         }
-        match self.session.stage_page(bytes) {
+        let view = self
+            .session
+            .validate_page(bytes)
+            .map_err(transfer_import_refusal)?;
+        let authenticated = dag_transfer_cursor(&self.root, view.next_token().position());
+        if advertised_next_path != authenticated {
+            return Err(StateImportError::AdvertisedCursorMismatch {
+                advertised: advertised_next_path,
+                authenticated,
+            });
+        }
+        match self.session.stage_page_view(view) {
             Ok(TransferStagingOutcomeV1::Staged(token)) => Ok(StateImportPageReceipt {
                 next_path: dag_transfer_cursor(&self.root, token.position()),
                 terminal: false,

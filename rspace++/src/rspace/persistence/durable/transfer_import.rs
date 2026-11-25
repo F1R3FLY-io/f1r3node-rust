@@ -975,15 +975,29 @@ impl<P: SemanticProfile> DurableImportSessionV1<P> {
         self.objects.file.try_clone()
     }
 
+    #[cfg(test)]
     pub(crate) fn stage_page(
         &mut self,
         page: &[u8],
     ) -> Result<TransferStagingOutcomeV1, TransferImportErrorV1> {
+        let view = self.validate_page(page)?;
+        self.stage_page_view(view)
+    }
+
+    pub(crate) fn validate_page<'page>(
+        &self,
+        page: &'page [u8],
+    ) -> Result<TransferPageViewV1<'page>, TransferImportErrorV1> {
         if self.failed {
             return Err(TransferImportErrorV1::SessionFailed);
         }
         let view =
             TransferPageViewV1::parse(page, self.limits).map_err(TransferImportErrorV1::Page)?;
+        self.check_page_view(view)?;
+        Ok(view)
+    }
+
+    fn check_page_view(&self, view: TransferPageViewV1<'_>) -> Result<(), TransferImportErrorV1> {
         if view.binding() != self.closure.binding {
             return Err(TransferImportErrorV1::PageBinding {
                 session: self.closure.binding,
@@ -996,6 +1010,17 @@ impl<P: SemanticProfile> DurableImportSessionV1<P> {
                 found: view.position(),
             });
         }
+        Ok(())
+    }
+
+    pub(crate) fn stage_page_view(
+        &mut self,
+        view: TransferPageViewV1<'_>,
+    ) -> Result<TransferStagingOutcomeV1, TransferImportErrorV1> {
+        if self.failed {
+            return Err(TransferImportErrorV1::SessionFailed);
+        }
+        self.check_page_view(view)?;
         if view.object_count() == 0 {
             return match (self.frontier, self.closure.counters.outstanding) {
                 (1.., 0) => Ok(TransferStagingOutcomeV1::Complete(self.frontier())),

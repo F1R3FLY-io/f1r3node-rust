@@ -6403,11 +6403,14 @@ response repeats `startPath` as `lastPath`; a non-terminal response carries a di
 continuation), with refusal texts that name the DAG stream (:1971, :1976); the V2 texts are
 unchanged.
 
-For V3 the staging receipt binds the terminal claim, not the advertised cursor. The durable importer
-accepts exactly one history item, keyed by the import root, no data item, and a start cursor at its
-staged frontier (`durable_history_repository.rs:712-732`); unlike the radix importer
-(`rspace++/src/rspace/state/instances/rspace_importer_store.rs:158`), it does not compare the
-advertised `lastPath` with its own next cursor. The requester refuses a response whose terminal
+For V3 the staging receipt binds both the advertised cursor and the terminal claim. The durable
+importer accepts exactly one history item, keyed by the import root, no data item, and a start
+cursor at its staged frontier (`durable_history_repository.rs:713-733`). Like the radix importer
+(`rspace++/src/rspace/state/instances/rspace_importer_store.rs:158`), it then compares the
+advertised `lastPath` with the cursor it derives, the cursor of the position at which the page
+ends, and refuses a difference with `AdvertisedCursorMismatch` before anything is staged (:734-744).
+For a terminal page that cursor is the start cursor, so the importer applies the rule above: a
+terminal page repeats `startPath` as `lastPath`. The requester refuses a response whose terminal
 claim differs from the receipt (`lfs_tuple_space_requester.rs:224-229`) and continues from the
 receipt's cursor, never from the advertised one (:231-232). V3 changes no canonical Rholang protobuf
 or bincode bytes, block or event hash, post-state root, or metering; like V1 and V2 it is
@@ -6418,8 +6421,10 @@ specification is `each_backend_serves_only_its_own_protocols`,
 :555); `a_durable_requester_sends_only_the_dag_stream_protocol`,
 `a_durable_requester_never_falls_back_after_a_refusal` and
 `a_durable_requester_starts_at_the_resume_path`
-(`casper/tests/engine/lfs_state_requester_effects_spec.rs:816`, :892, :958); and
-`dag_stream_terminal_response_must_repeat_the_start_path` (`casper_message.rs:2949`).
+(`casper/tests/engine/lfs_state_requester_effects_spec.rs:816`, :892, :958);
+`dag_stream_terminal_response_must_repeat_the_start_path` (`casper_message.rs:2949`); and
+`a_page_with_a_wrong_advertised_cursor_is_refused_before_staging`
+(`rspace++/tests/persistence/transfer_trait_binding.rs:682`).
 
 For valid states, this checkpoint changes no canonical Rholang protobuf or bincode bytes, block or
 event hash, COMM order, spatial verdict, match bindings, post-state root, or metering. The typed
