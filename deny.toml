@@ -95,8 +95,8 @@ ignore = [
     # chrono is unmaintained and has no maintained or fixed release
     # (RUSTSEC-2026-0543); humantime, which wraps chrono, is unmaintained with
     # it (RUSTSEC-2026-0542). Both advisories are informational, not
-    # vulnerabilities. chrono is a direct dependency of comm, rspace_plus_plus
-    # and rspace_plus_plus_rhotypes and a transitive one through
+    # vulnerabilities. chrono is a direct dependency of comm and
+    # rspace_plus_plus and a transitive one through
     # metrics-exporter-influx and x509-certificate; humantime is a dependency
     # of casper and node. Replacing them (the advisories name jiff and time)
     # is a workspace-wide migration outside the RSpace PathMap campaign.

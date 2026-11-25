@@ -10,7 +10,6 @@ members = [
 	"models",
 	"crypto",
 	"block-storage",
-	"rspace++/libs/rspace_rhotypes",
 	"comm",
 	"graphz",
 	"formal/loom/cost_accounting",

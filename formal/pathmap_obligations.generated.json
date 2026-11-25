@@ -2,7 +2,7 @@
   "classified_obligations": {
     "concrete_witness": 108,
     "executable_only": 11,
-    "executable_refinement": 234,
+    "executable_refinement": 221,
     "proof_only": 559
   },
   "families": [
@@ -447,7 +447,7 @@
       "checker": "scripts/check-bag-obligations.py",
       "family": "bag",
       "manifest": "formal/bag_obligations.generated.json",
-      "manifest_sha256": "c95ab1244dfaa9ee97af5f7f30eaee65230359b8c82fac2eaaf4ae6c6a1ea662",
+      "manifest_sha256": "8275544b51c94395e6fe9c69f9b1ea495f408de184a81cea6fe4f9b2a1809e9a",
       "obligations": {
         "boundary": "Concrete witnesses exercise Bag behavior; they do not prove Rocq/Verus refinement or arbitrary inputs.",
         "delegated_tla": {
@@ -871,7 +871,7 @@
           "formal/rocq/stack_safe_pda/theories/Bag.v": "0bd05b2b21e0f9ca97e1b92eed61c486eadc21933eb93fd12d0e5e1d89b6e874",
           "formal/tlaplus/stack_safe_pda/RSpaceBagCommit.cfg": "fa2822f1aa354c384d4f5af612fb012fad316cc6c22b6b37b881d4114104ad2f",
           "formal/verus/bag_checked_delta.rs": "a5eb3d5a136449b0a47c2d1fb75e012701fe01b0871f5a38e9af996b49f57bd4",
-          "rspace++/Cargo.toml": "b2bb4651b743a60e1efe5b74558b98c50460450807902e1d70c6e612aad5e675",
+          "rspace++/Cargo.toml": "998ff1a7390eff7cebb694b8cc918a4f3c7c87c871cbd4905e0173a386b53a51",
           "rspace++/tests/bag_spec.rs": "72c2be48caa4486a9cec488d5467d39f377f71568ce7383e35f4e08bba49a493"
         },
         "verus_obligations": [
@@ -7650,7 +7650,7 @@
       "checker": "scripts/check-rho-path-v2-obligations.py",
       "family": "rho_path_v2",
       "manifest": "formal/rho_path_v2_obligations.generated.json",
-      "manifest_sha256": "4f1f686ae7d12cd38e7b76a7fc035bb73f6d40ee35eed70b4898923a85cc6689",
+      "manifest_sha256": "a6636d116725d93729bbc8659023b44b2ec57649adb0e54074efd9502703615b",
       "obligations": {
         "boundary": "Rust witnesses exercise selected outer codec behaviors, not the abstract lifecycle, RCI2/RMP2 payload validity, or a formal Rust refinement proof.",
         "excluded_families": [
@@ -7794,7 +7794,7 @@
           "formal/tlaplus/stack_safe_pda/RhoPathV2LifecycleDigestOnlyMutant.tla": "b2efa3f2d3b184600399f369bbd3d2120e70d3198c69014a64cdbb56a8a74e31",
           "formal/tlaplus/stack_safe_pda/RhoPathV2LifecycleOverwriteMutant.cfg": "233a78a56eb2972e46742bdf983cef96cc92bb580a0cc763833a7a4781dc4766",
           "formal/tlaplus/stack_safe_pda/RhoPathV2LifecycleOverwriteMutant.tla": "678019bff3b23322cde42c7cde8482aaecb59188b1af8e338cafd1056455c12a",
-          "rspace++/Cargo.toml": "b2bb4651b743a60e1efe5b74558b98c50460450807902e1d70c6e612aad5e675",
+          "rspace++/Cargo.toml": "998ff1a7390eff7cebb694b8cc918a4f3c7c87c871cbd4905e0173a386b53a51",
           "rspace++/tests/rho_path_spec.rs": "49549b2537b847cf7296484dfae00994611a5f72e395cb1b9a137f493b57b641"
         },
         "tlc": {
@@ -9056,7 +9056,7 @@
       "checker": "scripts/check-workspace-regression-obligations.py",
       "family": "workspace_regression",
       "manifest": "formal/workspace_regression_obligations.generated.json",
-      "manifest_sha256": "6db15135d122dac3639e0f590b523541c503a3dd0b61cdd0d07e4443422486ae",
+      "manifest_sha256": "fb56a0fae525a24b3429df74bc28e042887c5257e171ff169912c52e21edc094",
       "obligations": {
         "controls": [
           {
@@ -9088,157 +9088,9 @@
             "expected_obligation": "ReplayPreparationUsesRecordedBase",
             "kind": "mutant",
             "specification": "SkipResetMutantSpec"
-          },
-          {
-            "config": "formal/tlaplus/stack_safe_pda/RSpaceStateImportFfiBoundaryDuplicatePublicationMutant.cfg",
-            "expected_obligation": "PublicationIsMonotoneAndUnique",
-            "kind": "mutant",
-            "specification": "DuplicatePublicationMutantSpec"
-          },
-          {
-            "config": "formal/tlaplus/stack_safe_pda/RSpaceStateImportFfiBoundaryEscapeMutant.cfg",
-            "expected_obligation": "NoOrdinaryUnwindEscapesBoundary",
-            "kind": "mutant",
-            "specification": "EscapeMutantSpec"
-          },
-          {
-            "config": "formal/tlaplus/stack_safe_pda/RSpaceStateImportFfiBoundaryExposeMutant.cfg",
-            "expected_obligation": "CapabilityOutputRequiresEncodedSuccess",
-            "kind": "mutant",
-            "specification": "ExposeMutantSpec"
-          },
-          {
-            "config": "formal/tlaplus/stack_safe_pda/RSpaceStateImportFfiBoundaryMisclassifyMutant.cfg",
-            "expected_obligation": "PublicationResponseIsTruthful",
-            "kind": "mutant",
-            "specification": "MisclassifyMutantSpec"
-          },
-          {
-            "config": "formal/tlaplus/stack_safe_pda/RSpaceStateImportFfiBoundaryNoFairnessMutant.cfg",
-            "expected_obligation": "EveryStartedCallReturns",
-            "kind": "liveness_mutant",
-            "specification": "NoFairnessMutantSpec"
-          },
-          {
-            "config": "formal/tlaplus/stack_safe_pda/RSpaceStateImportFfiBoundaryTwoPublicationsWitness.cfg",
-            "expected_obligation": "NeverTwoPublications",
-            "kind": "non_vacuity_witness",
-            "specification": "Spec"
-          },
-          {
-            "config": "formal/tlaplus/stack_safe_pda/RSpaceStateImportFfiBoundaryUsableStagedOpenMutant.cfg",
-            "expected_obligation": "StageEncodingFailurePoisonsMutatedOpen",
-            "kind": "mutant",
-            "specification": "UsableStagedOpenMutantSpec"
           }
         ],
         "families": {
-          "FFI": [
-            {
-              "classification": "executable_refinement",
-              "formal_kind": "INVARIANT",
-              "id": "FFI-01",
-              "symbol": "TypeInvariant",
-              "target": "all_six_operations_satisfy_the_exhaustive_boundary_fault_matrix",
-              "target_source": "rspace++/libs/rspace_rhotypes/tests/affine_state_import_ffi/mod.rs"
-            },
-            {
-              "classification": "executable_refinement",
-              "formal_kind": "INVARIANT",
-              "id": "FFI-02",
-              "symbol": "AtMostOneAffineCapability",
-              "target": "all_six_operations_satisfy_the_exhaustive_boundary_fault_matrix",
-              "target_source": "rspace++/libs/rspace_rhotypes/tests/affine_state_import_ffi/mod.rs"
-            },
-            {
-              "classification": "executable_refinement",
-              "formal_kind": "INVARIANT",
-              "id": "FFI-03",
-              "symbol": "PreparedCapabilityIsPrivate",
-              "target": "begin_primary_encoding_failure_exposes_no_open_capability",
-              "target_source": "rspace++/libs/rspace_rhotypes/tests/affine_state_import_ffi/mod.rs"
-            },
-            {
-              "classification": "executable_refinement",
-              "formal_kind": "INVARIANT",
-              "id": "FFI-04",
-              "symbol": "CapabilityOutputRequiresEncodedSuccess",
-              "target": "seal_primary_encoding_failure_exposes_no_sealed_capability",
-              "target_source": "rspace++/libs/rspace_rhotypes/tests/affine_state_import_ffi/mod.rs"
-            },
-            {
-              "classification": "executable_refinement",
-              "formal_kind": "INVARIANT",
-              "id": "FFI-05",
-              "symbol": "FailureLeavesNoNewCapabilityOutput",
-              "target": "all_six_operations_satisfy_the_exhaustive_boundary_fault_matrix",
-              "target_source": "rspace++/libs/rspace_rhotypes/tests/affine_state_import_ffi/mod.rs"
-            },
-            {
-              "classification": "executable_refinement",
-              "formal_kind": "INVARIANT",
-              "id": "FFI-06",
-              "symbol": "NoOrdinaryUnwindEscapesBoundary",
-              "target": "all_six_operations_satisfy_the_exhaustive_boundary_fault_matrix",
-              "target_source": "rspace++/libs/rspace_rhotypes/tests/affine_state_import_ffi/mod.rs"
-            },
-            {
-              "classification": "executable_refinement",
-              "formal_kind": "INVARIANT",
-              "id": "FFI-07",
-              "symbol": "PublicationIsMonotoneAndUnique",
-              "target": "two_sequential_publications_are_distinct_and_each_exactly_once",
-              "target_source": "rspace++/libs/rspace_rhotypes/tests/affine_state_import_ffi/mod.rs"
-            },
-            {
-              "classification": "executable_refinement",
-              "formal_kind": "INVARIANT",
-              "id": "FFI-08",
-              "symbol": "PublicationResponseIsTruthful",
-              "target": "publish_primary_encoding_failure_returns_null_after_authority_effect",
-              "target_source": "rspace++/libs/rspace_rhotypes/tests/affine_state_import_ffi/mod.rs"
-            },
-            {
-              "classification": "executable_refinement",
-              "formal_kind": "INVARIANT",
-              "id": "FFI-09",
-              "symbol": "PrePublicationPanicIsStructured",
-              "target": "pre_publication_operation_panic_is_structured_and_does_not_invent_publication",
-              "target_source": "rspace++/libs/rspace_rhotypes/tests/affine_state_import_ffi/mod.rs"
-            },
-            {
-              "classification": "executable_refinement",
-              "formal_kind": "INVARIANT",
-              "id": "FFI-10",
-              "symbol": "PublishSuccessRequiresPublication",
-              "target": "two_sequential_publications_are_distinct_and_each_exactly_once",
-              "target_source": "rspace++/libs/rspace_rhotypes/tests/affine_state_import_ffi/mod.rs"
-            },
-            {
-              "classification": "executable_refinement",
-              "formal_kind": "INVARIANT",
-              "id": "FFI-11",
-              "symbol": "StageEncodingFailurePoisonsMutatedOpen",
-              "target": "stage_primary_encoding_failure_poisons_the_mutated_open_session",
-              "target_source": "rspace++/libs/rspace_rhotypes/tests/affine_state_import_ffi/mod.rs"
-            },
-            {
-              "classification": "executable_refinement",
-              "formal_kind": "INVARIANT",
-              "id": "FFI-12",
-              "symbol": "AbortConsumesWithoutPublishing",
-              "target": "all_six_operations_satisfy_the_exhaustive_boundary_fault_matrix",
-              "target_source": "rspace++/libs/rspace_rhotypes/tests/affine_state_import_ffi/mod.rs"
-            },
-            {
-              "classification": "executable_refinement",
-              "formal_kind": "PROPERTY",
-              "id": "FFI-13",
-              "symbol": "EveryStartedCallReturns",
-              "target": "all_six_operations_satisfy_the_exhaustive_boundary_fault_matrix",
-              "target_source": "rspace++/libs/rspace_rhotypes/tests/affine_state_import_ffi/mod.rs"
-            }
-          ],
           "PT": [
             {
               "classification": "executable_only",
@@ -9421,8 +9273,8 @@
           ]
         },
         "source_sha256": {
-          "Cargo.toml": "a844d5954934063d27770b6c5e48b5af8e6273d235e12a9f5871d493e5003dae",
-          "docs/design/pathmap/workspace-regression-formal-invariant-catalog-2026-08-28.md": "92d6b01b0522c7b76717fe2648db6bd2a296f3e474bebd472a47e01a99a4d844",
+          "Cargo.toml": "867904703d40ba3ad1ff4c057a3b465cdc1dca8a27ebbaf7964781f4984000ad",
+          "docs/design/pathmap/workspace-regression-formal-invariant-catalog-2026-08-28.md": "f83c365267e35e5ed71cd598b5a09b714bfd097320905e4d790a1668f9cf3968",
           "formal/tlaplus/stack_safe_pda/RSpaceRecordReplayAuthorityLifecycle.cfg": "7750f87604fbd59fd0a4a4dcf9ce2bd0d396d6a4dc7525d867b5c79163d4f193",
           "formal/tlaplus/stack_safe_pda/RSpaceRecordReplayAuthorityLifecycle.tla": "a5e53f6a66d1c3a1e06566b74adaba0bd74975c7217f2b175634d596dbd7a131",
           "formal/tlaplus/stack_safe_pda/RSpaceRecordReplayAuthorityLifecycleForeignCommitWhilePreparedWitness.cfg": "637cd1fc5da5a8fae670193cec2c74c150f773459426b9bec8c8cea10021cbb8",
@@ -9430,30 +9282,19 @@
           "formal/tlaplus/stack_safe_pda/RSpaceRecordReplayAuthorityLifecycleReplayCommitAcrossForeignCommitWitness.cfg": "118162d792202fb6f9c4c198873a79124bd0415cbdafd9ef07a959eccb4b88e6",
           "formal/tlaplus/stack_safe_pda/RSpaceRecordReplayAuthorityLifecycleResetMovesAuthorityMutant.cfg": "293f236a62a7c995347d83cc84252b412a8d3b2360302975e23f79f97734bcad",
           "formal/tlaplus/stack_safe_pda/RSpaceRecordReplayAuthorityLifecycleSkipResetMutant.cfg": "9a201374994aab4cc7346a6c8c0190c7ddeccc3506fb228021134571d59a93eb",
-          "formal/tlaplus/stack_safe_pda/RSpaceStateImportFfiBoundary.cfg": "525f1b543a773b26f96ef7847b81c417930907504d1374ae7dc172e21a8ed797",
-          "formal/tlaplus/stack_safe_pda/RSpaceStateImportFfiBoundary.tla": "18cc81b173ba9eac8d843a5bb93dbcb83c33e1421956745f91271040c0b92437",
-          "formal/tlaplus/stack_safe_pda/RSpaceStateImportFfiBoundaryDuplicatePublicationMutant.cfg": "c6dc3f31dcdfd8ff20b75678e8b692d2d98210cc774c4436b50df383a87382ce",
-          "formal/tlaplus/stack_safe_pda/RSpaceStateImportFfiBoundaryEscapeMutant.cfg": "f3a39e1fd21fbff9345d8a45739ed3b65e4c1ea1bc3751f200d1a6d15982a623",
-          "formal/tlaplus/stack_safe_pda/RSpaceStateImportFfiBoundaryExposeMutant.cfg": "5fc79215781bc2a06eee5be9d59dd682c590249312502fbc5f3549020c7d0636",
-          "formal/tlaplus/stack_safe_pda/RSpaceStateImportFfiBoundaryMisclassifyMutant.cfg": "0cb9865dfb325c19dbff4774e2285073bbf3fbe01d4a2ee7c7d1bbdf9d06221a",
-          "formal/tlaplus/stack_safe_pda/RSpaceStateImportFfiBoundaryNoFairnessMutant.cfg": "fff68d00330265d9e3e6d8799cba59903e57d663104d77f2e98e97295dd7da60",
-          "formal/tlaplus/stack_safe_pda/RSpaceStateImportFfiBoundaryTwoPublicationsWitness.cfg": "b75d1582adc827021b915bf2d3114492892743600a1f18a79795e5447b08ba90",
-          "formal/tlaplus/stack_safe_pda/RSpaceStateImportFfiBoundaryUsableStagedOpenMutant.cfg": "248720144f4a3b3602af64bb2e463f04875d33ed62218ebac80b40e2a35ad2aa",
-          "rholang/Cargo.toml": "a0e1edff08b6a62e1b7b51f314aeadc093fbb166bdf77ea9cc08c030cb4fad63",
+          "rholang/Cargo.toml": "1cebec5062b235cfb18e24e9fa2932073d5a34295f4d82e2a3a23e94e10bd658",
           "rholang/tests/epathmap_replay_equivalence_spec.rs": "9925b245d2ebe4c6a5d9d0e1193058dcac9565168e7caa351c638c0d1f836849",
-          "rspace++/libs/rspace_rhotypes/src/lib.rs": "a419f0b57104e280bd6ce584b0a4b6be9d7c74ae4b897e8bc527d4c5b16f9588",
-          "rspace++/libs/rspace_rhotypes/tests/affine_state_import_ffi/mod.rs": "ac5176ca7b1d2072457afd81e61e5262ac3732eb39e82742c121a587bf2ff159",
           "rspace++/src/rspace/persistence/mod.rs": "511abb3f1521d9df4f8ae82221e76446ffc865a64aaf0d2d4d31db1395d124da",
           "rspace++/src/rspace/state/rspace_state_authority.rs": "0c00a9aafbd5978cea9c849a179a311a9f2cdb844579ab0c9ad1db11c9418212",
           "rspace++/tests/persistence/generation_checkpoint_properties.rs": "95d8fe68c0bacea058f8ceb7cf3a94b5573622ebeb9c20ec7d9eac22638f0cad",
           "rspace++/tests/persistence/mod.rs": "f6e37b634deaca464db789fabc044ef59af08d30f6ceabc497f6bd8455b1554c",
           "rspace++/tests/state/atomic_state_authority.rs": "60204064e8d40908db50346e5df00fd9ab1da49b65fc12f4262816c955fc8181",
           "shared/Cargo.toml": "eb329b1f634d0cfbc623f9a28007d221b4f6100cb6d12638023072d73dd229c0",
-          "shared/tests/workspace_regression_formal_bindings.rs": "0cc934d3b6d274c80df8bf3b093afffd3e7d3a8cc0f3cb983dac5d67e0f05946"
+          "shared/tests/workspace_regression_formal_bindings.rs": "4d7e6f65072f21d219d631f12c5e1bf45fa13c331735c18abb1743087ad804fc"
         }
       }
     }
   ],
-  "global_obligation_ids": 928,
+  "global_obligation_ids": 915,
   "scope": "PathMap integration formal obligations and normal-suite refinement bindings"
 }

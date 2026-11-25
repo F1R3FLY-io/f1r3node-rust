@@ -13840,9 +13840,8 @@ another history, the captured journals are wrong for it. This happens in two
 ways. In durable mode the base of a store may have moved between the capture
 and the revert, for instance through a checkpoint, and ruling D5 of the
 operation gate's design therefore lets every durable soft-checkpoint revert
-recompute the journals. And a payload that arrives through the FFI carries
-five empty journals, whatever its records are: `revert_to_soft_checkpoint` in
-`rholang/src/lib.rs` builds such a `SoftCheckpoint`.
+recompute the journals. And a payload that arrived through the FFI, removed
+since by task 14609, carried five empty journals, whatever its records were.
 
 This slice, leaf G06 of the operation gate (task 12415,
 `rspace-hotstore-journal-rebase`), adds to
@@ -17205,11 +17204,6 @@ is the unchanged source store of a passed soft checkpoint.
 **Not covered.**
 
 - The operations that take no gate, as described above.
-- A soft checkpoint that arrives through the FFI: `revert_to_soft_checkpoint`
-  in `rholang/src/lib.rs` builds one with five empty journals. The rebase
-  computes the journals from the records and the receiving base alone, which
-  OG-05 shows on the hot store; no test of this section passes such a value
-  through a durable space.
 - Counts at the `u64` boundary. OG-03 checks the rebase at the boundary
   counts on the hot store; the tests of this section store at most six
   records on a member.
@@ -24843,7 +24837,6 @@ for another.
 | Readers, exports and imports | `HistoryRepository::get_history_reader`, its legacy-concrete `get_history_reader_struct`, `exporter/importer`, and the state-manager APIs. | Replace the required concrete legacy seam; reader/export snapshots pin their exact objects. Imports use the existing affine seal/admission/publication protocol; an export is not current-state activation. |
 | Installs and teardown | Space constructors, `install`, checkpoint/reset install restoration, and escapable `get_store()` handles. | Preserve installs in the new hot view. Close revokes mutable authority across retained aliases; immutable readers with their own leases remain readable. A retained hot handle must not mutate after whole-owner teardown. |
 | Node startup and CLI/REPL | `node/src/rust/runtime/setup.rs` creates eval, play/replay, reporting and state-manager paths. Since task 12430 it first selects the backend of the `rspace` prefix from the configuration key `storage.rspace-backend`, once, before it requests any store; the `eval` prefix stays on LMDB. `api/repl_grpc_service.rs::evaluate` uses the storage printer; `rho_runtime.rs` exposes `to_map`. | All constructors select the same appropriate backend per store. Existing commands and RSpace printing remain supported; no unreviewed root/API format change. |
-| FFI | Active functions in `rholang/src/lib.rs` serialize/restore soft payloads and expose hard checkpoint/reset/map observations. `rspace++/libs/rspace_rhotypes/src/lib.rs` exposes reset/spawn/history/export/import and replay checkpoint paths. | Audit active ABI paths, not commented-out functions. Snapshot bytes contain no owner-incarnation authority token. Keep owned return-buffer lifetimes and existing supported behavior; versioning requires the separate identity decision. |
 
 RSpace-relative paths in the table are under `rspace++/src/rspace/`.
 This inventory is bounded to the persistence campaign; it is not authorization

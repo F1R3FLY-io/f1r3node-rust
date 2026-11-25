@@ -3,9 +3,7 @@
 //! One question, two surfaces, and the campaign's own precedent says they must
 //! not be answered differently. This file answers the **reachability** half by
 //! measurement; `rholang/tests/spatial_matcher_disposition.rs` carries the
-//! per-variant gate, and
-//! `rspace++/libs/rspace_rhotypes/tests/ffi_absent_required_child.rs` carries
-//! the FFI red.
+//! per-variant gate.
 //!
 //! ## The premise, and why it is not a decode error
 //!
@@ -72,14 +70,6 @@
 //! harness is provably delivering spliced `output_value` bytes to the replay
 //! decoder. Ten false zeros have been recorded this campaign; this one is not
 //! the eleventh.
-//!
-//! ## What that leaves
-//!
-//! The one production path that hands a wire-decoded `Par` to `spatial_match`
-//! against a **caller-chosen pattern** is the FFI entry point
-//! `rspace_plus_plus_rhotypes::spatial_match_result`, which is #127's site and
-//! #136's read *in the same function*. Its red — SIGABRT, non-unwinding, on ten
-//! bytes — lives next to it, in that crate's own test directory.
 
 //! ## ⚠ How the faults are OBSERVED (changed 2026-07-28)
 //!
@@ -90,7 +80,7 @@
 //! under which a panic does not unwind reliably, `catch_unwind` intercepts nothing,
 //! and the process aborts with no diagnostic.
 //!
-//! Both faults are now measured the way the FFI red next door measures its abort:
+//! Both faults are now measured
 //! **from outside the process**. The subject runs in a re-executed child, and the
 //! parent decides on the child's exit status and stderr. Each child prints an
 //! anti-vacuity line BEFORE touching the subject, so a child that died on startup —

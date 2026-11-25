@@ -22,14 +22,6 @@ FAMILIES = {
         ),
         "count": 13,
     },
-    "FFI": {
-        "array": "FFI_BINDINGS",
-        "model": "RSpaceStateImportFfiBoundary",
-        "targets": (
-            "rspace++/libs/rspace_rhotypes/tests/affine_state_import_ffi/mod.rs",
-        ),
-        "count": 13,
-    },
     "PT": {
         "array": "PT_BINDINGS",
         "targets": ("rspace++/tests/persistence/generation_checkpoint_properties.rs",),
@@ -62,50 +54,11 @@ CONTROLS = {
         "NeverReplayCommitAcrossForeignCommit",
         "Spec",
     ),
-    "RSpaceStateImportFfiBoundaryExposeMutant.cfg": (
-        "mutant",
-        "CapabilityOutputRequiresEncodedSuccess",
-        "ExposeMutantSpec",
-    ),
-    "RSpaceStateImportFfiBoundaryMisclassifyMutant.cfg": (
-        "mutant",
-        "PublicationResponseIsTruthful",
-        "MisclassifyMutantSpec",
-    ),
-    "RSpaceStateImportFfiBoundaryEscapeMutant.cfg": (
-        "mutant",
-        "NoOrdinaryUnwindEscapesBoundary",
-        "EscapeMutantSpec",
-    ),
-    "RSpaceStateImportFfiBoundaryUsableStagedOpenMutant.cfg": (
-        "mutant",
-        "StageEncodingFailurePoisonsMutatedOpen",
-        "UsableStagedOpenMutantSpec",
-    ),
-    "RSpaceStateImportFfiBoundaryDuplicatePublicationMutant.cfg": (
-        "mutant",
-        "PublicationIsMonotoneAndUnique",
-        "DuplicatePublicationMutantSpec",
-    ),
-    "RSpaceStateImportFfiBoundaryNoFairnessMutant.cfg": (
-        "liveness_mutant",
-        "EveryStartedCallReturns",
-        "NoFairnessMutantSpec",
-    ),
-    "RSpaceStateImportFfiBoundaryTwoPublicationsWitness.cfg": (
-        "non_vacuity_witness",
-        "NeverTwoPublications",
-        "Spec",
-    ),
 }
 REGISTRATIONS = {
     "rspace++/src/rspace/state/rspace_state_authority.rs": (
         '#[path = "../../../tests/state/atomic_state_authority.rs"]',
         "mod atomic_state_authority_tests;",
-    ),
-    "rspace++/libs/rspace_rhotypes/src/lib.rs": (
-        '#[path = "../tests/affine_state_import_ffi/mod.rs"]',
-        "mod affine_state_import_ffi_tests;",
     ),
     "rspace++/src/rspace/persistence/mod.rs": (
         '#[path = "../../../tests/persistence/mod.rs"]',
@@ -208,7 +161,7 @@ def extract(sources, control_names):
     catalog = sources[CATALOG]
     runner = re.sub(r"\\\n", " ", sources[RUNNER])
     catalog_rows = {}
-    for match in re.finditer(r"(?m)^\|\s*((?:RR|FFI|PT)-\d{2})\s*\|([^\n]+)$", catalog):
+    for match in re.finditer(r"(?m)^\|\s*((?:RR|PT)-\d{2})\s*\|([^\n]+)$", catalog):
         name = match.group(1)
         require(name not in catalog_rows, f"duplicate catalog row: {name}")
         catalog_rows[name] = match.group(2)
@@ -219,7 +172,7 @@ def extract(sources, control_names):
     require(workspace is not None, "normal workspace member list missing")
     members = set(re.findall(r'"([^"]+)"', workspace.group(1)))
     require(
-        {"shared", "rholang", "rspace++", "rspace++/libs/rspace_rhotypes"} <= members,
+        {"shared", "rholang", "rspace++"} <= members,
         "binding target crate absent from the normal workspace",
     )
     require(
@@ -331,11 +284,7 @@ def extract(sources, control_names):
             f"SPECIFICATION {specification}" in contents,
             f"stale control specification: {name}",
         )
-        stem = (
-            "RSpaceRecordReplayAuthorityLifecycle"
-            if name.startswith("RSpaceRecordReplayAuthorityLifecycle")
-            else "RSpaceStateImportFfiBoundary"
-        )
+        stem = "RSpaceRecordReplayAuthorityLifecycle"
         require(
             len(
                 re.findall(
@@ -380,17 +329,10 @@ def extract(sources, control_names):
             expected_output = f"Action property {symbol} is violated"
         else:
             expected_output = f"Invariant {symbol} is violated"
-        if name.startswith("RSpaceStateImportFfiBoundary") and kind == "mutant":
-            require(
-                f"{name}:{symbol}" in runner
-                and "Invariant ${state_import_ffi_invariant} is violated" in runner,
-                f"control outcome unchecked in proof runner: {name}",
-            )
-        else:
-            require(
-                expected_output in runner,
-                f"control outcome unchecked in proof runner: {name}",
-            )
+        require(
+            expected_output in runner,
+            f"control outcome unchecked in proof runner: {name}",
+        )
         controls.append(
             {
                 "config": path,
@@ -434,12 +376,12 @@ def self_test(sources, controls):
     )
     reject(altered, controls, "missing, extra, or stale RR formal binding")
     altered = dict(sources)
-    path = f"{TLA_DIR}/RSpaceStateImportFfiBoundary.cfg"
+    path = f"{TLA_DIR}/RSpaceRecordReplayAuthorityLifecycle.cfg"
     altered[path] = sources[path].replace("INVARIANT TypeInvariant\n", "", 1)
-    reject(altered, controls, "missing, extra, or stale FFI formal binding")
+    reject(altered, controls, "missing, extra, or stale RR formal binding")
     altered = dict(sources)
     altered[path] = sources[path] + "INVARIANT TypeInvariant\n"
-    reject(altered, controls, "duplicate FFI obligation")
+    reject(altered, controls, "duplicate RR obligation")
     altered = dict(sources)
     altered[CATALOG] = re.sub(
         r"(?m)^\| RR-01 \|[^\n]*\n", "", sources[CATALOG], count=1
@@ -478,12 +420,6 @@ def self_test(sources, controls):
         1,
     )
     reject(altered, controls, "registry --check absent from proof runner")
-    altered = dict(sources)
-    reject(
-        altered,
-        controls - {"RSpaceStateImportFfiBoundaryExposeMutant.cfg"},
-        "missing or unregistered",
-    )
     replay_model = f"{TLA_DIR}/RSpaceRecordReplayAuthorityLifecycle.tla"
     replay_config = f"{TLA_DIR}/RSpaceRecordReplayAuthorityLifecycle.cfg"
     reset_moves = (
@@ -555,16 +491,10 @@ def main():
     sources = {path: (ROOT / path).read_text(encoding="utf-8") for path in paths}
     controls = {
         path.name
-        for stem in (
-            "RSpaceRecordReplayAuthorityLifecycle",
-            "RSpaceStateImportFfiBoundary",
-        )
+        for stem in ("RSpaceRecordReplayAuthorityLifecycle",)
         for path in (ROOT / TLA_DIR).glob(f"{stem}*Mutant.cfg")
     }
-    for stem in (
-        "RSpaceRecordReplayAuthorityLifecycle",
-        "RSpaceStateImportFfiBoundary",
-    ):
+    for stem in ("RSpaceRecordReplayAuthorityLifecycle",):
         controls.update(
             path.name for path in (ROOT / TLA_DIR).glob(f"{stem}*Witness.cfg")
         )

@@ -1179,9 +1179,7 @@ fn no_unforgeable_pattern_reports_connective_used() {
 //
 // Reachability — which decides severity — is measured in
 // `rholang/tests/absent_required_child_reachability.rs` (consensus path:
-// delivered but not matched, with a positive control) and
-// `rspace++/libs/rspace_rhotypes/tests/ffi_absent_required_child.rs` (FFI:
-// SIGABRT on ten bytes).
+// delivered but not matched, with a positive control).
 
 /// `par_of` WITHOUT the normalizer pass.
 ///
@@ -1549,13 +1547,9 @@ fn run_absent_child_probe_in_process(probe: &Probe) -> Option<()> {
 ///
 /// ⚠ This used to be `std::panic::catch_unwind` around the descent, classifying
 /// `Err` as [`AbsentChildOutcome::Asserted`]. That is a test expecting a panic, and it
-/// is unsound in this tree twice over: `rholang` is compiled as a path dependency of
+/// is unsound in this tree: `rholang` is compiled as a path dependency of
 /// the mettail workspace, whose `dev`/`test` profile uses the CRANELIFT backend, where
-/// `catch_unwind` installs no catch pads and the process aborts instead; and the
-/// sibling FFI measurement next door
-/// (`rspace++/libs/rspace_rhotypes/tests/ffi_absent_required_child.rs`) already showed
-/// that the same fault at an `extern "C"` frame is a SIGABRT `catch_unwind` cannot see
-/// at all. One mechanism now covers both: observe the process.
+/// `catch_unwind` installs no catch pads and the process aborts instead.
 ///
 /// What it distinguishes, before and after: STRICTLY MORE. `Asserted` used to mean
 /// "something unwound"; it now additionally requires the child to have REACHED the

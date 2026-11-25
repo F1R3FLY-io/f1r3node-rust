@@ -5,7 +5,7 @@
   "state": "preregistered_without_samples",
   "protocol": {
     "path": "docs/design/pathmap/lmdb-dag-equal-contract-comparison-protocol.md",
-    "sha256": "41243ab2a4aa5986346b0e6cd5d36e2d38e37a753217d78da8f2bf24576c0b8e"
+    "sha256": "84b9be263aebef02aa478c1ddb9f1c62f377c92d7bf2c0e8d3ae16457107ea2f"
   },
   "historical_evidence": {
     "path": "docs/design/stack-safety/measurements/rspace-act-lmdb-experiment-327-transcript-2026-09-29.json",

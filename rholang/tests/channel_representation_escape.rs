@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 const PAR_SOURCE: &str = "models/src/rust/par.rs";
 const MODELS_CRATE_ROOT: &str = "models/src/lib.rs";
 const MODELS_RUST_MODULE: &str = "models/src/rust/mod.rs";
-const RHOLANG_CRATE_ROOT: &str = "rholang/src/lib.rs";
+const RUNTIME_MANAGER_SOURCE: &str = "casper/src/rust/util/rholang/runtime_manager.rs";
 const PAR_SCHEMA: &str = "models/src/main/protobuf/RhoTypes.proto";
 
 const TYPE_KEYWORDS: &[&str] = &["struct", "enum", "union", "type", "trait"];
@@ -461,26 +461,26 @@ fn par_struct_has_exactly_the_component_bag_and_two_cached_summaries() {
 
 #[test]
 fn rspace_instances_take_the_bag_backed_par_as_their_channel_type() {
-    let rholang_code = structural_text(&read_source(RHOLANG_CRATE_ROOT));
+    let runtime_manager_code = structural_text(&read_source(RUNTIME_MANAGER_SOURCE));
     for space in ["RSpace", "ReplayRSpace"] {
-        let channel_types: Vec<&str> = generic_arguments(&rholang_code, space)
+        let channel_types: Vec<&str> = generic_arguments(&runtime_manager_code, space)
             .into_iter()
             .map(|arguments| arguments.split(',').next().map_or(arguments, str::trim))
             .collect();
         assert!(
             !channel_types.is_empty(),
-            "{RHOLANG_CRATE_ROOT} instantiates no {space}<...>"
+            "{RUNTIME_MANAGER_SOURCE} instantiates no {space}<...>"
         );
         assert!(
             channel_types.iter().all(|channel| *channel == "Par"),
-            "{RHOLANG_CRATE_ROOT}: every {space}<...> must take Par as its channel type, found \
+            "{RUNTIME_MANAGER_SOURCE}: every {space}<...> must take Par as its channel type, found \
              {channel_types:?}"
         );
     }
     assert_eq!(
-        par_bindings(&rholang_code),
+        par_bindings(&runtime_manager_code),
         ["use models::rhoapi::Par"],
-        "{RHOLANG_CRATE_ROOT} must bind the name Par only by importing models::rhoapi::Par"
+        "{RUNTIME_MANAGER_SOURCE} must bind the name Par only by importing models::rhoapi::Par"
     );
 
     let models_code = structural_text(&read_source(MODELS_CRATE_ROOT));

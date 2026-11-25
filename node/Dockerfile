@@ -46,7 +46,7 @@ COPY rust-toolchain.toml ./
 
 # Create directory structure and copy only Cargo.toml files from all workspace members
 # This allows us to cache dependencies separately from source code
-RUN mkdir -p models crypto rholang rholang/src/main/tree_sitter shared casper comm rspace++ rspace++/libs/rspace_rhotypes block-storage graphz node
+RUN mkdir -p models crypto rholang rholang/src/main/tree_sitter shared casper comm rspace++ block-storage graphz node
 
 # Now copy all source code (this layer invalidates when source changes)
 # Copy in dependency order to maximize cache hits - base dependencies first

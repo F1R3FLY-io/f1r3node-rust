@@ -16,12 +16,10 @@
 //! `fatal runtime error: Rust cannot catch foreign exceptions` and prints **nothing**.
 //!
 //! **2. `catch_unwind` cannot see the faults this repository actually has.** Measured
-//! here, twice over: a panic at an `extern "C"` frame runs the non-unwinding shim and
-//! raises `SIGABRT`
-//! (`rspace++/libs/rspace_rhotypes/tests/ffi_absent_required_child.rs`), and a native
+//! here: a native
 //! stack overflow is a `SIGSEGV` the runtime turns into an abort
 //! (`rholang/tests/stack_depth_gate.rs`, `casper/tests/deploy_depth_ceiling.rs`).
-//! Neither is interceptable in-process. A test that reached for `catch_unwind` to
+//! It is not interceptable in-process. A test that reached for `catch_unwind` to
 //! observe one of those was already broken; the only sound observer is another
 //! process.
 //!
@@ -72,8 +70,7 @@
 //!    `rspace++/tests/consume_arity_refusal.rs`.
 //! 3. **The abort is observable only out of process** ⇒ run the subject in a **child
 //!    process** and decide on its exit status and stderr.
-//!    `ffi_absent_required_child.rs` established the shape here;
-//!    `ffi_consume_arity_reachability.rs`, `absent_required_child_reachability.rs`
+//!    `absent_required_child_reachability.rs`
 //!    and `spatial_matcher_disposition.rs` now use it.
 //!
 //! ## Scope
@@ -133,19 +130,6 @@ const CATCH_UNWIND_ALLOWLIST: &[Allowed] = &[
          incoming value if the mutation fails \
          before transfer and then resumes the panic. The two test expectations \
          formerly in this file run in isolated child processes.",
-    ),
-    (
-        "rspace++/libs/rspace_rhotypes/src/lib.rs",
-        3,
-        "PRODUCTION, NOT A TEST. The import names the interceptor and the two calls \
-         form the state-import C ABI boundary: the primary barrier converts an \
-         ordinary Rust unwind into one structured protobuf PANIC result, while the \
-         fallback barrier returns null if constructing that result also unwinds. \
-         RSpaceStateImportFfiBoundary.tla specifies the affine capability/result \
-         contract and its required negative controls. This defense is intentionally \
-         limited to ordinary unwind builds; it cannot contain abort-mode panics, OOM \
-         or native-stack failure, cg_clif propagation, or a fault that has already \
-         crossed a non-unwinding ABI.",
     ),
     (
         "rholang/src/rust/interpreter/reduce.rs",
@@ -224,16 +208,6 @@ const CATCH_UNWIND_ALLOWLIST: &[Allowed] = &[
          LLVM-backed dev and release profiles with the default unwind strategy, and the \
          panic is raised and intercepted on the test's own thread through Rust frames \
          only.",
-    ),
-    // ── the token, but not the construct ─────────────────────────────────────
-    (
-        "rspace++/libs/rspace_rhotypes/tests/ffi_absent_required_child.rs",
-        1,
-        "NOT A CALL. The token occurs once in the assertion message that states the \
-         finding — the fault at the FFI boundary \
-         is a non-unwinding panic that no in-process interceptor can catch, which is \
-         precisely why this file measures it out of process. This file is the template \
-         the other subprocess probes in both repositories follow.",
     ),
 ];
 

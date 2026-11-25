@@ -5178,12 +5178,9 @@ the guard had rejected a resting datum that the pattern matches, the enabled set
 empty and yet the next `restore_installs` would refuse the install and panic. The conformance
 driver avoids this case: `generate_program` generates only unguarded installs. The node
 cannot reach it, because it never installs a guarded continuation. Outside tests, the tuple
-space's `install` is called by `introduce_system_process`, which passes `guard: None`, by
+space's `install` is called by `introduce_system_process`, which passes `guard: None`, and by
 `ReportingRspace::install`, which only passes its arguments on to `ReplayRSpace::install`
-and is itself called only by `introduce_system_process`, and by the function that the
-library `rspace_plus_plus_rhotypes` exports to C callers (`pub extern "C" fn install` in
-`rspace++/libs/rspace_rhotypes/src/lib.rs`). That function installs whatever continuation it
-decodes, a guarded one included, and no code in this repository calls it.
+and is itself called only by `introduce_system_process`.
 
 The paragraphs on installs above were added after the base commit. What the opening of
 [Correctness criterion: the Rho calculus](#correctness-criterion-the-rho-calculus) says was

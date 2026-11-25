@@ -79,38 +79,6 @@ const LAZY_CONTAINERS: &[&str] = &["Lazy", "LazyLock", "OnceLock", "OnceCell"];
 /// so this list cannot silently outlive the code it describes.
 const ALLOWLIST: &[(&str, &str, &str)] = &[
     (
-        "rspace++/libs/rspace_rhotypes/src/lib.rs",
-        "RT",
-        "Never-dropped tokio Runtime behind `blocking_runtime()` in a crate built as BOTH \
-         cdylib and rlib. EXEMPT, deliberately, and not merely unfixed. \
-         \
-         The leak is real and it is per-LOAD, not per-process: `dlclose` reclaims the \
-         static's storage without running `Runtime::drop`, so each load/unload cycle strands \
-         one multi-threaded runtime's worker threads plus its epoll and timer descriptors, \
-         and nothing on disk records that it happened. \
-         \
-         What bounds it is the loader, not the code. The cdylib exists for one consumer — \
-         the Scala JNA surface this file's own header names, shipped by \
-         scripts/build_rust_libraries*.sh into rust_libraries/ — and a JVM loads a JNA \
-         library once per process and does not unload it. Per-load therefore collapses to \
-         per-process THERE, where exit reclaims it. Nothing in this workspace dlopens the \
-         library at all, so the cycle the leak is measured in is not currently executed \
-         anywhere. \
-         \
-         It is NOT fixed here because the available fix is not obviously correct. A \
-         library destructor (`__attribute__((destructor))`) is the only hook that runs on \
-         `dlclose`, and dropping a tokio Runtime from one is hazardous: the drop blocks \
-         until every blocking task finishes, so a task still parked on FFI work deadlocks \
-         the unloading thread, and the destructor runs at a point where other libraries' \
-         destructors may already have torn down state those tasks touch. Trading a bounded \
-         fd leak for a possible hang during unload is not an improvement, and proving it \
-         safe needs a dlopen/dlclose harness this workspace does not have. \
-         \
-         Re-examine when either premise moves: if an embedder that DOES unload appears, or \
-         if this FFI file is removed as its header says it will be, this entry should go \
-         with it. Not a scratch directory, so the two-layer cleanup does not apply.",
-    ),
-    (
         "rspace++/src/rspace/shared/env_cache.rs",
         "ENV_CACHE",
         "Holds `Weak<Env>`, not `Env`. The cache deliberately does not own the environments, \

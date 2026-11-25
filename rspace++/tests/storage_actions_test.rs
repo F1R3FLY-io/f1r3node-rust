@@ -1890,9 +1890,7 @@ async fn an_install_should_not_allow_installing_after_a_produce_operation() {
 /// has always returned `Result<_, RSpaceError>`. Four sites answered it with
 /// `panic!` anyway; they now refuse. The full argument, the sibling table, and
 /// the play/replay agreement cell are in
-/// `rspace++/tests/consume_arity_refusal.rs`; the measurement that a foreign
-/// caller can actually REACH the guard, from bytes, is `rspace++/libs/
-/// rspace_rhotypes/tests/ffi_consume_arity_reachability.rs`.
+/// `rspace++/tests/consume_arity_refusal.rs`.
 ///
 /// ⚠ CONSENSUS-VISIBLE: this turns "every node dies" into "this call fails",
 /// and a validator that today aborts would instead reject. It requires a

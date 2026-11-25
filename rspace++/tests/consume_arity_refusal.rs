@@ -54,10 +54,7 @@
 //! defect than the panic it replaced, because the panic at least wrote nothing.
 //!
 //! ⚠ This file proves the refusal EXISTS. It does not prove anyone can REACH
-//! it — the arguments here are built in Rust, three lines from the call. The
-//! reachability measurement, from bytes a foreign caller encodes through the
-//! real exported `extern "C"` symbols, is
-//! `rspace++/libs/rspace_rhotypes/tests/ffi_consume_arity_reachability.rs`.
+//! it — the arguments here are built in Rust, three lines from the call.
 //!
 //! ## ⚠ Consensus
 //!

@@ -369,8 +369,6 @@ pub async fn genesis_runtime(
         InterpreterError::BugFoundError(format!("Failed to create RSpaceStore: {}", e))
     })?;
 
-    // NOTE: In Scala, RSpacePlusPlus_RhoTypes.create() calls Rust via JNA, where Matcher
-    // is created automatically (see rspace++/libs/rspace_rhotypes/src/lib.rs).
     // In pure Rust code (without JNA), we must create the Matcher explicitly here,
     // as RSpace::create(stores, matcher) requires it as a parameter.
     let matcher = Arc::new(Box::new(Matcher::default())

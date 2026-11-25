@@ -1046,7 +1046,7 @@ current replacement surface is:
 | `rholang/src/rust/interpreter/metering.rs` | `MeteredMachine` bridge from interpreter frames to billable/nonbillable/system runtime-budget operations. |
 | `rholang/src/rust/interpreter/reduce.rs` | `FuturesUnordered` branch dispatch, stable error aggregation, and recursive metering of billable source events. |
 | `rholang/src/rust/interpreter/rho_runtime.rs` | Runtime construction with raw RSpace access and `RuntimeBudget`/unmetered budget selection by execution mode. |
-| `rholang/src/lib.rs` and `rholang/src/rholang_cli.rs` | Public cost reporting remains shape-compatible while `value` is interpreted as consumed source-token units and operation labels stay diagnostic/non-consensus. |
+| `rholang/src/rholang_cli.rs` | Public cost reporting remains shape-compatible while `value` is interpreted as consumed source-token units and operation labels stay diagnostic/non-consensus. |
 | `casper/src/rust/rholang/runtime.rs` | Feeds deploy phlo limit into runtime-budget evaluation, records token cost in `ProcessedDeploy.cost`, and computes post-evaluation fee settlement from token cost. |
 | `casper/src/rust/rholang/replay_runtime.rs` | Replays the metered path and compares replayed cost trace digest/count/status against processed deploy evidence. |
 | `casper/src/rust/util/rholang/runtime_manager.rs` | Includes canonical cost trace digest/count and cost-bearing deploy fields in replay payload hashing/cache keys without depending on wall-clock completion order. |

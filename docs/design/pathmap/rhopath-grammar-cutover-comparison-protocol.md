@@ -860,7 +860,18 @@ while another check happens to refuse the same mutation.
 
 ## Amendment record
 
-This is revision 0. No amendment has been made.
+This is revision 1.
+
+- **Revision 1, 2026-11-25: a re-pin under
+  [If the parent protocol is amended](#if-the-parent-protocol-is-amended).** Task 14609
+  (`remove-dead-ffi-layer-rholang-rspace-rhotypes`) removed the dead FFI layer and restated the
+  parent protocol's paragraph about that layer's `space_new` path in its section "Existing
+  evidence and source freeze", outside the imported sections. That changed the digests of two
+  parent files: the protocol, and the control manifest, which records the protocol's digest. The
+  manifest now records their new digests; the digest of the negative fixtures is unchanged.
+  `pinned_at_commit` still names the commit of revision 0: every statement of this document about
+  the source remains a reading at that commit, and the two new digests are those of the files in
+  the commit of task 14609. No sample batch is recorded, so the re-pin needs no further ceremony.
 
 ## References
 

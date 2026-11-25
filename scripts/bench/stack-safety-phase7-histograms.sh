@@ -55,16 +55,6 @@ for suite in "${event_hash_suites[@]}" epathmap_replay_equivalence_spec; do
   run_rholang bincode_decoder "$suite"
 done
 
-# The foreign-function boundary is the production protobuf ingress in this
-# workspace. Its tests build legal parent messages, decode them through the
-# real prost entry point, and therefore exercise generated Par::merge calls.
-PHASE7_DEPTH_HISTOGRAM_PATH="$raw" \
-PHASE7_DEPTH_HISTOGRAM_SUITE="rspace_rhotypes_ffi" \
-PHASE7_DEPTH_HISTOGRAM_SUBJECT="protobuf_decoder" \
-  cargo test -p rspace_plus_plus_rhotypes --tests \
-    --features models/phase7-depth-histograms \
-    -- --test-threads=1
-
 printf 'subject\troot_kind\tdepth\tcount\tshare_percent\n' > "$summary"
 awk -F '\t' '
   NF == 4 {
@@ -91,7 +81,7 @@ awk -F '\t' '
   }
 ' "$raw" | sort -t $'\t' -k1,1 -k2,2 >> "$corpora"
 
-for subject in escape_arm bincode_encoder bincode_decoder protobuf_decoder; do
+for subject in escape_arm bincode_encoder bincode_decoder; do
   if ! awk -F '\t' -v subject="$subject" 'NR > 1 && $1 == subject { found = 1 } END { exit !found }' "$summary"; then
     printf 'Phase 7 histogram is vacuous: subject %s had zero production-corpus observations\n' "$subject" >&2
     exit 1

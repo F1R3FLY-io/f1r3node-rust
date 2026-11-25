@@ -42,8 +42,8 @@
 # ─────────────────────────────────────────────────────────────────────────────
 #
 # `Par` now stores its components in a `ParBag`, and the same reachability walk
-# finds two more kinds of cell (53 sites across casper, node, models, rholang
-# and rspace_rhotypes):
+# finds two more kinds of cell (sites across casper, node, models and
+# rholang):
 #
 #     Par -> ParBag -> Bag -> GuardedPathMap -> PathMap (UnsafeCell root)
 #     Par -> ParBag -> Arc<ParBagAux> -> OnceLock<...> projection caches

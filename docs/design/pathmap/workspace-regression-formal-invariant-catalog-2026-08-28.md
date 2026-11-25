@@ -221,21 +221,9 @@ obligation. It must never be reported as a definite unpublished failure.
 
 ### Exhaustive invariant and property mapping
 
-| ID | Formal invariant/property | Executable property family | Required observation | Strengthened-gate status |
-|---|---|---|---|---|
-| FFI-01 | `TypeInvariant` | `all_six_operations_satisfy_the_exhaustive_boundary_fault_matrix` | all 18 operation × boundary-fault cells produce only modeled capabilities, outputs, effects, and responses | PASS |
-| FFI-02 | `AtMostOneAffineCapability` | 18-cell matrix; `open_page_seal_publish_is_affine_and_returns_typed_receipts` | a capability is private or caller-visible, never both | PASS |
-| FFI-03 | `PreparedCapabilityIsPrivate` | begin/seal primary-encoding cells | unencoded open/sealed capabilities are dropped privately and never written to caller output | PASS |
-| FFI-04 | `CapabilityOutputRequiresEncodedSuccess` | begin/seal output cells across all three phases | non-null capability output implies a successfully encoded success response | PASS |
-| FFI-05 | `FailureLeavesNoNewCapabilityOutput` | all 18 cells; `primary_and_fallback_encoding_failure_returns_null_without_consuming_operation` | error, panic response, or null creates no new caller capability | PASS |
-| FFI-06 | `NoOrdinaryUnwindEscapesBoundary` | all 18 cells | every injected ordinary unwind returns a framed result or null and never crosses the ABI | PASS for the modeled ordinary-unwind domain; abort-mode panic, native stack overflow, OOM abort, and foreign faults remain explicitly outside this model |
-| FFI-07 | `PublicationIsMonotoneAndUnique` | `two_sequential_publications_are_distinct_and_each_exactly_once`; publish cells | two independent imports may publish, but each affine publish call crosses authority at most once | PASS |
-| FFI-08 | `PublicationResponseIsTruthful` | publish primary-encoding and post-effect-panic properties | authoritative publication yields success or null, never an unpublished panic error | PASS |
-| FFI-09 | `PrePublicationPanicIsStructured` | `pre_publication_operation_panic_is_structured_and_does_not_invent_publication` | pre-effect panic is structured and cannot invent an authority effect | PASS |
-| FFI-10 | `PublishSuccessRequiresPublication` | affine success and sequential-publication properties | every publish success corresponds to exactly one observed authoritative root-catalog effect | PASS |
-| FFI-11 | `StageEncodingFailurePoisonsMutatedOpen` | stage primary-encoding cell; named focused property | one unacknowledged staged mutation makes the open session unusable | PASS |
-| FFI-12 | `AbortConsumesWithoutPublishing` | abort-open/abort-sealed cells with drop counters | after boundary entry, abort consumes exactly once and never publishes; a pre-operation boundary failure preserves the input | PASS |
-| FFI-13 | `EveryStartedCallReturns` | all 18 finite fault cells; no-fairness formal mutant | every started ordinary-unwind call reaches framed completion or null | PASS |
+The thirteen executable bindings FFI-01 to FFI-13 were removed together with the FFI layer and
+its tests (task 14609). The model, its six mutants and its witness are still checked by
+`scripts/check-stack-safe-pda-proofs.sh`; no executable property refines them any longer.
 
 The original five red properties below authorized the first production repair. The strengthened
 model then exposed the vacuous global-publication bound and the distinction between a boundary-entry

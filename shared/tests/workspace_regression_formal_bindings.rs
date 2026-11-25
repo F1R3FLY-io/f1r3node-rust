@@ -93,74 +93,6 @@ const REPLAY_WITNESSES: [(&str, &str); 3] = [
     ),
 ];
 
-const FFI_BINDINGS: [Binding; 13] = [
-    (
-        "FFI-01",
-        "TypeInvariant",
-        "all_six_operations_satisfy_the_exhaustive_boundary_fault_matrix",
-    ),
-    (
-        "FFI-02",
-        "AtMostOneAffineCapability",
-        "all_six_operations_satisfy_the_exhaustive_boundary_fault_matrix",
-    ),
-    (
-        "FFI-03",
-        "PreparedCapabilityIsPrivate",
-        "begin_primary_encoding_failure_exposes_no_open_capability",
-    ),
-    (
-        "FFI-04",
-        "CapabilityOutputRequiresEncodedSuccess",
-        "seal_primary_encoding_failure_exposes_no_sealed_capability",
-    ),
-    (
-        "FFI-05",
-        "FailureLeavesNoNewCapabilityOutput",
-        "all_six_operations_satisfy_the_exhaustive_boundary_fault_matrix",
-    ),
-    (
-        "FFI-06",
-        "NoOrdinaryUnwindEscapesBoundary",
-        "all_six_operations_satisfy_the_exhaustive_boundary_fault_matrix",
-    ),
-    (
-        "FFI-07",
-        "PublicationIsMonotoneAndUnique",
-        "two_sequential_publications_are_distinct_and_each_exactly_once",
-    ),
-    (
-        "FFI-08",
-        "PublicationResponseIsTruthful",
-        "publish_primary_encoding_failure_returns_null_after_authority_effect",
-    ),
-    (
-        "FFI-09",
-        "PrePublicationPanicIsStructured",
-        "pre_publication_operation_panic_is_structured_and_does_not_invent_publication",
-    ),
-    (
-        "FFI-10",
-        "PublishSuccessRequiresPublication",
-        "two_sequential_publications_are_distinct_and_each_exactly_once",
-    ),
-    (
-        "FFI-11",
-        "StageEncodingFailurePoisonsMutatedOpen",
-        "stage_primary_encoding_failure_poisons_the_mutated_open_session",
-    ),
-    (
-        "FFI-12",
-        "AbortConsumesWithoutPublishing",
-        "all_six_operations_satisfy_the_exhaustive_boundary_fault_matrix",
-    ),
-    (
-        "FFI-13",
-        "EveryStartedCallReturns",
-        "all_six_operations_satisfy_the_exhaustive_boundary_fault_matrix",
-    ),
-];
-
 const PT_BINDINGS: [Binding; 9] = [
     (
         "PT-01",
@@ -379,8 +311,6 @@ fn every_workspace_regression_formal_obligation_has_an_executable_property() {
         include_str!("../../rholang/tests/epathmap_replay_equivalence_spec.rs"),
     ]
     .concat();
-    let ffi_sources =
-        include_str!("../../rspace++/libs/rspace_rhotypes/tests/affine_state_import_ffi/mod.rs");
 
     let replay_config = include_str!(
         "../../formal/tlaplus/stack_safe_pda/RSpaceRecordReplayAuthorityLifecycle.cfg"
@@ -394,12 +324,6 @@ fn every_workspace_regression_formal_obligation_has_an_executable_property() {
             "../../formal/tlaplus/stack_safe_pda/RSpaceRecordReplayAuthorityLifecycle.tla"
         ),
         &REPLAY_WITNESSES,
-        catalog,
-    );
-    verify_bindings(
-        include_str!("../../formal/tlaplus/stack_safe_pda/RSpaceStateImportFfiBoundary.cfg"),
-        &FFI_BINDINGS,
-        ffi_sources,
         catalog,
     );
 

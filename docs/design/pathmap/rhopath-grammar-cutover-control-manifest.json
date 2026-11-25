@@ -21,11 +21,11 @@
     "files": {
       "protocol": {
         "path": "docs/design/pathmap/lmdb-dag-equal-contract-comparison-protocol.md",
-        "sha256": "41243ab2a4aa5986346b0e6cd5d36e2d38e37a753217d78da8f2bf24576c0b8e"
+        "sha256": "84b9be263aebef02aa478c1ddb9f1c62f377c92d7bf2c0e8d3ae16457107ea2f"
       },
       "manifest": {
         "path": "docs/design/pathmap/lmdb-dag-equal-contract-control-manifest.json",
-        "sha256": "56eeeba47d85aab258f9d6c945dff117232b2b3e96969b79dd0d315a7931e2cf"
+        "sha256": "937ae5603bc6cb14e6524a58e9f723ec791ebaf2bcd25ee0995e603ecbeb48ae"
       },
       "negative_fixtures": {
         "path": "docs/design/pathmap/lmdb-dag-equal-contract-negative-fixtures.json",
