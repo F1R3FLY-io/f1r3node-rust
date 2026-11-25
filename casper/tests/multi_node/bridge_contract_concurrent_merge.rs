@@ -32,7 +32,9 @@
 //       fix engages on registry but the rejection is on a different shared
 //       channel (vault, gas accumulator, etc.).
 
+use casper::rust::block_status::ValidBlock;
 use casper::rust::util::construct_deploy;
+use rspace_plus_plus::rspace::history::Either;
 
 use crate::helper::test_node::TestNode;
 use crate::util::genesis_builder::{GenesisBuilder, GenesisContext};
@@ -145,15 +147,15 @@ async fn two_concurrent_bridges_should_merge_without_rejection() {
     // Phase 1: each validator proposes a sibling block off genesis without
     // sync between them — three concurrent siblings.
     let block1 = nodes[0]
-        .add_block_from_deploys(&[bridge1_deploy.clone()])
+        .add_block_from_deploys(std::slice::from_ref(&bridge1_deploy))
         .await
         .expect("validator 0 propose bridge1");
     let block2 = nodes[1]
-        .add_block_from_deploys(&[bridge2_deploy.clone()])
+        .add_block_from_deploys(std::slice::from_ref(&bridge2_deploy))
         .await
         .expect("validator 1 propose bridge2");
     let block3 = nodes[2]
-        .add_block_from_deploys(&[bridge3_deploy.clone()])
+        .add_block_from_deploys(std::slice::from_ref(&bridge3_deploy))
         .await
         .expect("validator 2 propose third sibling");
 
@@ -164,26 +166,31 @@ async fn two_concurrent_bridges_should_merge_without_rejection() {
         hex::encode(&block3.block_hash[..std::cmp::min(8, block3.block_hash.len())]),
     );
 
-    // Phase 2: full pairwise sync so every node has both sibling blocks
-    // in its DAG. After this, validators[2]'s next proposal will multi-parent
-    // over both.
-    for sender_idx in 0..3 {
-        for receiver_idx in 0..3 {
-            if sender_idx == receiver_idx {
+    // Phase 2: every node receives the two siblings it did not create, so
+    // every node has all three in its DAG, and each must be valid where it is
+    // received. After this, validators[0]'s next proposal will multi-parent
+    // over them.
+    let siblings = [
+        ("block1 (bridge1)", &block1),
+        ("block2 (bridge2)", &block2),
+        ("block3 (third sibling)", &block3),
+    ];
+    for (receiver, node) in nodes.iter_mut().enumerate() {
+        for (creator, (name, block)) in siblings.iter().enumerate() {
+            if creator == receiver {
                 continue;
             }
-            let (first_idx, second_idx) = if sender_idx < receiver_idx {
-                (sender_idx, receiver_idx)
-            } else {
-                (receiver_idx, sender_idx)
-            };
-            let (left, right) = nodes.split_at_mut(second_idx);
-            let first = &mut left[first_idx];
-            let second = &mut right[0];
-            first
-                .sync_with_one(second)
+            let status = node
+                .add_block((*block).clone())
                 .await
-                .expect("sync first → second");
+                .unwrap_or_else(|error| {
+                    panic!("node {receiver}: processing {name} failed: {error:?}")
+                });
+            assert_eq!(
+                status,
+                Either::Right(ValidBlock::Valid),
+                "node {receiver}: {name} is not valid there",
+            );
         }
     }
 
@@ -193,7 +200,7 @@ async fn two_concurrent_bridges_should_merge_without_rejection() {
     // `rejected_deploys` field captures any deploys that were rejected during
     // the merge — that's the observable we assert against.
     let merge_block = nodes[0]
-        .add_block_from_deploys(&[trigger_deploy.clone()])
+        .add_block_from_deploys(std::slice::from_ref(&trigger_deploy))
         .await
         .expect("validator 0 propose merge block");
 
@@ -242,6 +249,20 @@ async fn two_concurrent_bridges_should_merge_without_rejection() {
         bridge1_rejected,
         bridge2_rejected,
     );
+
+    for (receiver, node) in nodes.iter_mut().enumerate().skip(1) {
+        let status = node
+            .add_block(merge_block.clone())
+            .await
+            .unwrap_or_else(|error| {
+                panic!("node {receiver}: processing the merge block failed: {error:?}")
+            });
+        assert_eq!(
+            status,
+            Either::Right(ValidBlock::Valid),
+            "node {receiver}: the merge block is not valid there",
+        );
+    }
 
     // The bridge `findOrCreate` fix (bridge-v2.rho calls findOrCreate on its
     // own vault address at init) is exercised at integration level — see

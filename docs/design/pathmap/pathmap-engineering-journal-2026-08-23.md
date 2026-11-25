@@ -24824,6 +24824,221 @@ calculus; D. Park, "Concurrency and automata on infinite sequences", *Theoretica
 5th GI-Conference*, Lecture Notes in Computer Science 104:167–183, Springer, 1981,
 [doi:10.1007/BFb0017309](https://doi.org/10.1007/BFb0017309), for bisimulation.
 
+### J-264 — 2026-11-25: every validator of the concurrent-bridge merge test checks every block (task 14648)
+
+**QUESTION.** J-263 ran CM-02, the test
+`multi_node::bridge_contract_concurrent_merge::two_concurrent_bridges_should_merge_without_rejection`,
+in both modes, and its boundary named what that run did not show. The nodes exchanged their blocks
+through `TestNode::sync_with_one`, whose `handle_receive` discards the status that processing a
+block returns, and node 0's merge block was sent to no other node. So the run did not show that the
+three validators agree on every post-state hash, which CM-02 states. With every block checked on
+every node, does the test pass in both modes, and does it fail, naming the node and the block, when
+one validator's replay reaches another post-state?
+
+The entry uses the terms of J-263 (LMDB mode, durable mode, suite, CM-02, merge, red control) and
+these.
+
+- A node *receives* a block when its `add_block` processes a block that another node created. A
+  block is *valid* on a node when processing it there returns `Right(Valid)`; the status type is
+  `ValidBlockProcessing` in [`block_status.rs`](../../../casper/src/rust/block_status.rs).
+- The *pre-state* of a block on a node is the post-state of the block's parents as that node
+  computes it, by a merge when the block has several parents. The *replay* of the block evaluates
+  its deploys again from its pre-state and yields a state hash; the replay *agrees* when that hash
+  is the post-state hash written in the block.
+
+**DERIVED — validity on a receiving node is agreement.** Read in the sources of `e79cfaf5b`;
+nothing in this part was run.
+
+1. `add_block` of [`test_node.rs`](../../../casper/tests/helper/test_node.rs) processes a block
+   through `BlockProcessor::validate_with_effects`
+   ([`block_processor.rs`](../../../casper/src/rust/blocks/block_processor.rs)), whose validation
+   is `dispatch_validate` with its checkpoint step enabled
+   ([`validation_dispatcher.rs`](../../../casper/src/rust/engine/multi_parent_casper/validation_dispatcher.rs)).
+2. The checkpoint step, `validate_block_checkpoint` in
+   [`interpreter_util.rs`](../../../casper/src/rust/util/rholang/interpreter_util.rs), computes the
+   block's pre-state and replays the block from it. `replay_block` makes up to four attempts and
+   keeps the last hash. When that hash differs from the block's post-state hash, `handle_errors`
+   prints `Tuplespace hash … does not match computed hash …` and returns `Right(None)`, which the
+   dispatcher turns into `Left(Invalid(InvalidTransaction))`. Processing records the block as
+   invalid and returns that status as a value, not as an error.
+3. So a block is valid on a node that received it only if that node's replay reached the post-state
+   hash that the block's creator wrote into it. A test in which every node receives every block that
+   it did not create, and finds it valid, checks the agreement that CM-02 states.
+4. A correction to the task's description, which says that the node that created a block skips
+   this replay. That holds on the proposer's path (`validate_self_created`, called in
+   [`proposer.rs`](../../../casper/src/rust/blocks/proposer/proposer.rs)), which the test helper
+   does not take: `add_block_from_deploys` creates the block and then processes it like a received
+   one, so the creator runs the checkpoint step on its own block too. There the replay may be
+   answered by the node's replay cache, which the node's own play of the block filled
+   (`replay_compute_state` in
+   [`runtime_manager.rs`](../../../casper/src/rust/util/rholang/runtime_manager.rs)). Validity on
+   the creator therefore shows the creator agreeing with itself; agreement between validators rests
+   on the nodes that receive the block.
+
+**THE CHANGE.** Only
+[`bridge_contract_concurrent_merge.rs`](../../../casper/tests/multi_node/bridge_contract_concurrent_merge.rs)
+changes; the helper does not.
+
+- Phase 2: the pairwise `sync_with_one` loop is replaced by deliveries through `add_block`. Each
+  node receives the two sibling blocks that it did not create, and each must be valid there. A
+  failure names both, as in `node 1: block3 (third sibling) is not valid there`; an error from
+  processing panics with `node <n>: processing <block> failed: …`.
+- Phase 4, after the assertions on the parent count and on the rejected deploys: nodes 1 and 2
+  receive node 0's merge block through `add_block`, and it must be valid on each
+  (`node <n>: the merge block is not valid there`).
+- The creators' checks are unchanged. `add_block_from_deploys` requires `Right(_)`, which is
+  `Right(Valid)` because `ValidBlock` has the single variant `Valid`, and its failure texts name
+  the validator and the block (`validator 0 propose merge block`).
+- Four calls `add_block_from_deploys(&[x.clone()])` became
+  `add_block_from_deploys(std::slice::from_ref(&x))`, clippy's suggestion for the four findings
+  that the file had; both forms pass the same one-element slice.
+
+```text
+                 block1          block2          block3          merge block
+                 (by node 0)     (by node 1)     (by node 2)     (by node 0)
+  on node 0      creator         Phase 2         Phase 2         creator
+  on node 1      Phase 2         creator         Phase 2         Phase 4
+  on node 2      Phase 2         Phase 2         creator         Phase 4
+```
+
+Legend: each cell names the check of that block on that node. *creator*: `add_block_from_deploys`
+on the node that created the block, a check that the test already had. *Phase 2* and *Phase 4*: a
+new assertion, in that phase of the test, on a node that received the block. Twelve checks: four on
+creators and eight, all new, on receiving nodes.
+
+**HYPOTHESIS.** Registered in the task's ledger before the first run (pgmcp progress note 31013):
+at `e79cfaf5b` the test target holds 868 tests, so with the variable unset and in durable mode
+`multi_node::` gives `ok. 1 passed; 0 failed; 0 ignored; 0 measured; 867 filtered out` and
+`merging::` gives `ok. 13 passed; 0 failed; 3 ignored; 0 measured; 852 filtered out`.
+
+**MEASURED — the four runs.** On 2026-11-25, in the working tree on `e79cfaf5b`, in release, one
+after another, through the campaign's cargo wrapper, with `-j 8`: J-263's two commands, each once
+with `env -u F1R3_RSPACE_BACKEND` and once with `env F1R3_RSPACE_BACKEND=durable` in front of it.
+
+```sh
+cargo test --locked --offline -j 8 -p casper --release --test mod multi_node::
+cargo test --locked --offline -j 8 -p casper --release --test mod merging::
+```
+
+| Mode | Filter | `test result:` |
+|---|---|---|
+| LMDB | `multi_node::` | `ok. 1 passed; 0 failed; 0 ignored; 0 measured; 867 filtered out` |
+| LMDB | `merging::` | `ok. 13 passed; 0 failed; 3 ignored; 0 measured; 852 filtered out` |
+| durable | `multi_node::` | `ok. 1 passed; 0 failed; 0 ignored; 0 measured; 867 filtered out` |
+| durable | `merging::` | `ok. 13 passed; 0 failed; 3 ignored; 0 measured; 852 filtered out` |
+
+The hypothesis held. The passed and ignored counts are J-263's; the counts filtered out are three
+higher because the test target grew from 865 to 868 tests. These runs preceded the four-call
+`from_ref` change; the landing gate ran the four commands again on the committed test and required
+the same lines.
+
+**RED CONTROL.** Chosen and predicted before any run (pgmcp progress note 31018). The fault lies on
+the durable replay route only, and it makes one validator's replay of the merge block report
+another post-state than the one node 0's play reached. Let $`c(r)`$ be the number of durable merges
+that have published root $`r`$ in the test process, and let a durable replay start at root $`s`$
+and publish root $`p`$. Four edits, in two files, make the replay report
+
+```math
+\mathrm{reported}(s, p) =
+\begin{cases}
+s & \text{if } c(s) \ge 2,\\
+p & \text{otherwise.}
+\end{cases}
+```
+
+- [`durable_history_repository.rs`](../../../rspace++/src/rspace/history/durable_history_repository.rs):
+  a process-wide map from root to count, and the publishing branch of
+  `DurableHistoryRepositoryV1::do_checkpoint` (a non-empty action list) adds 1 to the count of the
+  root that it publishes.
+- [`replay_rspace.rs`](../../../rspace++/src/rspace/replay_rspace.rs):
+  `ReplayRSpace::create_durable_checkpoint` reads its start root, the history root that the
+  replay's reset installed, before it checkpoints, and reports that root when its count is at least
+  2.
+
+Neither function runs with the variable unset. In durable mode the three nodes keep their state in
+one durable store (J-263's table), but each node has its own runtime manager, whose cache of
+parents' post-states starts empty, so node 0's cache does not serve node 1.
+
+```text
+  phase   node      event                                                   count      replay reports
+  1, 2    0, 1, 2   every sibling has the single parent genesis: no merge   c(G) = 0   its own root
+  3       0         computing the merge block's pre-state merges the        c(M) = 1
+                    parents' post-states and caches M
+  3       0         processing its own block finds M in its cache: no merge c(M) = 1   its own root
+  4       1         its cache is empty: it merges the parents again         c(M) = 2
+  4       1         it replays the merge block from M                       c(M) = 2   M, not P
+```
+
+Legend: G is genesis's post-state, M the merge block's pre-state and P the post-state hash written
+in the merge block. "Its own root" is the root that the replay published, and covers a replay that
+the node's replay cache answered. Node 1's four attempts all report M where the block carries P,
+so the merge block is `Left(Invalid(InvalidTransaction))` there and the test stops at node 1's
+assertion, before node 2. With the test as it stood at `e79cfaf5b` the fault would stay hidden: no
+node but node 0 processed the merge block, and no other replay starts at a root that two merges
+published.
+
+The prediction, as the landing gate required it: the gate applied the four edits, ran a script
+that runs CM-02 alone (`-- --exact`) with J-263's release command, first in durable mode and then
+with the variable unset, and required
+
+- in durable mode: exit status 101 and
+  `test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 867 filtered out`, with CM-02
+  the only failing test; in the output, `does not match computed hash` and the panic at
+  `casper/tests/multi_node/bridge_contract_concurrent_merge.rs:260:9` with
+  `node 1: the merge block is not valid there`, `left: Left(Invalid(InvalidTransaction))` and
+  `right: Right(Valid)`. Line 260 is the test's last assertion, in its loop over nodes 1 and 2, so
+  every earlier assertion held;
+- with the variable unset:
+  `test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 867 filtered out`.
+
+It then restored both files from the index and required the durable `multi_node::` run to pass
+again. The fault is not in the commit.
+
+The landing gate's run (2026-11-25, 19:44:52Z to 20:00:20Z; 28 checks passed, none failed) met every
+requirement, and its four suite runs gave the lines of the table above again. The faulted build
+recompiled seven packages, from `rspace_plus_plus` to `casper`. In durable mode node 1 logged the
+replay mismatch of the merge block four times, the last with `giving up after 3 retries`, then
+printed `Tuplespace hash 7e972f7a0a... does not match computed hash 55dc2cf973....`, and the test
+panicked as predicted (harness time 57.35 s). With the variable unset it passed (90.46 s). Because
+the test failed, the harness printed the test's own output, which it keeps back from a passing
+test: `PHASE 3 merge block: hash=e917043d629b3bfe, parents=4, rejected_deploys=0`. The merge block
+has four parents, the three siblings and genesis: the default test genesis bonds four validators
+(`build_genesis_parameters_with_defaults` in
+[`genesis_builder.rs`](../../../casper/tests/util/genesis_builder.rs)), three of which run nodes, so
+the latest block of the fourth is genesis, and node 0's DAG holds no other block.
+
+**RESULT.** In both modes each of the four blocks is valid on each of the three nodes, so every
+node's replay of each block that it received reached the post-state hash that the block's creator
+wrote. When the durable route makes one validator's replay of the merge block reach another hash,
+the test fails at that validator and names it and the block, while every earlier check holds and
+the run with the variable unset passes.
+
+**STATUS OF THE CLAIMS.** Nothing is proved by this entry: no theorem or theory file is added. The
+result is test evidence from the runs above.
+
+**PATHMAP LEARNING.** None new. The runs reached PathMap only through the durable store's existing
+paths.
+
+**VERIFICATION BOUNDARY.** The four runs ran in the working tree on `e79cfaf5b`. The landing gate
+ran them again on the committed test, with the link check of this journal and the red control, and
+ran clippy over Casper's targets: 344 located findings at `e79cfaf5b`, the 340 counted on the
+working tree plus the four of this test file that the change removes, and 340 after. These are
+agent-run results; independent review and the approved pgmcp verification recipe remain required.
+
+**BOUNDARY.**
+
+- Each check compares a node's replay with the post-state hash that the block's creator wrote. No
+  assertion compares a result of LMDB mode with one of durable mode (owner's ruling of 2026-11-11,
+  pgmcp note 27978).
+- On a creator, validity may come from the creator's replay cache, so it does not test the
+  creator's replay against its play; agreement between validators rests on the eight checks on
+  receiving nodes.
+- The red control's count is kept per root for the whole test process, so its derivation holds only
+  when CM-02 runs alone, as the gate ran it.
+- One host (x86-64 Linux), release builds only, one run of each command.
+- No production source, persisted byte, root or wire message changes; PathMap is neither patched
+  nor forked.
+
 ## Upstream PathMap integration request register
 
 This register separates local integration code from changes worth proposing to PathMap's
