@@ -159,7 +159,7 @@ where
         limits: StateDifferenceLimits,
         visit: F,
     ) -> Result<Self, ClosureError<S::Error>> {
-        let reserved_frames = longest_current_key_bytes.saturating_add(1);
+        let reserved_frames = longest_current_key_bytes.saturating_add(1).min(64);
         let frames = reserved(reserved_frames)?;
         let path = reserved(longest_current_key_bytes)?;
         Ok(Self {

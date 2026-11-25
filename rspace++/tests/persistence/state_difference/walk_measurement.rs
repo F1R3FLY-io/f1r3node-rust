@@ -19,8 +19,8 @@ use super::super::kind1_recovery_protocol_properties::{
 };
 use super::super::support::{nonzero, trial_scratch};
 use super::{
-    Occurrences, View, in_memory_roots, key_bytes, longest_key, node_occurrences, pre_frame_walk,
-    projected_endpoints, put_value,
+    Occurrences, View, frame_reservation, in_memory_roots, key_bytes, longest_key,
+    node_occurrences, pre_frame_walk, projected_endpoints, put_value,
 };
 use crate::rspace::hot_store::{DurableHotStoreBootstrapLimits, HotStoreInstances};
 use crate::rspace::persistence::difference::{StateDifferenceLimits, visit_state_difference};
@@ -415,14 +415,16 @@ fn element_bytes() -> (u64, u64) {
         worklist: PROBE_ELEMENTS,
         path: PROBE_ELEMENTS,
     };
-    let [frame, item] = [Arm::Frame, Arm::Worklist].map(|arm| {
+    let reservations =
+        [(Arm::Frame, frame_reservation(probe.longest_key)), (Arm::Worklist, probe.worklist)];
+    let [frame, item] = reservations.map(|(arm, reserved_elements)| {
         let (_, allocations) = measure_allocations(|| walk_once(arm, &store, current, base, probe));
         assert_eq!(
-            allocations.max_single_bytes % PROBE_ELEMENTS,
+            allocations.max_single_bytes % reserved_elements,
             0,
             "the largest allocation of a walk on the in-memory store is its element reservation"
         );
-        allocations.max_single_bytes / PROBE_ELEMENTS
+        allocations.max_single_bytes / reserved_elements
     });
     (frame, item)
 }

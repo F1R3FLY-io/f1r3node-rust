@@ -11228,15 +11228,40 @@ walk never refuses because of their size, and they cause a refusal only when
 the allocator cannot provide their memory, `AllocationFailure`.
 
 **Reservation.** Let $`L`$ be `longest_current_key_bytes`. Before its first
-read the walk reserves exactly $`L + 1`$ frames and $`L`$ path bytes with
-`try_reserve_exact`; an amount that does not fit `usize`, or a reservation
-that fails, is refused with `AllocationFailure` naming the requested amount.
-A frame or a path byte beyond the reservation is added with `try_reserve`,
-which grows the buffer geometrically, and is refused only with
-`AllocationFailure`. The report gives the requested amounts as
-`reserved_frames` and `reserved_path_bytes` and the peaks as `maximum_frames`
-and `maximum_path_bytes`; a peak at most its reserved amount means that the
-buffer never grew.
+read the walk reserves $`\min(L + 1, 64)`$ frames and exactly $`L`$ path
+bytes with `try_reserve_exact`; an amount that does not fit `usize`, or a
+reservation that fails, is refused with `AllocationFailure` naming the
+requested amount. A frame or a path byte beyond the reservation is added with
+`try_reserve`, and is refused only with `AllocationFailure`; in the standard
+library of the pinned toolchain (`RawVec::grow_amortized`) it raises a full
+buffer's capacity to the largest of twice its value, the length needed, and
+4 frames or 8 bytes, so a stack of 64 frames doubles each time it grows. The
+report gives the requested amounts as `reserved_frames` and
+`reserved_path_bytes` and the peaks as `maximum_frames` and
+`maximum_path_bytes`; a peak at most its reserved amount means that the buffer
+never grew. A frame takes 88 bytes, so the walk reserves
+$`88 \min(L + 1, 64) + L`$ bytes, at most $`5632 + L`$.
+Until 2026-11-25 it reserved $`L + 1`$ frames, the bound of **The bound**
+below, although it holds one frame per node level and not one per key byte;
+on 2026-11-25 the owner chose to reserve at most 64 frames and to grow by
+doubling (task 14608). Experiment 509 measured both reservations on the
+ordinary and the long-key cells of the record of 2026-11-24 (**Bounded frame
+reservation** below). In the 12 cells whose longest key has 132 to 136 bytes
+the reservation fell from between 11,836 and 12,192 bytes to between 5,764
+and 5,768, and the peak live heap from between 13,486 and 22,398 bytes to
+between 7,414 and 16,326, each by $`88\,(L - 63)`$ bytes. Under the longest
+keys of 2,176, 65,664 and 2,097,280 bytes the reservation fell from 193,752,
+5,844,184 and 186,658,008 bytes to 7,808, 71,296 and 2,102,912, and the peak
+live heap from 197,643, 5,848,075 and 186,661,899 bytes to 11,699, 75,187 and
+2,106,803. The median time ratio after/before was 0.9436 under the key of
+2,097,280 bytes (154,683 against 163,776 ns per walk) and 0.9972 to 1.0265 in
+the other 14 cells. Only in that cell does the old frame reservation,
+184,560,728 bytes, exceed 32 MiB, the upper limit of glibc's dynamic mmap
+threshold; glibc serves a request at or above that threshold that its free
+list cannot satisfy with mmap(2) (mallopt(3)). The prediction registered
+before the measurement attributed about 9 microseconds per walk to that
+mapping, its first page fault and its unmapping, and the walks there were 9.1
+microseconds faster; the measurement did not count mappings or page faults.
 
 **The bound.** The end path of a node is its start path followed by its
 prefix; the root starts at the empty path, and the child at edge $`b`$ of a
@@ -11262,14 +11287,23 @@ state holds a key longer than $`L`$ bytes. Then:
    than $`D`$.
 
 So the frames have pairwise different lengths in $`[0, L]`$: at most
-$`L + 1`$ frames and at most $`L`$ path bytes, exactly the reservation. The
-current state satisfies the assumption with its own longest key, and a base
-satisfies it unless it holds a longer key, which needs the current state's
-longest channel to have been deleted since that base; the frames and the path
-then grow as described above. Both bounds are attained: for current keys
-$`y, x, xx, \ldots, x^L`$, whose root branches at its first byte, and a base
-without $`x^L`$, the walk holds a frame at every length from $`0`$ to $`L`$
-at once, $`L + 1`$ frames, and the path reaches $`x^L`$.
+$`L + 1`$ frames and at most $`L`$ path bytes. The path reservation is this
+bound; the frame reservation is this bound when $`L \le 63`$ and 64 frames
+otherwise. With 64 frames reserved, a walk that holds $`K > 64`$ frames at
+once grows the stack $`\lceil \log_2 (K / 64) \rceil`$ times and ends with
+room for $`64 \cdot 2^{\lceil \log_2 (K / 64) \rceil} < 2K`$ frames; while a
+growth copies, the old and the new buffer together have room for fewer than
+$`3K`$. The current state satisfies the assumption with its own longest key,
+and a base satisfies it unless it holds a longer key, which needs the current
+state's longest channel to have been deleted since that base; the frames and
+the path then grow as described above. Both bounds are attained: for current
+keys $`y, x, xx, \ldots, x^L`$, whose root branches at its first byte, and a
+base without $`x^L`$, the walk holds a frame at every length from $`0`$ to
+$`L`$ at once, $`L + 1`$ frames, and the path reaches $`x^L`$; from
+$`L = 64`$ on, that walk grows the frame stack. The measured walks stay far
+below the frame bound: the 15 cells of experiment 509 hold 4 to 6 frames at
+their peak, against 133 to 2,097,281 frames reserved before the change and 64
+after it, so none of them grows the stack.
 
 **The DF rows.** DF is the state difference family. DF-01 and DF-02 run two
 fixed schedules and then 32 generated ones, each published through a durable
@@ -11287,7 +11321,7 @@ two fixed schedules must together show every listed case.
 | DF-02 | Reads only unshared nodes. The node occurrences of each state are enumerated independently of the walk. For every ordered pair of states, the walk reads through a counting store exactly as many objects as its report counts, never more than the unshared node occurrences of the two states, and in fact exactly that many; a state against itself reads zero objects; and the visits are still exactly the endpoint difference. Observed: pairs of a state with itself, pairs that read objects, pairs that skip a namespace with equal roots, and pairs that skip a shared subtree below differing roots. | `a_difference_reads_only_the_nodes_the_two_states_do_not_share` |
 | DF-03 | Both orders of a group are distinct endpoints. A published state holds a continuation and its joins under the group `(a,b)` only, and its successor holds the same body under `(b,a)` only. In both directions the walk visits exactly two continuation endpoints, at two distinct paths, each below its own group's literal ordered prefix and decoding to that group's record, one only in from and one only in to; it visits the four join endpoints of the two groups and no data endpoint, six differences in all. | `both_orders_of_a_receive_group_are_visited_as_distinct_endpoints` |
 
-Nine more tests bind no ID. Durable keys are RhoPath keys, which are
+Ten more tests bind no ID. Durable keys are RhoPath keys, which are
 prefix-free, so no durable state has an endpoint at the empty key or on a node
 with children.
 `arbitrary_canonical_pairs_visit_their_exact_difference_and_read_only_unshared_nodes`
@@ -11300,15 +11334,16 @@ differences, admits the same walk at limits equal to the consumed amounts,
 refuses one below each read limit with the exact `ResourceLimit`, walks a
 state against itself with zero limits and an unreservable longest key, and
 refuses the longest keys $`2^{64} - 1`$ and $`2^{63} - 1`$ with
-`AllocationFailure` for $`2^{64} - 1`$ and $`2^{63}`$ requested frames before
-any read. `read_and_visitor_errors_stop_the_walk_with_typed_errors` requires
+`AllocationFailure` for as many requested path bytes before any read.
+`read_and_visitor_errors_stop_the_walk_with_typed_errors` requires
 `MissingObject` for a withheld node, the store's own error for a failing
 read, the visitor's error after its first call, and `UnexpectedObjectKind`
 for a root that is a manifest.
 `a_twenty_thousand_node_deep_difference_is_walked_on_a_small_stack` walks two
 chains of 20 000 nodes that differ only in the deepest endpoint on a 256 KiB
-stack, with 40 000 reads, 20 000 frames and a 19 999-byte path, exactly the
-reservation for the 19 999-byte longest key.
+stack, with 40 000 reads, 20 000 frames and a 19 999-byte path; it reserves
+64 frames and the 19 999 path bytes of the longest key, and the frame stack
+grows to hold the 20 000 frames.
 `frame_walk_visits_exactly_what_the_pre_frame_walk_visits_in_the_same_order`
 compares the walk with the test-only copy of the worklist walk on three fixed
 pairs and 256 generated pairs of three-namespace states, in both directions:
@@ -11329,8 +11364,10 @@ side only, a difference at a key of at least 64 bytes, and unshared nodes of
 the bitmap encoding.
 `the_current_longest_key_reservation_bounds_every_peak_and_is_attained`
 walks the keys $`y, x, \ldots, x^L`$ against the same keys without $`x^L`$
-for $`L`$ in 1, 2, 3, 17, 255, 256 and 1000 and requires peaks equal to the
-reservation, $`L + 1`$ frames and $`L`$ path bytes; for 256 generated pairs
+for $`L`$ in 1, 2, 3, 17, 255, 256 and 1000 and requires $`\min(L + 1, 64)`$
+reserved frames, $`L`$ reserved path bytes, and peaks of $`L + 1`$ frames and
+$`L`$ path bytes, which grow the frame stack from $`L = 64`$ on; for 256
+generated pairs
 in both directions it requires an empty report for equal states and, for
 differing states, the reservation from the current state's longest key,
 peaks within it whenever the base's longest key is no longer, and then a
@@ -11355,9 +11392,14 @@ the worklist walk must fill exactly the caps that it was given.
 `a_frame_takes_88_bytes_and_a_pending_item_104` measures the size of one
 frame and of one pending item through each walk's reservation and requires 88
 and 104 bytes on a 64-bit target, the sizes with which the memory bounds of
-that part are stated. The file's tenth test without an ID, `walk_child`, is
-ignored: it is the child process of the measurement and returns at once when
-no plan is set.
+that part are stated.
+`a_comb_deeper_than_sixty_four_levels_grows_the_frame_stack_and_visits_the_worklist_difference`
+walks $`y, x, \ldots, x^L`$ against the empty state for $`L`$ in 64, 128 and
+1000 and requires the visits, reads, read bytes, differences and peak path of
+the worklist walk, the exact difference, peaks of $`L + 1`$ frames and $`L`$
+path bytes, and more frames than the walk reserved. The file's eleventh test
+without an ID, `walk_child`, is ignored: it is the child process of the
+measurement and returns at once when no plan is set.
 
 Three tests of
 [`object_codec.rs`](../../../rspace++/tests/persistence/object_codec.rs)
@@ -12082,6 +12124,76 @@ library's test binary in release and passes it to the same script with
 every timed walk, the process medians and peak heaps, the check rows, the
 host's facts, the command lines of the driver and of its children, a summary
 of the gate's decisions and the SHA-256 of every table of the collection.
+
+**Bounded frame reservation (2026-11-25, task 14608).** On 2026-11-25 the
+owner chose to keep the frame walk and to reserve the $`L`$ path bytes and at
+most 64 frames, growing by doubling. `DifferenceWalk::reserve` now reserves
+`longest_current_key_bytes.saturating_add(1).min(64)` frames; a frame beyond
+them goes through the unchanged `try_reserve` of `push_frame`, and nothing
+else of the walk changed. The formulas of **Time and memory of the two walks**
+above describe the walk as measured on 2026-11-24. When neither state holds a
+key longer than $`L`$, as in every cell measured then, their frame term
+$`s_F\,(L + 1)`$ is now $`s_F \min(L + 1, 64)`$ for a walk that holds at most
+64 frames at once, and $`s_F \cdot 64 \cdot 2^{\lceil \log_2 (K / 64) \rceil}`$
+for one that holds $`K > 64`$, apart from the transient of a copying growth
+(**The bound**); the path term $`L`$ and the node copies are unchanged.
+Five tests changed and one was added; their requirements below replace those
+that the paragraph on the tests without an ID states for them.
+`every_limit_binds_exactly_and_refuses_one_below` refuses the longest keys
+$`2^{64} - 1`$ and $`2^{63} - 1`$ with `AllocationFailure` for as many
+requested path bytes, since 64 frames are reserved without fail.
+`a_twenty_thousand_node_deep_difference_is_walked_on_a_small_stack` requires
+64 reserved frames, 19 999 reserved path bytes, and peaks of 20 000 frames and
+19 999 path bytes.
+`the_current_longest_key_reservation_bounds_every_peak_and_is_attained` and
+`a_base_with_a_longer_key_grows_past_the_reservation_without_refusing`
+require $`\min(L + 1, 64)`$ reserved frames where they required $`L + 1`$, and
+the same peaks as before. The first test's walks of combs of 255, 256 and 1000
+levels now grow the frame stack, as the second test's three fixed walks
+against a base with a longer key always did.
+`a_frame_takes_88_bytes_and_a_pending_item_104` divides the frame walk's
+largest allocation by the 64 frames that the walk reserves for its probe,
+whose longest key has 1 023 bytes. The new test
+`a_comb_deeper_than_sixty_four_levels_grows_the_frame_stack_and_visits_the_worklist_difference`
+walks the keys $`y, x, \ldots, x^L`$ against the empty state for $`L`$ in 64,
+128 and 1000, so that the stack grows once, twice and four times, and requires
+the visits of the worklist walk in the same order, the exact difference, the
+worklist walk's reads, read bytes, differences and peak path, peaks of
+$`L + 1`$ frames and $`L`$ path bytes, and more frames than were reserved.
+With it the file holds ten tests without an ID besides `walk_child`. Two
+faults were applied, one at a time: reserving $`L + 1`$ frames again fails
+exactly the five changed tests, and a frame stack that refuses to grow past
+its reservation fails the new test with `AllocationFailure` for 65 frames.
+Experiment 509 measured the change on the 12 ordinary and the 3 long-key cells
+of the record above, with the release library test binaries of the base and of
+the change: per cell one fixture, then 10 pairs of processes, one per binary,
+the base's first in even pairs, each timing 51 walks after 5 warm-up walks on
+CPU 8 behind the same gate. Both binaries read, differ and peak alike in every
+cell; the change lowered the reservation, the peak live heap and the allocated
+bytes by exactly $`88\,(L - 63)`$ bytes, and the largest allocation to 5,632
+bytes, or to the path's $`L`$ bytes under the two longest keys, as predicted
+(**Reservation** above gives the numbers). The median of the paired time
+ratios after/before was 0.9436 under the key of 2,097,280 bytes and 0.9972 to
+1.0265 in the other 14 cells; the 99 % intervals of `balanced:2` and `whole:2`
+lie above 1, and the upper ends of those of `wide:127` and `balanced:4` are
+1.0724 and 1.0740. All 105 prediction checks held, and the decision rule
+registered before the measurement, which formalizes the owner's rule of task
+14599 as a lower peak live heap after the change and a median time ratio of
+at most 1.05 in every cell, accepted the change. The directory
+[`measurements/state-difference-walk-reservation-2026-11-25`](measurements/state-difference-walk-reservation-2026-11-25)
+holds the two tables that the collection wrote, `fixtures.csv` and
+`processes.csv`, in the columns of the record above, with a leading
+`variant`, `before` or `after`, in `processes.csv`; and the three that the
+analysis wrote: `checks.csv`, one row per prediction check with its `variant`;
+`decisions.csv`, one row per check of the decision rule with its `violation`,
+0 or 1; and `summary.tsv`, one row per cell with both reservations, both peak
+heaps, both largest allocations, both medians, their ratio and its 99 %
+interval. The collection and the analysis are a wrapper of the driver that is
+not in the repository, because the driver pairs the two walks of one binary
+and not one walk of two binaries; experiment 509 in pgmcp holds the wrapper's
+source, both arms' timed walks, process medians and peak heaps, the outcome
+of every check, the host's facts, a summary of the gate's decisions, the
+command lines, and the SHA-256 of every table of the collection.
 
 ### Lazy durable hot-store bootstrap (2026-11-12)
 

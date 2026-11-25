@@ -68,6 +68,8 @@ const DIFFERENTIAL_CASES: u32 = 256;
 const DEEP_KEY_BYTES: usize = 64;
 const COMB_DEPTHS: [usize; 7] = [1, 2, 3, 17, 255, 256, 1000];
 const LONGER_COMBS: [(usize, usize); 3] = [(1, 1), (16, 8), (64, 192)];
+const DEEP_COMB_DEPTHS: [usize; 3] = [64, 128, 1000];
+const MAXIMUM_RESERVED_FRAMES: u64 = 64;
 const WIDE_KEYS: std::ops::Range<usize> = 17..96;
 const DIFFERENTIAL_SHAPES: [&str; 10] = [
     "pairs",
@@ -1363,7 +1365,9 @@ fn every_limit_binds_exactly_and_refuses_one_below() {
         ((StateDifferenceReport::default(), Vec::new()), 0),
         "a state against itself reserves, reads and visits nothing"
     );
-    for (longest_current_key_bytes, requested) in [(u64::MAX, u64::MAX), (u64::MAX >> 1, 1 << 63)] {
+    for (longest_current_key_bytes, requested) in
+        [(u64::MAX, u64::MAX), (u64::MAX >> 1, u64::MAX >> 1)]
+    {
         let unread = CountingStore::new(&store);
         let refusal = walk(&unread, from, to, longest_current_key_bytes, AMPLE)
             .expect_err("an unreservable longest key refuses");
@@ -1517,8 +1521,9 @@ fn a_twenty_thousand_node_deep_difference_is_walked_on_a_small_stack() {
                     report.maximum_frames,
                     report.maximum_path_bytes,
                 ),
-                (2 * depth, depth, depth - 1, depth, depth - 1),
-                "the walk reads both chains once and holds one frame per level, as reserved"
+                (2 * depth, frame_reservation(depth - 1), depth - 1, depth, depth - 1),
+                "the walk reads both chains once, reserves at most 64 frames and holds one frame \
+                 per level"
             );
         })
         .expect("spawn the small-stack walk")
@@ -1561,6 +1566,12 @@ fn comb(depth: usize) -> Entries {
 }
 
 fn key_bytes(length: usize) -> u64 { u64::try_from(length).expect("a key length fits u64") }
+
+fn frame_reservation(longest_current_key_bytes: u64) -> u64 {
+    longest_current_key_bytes
+        .saturating_add(1)
+        .min(MAXIMUM_RESERVED_FRAMES)
+}
 
 fn to_count(value: u64) -> usize { usize::try_from(value).expect("a count fits usize") }
 
@@ -1728,13 +1739,13 @@ fn check_reservation(from: &States, to: &States) -> Result<Coverage, TestCaseErr
             ),
             (false, false) => prop_assert_eq!(
                 (report.reserved_frames, report.reserved_path_bytes),
-                (current + 1, current),
+                (frame_reservation(current), current),
                 "the reservation is derived from the current state's longest key"
             ),
             (false, true) => {
                 prop_assert_eq!(
                     (report.reserved_frames, report.reserved_path_bytes),
-                    (current + 1, current),
+                    (frame_reservation(current), current),
                     "the reservation is derived from the current state's longest key"
                 );
                 prop_assert!(
@@ -1784,7 +1795,7 @@ fn check_growth(from: &States, to: &States) -> Result<Coverage, TestCaseError> {
         );
         prop_assert_eq!(
             (report.reserved_frames, report.reserved_path_bytes, report.maximum_path_bytes),
-            (current + 1, current, base),
+            (frame_reservation(current), current, base),
             "the path grows past the reservation to the base's longest key"
         );
         prop_assert!(
@@ -1990,8 +2001,9 @@ fn the_current_longest_key_reservation_bounds_every_peak_and_is_attained() {
                 report.maximum_frames,
                 report.maximum_path_bytes,
             ),
-            (longest + 1, longest, longest + 1, longest),
-            "a comb of depth {depth} uses exactly the reserved frames and path"
+            (frame_reservation(longest), longest, longest + 1, longest),
+            "a comb of depth {depth} reserves at most 64 frames and its longest key, and holds \
+             one frame per level and the whole reserved path"
         );
     }
     let generated = run_generated_states("reservation", check_reservation);
@@ -2039,10 +2051,62 @@ fn a_base_with_a_longer_key_grows_past_the_reservation_without_refusing() {
                 report.maximum_frames,
                 report.maximum_path_bytes,
             ),
-            (longest + 1, longest, grown + 1, grown),
+            (frame_reservation(longest), longest, grown + 1, grown),
             "a base {extra} bytes longer grows both peaks past the reservation"
         );
     }
     let generated = run_generated_states("growth", check_growth);
     generated.assert_complete("growth", &GROWTH_CASES);
+}
+
+#[test]
+fn a_comb_deeper_than_sixty_four_levels_grows_the_frame_stack_and_visits_the_worklist_difference() {
+    for depth in DEEP_COMB_DEPTHS {
+        let store = CanonicalObjectStore::new();
+        let teeth = comb(depth);
+        let current = in_memory_roots(&store, &teeth);
+        let base = in_memory_roots(&store, &Entries::new());
+        let longest = key_bytes(depth);
+        let counting = CountingStore::new(&store);
+        let (report, visits) = walk(&counting, current, base, longest, AMPLE)
+            .expect("a comb deeper than the reserved frames grows the stack without refusing");
+        let pre_frame_counting = CountingStore::new(&store);
+        let (expected, expected_visits) = pre_frame_visits(&pre_frame_counting, current, base)
+            .expect("the pre-frame walk succeeds");
+        assert_eq!(
+            visits, expected_visits,
+            "the frame walk visits what the pre-frame walk visits, in the same order"
+        );
+        assert_eq!(
+            visited_difference(visits).expect("each endpoint is visited once"),
+            expected_difference(&data_endpoints(&teeth), &Endpoints::new()),
+            "the walk visits every tooth of the comb against its absence"
+        );
+        assert_eq!(
+            (
+                counting.reads(),
+                report.object_reads,
+                report.object_read_bytes,
+                report.differences,
+                report.maximum_path_bytes,
+            ),
+            (
+                pre_frame_counting.reads(),
+                expected.object_reads,
+                expected.object_read_bytes,
+                expected.differences,
+                expected.maximum_path_bytes,
+            ),
+            "the walks agree on reads, read bytes, differences and peak path bytes"
+        );
+        assert_eq!(
+            (report.maximum_frames, report.maximum_path_bytes),
+            (longest + 1, longest),
+            "a comb of depth {depth} holds one frame per level and its whole longest key"
+        );
+        assert!(
+            report.maximum_frames > frame_reservation(longest),
+            "a comb of depth {depth} needs more frames than a walk reserves for it: {report:?}"
+        );
+    }
 }

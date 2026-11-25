@@ -1,0 +1,106 @@
+check,cell,variant,rule,observed,contradicted
+P1,wide:32,both,"reserved frames L + 1 before and min(L + 1, 64) after, reserved path L in both; reservation bytes 88 * frames + path as registered",before 133 frames + 132 B = 11836 B; after 64 frames + 132 B = 5764 B,0
+P2a,wide:32,before,peak live heap equals experiment 507's,15246 B against 15246 B,0
+P2b,wide:32,after,"peak live heap = before - 88 (L + 1 - min(L + 1, 64))",9174 B against 9174 B,0
+P3,wide:32,both,"same reads, read bytes, differences, peak frames and peak path; R + 2 allocations in both; allocated bytes after = before - 88 (L + 1 - min(L + 1, 64)); largest allocation 88 (L + 1) before and max(5,632, L, largest object) after",reads 1058/1058; read_bytes 239785/239785; differences 1024/1024; peak_items 4/4; peak_path 132/132; allocations 1060/1060 (R + 2 = 1060); allocated 251621/245549; largest 11704/5632,0
+P4,wide:32,after/before,"time ratio in [0.97, 1.03]",1.0050 (99 % interval 0.9791 to 1.0327),0
+P5a,wide:32,before,peak resident set after the first walk exceeds the resident set before it by less than 4 MiB,987136 B,0
+P5b,wide:32,after,peak resident set after the first walk exceeds the resident set before it by less than 4 MiB,630784 B,0
+P1,wide:64,both,"reserved frames L + 1 before and min(L + 1, 64) after, reserved path L in both; reservation bytes 88 * frames + path as registered",before 133 frames + 132 B = 11836 B; after 64 frames + 132 B = 5764 B,0
+P2a,wide:64,before,peak live heap equals experiment 507's,17358 B against 17358 B,0
+P2b,wide:64,after,"peak live heap = before - 88 (L + 1 - min(L + 1, 64))",11286 B against 11286 B,0
+P3,wide:64,both,"same reads, read bytes, differences, peak frames and peak path; R + 2 allocations in both; allocated bytes after = before - 88 (L + 1 - min(L + 1, 64)); largest allocation 88 (L + 1) before and max(5,632, L, largest object) after",reads 4162/4162; read_bytes 921353/921353; differences 4096/4096; peak_items 4/4; peak_path 132/132; allocations 4164/4164 (R + 2 = 4164); allocated 933189/927117; largest 11704/5632,0
+P4,wide:64,after/before,"time ratio in [0.97, 1.03]",1.0050 (99 % interval 0.9986 to 1.0072),0
+P5a,wide:64,before,peak resident set after the first walk exceeds the resident set before it by less than 4 MiB,987136 B,0
+P5b,wide:64,after,peak resident set after the first walk exceeds the resident set before it by less than 4 MiB,589824 B,0
+P1,wide:127,both,"reserved frames L + 1 before and min(L + 1, 64) after, reserved path L in both; reservation bytes 88 * frames + path as registered",before 133 frames + 132 B = 11836 B; after 64 frames + 132 B = 5764 B,0
+P2a,wide:127,before,peak live heap equals experiment 507's,22398 B against 22398 B,0
+P2b,wide:127,after,"peak live heap = before - 88 (L + 1 - min(L + 1, 64))",16326 B against 16326 B,0
+P3,wide:127,both,"same reads, read bytes, differences, peak frames and peak path; R + 2 allocations in both; allocated bytes after = before - 88 (L + 1 - min(L + 1, 64)); largest allocation 88 (L + 1) before and max(5,632, L, largest object) after",reads 16258/16258; read_bytes 3612398/3612398; differences 16129/16129; peak_items 4/4; peak_path 132/132; allocations 16260/16260 (R + 2 = 16260); allocated 3624234/3618162; largest 11704/5632,0
+P4,wide:127,after/before,"time ratio in [0.97, 1.03]",1.0183 (99 % interval 0.9797 to 1.0724),0
+P5a,wide:127,before,peak resident set after the first walk exceeds the resident set before it by less than 4 MiB,851968 B,0
+P5b,wide:127,after,peak resident set after the first walk exceeds the resident set before it by less than 4 MiB,589824 B,0
+P1,balanced:2,both,"reserved frames L + 1 before and min(L + 1, 64) after, reserved path L in both; reservation bytes 88 * frames + path as registered",before 133 frames + 132 B = 11836 B; after 64 frames + 132 B = 5764 B,0
+P2a,balanced:2,before,peak live heap equals experiment 507's,13486 B against 13486 B,0
+P2b,balanced:2,after,"peak live heap = before - 88 (L + 1 - min(L + 1, 64))",7414 B against 7414 B,0
+P3,balanced:2,both,"same reads, read bytes, differences, peak frames and peak path; R + 2 allocations in both; allocated bytes after = before - 88 (L + 1 - min(L + 1, 64)); largest allocation 88 (L + 1) before and max(5,632, L, largest object) after",reads 274/274; read_bytes 58905/58905; differences 256/256; peak_items 4/4; peak_path 132/132; allocations 276/276 (R + 2 = 276); allocated 70741/64669; largest 11704/5632,0
+P4,balanced:2,after/before,"time ratio in [0.97, 1.03]",1.0118 (99 % interval 1.0051 to 1.0186),0
+P5a,balanced:2,before,peak resident set after the first walk exceeds the resident set before it by less than 4 MiB,983040 B,0
+P5b,balanced:2,after,peak resident set after the first walk exceeds the resident set before it by less than 4 MiB,593920 B,0
+P1,balanced:3,both,"reserved frames L + 1 before and min(L + 1, 64) after, reserved path L in both; reservation bytes 88 * frames + path as registered",before 135 frames + 134 B = 12014 B; after 64 frames + 134 B = 5766 B,0
+P2a,balanced:3,before,peak live heap equals experiment 507's,14371 B against 14371 B,0
+P2b,balanced:3,after,"peak live heap = before - 88 (L + 1 - min(L + 1, 64))",8123 B against 8123 B,0
+P3,balanced:3,both,"same reads, read bytes, differences, peak frames and peak path; R + 2 allocations in both; allocated bytes after = before - 88 (L + 1 - min(L + 1, 64)); largest allocation 88 (L + 1) before and max(5,632, L, largest object) after",reads 4370/4370; read_bytes 946457/946457; differences 4096/4096; peak_items 5/5; peak_path 134/134; allocations 4372/4372 (R + 2 = 4372); allocated 958471/952223; largest 11880/5632,0
+P4,balanced:3,after/before,"time ratio in [0.97, 1.03]",1.0031 (99 % interval 0.9980 to 1.0107),0
+P5a,balanced:3,before,peak resident set after the first walk exceeds the resident set before it by less than 4 MiB,856064 B,0
+P5b,balanced:3,after,peak resident set after the first walk exceeds the resident set before it by less than 4 MiB,593920 B,0
+P1,balanced:4,both,"reserved frames L + 1 before and min(L + 1, 64) after, reserved path L in both; reservation bytes 88 * frames + path as registered",before 137 frames + 136 B = 12192 B; after 64 frames + 136 B = 5768 B,0
+P2a,balanced:4,before,peak live heap equals experiment 507's,15256 B against 15256 B,0
+P2b,balanced:4,after,"peak live heap = before - 88 (L + 1 - min(L + 1, 64))",8832 B against 8832 B,0
+P3,balanced:4,both,"same reads, read bytes, differences, peak frames and peak path; R + 2 allocations in both; allocated bytes after = before - 88 (L + 1 - min(L + 1, 64)); largest allocation 88 (L + 1) before and max(5,632, L, largest object) after",reads 69906/69906; read_bytes 15208729/15208729; differences 65536/65536; peak_items 6/6; peak_path 136/136; allocations 69908/69908 (R + 2 = 69908); allocated 15220921/15214497; largest 12056/5632,0
+P4,balanced:4,after/before,"time ratio in [0.97, 1.03]",1.0265 (99 % interval 0.9483 to 1.0740),0
+P5a,balanced:4,before,peak resident set after the first walk exceeds the resident set before it by less than 4 MiB,983040 B,0
+P5b,balanced:4,after,peak resident set after the first walk exceeds the resident set before it by less than 4 MiB,598016 B,0
+P1,sparse:2,both,"reserved frames L + 1 before and min(L + 1, 64) after, reserved path L in both; reservation bytes 88 * frames + path as registered",before 133 frames + 132 B = 11836 B; after 64 frames + 132 B = 5764 B,0
+P2a,sparse:2,before,peak live heap equals experiment 507's,15167 B against 15167 B,0
+P2b,sparse:2,after,"peak live heap = before - 88 (L + 1 - min(L + 1, 64))",9095 B against 9095 B,0
+P3,sparse:2,both,"same reads, read bytes, differences, peak frames and peak path; R + 2 allocations in both; allocated bytes after = before - 88 (L + 1 - min(L + 1, 64)); largest allocation 88 (L + 1) before and max(5,632, L, largest object) after",reads 98/98; read_bytes 34542/34542; differences 16/16; peak_items 4/4; peak_path 132/132; allocations 100/100 (R + 2 = 100); allocated 46378/40306; largest 11704/5632,0
+P4,sparse:2,after/before,"time ratio in [0.97, 1.03]",0.9991 (99 % interval 0.9961 to 1.0009),0
+P5a,sparse:2,before,peak resident set after the first walk exceeds the resident set before it by less than 4 MiB,970752 B,0
+P5b,sparse:2,after,peak resident set after the first walk exceeds the resident set before it by less than 4 MiB,700416 B,0
+P1,sparse:3,both,"reserved frames L + 1 before and min(L + 1, 64) after, reserved path L in both; reservation bytes 88 * frames + path as registered",before 135 frames + 134 B = 12014 B; after 64 frames + 134 B = 5766 B,0
+P2a,sparse:3,before,peak live heap equals experiment 507's,16759 B against 16759 B,0
+P2b,sparse:3,after,"peak live heap = before - 88 (L + 1 - min(L + 1, 64))",10511 B against 10511 B,0
+P3,sparse:3,both,"same reads, read bytes, differences, peak frames and peak path; R + 2 allocations in both; allocated bytes after = before - 88 (L + 1 - min(L + 1, 64)); largest allocation 88 (L + 1) before and max(5,632, L, largest object) after",reads 130/130; read_bytes 57166/57166; differences 16/16; peak_items 5/5; peak_path 134/134; allocations 132/132 (R + 2 = 132); allocated 69180/62932; largest 11880/5632,0
+P4,sparse:3,after/before,"time ratio in [0.97, 1.03]",1.0019 (99 % interval 0.9942 to 1.0039),0
+P5a,sparse:3,before,peak resident set after the first walk exceeds the resident set before it by less than 4 MiB,987136 B,0
+P5b,sparse:3,after,peak resident set after the first walk exceeds the resident set before it by less than 4 MiB,708608 B,0
+P1,sparse:4,both,"reserved frames L + 1 before and min(L + 1, 64) after, reserved path L in both; reservation bytes 88 * frames + path as registered",before 137 frames + 136 B = 12192 B; after 64 frames + 136 B = 5768 B,0
+P2a,sparse:4,before,peak live heap equals experiment 507's,18351 B against 18351 B,0
+P2b,sparse:4,after,"peak live heap = before - 88 (L + 1 - min(L + 1, 64))",11927 B against 11927 B,0
+P3,sparse:4,both,"same reads, read bytes, differences, peak frames and peak path; R + 2 allocations in both; allocated bytes after = before - 88 (L + 1 - min(L + 1, 64)); largest allocation 88 (L + 1) before and max(5,632, L, largest object) after",reads 162/162; read_bytes 79790/79790; differences 16/16; peak_items 6/6; peak_path 136/136; allocations 164/164 (R + 2 = 164); allocated 91982/85558; largest 12056/5632,0
+P4,sparse:4,after/before,"time ratio in [0.97, 1.03]",1.0020 (99 % interval 0.9907 to 1.0285),0
+P5a,sparse:4,before,peak resident set after the first walk exceeds the resident set before it by less than 4 MiB,978944 B,0
+P5b,sparse:4,after,peak resident set after the first walk exceeds the resident set before it by less than 4 MiB,729088 B,0
+P1,whole:2,both,"reserved frames L + 1 before and min(L + 1, 64) after, reserved path L in both; reservation bytes 88 * frames + path as registered",before 133 frames + 132 B = 11836 B; after 64 frames + 132 B = 5764 B,0
+P2a,whole:2,before,peak live heap equals experiment 507's,15167 B against 15167 B,0
+P2b,whole:2,after,"peak live heap = before - 88 (L + 1 - min(L + 1, 64))",9095 B against 9095 B,0
+P3,whole:2,both,"same reads, read bytes, differences, peak frames and peak path; R + 2 allocations in both; allocated bytes after = before - 88 (L + 1 - min(L + 1, 64)); largest allocation 88 (L + 1) before and max(5,632, L, largest object) after",reads 1058/1058; read_bytes 192462/192462; differences 256/256; peak_items 4/4; peak_path 132/132; allocations 1060/1060 (R + 2 = 1060); allocated 204298/198226; largest 11704/5632,0
+P4,whole:2,after/before,"time ratio in [0.97, 1.03]",1.0223 (99 % interval 1.0032 to 1.0463),0
+P5a,whole:2,before,peak resident set after the first walk exceeds the resident set before it by less than 4 MiB,983040 B,0
+P5b,whole:2,after,peak resident set after the first walk exceeds the resident set before it by less than 4 MiB,700416 B,0
+P1,whole:3,both,"reserved frames L + 1 before and min(L + 1, 64) after, reserved path L in both; reservation bytes 88 * frames + path as registered",before 135 frames + 134 B = 12014 B; after 64 frames + 134 B = 5766 B,0
+P2a,whole:3,before,peak live heap equals experiment 507's,16759 B against 16759 B,0
+P2b,whole:3,after,"peak live heap = before - 88 (L + 1 - min(L + 1, 64))",10511 B against 10511 B,0
+P3,whole:3,both,"same reads, read bytes, differences, peak frames and peak path; R + 2 allocations in both; allocated bytes after = before - 88 (L + 1 - min(L + 1, 64)); largest allocation 88 (L + 1) before and max(5,632, L, largest object) after",reads 16930/16930; read_bytes 3088846/3088846; differences 4096/4096; peak_items 5/5; peak_path 134/134; allocations 16932/16932 (R + 2 = 16932); allocated 3100860/3094612; largest 11880/5632,0
+P4,whole:3,after/before,"time ratio in [0.97, 1.03]",0.9983 (99 % interval 0.9914 to 1.0064),0
+P5a,whole:3,before,peak resident set after the first walk exceeds the resident set before it by less than 4 MiB,860160 B,0
+P5b,whole:3,after,peak resident set after the first walk exceeds the resident set before it by less than 4 MiB,704512 B,0
+P1,whole:4,both,"reserved frames L + 1 before and min(L + 1, 64) after, reserved path L in both; reservation bytes 88 * frames + path as registered",before 137 frames + 136 B = 12192 B; after 64 frames + 136 B = 5768 B,0
+P2a,whole:4,before,peak live heap equals experiment 507's,18351 B against 18351 B,0
+P2b,whole:4,after,"peak live heap = before - 88 (L + 1 - min(L + 1, 64))",11927 B against 11927 B,0
+P3,whole:4,both,"same reads, read bytes, differences, peak frames and peak path; R + 2 allocations in both; allocated bytes after = before - 88 (L + 1 - min(L + 1, 64)); largest allocation 88 (L + 1) before and max(5,632, L, largest object) after",reads 270882/270882; read_bytes 49553870/49553870; differences 65536/65536; peak_items 6/6; peak_path 136/136; allocations 270884/270884 (R + 2 = 270884); allocated 49566062/49559638; largest 12056/5632,0
+P4,whole:4,after/before,"time ratio in [0.97, 1.03]",0.9972 (99 % interval 0.9643 to 1.0077),0
+P5a,whole:4,before,peak resident set after the first walk exceeds the resident set before it by less than 4 MiB,925696 B,0
+P5b,whole:4,after,peak resident set after the first walk exceeds the resident set before it by less than 4 MiB,724992 B,0
+P1,long-key:1024,both,"reserved frames L + 1 before and min(L + 1, 64) after, reserved path L in both; reservation bytes 88 * frames + path as registered",before 2177 frames + 2176 B = 193752 B; after 64 frames + 2176 B = 7808 B,0
+P2a,long-key:1024,before,peak live heap equals experiment 507's,197643 B against 197643 B,0
+P2b,long-key:1024,after,"peak live heap = before - 88 (L + 1 - min(L + 1, 64))",11699 B against 11699 B,0
+P3,long-key:1024,both,"same reads, read bytes, differences, peak frames and peak path; R + 2 allocations in both; allocated bytes after = before - 88 (L + 1 - min(L + 1, 64)); largest allocation 88 (L + 1) before and max(5,632, L, largest object) after",reads 98/98; read_bytes 35102/35102; differences 16/16; peak_items 4/4; peak_path 132/132; allocations 100/100 (R + 2 = 100); allocated 228854/42910; largest 191576/5632,0
+P4,long-key:1024,after/before,"time ratio in [0.97, 1.03]",0.9991 (99 % interval 0.9952 to 1.0052),0
+P5a,long-key:1024,before,peak resident set after the first walk exceeds the resident set before it by less than 4 MiB,856064 B,0
+P5b,long-key:1024,after,peak resident set after the first walk exceeds the resident set before it by less than 4 MiB,729088 B,0
+P1,long-key:32768,both,"reserved frames L + 1 before and min(L + 1, 64) after, reserved path L in both; reservation bytes 88 * frames + path as registered",before 65665 frames + 65664 B = 5844184 B; after 64 frames + 65664 B = 71296 B,0
+P2a,long-key:32768,before,peak live heap equals experiment 507's,5848075 B against 5848075 B,0
+P2b,long-key:32768,after,"peak live heap = before - 88 (L + 1 - min(L + 1, 64))",75187 B against 75187 B,0
+P3,long-key:32768,both,"same reads, read bytes, differences, peak frames and peak path; R + 2 allocations in both; allocated bytes after = before - 88 (L + 1 - min(L + 1, 64)); largest allocation 88 (L + 1) before and max(5,632, L, largest object) after",reads 98/98; read_bytes 35102/35102; differences 16/16; peak_items 4/4; peak_path 132/132; allocations 100/100 (R + 2 = 100); allocated 5879286/106398; largest 5778520/65664,0
+P4,long-key:32768,after/before,"time ratio in [0.97, 1.03]",0.9985 (99 % interval 0.9963 to 1.0041),0
+P5a,long-key:32768,before,peak resident set after the first walk exceeds the resident set before it by less than 4 MiB,851968 B,0
+P5b,long-key:32768,after,peak resident set after the first walk exceeds the resident set before it by less than 4 MiB,700416 B,0
+P1,long-key:1048576,both,"reserved frames L + 1 before and min(L + 1, 64) after, reserved path L in both; reservation bytes 88 * frames + path as registered",before 2097281 frames + 2097280 B = 186658008 B; after 64 frames + 2097280 B = 2102912 B,0
+P2a,long-key:1048576,before,peak live heap equals experiment 507's,186661899 B against 186661899 B,0
+P2b,long-key:1048576,after,"peak live heap = before - 88 (L + 1 - min(L + 1, 64))",2106803 B against 2106803 B,0
+P3,long-key:1048576,both,"same reads, read bytes, differences, peak frames and peak path; R + 2 allocations in both; allocated bytes after = before - 88 (L + 1 - min(L + 1, 64)); largest allocation 88 (L + 1) before and max(5,632, L, largest object) after",reads 98/98; read_bytes 35102/35102; differences 16/16; peak_items 4/4; peak_path 132/132; allocations 100/100 (R + 2 = 100); allocated 186693110/2138014; largest 184560728/2097280,0
+P4,long-key:1048576,after/before,"time ratio in [0.9, 0.98]",0.9436 (99 % interval 0.9395 to 0.9500),0
+P5a,long-key:1048576,before,peak resident set after the first walk exceeds the resident set before it by less than 4 MiB,2949120 B,0
+P5b,long-key:1048576,after,peak resident set after the first walk exceeds the resident set before it by less than 4 MiB,2793472 B,0
