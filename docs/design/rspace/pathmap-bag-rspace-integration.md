@@ -4613,6 +4613,129 @@ programming", *The Computer Journal* 27(2):97–111, 1984,
 method for the assignment problem", *Naval Research Logistics Quarterly* 2(1–2):83–97, 1955,
 [doi:10.1002/nav.3800020109](https://doi.org/10.1002/nav.3800020109).
 
+### Dynamic-root projection selectivity verdict (task 14274)
+
+Up to commit `548bc18b3`, the projection table of the matcher's query compiler,
+[`projection_rules.rs`](../../../rholang/src/rust/interpreter/matcher/projection_rules.rs), held 16
+`Decline` rows for four types: 4 for `New`, 6 for `Receive`, 2 for `Match` and 4 for `ReceiveBind`.
+The query compiler of [`match.rs`](../../../rholang/src/rust/interpreter/matcher/match.rs) therefore
+compiled no ordered candidate query for a pattern of one of these types, nor for a pattern in whose
+walk it met a nested value of one of them. A pattern of these types received the candidate plan of
+all targets, `All`, and the search offered it every target of its list. Commits `c87fe3e15` (`New`
+and `Match`, together with three rows of `MatchCase`) and `2952bab78` (`Receive` and `ReceiveBind`)
+replaced the 16 rows with projections, `62847e7ac` made a nested `Par` of several components a
+wildcard instead of a reason to decline, and `089676547` verified the projections in both arrival
+directions. From `089676547` on, the table holds no `Decline` row for any of the four types. Task
+14271 counted the declined rows at `548bc18b3`; its measurement is pgmcp experiment 494. Task 14274
+repeated those counts at `089676547`, added a count of the targets that each row is offered, and
+decided the experiment's two open hypotheses. This subsection records the counts and the verdicts.
+
+**Terms.** The matcher matches unordered collections, such as the components of a `Par`,
+associatively and commutatively (AC). The terms below refer to its production search, described in
+[Termination and resource accounting of the AC search](#termination-and-resource-accounting-of-the-ac-search),
+in which the candidate domain of term pattern $`i`$ has length $`d_i`$ and the *candidate pairs* of
+a list number $`C = \sum_i d_i`$.
+
+- An *AC row* is a term pattern of a list that `init_list` in
+  [`spatial_matcher_pda.rs`](../../../rholang/src/rust/interpreter/matcher/spatial_matcher_pda.rs)
+  takes to candidate compilation: a list that neither its length checks, nor its exit for an exact
+  list of one pattern, nor its exits for a list without patterns settle. $`R`$ (`rows_compiled`) is
+  the number of AC rows in one test process.
+- An AC row is *declined* when its pattern is a `New`, `Receive`, `Match` or `ReceiveBind`, its
+  candidate plan is `All`, and the projection table declines the pattern's type
+  (`projection_rules::declines`). $`D`$ (`rows_declined`) is the number of declined rows, the sum of
+  the four per-type counts `declined_new`, `declined_receive`, `declined_match` and
+  `declined_receive_bind`.
+- $`O`$ (`candidate_targets_offered`) is the sum of $`C`$ over the lists that reach candidate
+  compilation in one test process: the number of targets that the search may test against the AC
+  rows. It is counted after `init_list` has built the candidate domains of a list and before it
+  refuses a list with an empty domain. A domain of all targets adds the length of its list; a domain
+  of selected positions adds their number.
+- The *candidates per AC row* $`\bar d`$ of a process are the mean domain length, and the *increase*
+  $`\Delta \bar d`$ of a suite compares the commits `548bc18b3` (before) and `089676547` (after):
+
+```math
+\bar d = \frac{O}{R} \quad (\text{undefined when } R = 0), \qquad
+\Delta \bar d = \bar d_{\mathrm{after}} - \bar d_{\mathrm{before}} .
+```
+
+A suite whose $`\bar d`$ is undefined at either commit has no increase.
+
+**Method.** Each count is a relaxed `AtomicU64` behind the off-by-default feature
+`matcher-decline-counters` of package `rholang`, so a default build contains none of them. The first
+list that reaches candidate compilation registers an exit report, so a test process writes at most
+one line with all seven counts; every suite run below wrote exactly one. Both commits were exported
+and given the same patch, the count $`O`$ of this subsection's commit and the test edits that its
+new field forces, so the two trees differ only by the commits between them. Each run of a suite was
+one release-profile test process with `PROPTEST_RNG_SEED=14271`:
+
+- (a) the matcher unit tests of the `rholang` library (`rust::interpreter::matcher::`) without the
+  `dynamic_root_` tests, on four test threads;
+- (b) the [lifecycle acceptance tests](../../../rholang/tests/matching_lifecycle_acceptance.rs);
+- (c) the 42 tests of the 22 Casper genesis-contract modules that run Rholang through the RhoSpec
+  harness, on four test threads.
+
+Whenever a test of (c) failed, (c) ran once more on the same build, and both runs had to agree in
+every count; they did. In each run of (c) at `548bc18b3`, four tests stopped at the RhoSpec
+harness's execution timeout (60 s for `multi_sig_system_vault_spec`, `system_vault_spec` and
+`tree_hash_map_spec`; 400 s for `pos_spec`). Task 14271 had recorded the same timeouts in
+`pos_spec`, `system_vault_spec` and `tree_hash_map_spec`, but not in `multi_sig_system_vault_spec`.
+At `089676547` every test of (c) passed, so (c) ran once there.
+
+| Suite | Commit | Tests passed, failed, ignored | $`R`$ | $`D`$ | Declined `New`, `Receive`, `Match`, `ReceiveBind` | $`O`$ | $`\bar d`$ |
+| --- | --- | --- | ---: | ---: | --- | ---: | --- |
+| (a) | `548bc18b3` | 93, 0, 1 | 9,152 | 0 | 0, 0, 0, 0 | 37,600 | $`1175/286 \approx 4.108`$ |
+| (a) | `089676547` | 98, 0, 1 | 10,164 | 0 | 0, 0, 0, 0 | 38,548 | $`9637/2541 \approx 3.793`$ |
+| (b) | `548bc18b3` | 3, 0, 0 | 16 | 0 | 0, 0, 0, 0 | 32 | $`2`$ |
+| (b) | `089676547` | 4, 0, 0 | 362 | 0 | 0, 0, 0, 0 | 498 | $`249/181 \approx 1.376`$ |
+| (c) | `548bc18b3` | 38, 4, 0 in each of two runs | 0 | 0 | 0, 0, 0, 0 | 0 | undefined |
+| (c) | `089676547` | 42, 0, 0 | 0 | 0 | 0, 0, 0, 0 | 0 | undefined |
+
+**Verdicts.** Experiment 494 decides each hypothesis by its published rule (revision 1): the
+hypothesis holds when no per-suite sample of the treatment arm `after-089676547` exceeds 0, that is,
+when the largest one is at most 0. The control arm `before-548bc18b3` holds the samples of
+`548bc18b3`.
+
+- Hypothesis 513, *declines stay 0*, takes as samples the values of $`D`$ at `089676547` in (a), (b)
+  and (c): 0, 0 and 0. It is accepted (result 499). This holds by construction: at `089676547` the
+  projection table has no `Decline` row for any of the four types, so `declines` is false for each
+  of them and no row meets the decline condition.
+- Hypothesis 514, *candidates per row never increase*, takes as samples the increases
+  $`\Delta \bar d`$: (a) $`-20863/66066 \approx -0.316`$; (b) $`-113/181 \approx -0.624`$. Suite (c)
+  has no AC row at either commit and so no sample. It is accepted (result 500).
+- Hypothesis 512, the baseline's prediction that suites (a) and (b) contain declined rows, was
+  falsified earlier (result 493): $`D`$ was already 0 in each suite at `548bc18b3`.
+
+**What the counts show, and what they do not.**
+
+- At `548bc18b3` every AC row of the four types received the plan `All` and counted as declined. So
+  $`D = 0`$ there means that no suite compiled an AC row of these types at `548bc18b3` at all: in
+  the workloads of that commit, the projections that replaced the 16 `Decline` rows would have had
+  no row of their own types to act on.
+- A change of $`\bar d`$ between the commits therefore comes from rows of other types and from the
+  tests that the suites gained. Rows of other types can change because the same commits changed how
+  their queries compile; for example, a nested value of the four types no longer declines the query
+  of the pattern that contains it, and a nested `Par` of several components no longer declines it
+  either.
+- The suites are defined by their commands, so their test sets differ between the commits: (a) grew
+  from 93 to 98 passing tests and (b) from 3 to 4. The two values of $`\bar d`$ of one suite are
+  means over different rows.
+- $`O`$ counts the targets that a row may be offered, not the targets that the augmenting search
+  evaluates; that number also depends on the search order and on early success.
+
+**Where it is counted and tested.** `count_rows` and `count_candidate_targets` of the module
+`dynamic_root_decline_counters` in `spatial_matcher_pda.rs` are called on one straight path of
+`init_list`, so the two counts cover the same lists. The test
+`dynamic_root_rows_decline_nothing_and_are_offered_only_their_equal_targets` of
+[`dynamic_root_projection_baseline.rs`](../../../rholang/tests/support/dynamic_root_projection_baseline.rs)
+matches five lists of two rows against themselves, one list each of `New`, `Receive`, `Match`,
+`ReceiveBind` and `Send`, and asserts $`R = 10`$, $`D = 0`$ and $`O = 10`$: each row is offered only
+its equal target. Two injected faults show that the test detects what it claims to. With the
+`548bc18b3` rows of the projection table restored, it fails with $`D = 8`$, two per type, which is
+what the counter test of task 14271 expects for these lists when all four types decline, and with
+$`O = 18`$: each declined row is offered both targets of its list, and each `Send` row its one equal
+target. With a count that adds every target of a list for every row, it fails with $`O = 20`$.
+
 ## Native PathMap operations
 
 PathMap operations fall into two semantic families that must not be conflated:

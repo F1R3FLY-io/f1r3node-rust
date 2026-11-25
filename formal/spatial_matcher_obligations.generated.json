@@ -351,7 +351,7 @@
     "models/src/rust/par_bag.rs": "2ec384dcbf4dea2ee9e95b1f2f76da3e543a9274bc0f77cbcf283cefb9238c5a",
     "models/tests/par_bag.rs": "89e5726b89dea6e89c7b633fa814c1dca6995e27d5c5f3e4b318ae87ec805074",
     "rholang/src/rust/interpreter/matcher/projection_rules.rs": "f2f9f0c9efdad617b502f73bc3f07064ddfee672db131c608d22400f797b7de5",
-    "rholang/src/rust/interpreter/matcher/spatial_matcher_pda.rs": "b8b5fc68cdd9e04f0d9778fedd796b0ccd98ca325ebdcd70915c1bfc9aff9ba4",
+    "rholang/src/rust/interpreter/matcher/spatial_matcher_pda.rs": "4b16de5cddc15ea1bd3f6339d3c267fe087d39440c4a13c96a739912eb8762c9",
     "rholang/tests/matcher/retained_path_index_test.rs": "c819d1067021bdd972c7c429de3ed6c6f5883e20070af0376de0af7268e9da0e",
     "rholang/tests/matcher_connective_isolation.rs": "96c232ae7f41f079f6a072d2c4586dd1ed15b8a95990d0b82f61466066ccb68c",
     "rholang/tests/support/spatial_matcher_pda_equivalence.rs": "d885285889d9669ab8460b4a993c27c4be0363ff74cc4554676beb67e2eda2c9",

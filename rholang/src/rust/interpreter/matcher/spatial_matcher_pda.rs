@@ -527,7 +527,7 @@ mod dynamic_root_decline_counters {
 
     use models::rust::rholang::match_schema_tables::ParCursor;
 
-    use super::{CandidatePlanNodeKind, ListCandidatePlan, MatchValue};
+    use super::{CandidatePlanNodeKind, ListCandidateDomain, ListCandidatePlan, MatchValue};
     use crate::rust::interpreter::matcher::projection_rules::declines;
 
     static ROWS_COMPILED: AtomicU64 = AtomicU64::new(0);
@@ -535,6 +535,7 @@ mod dynamic_root_decline_counters {
     static DECLINED_RECEIVE: AtomicU64 = AtomicU64::new(0);
     static DECLINED_MATCH: AtomicU64 = AtomicU64::new(0);
     static DECLINED_RECEIVE_BIND: AtomicU64 = AtomicU64::new(0);
+    static CANDIDATE_TARGETS_OFFERED: AtomicU64 = AtomicU64::new(0);
     static EXIT_REPORT: Once = Once::new();
 
     extern "C" {
@@ -549,6 +550,7 @@ mod dynamic_root_decline_counters {
         pub declined_receive: u64,
         pub declined_match: u64,
         pub declined_receive_bind: u64,
+        pub candidate_targets_offered: u64,
     }
 
     impl fmt::Display for DynamicRootDeclineCounts {
@@ -556,13 +558,15 @@ mod dynamic_root_decline_counters {
             write!(
                 formatter,
                 "matcher-decline-counters rows_compiled={} rows_declined={} declined_new={} \
-                 declined_receive={} declined_match={} declined_receive_bind={}",
+                 declined_receive={} declined_match={} declined_receive_bind={} \
+                 candidate_targets_offered={}",
                 self.rows_compiled,
                 self.rows_declined,
                 self.declined_new,
                 self.declined_receive,
                 self.declined_match,
-                self.declined_receive_bind
+                self.declined_receive_bind,
+                self.candidate_targets_offered
             )
         }
     }
@@ -579,6 +583,7 @@ mod dynamic_root_decline_counters {
             declined_receive,
             declined_match,
             declined_receive_bind,
+            candidate_targets_offered: CANDIDATE_TARGETS_OFFERED.load(Ordering::Relaxed),
         }
     }
 
@@ -615,6 +620,17 @@ mod dynamic_root_decline_counters {
                 declined.fetch_add(1, Ordering::Relaxed);
             }
         }
+    }
+
+    pub(super) fn count_candidate_targets(domains: &[ListCandidateDomain], target_count: usize) {
+        let offered = domains
+            .iter()
+            .map(|domain| domain.len(target_count))
+            .sum::<usize>();
+        CANDIDATE_TARGETS_OFFERED.fetch_add(
+            u64::try_from(offered).expect("a candidate target count fits in u64"),
+            Ordering::Relaxed,
+        );
     }
 }
 
@@ -5889,6 +5905,8 @@ fn init_list(
             .map_or(ListCandidateDomain::All, ListCandidateDomain::Indexed)
         })
         .collect::<Box<[_]>>();
+    #[cfg(feature = "matcher-decline-counters")]
+    dynamic_root_decline_counters::count_candidate_targets(&candidate_domains, target_len);
     // Constraint exhaustion is order-independent. Refusing here avoids
     // evaluating earlier broad rows when a later byte-native domain is
     // already empty, while leaving every successful matching and binding

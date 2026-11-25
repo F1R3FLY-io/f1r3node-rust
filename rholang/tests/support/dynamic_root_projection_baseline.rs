@@ -106,6 +106,8 @@ fn counts_since(
         declined_receive: after.declined_receive - before.declined_receive,
         declined_match: after.declined_match - before.declined_match,
         declined_receive_bind: after.declined_receive_bind - before.declined_receive_bind,
+        candidate_targets_offered: after.candidate_targets_offered
+            - before.candidate_targets_offered,
     }
 }
 
@@ -135,6 +137,7 @@ fn dynamic_root_decline_counters_count_every_row_and_each_declined_root() {
         declined_receive,
         declined_match,
         declined_receive_bind,
+        ..counted
     });
     assert_eq!(
         DynamicRootDeclineCounts {
@@ -144,10 +147,43 @@ fn dynamic_root_decline_counters_count_every_row_and_each_declined_root() {
             declined_receive: 2,
             declined_match: 2,
             declined_receive_bind: 2,
+            candidate_targets_offered: 18,
         }
         .to_string(),
         "matcher-decline-counters rows_compiled=10 rows_declined=8 declined_new=2 \
-         declined_receive=2 declined_match=2 declined_receive_bind=2"
+         declined_receive=2 declined_match=2 declined_receive_bind=2 candidate_targets_offered=18"
+    );
+}
+
+#[cfg(feature = "matcher-decline-counters")]
+#[test]
+fn dynamic_root_rows_decline_nothing_and_are_offered_only_their_equal_targets() {
+    let before = dynamic_root_decline_counts();
+    let verdicts = match_dynamic_root_rows_against_themselves(
+        vec![new_root(gint(1)), new_root(gint(2))],
+        vec![receive_root(gint(1)), receive_root(gint(2))],
+        vec![match_root(gint(1)), match_root(gint(2))],
+        vec![receive_bind_root(gint(1)), receive_bind_root(gint(2))],
+        vec![send_on(1), send_on(2)],
+    );
+    let counted = counts_since(before, dynamic_root_decline_counts());
+    assert_eq!(
+        verdicts,
+        [Some(()); 5],
+        "every two-row AC list matches itself"
+    );
+    assert_eq!(
+        counted,
+        DynamicRootDeclineCounts {
+            rows_compiled: 10,
+            rows_declined: 0,
+            declined_new: 0,
+            declined_receive: 0,
+            declined_match: 0,
+            declined_receive_bind: 0,
+            candidate_targets_offered: 10,
+        },
+        "no dynamic-root row declines its projection, and each row is offered only its equal target"
     );
 }
 
