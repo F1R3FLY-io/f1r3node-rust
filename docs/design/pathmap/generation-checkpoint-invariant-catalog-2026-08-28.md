@@ -23331,6 +23331,257 @@ passes under fault 1, since it reads data only at the store genesis or after
 a clear, and LC-04 passes under fault 2, since it resets only the replay
 space.
 
+### Ordered joins on the durable backend (2026-11-25)
+
+Task 14310, `rspace-durable-join-order-conformance`, checks five properties
+of ordered joins on the durable PathMap backend, through the public interface
+of the play space (`RSpace`) and of the replay space (`ReplayRSpace`). Its
+body numbers them JO-01 to JO-05. This catalog registers them as the family
+OJ, OJ-01 to OJ-05 in the same order (OJ-01 is the body's JO-01, and OJ-05
+its JO-05), because the IDs JO-01 to JO-15 already name the journal-owner
+rows of this catalog. The tests are in
+[`durable_join_order_conformance.rs`](../../../rspace++/tests/durable_join_order_conformance.rs).
+They drive the spaces with the generator, the eager reference and the
+lockstep driver of task 14306
+([`reference_tuplespace/mod.rs`](../../../rspace++/tests/reference_tuplespace/mod.rs)),
+whose driver gains one entry point, `run_trace_from`, which continues a given
+reference instead of a new one. No production file changes, and no persisted
+byte, root, event log or COMM order changes.
+
+The five properties restate, for the durable backend, labels C1, C2, C3 and
+K3 of the
+[correctness criterion](../rspace/pathmap-bag-rspace-integration.md#labels-c1-to-c4-and-k1-to-k4)
+and ruling D1 of the
+[lazy durable view reader](#lazy-durable-view-reader-2026-11-11) (pgmcp note
+27611): a receive group is read at the prefix of its channels in the given
+order, so (a,b) and (b,a) are different groups. VR-07 checks D1 on the
+durable store below the `RSpace` seam, and DF-03 on the walk of a
+[retained state endpoint difference](#retained-state-endpoint-difference-2026-11-12);
+OJ-03 checks it through `RSpace` and `ReplayRSpace`, across hard
+checkpoints, resets and reopens. The yardstick is the project owner's ruling
+of 2026-11-11 (pgmcp note 27978): a backend is correct when it is bisimilar
+to the Rho calculus (Meredith and Radestock, 2005), nondeterminism included.
+Where several COMMs are enabled, the tests therefore check that the COMM
+performed is a member of the enabled set, never which member it is, and no
+test compares the durable backend with LMDB mode.
+
+**Terms.**
+
+- An *ordered channel list* $`(c_1, \dots, c_n)`$ is the list of channels of
+  a receive, in the order in which the receive names them; its pattern
+  $`p_i`$ is matched against a datum taken from channel $`c_i`$. For a list
+  $`L`$, $`\mathrm{sort}(L)`$ is the permutation of $`L`$ whose channels are
+  in ascending order.
+- A *COMM* is one firing: one waiting continuation together with one datum
+  for each position of its list.
+- The *reference* is task 14306's eager reference tuple space,
+  `TestReference`. It holds data and continuations as multisets, keys each
+  continuation by its literal ordered list, and computes, for a state $`S`$,
+  the set $`E(S)`$ of enabled rendezvous: the COMMs that the continuations
+  and data of $`S`$ admit, guards included. A state is *at rest* when
+  $`E(S) = \emptyset`$.
+- *Play* is an `RSpace` view and *replay* a `ReplayRSpace` view of one
+  durable store; `RSpace::create_with_replay` creates both. The replay is
+  rigged with a log of play by `rig_and_reset(root, log)` and must perform
+  the COMMs that the log names; `check_replay_data` fails if a logged COMM
+  was not performed.
+- A *hard checkpoint* is `create_checkpoint`, which publishes the view's
+  state and returns its root and its event log. A *reset* is `reset(root)`,
+  which moves the view to a recorded root. A *reopen* drops both views,
+  shuts the store manager down, drops it, and opens a new manager, backend
+  selection and pair of views on the same directory; the views then stand at
+  the root of the last hard checkpoint.
+- A *probe* of a view reads, with `get_waiting_continuations`, each of the
+  39 ordered lists of one to three channels over a, b and c, and, with
+  `get_data`, each of the three channels, and compares each result with what
+  the reference holds under that literal key. If every read agrees, it then
+  requires `enabled_rendezvous()` to be empty and `to_map()` to equal the
+  reference's contents. Reading every key first matters on the durable
+  backend: its hot store loads a key from the history only when the key is
+  read, and `to_map` and `enabled_rendezvous` see only loaded keys.
+- A read of a list $`L`$ is *discriminating* when $`L \ne \mathrm{sort}(L)`$
+  and the reference holds other continuations under $`L`$ than under
+  $`\mathrm{sort}(L)`$: a reader that resolved one of the two lists to the
+  other would return a wrong result there.
+
+**The run.** The six tests of the file read one report, computed once on a
+current-thread tokio runtime, in four parts of 35 runs in all: one run per
+generated trace and one per race part. Each run has its own store, in a
+directory that it creates under the temporary directory
+(`std::env::temp_dir()`, which follows `TMPDIR`) and removes at its end,
+and selects the durable backend with
+`select_rspace_backend("rspace", RSpaceBackendSelection::Durable)` before
+the store's first use.
+
+1. *Generated traces.* For each seed $`s \in \{0, \dots, 31\}`$, task 14306's
+   generator gives up to two installs and then 40 sends and receives over
+   a, b and c, among them persistent sends, persistent and peeking
+   receives, lists with a repeated channel, and guards. The installs are
+   left out: installs are not among the cases of the task body, and commit
+   263b20d1f records that the re-install of a guarded receive after a
+   checkpoint panics. The 40 sends and receives form four segments of ten.
+   Each segment is played with task 14306's driver, in lockstep with the
+   reference: every COMM must be a member of $`E(S)`$ of the state before
+   it, `enabled_rendezvous()` must equal the reference's $`E(S)`$, which
+   must be empty, after every operation, and `to_map()` must equal the
+   reference's contents; a persistent operation that fires is issued again,
+   to depth 3. Then the play view is probed, hard-checkpointed and probed
+   again. The replay view is rigged with the segment's log at the segment's
+   start root, probed, driven through the same operations in lockstep with
+   a reference built from the start contents, checked with
+   `check_replay_data`, compared with play, probed, hard-checkpointed and
+   probed. After segment $`j < 3`$, the control step $`(s + j) \bmod 3`$
+   selects a hard checkpoint alone, a reset of play to the segment's start
+   root (so that the next segment starts at an older root and its
+   checkpoint publishes across bases), or a reopen. After a reset or a
+   reopen, the views must stand at the expected root, and they are probed.
+2. *Hot races.* Write $`R`$ for the send `a!("1")`, $`X`$ for the receive
+   `for(@"1" <- a & @"2" <- b)` with continuation `race-ab`, $`Y`$ for the
+   receive `for(@"2" <- b & @"1" <- a)` with continuation `race-ba`, and
+   $`D`$ for the send `b!("2")`. In one store, each of the 24 orders of
+   $`R`$, $`X`$, $`Y`$ and $`D`$ is played from the empty state (a reset to
+   the genesis root precedes each), hard-checkpointed and replayed with its
+   own log. A race is an order whose last operation enables both $`X`$ and
+   $`Y`$ in the reference; the run found exactly the 12 orders whose last
+   operation is a send. In each race, the COMM performed must be a member of
+   the reference's enabled set. Each race is then replayed with a log in
+   which $`X`$ fired and with a log in which $`Y`$ fired, both taken from
+   the 24 orders, and each replay must perform the receive that its log
+   names.
+3. *Races after control.* A second store rests $`R`$, $`X`$ and $`Y`$ and is
+   hard-checkpointed; $`D`$ is played after that checkpoint, and again after
+   a reset to it. In the run, play performed `race-ba` in both, so logs that
+   name each receive come from companion plays, which rest $`R`$ and one
+   receive only and then play $`D`$. Each companion log is replayed at the
+   resting state of the three, and the replay must perform the receive that
+   the log names.
+4. *Races after reopen.* A third store rests $`R`$, $`X`$ and $`Y`$, is
+   reopened, replays each companion log at the resting state, and then plays
+   $`D`$.
+
+A run stops at the first check or call that fails, and records where;
+every test fails if a run stopped.
+
+| ID | Required property | Test |
+|---|---|---|
+| OJ-01 | Task 14310's JO-01; labels C1 and C3. Every COMM that play or replay performs, in the generated traces and in the races, pairs pattern $`p_i`$ with the datum taken from channel $`c_i`$ of the fired continuation's own ordered list: the COMM's list and patterns are those that its receive was issued with, the COMM has one result per position, the result at position $`i`$ comes from channel $`c_i`$, and $`p_i`$ matches the removed datum and yields the matched datum. Every COMM is also a member of the reference's $`E(S)`$ (task 14306's driver). | `every_comm_pairs_each_pattern_with_the_datum_of_its_own_channel_position` |
+| OJ-02 | Task 14310's JO-02; label C2. `enabled_rendezvous()` (`rspace.rs:1432`, `replay_rspace.rs:265`) is empty, as the reference's $`E(S)`$ is, after every play and replay operation, and, once every key has been read, after every hard checkpoint of either view, every reset, every rig and reset, and every reopen. | `enabled_rendezvous_is_empty_after_every_operation_on_the_durable_backend` |
+| OJ-03 | Task 14310's JO-03; ruling D1 and label C3. Every read of an ordered list returns exactly the continuations that the reference holds under that literal list, and so never a continuation stored for another ordering of its channels: in every probe, before and after every hard checkpoint of play and of replay, after every reset and every rig and reset, and after every reopen. At those points every read of a channel's data agrees too, `to_map()` equals the reference's contents, and after a reset or a reopen the view stands at the expected root. | `a_continuation_is_returned_only_for_its_own_ordered_channel_list` |
+| OJ-04 | Task 14310's JO-04. When a send enables both a receive on (a,b) and a receive on (b,a), in a hot store, after a hard checkpoint, after a reset and after a reopen, the reference finds both enabled and the COMM performed is a member of its enabled set; and a replay whose log names either receive performs that receive, in a hot store, after a reset and after a reopen. | `a_datum_enabling_both_orders_fires_an_enabled_member_and_replay_follows_its_log` |
+| OJ-05 | Task 14310's JO-05; label K3. The replay of a segment's own log, from the segment's start root, issues the same operations as play, and the multiset of its (operation, result) pairs equals play's (see *Replay order among identical operations* below); the replay's contents, by its reference and by `to_map()`, equal play's; its hard checkpoint returns play's root; and every root that the run records names one contents. | `play_and_replay_of_its_own_log_agree_on_results_contents_and_roots` |
+
+Each property test also fails if one of the cases listed for it in the file
+did not occur, and one more test binds no ID:
+`generated_traces_cover_every_listed_case` fails if any listed case did not
+occur, and prints every count. The cases are the kinds of operation
+(receives on (a,b), on (b,a), on three channels and with a repeated
+channel, persistent and peeking receives, persistent sends), the kinds of
+COMM in each view (on an unsorted list, on a list with a repeated channel,
+on three channels, of a persistent and of a peeking receive, completed by
+the receive, completed by a send on the first channel and on a later one),
+the control steps, discriminating reads in each probe phase and view,
+segments replayed from each kind of start, and the race cases above.
+
+**Observed.** The debug and the release run print the same counts. All 35
+runs completed (the 32 traces and the three race runs). The driver checked
+1,574 play steps and 1,674 replay steps; 996 COMMs were paired; 958 probes
+made 40,236 literal reads, 42 each; 161 replays were compared with their
+plays; 15 races were judged, and 43 replays were checked against the
+receive that their log names. Every listed case occurred; the rarest were
+COMMs on three channels (9 in each view), one race after each control
+step, and the replay of a log naming `race-ab` after a reset and after a
+reopen (once each). Every hard checkpoint succeeded (161 in each view),
+among them checkpoints of states that hold receives under both (a,b) and
+(b,a), such as the resting state of the race runs. On the legacy history,
+which keys a group by a hash of its sorted channel hashes, (a,b) and (b,a)
+share one key, and such a checkpoint can fail with a duplicate action, as
+the
+[readers section](#readers-linearizable-with-resets-and-checkpoints-2026-11-25)
+records for LR-10.
+
+**Replay order among identical operations.** An event of the log is a hash
+of what an operation issues, with no sequence number: a send's event hashes
+its channel, datum and persistence (`Produce::create`,
+`trace/event.rs:155-170`), and a receive's event hashes its sorted channel
+hashes, its sorted patterns, its continuation and its persistence
+(`Consume::create`, `trace/event.rs:225-240`, with `hash_slice` and
+`hash_consume`, `hashing/stable_hash_provider.rs:81-88` and `:116-137`).
+The instances of one operation that the driver issues again therefore share
+one event. To replay an instance, `ReplayRSpace` tries the logged COMMs of
+its event in their sorted order (`get_distinct_values_sorted`,
+`internal.rs:281-288`) and takes the first whose candidates are present
+(`get_comm_or_candidate`, `replay_rspace.rs:1463-1491`). The log thus fixes
+the multiset of COMMs of each event, not their order among the instances of
+one event, and the replay may perform them in another order than play did.
+In the run, 11 of the 161 replays did so, at 25 steps in all. A first
+version of the test compared the results step by step and failed on nine of
+these replays; in each of the eight that it printed, the first step that
+differed was an instance of a persistent send or receive that the driver
+issued again after it fired. The instances are indistinguishable, so OJ-05
+compares the results as multisets of (operation, result) pairs over equal
+operation sequences: a step whose result differs from play's at the same
+position is then an instance of an operation that the segment issues at
+least twice. Every replayed step is still a member of $`E(S)`$ of the
+replay's own state, and `check_replay_data` holds.
+
+**Not covered.**
+
+- LMDB mode, which is not a reference (ruling of 2026-11-11).
+- Installs, as said above.
+- Concurrency: one thread drives the views.
+- A process kill: what a store must present after a kill and a reopen is
+  the subject of task 14311.
+- Two receives with one event. A receive's event sorts its channel hashes
+  and its patterns, so receives on (a,b) and on (b,a) with the same
+  continuation, the same persistence and the same multiset of patterns have
+  one event, and the replay's candidate filter
+  (`comm.consume == wc.source`, `replay_rspace.rs:1244`) does not tell them
+  apart. The race receives have different continuations, so the tests do not
+  reach this case; whether Rholang can issue two such receives was not
+  established.
+- Channels other than strings (label C4).
+- The in-memory backend, which task 14306 checks.
+- No time or memory measurement.
+
+**Red control.** A red control puts one fault into production code; the
+tests that state the faulted property must then fail. One fault was applied
+to the candidate tree, run once in debug with the six tests, and removed;
+the file was then compared byte for byte with its content before the fault.
+The failing set was predicted before the run and held. Two details were
+not predicted: OJ-04's test failed at its replay tally rather than at the
+completion assertion, and the races after reopen did not start, because
+they replay the logs of the races after control, which had stopped.
+
+| # | Fault | Tests that failed | Failure text |
+|---|---|---|---|
+| 1 | `DurableViewReaderV1::try_get_continuations_canonical` (`persistence/durable/view_reader.rs:59`) reads the continuations of the requested list under that list sorted by `rho_path_structure`: the Rust counterpart of the model's negative control M4 (`sorting_reader`, [`RSpaceEagerReferenceMutants.v`](../../../formal/rocq/stack_safe_pda/theories/RSpaceEagerReferenceMutants.v)). | All six: OJ-03 at its own assertion; OJ-01, OJ-02, OJ-05 and the coverage test at the assertion that every run completed; OJ-04 at its replay tally, which no replay reached. | OJ-03: `reads by literal key: 90 of 4704 checks failed`, the first `seed 0, segment 0, Play view, AfterCheckpoint: the read of ["c", "a"] returned [("receive-9", 1)] and the reference holds [] under ["c", "a"]`. OJ-01, OJ-02, OJ-05 and the coverage test: `runs stopped before their end`, each trace at play's first probe after a hard checkpoint of a discriminating state (in segment 0 for 25 seeds and in segment 1 for 7), with `reads returned what the reference does not hold under the literal key that was read`; OJ-04: `replay performs the receive its log names: no check ran`. |
+
+**Formal statements.** No model that this catalog's derivation matrix
+checks has the durable backend's group prefixes, so the five rows are
+executable-only (class E), as VR-07 and DF-03 are. Their formal
+counterparts are in
+[`RSpaceEagerReference.v`](../../../formal/rocq/stack_safe_pda/theories/RSpaceEagerReference.v),
+the eager reference of the correctness criterion, whose
+[obligations O1 to O5](../rspace/pathmap-bag-rspace-integration.md#obligations-o1-to-o5)
+give a branching bisimulation (van Glabbeek and Weijland, 1996) between a
+backend and the reference (`obligations_give_branching_bisimulation`). The
+Rocq sources that the matrix checks do not include that file, so each
+row's qualification names its counterpart.
+
+Cited works:
+
+- L. G. Meredith and M. Radestock, "A reflective higher-order calculus",
+  *Electronic Notes in Theoretical Computer Science* 141(5), 49–67, 2005,
+  [doi:10.1016/j.entcs.2005.05.016](https://doi.org/10.1016/j.entcs.2005.05.016).
+- R. J. van Glabbeek and W. P. Weijland, "Branching time and abstraction in
+  bisimulation semantics", *Journal of the ACM* 43(3), 555–600, 1996,
+  [doi:10.1145/233551.233556](https://doi.org/10.1145/233551.233556).
+- K. Claessen and J. Hughes, "QuickCheck: a lightweight tool for random
+  testing of Haskell programs", *Proceedings of the Fifth ACM SIGPLAN
+  International Conference on Functional Programming (ICFP '00)*, 268–279,
+  2000, [doi:10.1145/351240.351266](https://doi.org/10.1145/351240.351266),
+  for the generated traces.
+
 ## Formal-to-executable derivation matrix
 
 Classification is explicit: **D** is directly entailed at the model's abstraction level, **P** is partially entailed with concrete executable refinement obligations, and **E** is executable-only. `EXEC_ONLY` is deliberate rather than a missing citation. A campaign-complete report may contain D, P, and E rows, but no unresolved mismatch class.
@@ -23716,6 +23967,11 @@ Classification is explicit: **D** is directly entailed at the model's abstractio
 | LC-02 | `EXEC_ONLY` | `RSpaceDirectManifestIdentity.direct_resolution_is_exact` | P | Partially entailed (task 14307): refines obligation O4 of `RSpaceEagerReference.v`, with a clear as the reset to the empty contents. The theorem gives that a coherent durable store resolves the root of each current or retained state to that state's own namespace roots. The executable refinement obligations are that a hard checkpoint publishes namespace roots that encode the contents, that a reset installs a view whose reads return exactly the contents under those roots, together with the space's installed continuations, and that the store retains every state it published. |
 | LC-03 | `EXEC_ONLY` | `RSpaceDirectManifestIdentity.direct_root_is_function_of_semantic_roots` | P | Partially entailed (task 14307): refines obligation O5 of `RSpaceEagerReference.v` and K1 of the integration design. The theorem gives that the published root is an injective function of the current namespace roots. The executable refinement obligation is that the namespace roots are an injective function of the stored contents, whatever the order of the operations, the clears between them and the reopens of the store; installed continuations are not part of them. |
 | LC-04 | `EXEC_ONLY` | `EXEC_ONLY` | E | Executable-only (task 14307): refines K3 of the integration design: replaying a play's log on a second durable store, block by block from the play's roots, gives the play's roots, fired bodies and contents, across a spawn of the replay space and a reopen of the replay store. |
+| OJ-01 | `EXEC_ONLY` | `EXEC_ONLY` | E | Executable-only (task 14310, its JO-01): labels C1 and C3 on the durable backend, through `RSpace` and `ReplayRSpace`. Refined statement: obligation O2 of `RSpaceEagerReference.v` (`obligation_o2`: every visible step is a reference step with the same label), for COMM labels whose list is the receive's literal list. The Rocq sources that this matrix checks do not include that file, and no model states a property of the Rust results. |
+| OJ-02 | `EXEC_ONLY` | `EXEC_ONLY` | E | Executable-only (task 14310, its JO-02): label C2. Refined statement: `rest_states_have_no_enabled_rendezvous` and the resting part of `ref_step_fires_any_member_and_rests_only_when_none_is_enabled` (`RSpaceEagerReference.v`), carried to the backend by obligations O2 and O3. The check reads every key first because the durable hot store is lazy, which no model has. |
+| OJ-03 | `EXEC_ONLY` | `EXEC_ONLY` | E | Executable-only (task 14310, its JO-03): ruling D1 and label C3 through `RSpace`, as VR-07 states them for a durable read and DF-03 for an endpoint. Refined statement: obligation O2 for reads under literal keys, and obligation O4 (`obligation_o4`: a reset to a recorded root yields the contents recorded there; a reopen presents the contents of the last hard checkpoint in the same way), of `RSpaceEagerReference.v`. The model's negative control M4 (`sorting_reader_is_not_bisimilar_to_its_abstraction`, `RSpaceEagerReferenceMutants.v`) is the counterpart of this row's red control. No model has RhoPathV1 group prefixes. |
+| OJ-04 | `EXEC_ONLY` | `EXEC_ONLY` | E | Executable-only (task 14310, its JO-04): a COMM performed where both orders of one channel pair are enabled is a member of the enabled set (`ref_step_fires_any_member_and_rests_only_when_none_is_enabled`, with obligation O2), and replay follows whichever enabled COMM its log names (`replay_follows_any_enabled_choice`, label K2), in `RSpaceEagerReference.v`. |
+| OJ-05 | `EXEC_ONLY` | `EXEC_ONLY` | E | Executable-only (task 14310, its JO-05): label K3, whose model evidence is `play_replay_same_ticket_same_result` (`RSpaceCommit.v`) and `PlayReplayTraceEquivalent` (`RSpaceBagCommit.tla`) for one accepted transition; here results are compared as multisets per operation, because the log fixes no order among the instances of one event. Refined statement: `obligations_give_branching_bisimulation` with obligation O5 (`obligation_o5`: equal contents have equal roots) of `RSpaceEagerReference.v`. |
 
 ## Generator discipline
 

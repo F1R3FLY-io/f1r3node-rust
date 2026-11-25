@@ -1236,6 +1236,18 @@ async fn run_trace(
     label: TraceLabel,
     report: &mut ModeReport,
 ) -> bool {
+    let mut reference = TestReference::new(matcher);
+    run_trace_from(space, &mut reference, program, reissue_depth_limit, label, report).await
+}
+
+pub async fn run_trace_from(
+    space: &dyn SpaceUnderTest,
+    reference: &mut TestReference<'_>,
+    program: &[TestOperation],
+    reissue_depth_limit: usize,
+    label: TraceLabel,
+    report: &mut ModeReport,
+) -> bool {
     report.traces += 1;
     let installed: BTreeSet<GuardedContinuation> = program
         .iter()
@@ -1244,10 +1256,8 @@ async fn run_trace(
             Operation::Produce { .. } | Operation::Consume { .. } => None,
         })
         .collect();
-    let mut reference = TestReference::new(matcher);
     let completed =
-        run_steps(space, &mut reference, program, &installed, reissue_depth_limit, label, report)
-            .await;
+        run_steps(space, reference, program, &installed, reissue_depth_limit, label, report).await;
     if completed {
         report.completed_traces += 1;
     }

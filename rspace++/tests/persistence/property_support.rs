@@ -596,6 +596,14 @@ pub(super) const PROPERTY_BINDINGS: &[(&str, &str)] = &[
         "LC-04",
         "lc_04_replaying_the_play_log_on_a_second_store_gives_the_same_results_contents_and_roots",
     ),
+    ("OJ-01", "every_comm_pairs_each_pattern_with_the_datum_of_its_own_channel_position"),
+    ("OJ-02", "enabled_rendezvous_is_empty_after_every_operation_on_the_durable_backend"),
+    ("OJ-03", "a_continuation_is_returned_only_for_its_own_ordered_channel_list"),
+    (
+        "OJ-04",
+        "a_datum_enabling_both_orders_fires_an_enabled_member_and_replay_follows_its_log",
+    ),
+    ("OJ-05", "play_and_replay_of_its_own_log_agree_on_results_contents_and_roots"),
 ];
 
 pub(super) fn binding_map() -> BTreeMap<&'static str, &'static str> {
