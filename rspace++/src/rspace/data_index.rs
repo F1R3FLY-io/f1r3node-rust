@@ -1325,6 +1325,11 @@ impl TeardownBarrier<ChannelSlot> for ChannelSlotBarrier {
     }
 }
 
+pub(crate) enum OuterChannelSlot<'a> {
+    Loaded(&'a Bag),
+    SyntheticBarrier,
+}
+
 type GuardedChannelMap = GuardedPathMap<ChannelSlot, ChannelSlotDisposer, ChannelSlotBarrier>;
 
 #[derive(Clone)]
@@ -1841,6 +1846,29 @@ impl RSpaceDataIndex {
             Ok(())
         })
     }
+
+    pub(crate) fn try_visit_outer_slots<E>(
+        &self,
+        mut visitor: impl FnMut(&[u8], OuterChannelSlot<'_>) -> Result<(), E>,
+    ) -> Result<(), E> {
+        self.channels.with_read_cursor(|mut cursor| {
+            let mut at_outer_endpoint = cursor.val().is_some() || cursor.to_next_val();
+            while at_outer_endpoint {
+                let slot = match cursor
+                    .val()
+                    .expect("a successful value step stops at an outer endpoint")
+                {
+                    ChannelSlot::Real(bag) => OuterChannelSlot::Loaded(bag),
+                    ChannelSlot::SyntheticBarrier => OuterChannelSlot::SyntheticBarrier,
+                };
+                visitor(cursor.path(), slot)?;
+                at_outer_endpoint = cursor.to_next_val();
+            }
+            Ok(())
+        })
+    }
+
+    pub(crate) fn outer_compact_bytes(&self) -> Vec<u8> { self.channels.compact_u64_bytes(|_| 0) }
 
     #[cfg(test)]
     fn outer_anchor_identity(&self) -> usize { self.channels.anchor_identity() }
@@ -2432,6 +2460,121 @@ impl<C, A: Clone> PartialEq for RSpaceDataStore<C, A> {
 }
 
 impl<C, A: Clone> Eq for RSpaceDataStore<C, A> {}
+
+#[cfg(test)]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct SyntheticBarrierRetirement {
+    pub(crate) removals: Vec<super::guarded_pathmap::ExclusiveRemoval>,
+    pub(crate) endpoint_count_before_planting: usize,
+    pub(crate) endpoint_count_after_planting: usize,
+    pub(crate) endpoint_count_after_retirement: usize,
+    pub(crate) outer_act_before_planting: Vec<u8>,
+    pub(crate) outer_act_after_retirement: Vec<u8>,
+}
+
+#[cfg(test)]
+pub(crate) struct SyntheticBarrierStoreGuard<C, A: Clone> {
+    store: RSpaceDataStore<C, A>,
+    planted_barrier_paths: Vec<Vec<u8>>,
+    endpoint_count_before_planting: usize,
+    outer_act_before_planting: Vec<u8>,
+    retirement_observer: Option<std::sync::mpsc::Sender<SyntheticBarrierRetirement>>,
+}
+
+#[cfg(test)]
+impl<C, A: Clone> SyntheticBarrierStoreGuard<C, A> {
+    pub(crate) fn build(
+        populate: impl FnOnce(&mut RSpaceDataStore<C, A>),
+        barrier_paths: Vec<Vec<u8>>,
+        retirement_observer: Option<std::sync::mpsc::Sender<SyntheticBarrierRetirement>>,
+    ) -> Self {
+        let mut store = RSpaceDataStore::new();
+        populate(&mut store);
+        for (ordinal, barrier_path) in barrier_paths.iter().enumerate() {
+            assert!(
+                !store.index.channels.contains(barrier_path),
+                "synthetic barrier path {ordinal} already holds an outer value"
+            );
+            assert!(
+                !barrier_paths[..ordinal].contains(barrier_path),
+                "synthetic barrier path {ordinal} repeats an earlier path"
+            );
+        }
+        let endpoint_count_before_planting = outer_endpoint_count(&store.index);
+        let outer_act_before_planting = store.index.outer_compact_bytes();
+        let mut guard = Self {
+            store,
+            planted_barrier_paths: Vec::with_capacity(barrier_paths.len()),
+            endpoint_count_before_planting,
+            outer_act_before_planting,
+            retirement_observer,
+        };
+        for barrier_path in barrier_paths {
+            let replaced = guard
+                .store
+                .index
+                .channels
+                .set_val_at(&barrier_path, ChannelSlot::SyntheticBarrier);
+            guard.planted_barrier_paths.push(barrier_path);
+            assert!(!replaced, "a synthetic barrier never replaces an outer value");
+        }
+        guard
+    }
+
+    pub(crate) fn store(&self) -> &RSpaceDataStore<C, A> { &self.store }
+
+    pub(crate) fn barrier_paths(&self) -> &[Vec<u8>] { &self.planted_barrier_paths }
+}
+
+#[cfg(test)]
+impl<C, A: Clone> fmt::Debug for SyntheticBarrierStoreGuard<C, A> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("SyntheticBarrierStoreGuard")
+            .field("store", &self.store)
+            .field("planted_barrier_paths", &self.planted_barrier_paths)
+            .field("endpoint_count_before_planting", &self.endpoint_count_before_planting)
+            .finish()
+    }
+}
+
+#[cfg(test)]
+impl<C, A: Clone> Drop for SyntheticBarrierStoreGuard<C, A> {
+    fn drop(&mut self) {
+        let endpoint_count_after_planting = outer_endpoint_count(&self.store.index);
+        let mut removals = Vec::with_capacity(self.planted_barrier_paths.len());
+        for barrier_path in &self.planted_barrier_paths {
+            removals.push(
+                self.store
+                    .index
+                    .channels
+                    .remove_exclusive_barrier(barrier_path),
+            );
+        }
+        if removals
+            .iter()
+            .any(|removal| *removal != super::guarded_pathmap::ExclusiveRemoval::Removed)
+        {
+            std::process::abort();
+        }
+        let retirement = SyntheticBarrierRetirement {
+            removals,
+            endpoint_count_before_planting: self.endpoint_count_before_planting,
+            endpoint_count_after_planting,
+            endpoint_count_after_retirement: outer_endpoint_count(&self.store.index),
+            outer_act_before_planting: std::mem::take(&mut self.outer_act_before_planting),
+            outer_act_after_retirement: self.store.index.outer_compact_bytes(),
+        };
+        if let Some(observer) = self.retirement_observer.take() {
+            let _ = observer.send(retirement);
+        }
+    }
+}
+
+#[cfg(test)]
+fn outer_endpoint_count(index: &RSpaceDataIndex) -> usize {
+    index.channels.with_read_cursor(|cursor| cursor.val_count())
+}
 
 fn channel_cardinality<A: Clone>(entries: &[IndexedDatum<A>]) -> u128 {
     entries

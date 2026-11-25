@@ -225,10 +225,10 @@
     "formal/tlaplus/stack_safe_pda/RSpaceRecordReplayAuthorityLifecycleSkipResetMutant.cfg": "9a201374994aab4cc7346a6c8c0190c7ddeccc3506fb228021134571d59a93eb",
     "rholang/Cargo.toml": "1cebec5062b235cfb18e24e9fa2932073d5a34295f4d82e2a3a23e94e10bd658",
     "rholang/tests/epathmap_replay_equivalence_spec.rs": "9925b245d2ebe4c6a5d9d0e1193058dcac9565168e7caa351c638c0d1f836849",
-    "rspace++/src/rspace/persistence/mod.rs": "c994f8178c6f2ae90645f41035aa0e4ebbd401fe8c044593cf380139965c4e83",
+    "rspace++/src/rspace/persistence/mod.rs": "3a3c2f1b6a21bfb99b97937fd48eb35a3cb288bb6049932277e17874c6c81f3d",
     "rspace++/src/rspace/state/rspace_state_authority.rs": "62c3e83dff2419c27bc934c09ea21a73cdfcdabbeedcfa696e2fc305bd0322c9",
     "rspace++/tests/persistence/generation_checkpoint_properties.rs": "b12986760892d19073627c9cdcb3eefbb210d42bf02d3a7d93ac37f2205e2546",
-    "rspace++/tests/persistence/mod.rs": "f64c027ba06ad7d1d6b0ad1b0d95e83b2d78da3544ed3be0e9942caea4f4ef9b",
+    "rspace++/tests/persistence/mod.rs": "87da50d6593a204b0df470007245436724bbd9c043b7dcce8f86f45eb4522642",
     "rspace++/tests/state/atomic_state_authority.rs": "60204064e8d40908db50346e5df00fd9ab1da49b65fc12f4262816c955fc8181",
     "shared/Cargo.toml": "eb329b1f634d0cfbc623f9a28007d221b4f6100cb6d12638023072d73dd229c0",
     "shared/tests/workspace_regression_formal_bindings.rs": "4d7e6f65072f21d219d631f12c5e1bf45fa13c331735c18abb1743087ad804fc"

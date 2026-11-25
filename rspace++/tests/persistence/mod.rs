@@ -104,3 +104,5 @@ mod linearizable_readers;
 mod transfer_trait_binding;
 mod concurrent_views;
 mod kg_trait_v2;
+mod rba1_generators;
+mod rba1_codec_properties;

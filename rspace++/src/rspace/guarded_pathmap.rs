@@ -38,6 +38,21 @@ impl<V> DisposeValue<V> for ValueFreeDisposer {
     fn dispose(&self, _value: V) { std::process::abort(); }
 }
 
+#[cfg(test)]
+struct BarrierSink<B>(PhantomData<fn() -> B>);
+
+#[cfg(test)]
+impl<B> Clone for BarrierSink<B> {
+    fn clone(&self) -> Self { Self(PhantomData) }
+}
+
+#[cfg(test)]
+impl<V, B> DisposeValue<V> for BarrierSink<B>
+where B: TeardownBarrier<V> + 'static
+{
+    fn dispose(&self, value: V) { B::discard_barrier(value); }
+}
+
 /// Supplies a temporary value that stops `prune_ascend` at the immediate
 /// parent of the edge being removed.
 ///
@@ -579,6 +594,49 @@ where
                     Ok(()) => ExclusiveRemoval::Removed,
                     Err(_) => std::process::abort(),
                 }
+            }
+            false => ExclusiveRemoval::Shared,
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn remove_exclusive_barrier(&mut self, path: &[u8]) -> ExclusiveRemoval {
+        struct AbortOnRemovalUnwind {
+            panicking_at_creation: bool,
+        }
+
+        impl Drop for AbortOnRemovalUnwind {
+            fn drop(&mut self) {
+                if let (true, false) = (std::thread::panicking(), self.panicking_at_creation) {
+                    std::process::abort();
+                }
+            }
+        }
+
+        let exclusive = match Arc::get_mut(&mut self.anchor) {
+            Some(anchor) => *anchor.exclusive.get_mut(),
+            None => false,
+        };
+        match exclusive {
+            true => {
+                let _abort_on_removal_unwind = AbortOnRemovalUnwind {
+                    panicking_at_creation: std::thread::panicking(),
+                };
+                let anchor = self.fresh_map_mut();
+                let map = anchor
+                    .map
+                    .as_mut()
+                    .expect("a live PathMap anchor always contains its map");
+                let value_count = &mut anchor.value_count;
+                let sink = BarrierSink::<B>(PhantomData);
+                let mut cursor: NativePathCursor<'_, '_, V, BarrierSink<B>, B> =
+                    NativePathCursor::new_counted(map, &[], &sink, value_count);
+                cursor.move_to_existing_value(path);
+                let removed = cursor.remove_val_and_prune();
+                assert!(removed, "an exclusive synthetic barrier is removed exactly once");
+                drop(cursor);
+                anchor.normalize_live_empty();
+                ExclusiveRemoval::Removed
             }
             false => ExclusiveRemoval::Shared,
         }

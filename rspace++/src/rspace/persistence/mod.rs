@@ -19,6 +19,7 @@ mod manifest;
 mod mutation;
 mod object;
 mod physical;
+pub mod rba1_codec;
 mod retention;
 mod rewrite;
 mod semantic;
