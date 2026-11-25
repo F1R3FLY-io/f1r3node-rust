@@ -21545,8 +21545,10 @@ Seven more terms are used below.
   using a scope of its own, which `generate_scope_id()` supplies as a new
   UUID. A test reaches the genesis state, which is built once per process,
   by using the scope under which genesis was built.
-- A **fixture store manager** is a store manager that one of the
-  constructors of the next table returns.
+- A **fixture store manager** is a store manager that one of the five
+  *scoped constructors* of the next table returns. The *plain constructor*
+  of its first row, `mk_test_rnode_store_manager(dir)`, does not reach the
+  seam, so its managers are not fixture store managers.
 - **The variable** is the environment variable `F1R3_RSPACE_BACKEND`.
 - A **durable scope** is one durable store of a test process together with
   its state authority. It serves one RSpace scope of one shared environment.
@@ -21576,9 +21578,9 @@ says.
 | `durable` | The durable scope of its shared environment and RSpace scope. |
 | Any other value | Nothing: the constructor panics, and the message names the variable and the value that it has. |
 
-The variable is read each time a constructor runs. A test process does not
-change it, so every fixture store manager of a process makes the same
-choice.
+The variable is read each time a scoped constructor runs. A test process
+does not change it, so every fixture store manager of a process makes the
+same choice.
 
 **The seam.** The new file
 [`durable_backend.rs`](../../../casper/src/rust/test_utils/util/rholang/durable_backend.rs)
