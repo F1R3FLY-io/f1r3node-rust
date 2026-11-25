@@ -28,6 +28,7 @@ use super::history::history_reader::HistoryReader;
 use super::hot_store::{
     AcceptedMatch, AcceptedMatchOutcome, ContinuationVersion, StoredContinuationCommit,
 };
+use super::install_epoch::InstallEpoch;
 use super::logging::{BasicLogger, StepCommObserver};
 use super::r#match::Match;
 use super::metrics_constants::{
@@ -116,6 +117,7 @@ pub struct RSpace<C, P, A, K> {
     step_observer: Option<Arc<dyn StepCommObserver<C, P, A, K>>>,
     retained_set_automata: Arc<DashMap<Vec<C>, CachedRetainedSetAutomaton>>,
     durable_view: Option<Arc<DurableViewV1<C, P, A, K>>>,
+    install_epoch: Arc<InstallEpoch>,
 }
 
 impl<C, P, A, K> RSpace<C, P, A, K>
@@ -297,6 +299,7 @@ where
                 tracing::info_span!(target: "f1r3fly.rspace", HISTORY_CHECKPOINT_SPAN).entered();
             self.get_history_repository().checkpoint(changes)?
         };
+        let install_window = self.install_epoch.begin();
         *self.history_repository.write().expect("history write lock") = Arc::new(next_history);
 
         let log = std::mem::take(&mut *self.event_log.lock().expect("event log lock"));
@@ -308,6 +311,7 @@ where
 
         self.create_new_hot_store(history_reader);
         self.restore_installs();
+        drop(install_window);
 
         // Mark the completion of create-checkpoint
         event!(Level::DEBUG, mark = "finished-create-checkpoint", "create_checkpoint");
@@ -325,6 +329,7 @@ where
             return self.reset_durable_view(view, root);
         }
         let next_history = self.get_history_repository().reset(root)?;
+        let install_window = self.install_epoch.begin();
         *self.history_repository.write().expect("history write lock") = Arc::new(next_history);
 
         *self.event_log.lock().expect("event log lock") = Vec::new();
@@ -336,6 +341,7 @@ where
         let history_reader = self.get_history_repository().get_history_reader(root)?;
         self.create_new_hot_store(history_reader);
         self.restore_installs();
+        drop(install_window);
 
         Ok(())
     }
@@ -351,31 +357,32 @@ where
         Ok(unpack_option(&consume_res))
     }
 
-    async fn get_data(&self, channel: &C) -> Vec<Datum<A>> { self.get_store().get_data(channel) }
-
-    async fn get_waiting_continuations(&self, channels: Vec<C>) -> Vec<WaitingContinuation<P, K>> {
-        self.get_store().get_continuations(&channels)
+    async fn get_data(&self, channel: &C) -> Vec<Datum<A>> {
+        self.install_epoch
+            .read(|| self.get_store().get_data(channel))
+            .await
     }
 
-    async fn get_joins(&self, channel: C) -> Vec<Vec<C>> { self.get_store().get_joins(&channel) }
+    async fn get_waiting_continuations(&self, channels: Vec<C>) -> Vec<WaitingContinuation<P, K>> {
+        self.install_epoch
+            .read(|| self.get_store().get_continuations(&channels))
+            .await
+    }
+
+    async fn get_joins(&self, channel: C) -> Vec<Vec<C>> {
+        self.install_epoch
+            .read(|| self.get_store().get_joins(&channel))
+            .await
+    }
 
     async fn remove_all_data(&self, channel: &C) -> Result<(), RSpaceError> {
         let _operation_guard = self.operation_gate.read().await;
-        let len = self.get_store().get_data(channel).len();
-        for index in (0..len).rev() {
-            self.get_store().remove_datum(channel, index as i32)?;
-        }
-        Ok(())
+        self.get_store().remove_all_data(channel)
     }
 
     async fn remove_all_continuations(&self, channels: Vec<C>) -> Result<(), RSpaceError> {
         let _operation_guard = self.operation_gate.read().await;
-        let len = self.get_store().get_continuations(&channels).len();
-        for index in (0..len).rev() {
-            let _ = self
-                .get_store()
-                .remove_continuation(&channels, index as i32);
-        }
+        self.get_store().remove_all_continuations(&channels);
         Ok(())
     }
 
@@ -384,9 +391,15 @@ where
         self.reset(&empty_root).await
     }
 
-    async fn get_root(&self) -> Blake2b256Hash { self.get_history_repository().root() }
+    async fn get_root(&self) -> Blake2b256Hash {
+        self.install_epoch
+            .read(|| self.get_history_repository().root())
+            .await
+    }
 
-    async fn to_map(&self) -> HashMap<Vec<C>, Row<P, A, K>> { self.get_store().to_map() }
+    async fn to_map(&self) -> HashMap<Vec<C>, Row<P, A, K>> {
+        self.install_epoch.read(|| self.get_store().to_map()).await
+    }
 
     async fn create_soft_checkpoint(&self) -> SoftCheckpoint<C, P, A, K> {
         let _operation_guard = self.operation_gate.write().await;
@@ -590,6 +603,8 @@ where
         continuation: K,
     ) -> Result<Option<(K, Vec<A>)>, RSpaceError> {
         let _operation_guard = self.operation_gate.read().await;
+        let channel_hashes: Vec<u64> = channels.iter().map(Self::channel_hash).collect();
+        let _channel_locks = self.consume_lock(&channel_hashes).await;
         metrics::counter!("rspace.install.calls", "source" => RSPACE_METRICS_SOURCE).increment(1);
         let start = Instant::now();
         let result = self.locked_install_internal(channels, patterns, continuation, true);
@@ -720,6 +735,7 @@ where
             step_observer: None,
             retained_set_automata: Arc::new(DashMap::new()),
             durable_view: None,
+            install_epoch: Arc::new(InstallEpoch::default()),
         }
     }
 
@@ -932,6 +948,7 @@ where
         );
         let (base, next_store) = view.view_at(&root)?;
         let next_history = self.get_history_repository().reset(&root)?;
+        let install_window = self.install_epoch.begin();
         *self.history_repository.write().expect("history write lock") = Arc::new(next_history);
         let log = std::mem::take(&mut *self.event_log.lock().expect("event log lock"));
         self.produce_counter
@@ -942,6 +959,7 @@ where
         self.retained_set_automata.clear();
         view.record_base(base);
         self.restore_installs();
+        drop(install_window);
         event!(Level::DEBUG, mark = "finished-create-checkpoint", "create_checkpoint");
         Ok(Checkpoint { root, log })
     }
@@ -953,6 +971,7 @@ where
     ) -> Result<(), RSpaceError> {
         let next_history = self.get_history_repository().reset(root)?;
         let (base, next_store) = view.view_at(&next_history.root())?;
+        let install_window = self.install_epoch.begin();
         *self.history_repository.write().expect("history write lock") = Arc::new(next_history);
         self.event_log.lock().expect("event log lock").clear();
         self.produce_counter
@@ -965,6 +984,7 @@ where
         self.retained_set_automata.clear();
         view.record_base(base);
         self.restore_installs();
+        drop(install_window);
         Ok(())
     }
 
@@ -1672,10 +1692,7 @@ where
         channels: Vec<C>,
         wc: WaitingContinuation<P, K>,
     ) -> MaybeConsumeResult<C, P, A, K> {
-        let _ = self.get_store().put_continuation(&channels, wc);
-        for channel in channels.iter() {
-            self.get_store().put_join(channel, &channels);
-        }
+        let _ = self.get_store().put_continuation_with_joins(&channels, wc);
         None
     }
 
@@ -1803,18 +1820,16 @@ where
                             });
                     }
 
-                    self.get_store()
-                        .install_continuation(&channels, WaitingContinuation {
+                    self.get_store().install_continuation_with_joins(
+                        &channels,
+                        WaitingContinuation {
                             patterns: Arc::new(patterns),
                             continuation: Arc::new(continuation),
                             persist: true,
                             peeks: BTreeSet::default(),
                             source: consume_ref,
-                        });
-
-                    for channel in channels.iter() {
-                        self.get_store().install_join(channel, &channels);
-                    }
+                        },
+                    );
                     Ok(None)
                 }
                 Some(_) => Err(RSpaceError::BugFoundError(

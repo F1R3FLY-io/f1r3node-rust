@@ -15246,9 +15246,9 @@ and `InstallView` under the held gate refines the code. The argument has
 three limits.
 
 - The operations that take no gate are outside it, on the durable route as
-  on the legacy path: five readers, which can observe an installation that
-  is under way, and `update_produce`, which rewrites produce events of the
-  event log in place. *Not covered* below names them.
+  on the legacy path: five readers, which since bug 14517 wait while an
+  installation is under way, and `update_produce`, which rewrites produce
+  events of the event log in place. *Not covered* below names them.
 - `view_at` or the repository reset can fail, and the installation then
   stops with a typed error; the model's step has no counterpart of that.
   Whether a step of the owner for another view can retire the reached state
@@ -15358,9 +15358,10 @@ contents.
   the permit that the owner hands back, as the hard checkpoint does.
 - The operations that take no gate. `get_data`, `get_waiting_continuations`,
   `get_joins`, `get_root` and `to_map` do not wait for a hard checkpoint, on
-  the durable route as on the legacy path. They can therefore read a space
-  whose installation is under way, for example the reached root together
-  with the superseded store. They write nothing. `update_produce` takes no
+  the durable route as on the legacy path, except while its installation is
+  under way: since bug 14517 they wait then, so they no longer read, for
+  example, the reached root together with the superseded store. They write
+  nothing. `update_produce` takes no
   gate either. It rewrites the matching produce events of the event log in
   place, so it reaches the log that a hard checkpoint returns only when it
   runs before the checkpoint takes the log, again as on the legacy path.
@@ -15872,8 +15873,9 @@ and the lease registry. It never takes the owner mutex, so the order that
 The operations that take no gate are outside this, on the durable route as
 on the legacy path and as in the hard checkpoint: `get_data`,
 `get_waiting_continuations`, `get_joins`, `get_root` and `to_map` each read
-one field, so a sequence of them can observe a reset under way, for example
-the target root together with the superseded store, and `update_produce`
+one field, and since bug 14517 each waits while a reset's installation is
+under way, so a sequence of them no longer observes, for example, the target
+root together with the superseded store, and `update_produce`
 rewrites matching produce events of the event log in place. `spawn` reads
 only the repository, an `Arc` that a reset replaces whole, so it starts from
 the repository before the reset or from the one after it. Since task 12428
@@ -16123,7 +16125,9 @@ state leads to the same installation. The statements differ from those of
 the play space's `create_durable_checkpoint` in three points, each of them
 the replay space's own.
 
-1. `check_replay_data` runs first, under the permit, as on the legacy path.
+1. `check_replay_data` runs first, under the permit, as on the legacy path
+   (since bug 14517 as its body `check_replay_data_locked`, because
+   `check_replay_data` itself now takes the gate).
    A replay that left a COMM of its rigged log unused is refused with
    `RSpaceError::BugFoundError("Unused COMM event: replayData multimap has
    N elements left")` before the owner is called, so nothing is published
@@ -16188,7 +16192,8 @@ published core. The operations that take no gate are those that take none
 on the legacy path: `get_data`, `get_waiting_continuations`, `get_joins`,
 `get_root`, `to_map`, `rig` (on the durable route until the
 [durable replay reset](#durable-replay-reset-clear-and-rig-as-view-local-operations-2026-11-17)
-section), `check_replay_data`, `update_produce` and
+section, and on the legacy path until bug 14517), `check_replay_data` (until
+bug 14517), `update_produce` and
 `spawn`. A replay operation appends no event to the event log, and from the
 owned permit to the return of the checkpoint every gated operation of the
 space waits, so no order of two operations of one replay space leaves an
@@ -16650,7 +16655,9 @@ store, and a durable replay space that `apply` or `apply_with_logger` built
 without a view, run the same statements as before: each of the four
 operations tests one `Option` field and then takes the legacy path, so the
 legacy `clear` still resets to `RadixHistory::empty_root_node_hash()` and the
-legacy `rig` still takes no gate. `ReportingRspace::create` asks the store's
+legacy `rig` still takes no gate (until bug 14517, which gives `rig` one
+path, with the write gate, on every route, and gates the legacy
+`rig_and_reset` and `check_replay_data` too). `ReportingRspace::create` asks the store's
 authority for its route and runs its legacy statements on every route but
 the durable one.
 
@@ -16668,7 +16675,9 @@ the durable one.
 operations takes the view gate for writing before it reads or changes the
 space's state, and holds the guard until it returns: `reset` and `clear`
 take it as their first statement on both routes, as before, and
-`rig_and_reset` and `rig` as the first statement of their durable branch.
+`rig_and_reset` and `rig` as the first statement of their durable branch
+(since bug 14517 on both routes, right after they have loaded the log into a
+fresh map).
 If the space holds a durable view, the durable branch runs, and the legacy
 statements do not:
 
@@ -16716,7 +16725,8 @@ are set to 0, as the replay space's legacy reset sets them. A reset leaves
 the replay data as they are, as on the legacy path. The replay data of a log
 are built by `load_replay_data`, the loop of the legacy `rig` moved into a
 function that both paths call: the legacy `rig` empties the space's replay
-data and loads the log into them, as before; the durable branches load it
+data and loads the log into them, as before (until bug 14517, since which
+every branch loads it into a fresh map); the durable branches load it
 into a fresh map. Loading reads only the log and the map. Its one refusal,
 `BugFoundError` for an event among the COMM events that is no COMM, cannot
 occur, because its own partition of the log puts only COMMs there.
@@ -16772,14 +16782,17 @@ writing. On the durable route `rig_and_reset` and `rig` now take it for
 writing too. `rig_and_reset` holds one guard from before it loads the log
 until it has installed the replay data, where the legacy `rig_and_reset`
 calls `rig` and `reset` one after the other and leaves a window between them
-in which another operation of the space can run. The durable `rig` takes the
+in which another operation of the space can run (since bug 14517 both routes
+load the log into a fresh map first, and then hold one guard until the
+replay data and the reset are installed). The durable `rig` takes the
 gate because it replaces the replay data, which `produce` and `consume` read
 and remove under their read permits: without the gate a `rig` could replace
 them between the lookup of a COMM and its removal. The legacy `rig` keeps
-taking no gate. The operations that take no gate are those of the durable
+taking no gate (until bug 14517). The operations that take no gate are those of the durable
 replay checkpoint section without the durable `rig`: `get_data`,
-`get_waiting_continuations`, `get_joins`, `get_root` and `to_map` (tracker
-item 14517), `check_replay_data`, `update_produce` and `spawn`. No branch
+`get_waiting_continuations`, `get_joins`, `get_root` and `to_map` (which
+since bug 14517 read through the install epoch), `check_replay_data` (until
+bug 14517), `update_produce` and `spawn`. No branch
 takes the owner mutex.
 
 **The reporting space.** `ReportingRspace::create` asks the store's
@@ -16831,7 +16844,8 @@ keeps neither of the leases that it took.
 **Cost.** Above the play space's durable reset, a durable `rig_and_reset`
 loads its log, as the legacy `rig` does, into a fresh map instead of the
 emptied one, and the replaced map is dropped. A durable `rig` costs the
-legacy one and the write guard.
+legacy one and the write guard (until bug 14517, which gives the legacy `rig`
+the fresh map and the write guard too).
 
 | ID | Required property | Test |
 |---|---|---|
@@ -16873,7 +16887,8 @@ builds. The test completes within 30 seconds, under the watchdog of OG-47.
 
 - The operations that take no gate, as described above, and the legacy
   `rig`, which can replace the replay data while a `produce` or `consume` of
-  the same space runs; this task keeps the legacy path as it is.
+  the same space runs (until bug 14517 gave it the write gate); this task
+  keeps the legacy path as it is.
 - The soft checkpoint and `revert_to_soft_checkpoint` of a durable replay
   space (task `rspace-soft-revert-durable-rebase`) and its spawn (task
   `rspace-spawn-durable-attachment`).
@@ -21807,6 +21822,653 @@ slice. No debug run was made for this slice.
 No formal model has Casper's test fixtures, and none was changed or run for
 this task.
 
+### Readers linearizable with resets and checkpoints (2026-11-25)
+
+Bug 14517,
+`rspace-readers-take-no-operation-gate-and-can-observe-a-reset-or-checkpoint-half-installed-05b416`,
+makes the five readers of a play space (`RSpace`) and of a replay space
+(`ReplayRSpace`), `get_data`, `get_waiting_continuations`, `get_joins`,
+`get_root` and `to_map`, linearizable with the installations of a reset and
+of a hard checkpoint, in the sense that Theorem 3 and Corollary 4 below
+state (Herlihy and Wing, 1990). It also closes four races that the design of
+the fix found while reading the code: store mutations of one operation that
+a reader could see half done, `remove_all_data` and
+`remove_all_continuations` against concurrent operations on the same
+channel, changes of the replay map against replay operations in flight, and
+`install` against `produce`. The project owner's answer to question 41
+(2026-11-25, "(a)") approved the design. It replaces an earlier option under
+which every reader would have taken the view gate for reading: here the
+readers take no lock, a reader waits only while an installation writes the
+slots that it reads, and mutual exclusion is kept for the three operations
+that change the replay map. The code is in the new
+[`install_epoch.rs`](../../../rspace++/src/rspace/install_epoch.rs) and in
+[`rspace.rs`](../../../rspace++/src/rspace/rspace.rs),
+[`replay_rspace.rs`](../../../rspace++/src/rspace/replay_rspace.rs) and
+[`hot_store.rs`](../../../rspace++/src/rspace/hot_store.rs). Line numbers in
+this section are those of this commit.
+
+No persisted byte, record kind, root, event log, COMM order, cost charge or
+replay binding changes, and the crate gains no dependency. `data_index.rs`
+is unchanged. The branches that this fix changes on the legacy path serve the
+in-memory route as well as the LMDB route; no branch that serves LMDB alone
+changes.
+
+**Terms.**
+
+| Term | Meaning |
+|---|---|
+| Slot | One of the two fields of a space that a reader reads, each behind a standard-library `RwLock`: the history slot `history_repository`, whose root `get_root` returns, and the store slot `store`, the hot store that the four other readers read. |
+| View gate | The space's `operation_gate`, a `tokio::sync::RwLock<()>`, as in the earlier sections. |
+| Installation | The statements of a reset, a clear, a `rig_and_reset` or a hard checkpoint that replace the history slot, replace the store slot and restore the installed continuations (`restore_installs`), on the legacy path or on the durable route. Every installation runs under the write guard of the view gate. A revert writes only the store slot and a soft checkpoint writes no slot, so neither is an installation. |
+| Install epoch | The new type `InstallEpoch`, one per space, held in the new last field `install_epoch` of both structures: a counter `seq`, an `AtomicU64`, and a `tokio::sync::Notify` named `closed`. |
+| Window | The guard `InstallWindow` that `InstallEpoch::begin` returns. An installation opens one immediately before its history-slot write and closes it, by dropping it, right after `restore_installs`. |
+| Observation | One call of the closure that a reader passes to `InstallEpoch::read`. It reads one slot, and the hot store behind it, through their own locks. |
+| Composite store mutation | The sequence of `HotStore` calls by which one space operation changes the hot store: a continuation and its joins, every datum of a channel, or every resting continuation of a group. |
+| Replay map | The replay data of a replay space, `replay_data`: the COMMs of the rigged log that the replay has not used yet, under the events that key them. |
+| Happens-before | The order of the memory model of C++20, which Rust's atomics follow (the documentation of `std::sync::atomic`, *Memory model for atomic accesses*). A release store or release read-modify-write *synchronizes with* an acquire load that reads its value, and happens-before is the transitive closure of program order and synchronizes-with. The release of a lock happens-before the next acquisition of the same lock. |
+
+**The races.** A race here is an execution whose results no sequential
+execution of the same operations produces. Each of the following was
+possible at the parent commit. The tests of the races marked *reproduced*
+compile there, and they failed there, as the paragraph after the table of
+properties states.
+
+1. *R0, reproduced.* A reset holds the write guard and has replaced the
+   history slot, but not yet the store slot. `get_root` returns the target
+   root, and a following `get_data` returns the contents of the superseded
+   store, a pair that no sequential execution returns. Every installation of
+   both spaces, on both routes, has this shape. *R0-installs, reproduced*:
+   between the store-slot write and `restore_installs`,
+   `get_waiting_continuations` of a group with an installed continuation
+   returns an empty list.
+2. *A.* A consume that finds no match stored its continuation with
+   `put_continuation` and then its joins with one `put_join` per channel,
+   each call a write section of its own of the hot store's state lock, so a
+   reader between them saw the continuation without its joins (A1).
+   `install` did the same with `install_continuation` and `install_join`
+   (A2). `remove_all_data` and `remove_all_continuations` removed one item
+   per call, so a reader could see two of three items (A3).
+3. *B.* `remove_all_data` and `remove_all_continuations` hold only a read
+   permit of the view gate, so a `produce` or `consume` on the same channel
+   runs beside them. A consume that took a datum between two removals made
+   the next index of the removal loop out of bounds (B1: `Err`, and a datum
+   is left). A produce whose datum ordered first made the loop remove it and
+   leave an original datum (B2: the final contents are neither empty nor
+   the new datum alone). B3 is B2 for continuations.
+4. *C, reproduced.* `rig` took no gate on the legacy path, and
+   `check_replay_data` took none on either route. A replay operation looks
+   up its COMM, commits, calls the logger, and only then removes its bindings
+   from the replay map. A `rig` between the commit and the removal rebuilt
+   the map, and the removal then deleted bindings of the new map (C1).
+   `check_replay_data` there reported as unused a COMM that had happened
+   (C2). The legacy `rig_and_reset` replaced the map before it waited for
+   the reset's guard, while the operation still ran against the old root
+   (C3).
+5. *A′, reproduced.* `install` took only a read permit. It found no datum
+   on its channel; a `produce` then stored its datum, because no
+   continuation was there yet; and the install then installed its
+   continuation. The datum stays beside a matching persistent continuation
+   and never fires.
+
+The figure shows R0 at the parent commit and with the install epoch; time
+runs downwards.
+
+```text
+  R0 at the parent commit                    with the install epoch
+  ─────────────────────────────────────      ─────────────────────────────────────────────────────
+  installer            reader                installer            seq          reader
+  ┌ write guard                              ┌ write guard
+  │ history slot := target                   │ begin              2k → 2k+1
+  │                    get_root()            │ history slot := target          get_root(): odd,
+  │                    → target root         │                                 parked, no observation
+  │                    get_data(x)           │ store slot := target store
+  │                    → superseded store    │ restore_installs()
+  │ store slot := target store               │ drop(window)       2k+1 → 2k+2  woken
+  │ restore_installs()                       └ release                         get_root()  → target root
+  └ release                                                                    get_data(x) → target store
+```
+
+**The install epoch.** The epoch is a sequence lock: Lamport (1977) gives
+the discipline of a version counter that a reader checks before and after
+it reads, retrying a read that overlapped a write, and Boehm (2012)
+discusses it under the memory models of programming languages. Here a reader
+reads through the slots' own locks, so the epoch needs no `unsafe` code and
+no copy of the state, and no reader ever delays a writer. Only an
+installation opens a window, and every installation holds the view gate's
+write guard from before its window opens until after it closes: the guard is
+a local of the function that opens the window, or of its caller, declared
+before the window. So at most one window of a space is open at a time.
+
+```text
+begin() → window                                     -- install_epoch.rs:12-15
+    seq.fetch_add(1, AcqRel)                         -- even → odd: a window is open
+    return window
+
+drop(window)                                         -- install_epoch.rs:35-40; runs at the end of the
+    seq.fetch_add(1, Release)                        --   window's scope, at a `?` return and while
+    closed.notify_waiters()                          --   unwinding: odd → even, then every parked reader wakes
+
+read(observe) → value                                -- install_epoch.rs:17-32
+    loop
+        start ← seq.load(Acquire)
+        if start is even
+            value ← observe()                        -- one slot, through its own lock
+            if seq.load(Acquire) = start: return value
+            continue                                 -- a window opened meanwhile: observe again
+        notified ← closed.notified()                 -- registered before the re-check
+        if seq.load(Acquire) = start: await notified -- parked until the window closes
+```
+
+Each installation keeps its statements and their order. The window
+surrounds the slot writes and `restore_installs`, and the fallible steps of
+the durable route run before it, as in this example:
+
+```text
+reset_durable_view(view, root)                       -- rspace.rs:967-989; replay_rspace.rs:133-161
+    history′ ← history.reset(root)?                  -- fallible, before the window
+    (base′, store′) ← view.view_at(history′.root())? -- fallible, before the window
+    window ← install_epoch.begin()
+    history slot ← history′
+    empty the event log, the produce counter and the phase-lock maps
+    store slot ← store′
+    clear the retained-set automata                  -- the play space only
+    view.record_base(base′)
+    restore_installs()
+    drop(window)
+```
+
+The eight windows are these:
+
+| Space | Function, and its callers | Route | Window: `begin`, then `drop` |
+|---|---|---|---|
+| `RSpace` | `create_checkpoint` | legacy | `rspace.rs:302`, `:314` |
+| `RSpace` | `reset`, and `clear`, which calls it | legacy | `rspace.rs:332`, `:344` |
+| `RSpace` | `create_durable_checkpoint` | durable | `rspace.rs:951`, `:962` |
+| `RSpace` | `reset_durable_view`, for `reset` and `clear` | durable | `rspace.rs:974`, `:987` |
+| `ReplayRSpace` | `reset_inner`, for `reset`, `clear` and `rig_and_reset` | legacy | `replay_rspace.rs:110`, `:121` |
+| `ReplayRSpace` | `reset_durable_view`, for `reset`, `clear` and `rig_and_reset` | durable | `replay_rspace.rs:140`, `:152` |
+| `ReplayRSpace` | `create_durable_checkpoint` | durable | `replay_rspace.rs:236`, `:246` |
+| `ReplayRSpace` | `create_checkpoint` | legacy | `replay_rspace.rs:426`, `:435` |
+
+On the legacy path the history reader of the new root is built inside the
+window, after the history-slot write, as before (`rspace.rs:308-310` and
+`:341`, `replay_rspace.rs:118` and `:429-431`). If that step fails, the
+window closes at the `?` return and the space keeps the new history with the
+old store, as it did before this fix (see *Not covered*). Each reader is one
+call of `read` (`rspace.rs:360-376` and `:394-402`, `replay_rspace.rs:462-478`
+and `:504-512`), for example
+`get_data(channel) = install_epoch.read(|| store slot.get_data(channel))`.
+
+**Why the readers are linearizable.** Write $`s_i`$ for the $`i`$-th
+modification of `seq` in its modification order. Every modification is a
+`fetch_add(1)` and `seq` starts at 0, so $`s_i`$ writes the value $`i`$.
+Window $`w_k`$, for $`k \ge 0`$, is the window that $`s_{2k+1}`$ opens and
+$`s_{2k+2}`$ closes.
+
+*Lemma 1 (the window invariant).* At most one window of a space is open at a
+time, and `seq` is odd exactly while one is open.
+
+*Proof.* Only installations open windows, and each holds the write guard of
+the view gate, which excludes every other holder of the gate, from before
+its window opens until after it closes. So the windows of one space open and
+close one after another. `begin` adds 1 to an even value, and the drop of
+the window adds 1 to the odd value. Rust drops a value exactly once, at the
+end of its scope, at an early return through `?`, or while unwinding a
+panic, and nothing else modifies `seq`. Starting from 0, `seq` is therefore
+odd exactly between a window's `begin` and its drop. ∎
+
+*Lemma 2 (what a read returns).* `read` returns the value of an observation
+only if a load of `seq` that returned an even value $`2k`$ precedes the
+observation in program order, and a load that returned $`2k`$ follows it.
+
+*Proof.* This is the control flow of `read`: the value is returned only in
+the branch where the first load was even and the second load equals it. ∎
+
+*Theorem 3 (no observation of a half-installed state).* Let `read` return
+the value of an observation $`o`$ whose two loads returned $`2k`$. Then
+every write of the windows $`w_0, \dots, w_{k-1}`$ happens-before $`o`$,
+and $`o`$ reads no value that a window $`w_j`$ with $`j \ge k`$ wrote.
+
+*Proof.* (i) Let $`k \ge 1`$. The first load read $`2k`$, the value that the
+release modification $`s_{2k}`$, the close of $`w_{k-1}`$, wrote. So
+$`s_{2k}`$ synchronizes with that acquire load, and every write of
+$`w_{k-1}`$, which precedes $`s_{2k}`$ in program order, happens-before
+$`o`$. Each `begin` is an acquire-release read-modify-write, and a
+read-modify-write reads the value that immediately precedes it in the
+modification order, so the `begin` of $`w_i`$ reads the value of the close
+of $`w_{i-1}`$ and synchronizes with it. By induction on $`i`$ the writes of
+$`w_0, \dots, w_{k-2}`$ happen-before those of $`w_{k-1}`$, and by
+transitivity they happen-before $`o`$. (ii) Suppose that $`o`$ read a value
+$`v`$ that an installation wrote inside $`w_j`$, $`j \ge k`$. If $`o`$
+reached $`v`$ through an object that the installation created inside
+$`w_j`$, such as the new hot store or the history reader behind it, then
+$`o`$ read the slot value that published that object, which was also written
+inside $`w_j`$; take that slot read instead. So $`v`$ was written after
+$`s_{2j+1}`$ in program order, under a lock that $`o`$ held when it read
+$`v`$: the lock of a slot or the hot store's state lock. The installation's
+critical section precedes $`o`$'s, since otherwise $`o`$'s read would
+happen-before the write and, by read-write coherence, could not return
+$`v`$. So the installation's release of the lock happens-before $`o`$'s
+acquisition of it, and $`s_{2j+1}`$ happens-before the second load of the
+read. By write-read coherence that load returns $`s_{2j+1}`$'s value or a
+later one, at least $`2j+1 > 2k`$, which contradicts Lemma 2. ∎
+
+*Corollary 4.* Every value that a reader returns comes from a state in which
+each installation is either complete or not begun. Once a read of a thread
+has returned a value that an installation wrote, every later read of the
+same thread observes every write of that installation.
+
+*Proof.* The first sentence is Theorem 3. For the second, let a read return a
+value written inside $`w_j`$. By Theorem 3 (ii) its loads returned $`2k`$
+with $`k > j`$, so $`2k \ge 2j+2`$. A later read of the same thread loads
+`seq` after those loads in program order, so by read-read coherence each of
+its loads returns at least $`2k`$, and the read returns the value of an
+observation whose loads returned some $`2k' \ge 2j+2`$; by Theorem 3 (i)
+every write of $`w_j`$ happens-before that observation. ∎
+
+R0 is the case of Corollary 4 in which one thread calls `get_root` and then
+`get_data`: the second call can no longer return the superseded store once
+the first has returned the target root.
+
+*Theorem 5 (no lost wakeup).* A reader that found window $`w_k`$ open, so
+that `start` $`= 2k+1`$, and then awaits `notified`, is woken once $`w_k`$
+closes.
+
+*Proof.* Let $`L`$ be the `SeqCst` load of tokio's state word in `notified`
+(`notify.rs:565`), which records the number of calls of `notify_waiters`
+that it reads, and let $`N`$ be the write of the state word by the
+`notify_waiters` of $`w_k`$'s close (`notify.rs:752` or `:759`), which
+increments that number. Both access one atomic object, so $`L`$ reads either
+a value that precedes $`N`$ in its modification order, or the value of $`N`$
+or of a later write.
+
+Case 1: $`L`$ reads a value that precedes $`N`$. The future then holds a
+smaller number than $`N`$ writes, and tokio documents that "the `Notified`
+future is guaranteed to receive wakeups from `notify_waiters()` as soon as
+it has been created, even if it has not yet been polled"
+(`notify.rs:529-531`). The mechanism is this: a poll that loads a changed
+number completes (`notify.rs:1116-1124`, and again under the lock of the
+waiter list at `:1146-1155`), and a poll that loads the old number under
+that lock registers the future in the waiter list before $`N`$'s
+`notify_waiters` takes the lock, and that call wakes it. So the await
+completes.
+
+Case 2: $`L`$ reads the value of $`N`$ or of a later write $`M`$. In this use
+every write of the state word happens while the lock of the waiter list is
+held. `notify_waiters` takes that lock in `lock_waiter_list`
+(`notify.rs:741`, `:818`) and writes it under the lock (`:752`, `:759`). A
+poll writes it only under that lock (`:1146`, then `:1163` and `:1180`):
+its compare-exchange at `:1127`, made before the lock, succeeds
+only from the state `NOTIFIED`, which only `notify_one` sets, and the epoch
+never calls `notify_one`. The drop of a waiting `Notified` writes it under
+the lock too (`:1342`, `:1358`). A write $`M`$ later than $`N`$ in the
+modification order therefore belongs to the same critical section as $`N`$
+or to a later one: if its critical section came earlier, $`M`$ would
+happen-before $`N`$ and, by write-write coherence, precede it. Either way
+$`N`$ happens-before $`M`$ or is $`M`$. Every such write is `SeqCst` and so a
+release, and $`L`$ is `SeqCst` and so an acquire, so the write that $`L`$
+reads synchronizes with $`L`$, and $`N`$ happens-before $`L`$. The close's
+`fetch_add` on `seq`, which writes $`2k+2`$, is sequenced before $`N`$, and
+$`L`$ is sequenced before the re-check, so that `fetch_add` happens-before
+the re-check. By write-read coherence the re-check returns $`2k+2`$ or a
+later value of `seq`, not `start`, and the reader does not await. ∎
+
+*Theorem 6 (no deadlock).* The waits that the fix adds close no cycle of
+waiting: every window closes once the statements of its installation end,
+every parked reader is then woken, and the gate and the channel locks that
+`rig`, `rig_and_reset`, `check_replay_data` and `install` now take keep the
+lock order.
+
+*Proof.* The fix adds three kinds of wait.
+
+(a) A reader parks on an open window. It holds no lock while parked, and it
+holds nothing between two observations. An observation is a synchronous
+closure that takes the lock of one slot and the locks of the hot store
+behind it for one call, as the parent's readers did. A window's statements
+contain no `.await`, call no reader and never wait on the epoch: they are
+the slot writes, the clearing of the event log, of the produce counter and
+of the phase locks, the building of the history reader and of the new hot
+store on the legacy path, `view.record_base`, the clearing of the
+retained-set automata and `restore_installs`, which calls
+`locked_install_internal`, the matcher and the hot store directly. They are
+the parent's statements in the parent's order. So no window waits, directly
+or through a lock, for a parked reader. Each window closes when its
+installation's statements end, at the latest at an early return or while
+unwinding (Lemma 1), and each parked reader is then woken (Theorem 5).
+
+(b) `rig`, `rig_and_reset` and `check_replay_data` take the gate for writing.
+Each waits for it holding no lock: `rig` and `rig_and_reset` hold only the
+fresh map that they have built, and `check_replay_data` takes the gate as
+its first statement. No code that holds the gate calls any of them: the two
+hard checkpoints call `check_replay_data_locked`, `rig_and_reset` no longer
+calls `rig`, and `ReportingRspace` forwards the three calls without taking
+a gate. So tokio's `RwLock`, which is not reentrant, is never requested by
+a task that holds it.
+
+(c) `install` takes the channel locks after its read permit, as `consume`
+does, so the lock order gains no edge.
+
+The waits of the parent are unchanged, so no cycle of waiting contains a
+new wait. ∎
+
+**Composite store mutations.** Four new methods of the `HotStore` trait
+(`hot_store.rs:363-374`) have no default bodies, so a future implementor
+cannot fall back to the non-atomic sequences unnoticed. Their
+implementations in `InMemHotStore` share one shape: one read section finds
+what is not loaded yet, the fills from the history and the pure encoding of
+the continuation run outside the lock, and one write section applies the
+parent's primitive mutations in the parent's order, with the parent's
+metrics.
+
+```text
+put_continuation_with_joins(G, k) → inserted                -- hot_store.rs:1358-1441
+    ⟨read section⟩  whether G is loaded; the channels of G whose joins are not, each once
+    fills ← the history's continuations of G, if not loaded, and joins of those channels
+    prepared ← encode_waiting(k)                            -- no lock is held
+    ⟨write section⟩
+        load G from its fill if it is still unloaded
+        inserted ← put_prepared(G, k, prepared); if inserted: bump the revision of G
+        for each channel c of G
+            load joins(c) from its fill if still unloaded
+            if joins(c).put(G): advance the journal version
+    return inserted
+
+install_continuation_with_joins(G, k)                       -- hot_store.rs:1443-1457
+    ⟨write section⟩  install(G, k); bump the revision of G
+                     for each channel c of G: if joins(c).install(G): advance the journal version
+
+remove_all_data(c)                                          -- hot_store.rs:1459-1489
+    ⟨read section⟩  whether c is loaded;  fill ← the history's data of c, if not
+    ⟨write section⟩
+        load c from its fill if it is still unloaded
+        δ ← one BagDelta: record_removal(path, multiplicity) for every entry of c
+        apply δ                                             -- c stays loaded, and empty
+        if δ is not empty: advance the journal version
+
+remove_all_continuations(G)                                 -- hot_store.rs:1491-1530
+    ⟨read section⟩  whether G is loaded;  fill ← the history's continuations of G, if not
+    ⟨write section⟩
+        load G from its fill if it is still unloaded
+        if G has an installed continuation: warn once, as the parent's loop did
+        remove the resting records of G, in the parent's reverse order
+        if one was removed: bump the revision of G
+```
+
+`store_waiting_continuation` and `locked_install_internal` of both spaces
+make one composite call each (`rspace.rs:1690-1697` and `:1778-1840`,
+`replay_rspace.rs:1527-1540` and `:1609-1659`); the replay space still counts
+a waiting continuation when it is inserted. `remove_all_data` and
+`remove_all_continuations` of both spaces keep their read permit and take no
+channel lock (`rspace.rs:378-387`, `replay_rspace.rs:480-489`).
+
+The hot store's state lock is the one object at which hot-store contents
+change, every reader's observation is one read section of it, and every
+composite is now one write section. This gives three properties. (J) A
+continuation that a consume without a match or an install stores becomes
+visible together with its group in the joins of each of its channels
+(races A1 and A2). (R) A `remove_all_*` is all or nothing for a reader (race
+A3). (S) Each composite has the effect of the primitive sequence that it
+replaces, on results, on whether a revision changes, and on records,
+journals, checkpoint changes and roots. The pending journals are net bag deltas: `record_removal` is additive
+and first cancels pending additions, so one delta of every entry equals the
+parent's removals one by one, provided the channel ends loaded and empty, as
+the parent's `get_data` left it, which `apply_delta` does. The two removals
+of all items advance the journal version, or bump the revision of the group,
+once, where the parent's loops did so once per item; both are in-memory
+identity tokens, compared only for equality and never persisted.
+
+For race B, `remove_all_*` takes effect at its write section. A concurrent
+operation whose snapshot predates the removal stays correct. If it decided
+that nothing matches, the decision holds, because a removal creates no
+match, and its later store is the sequential order "remove all, then the
+operation". If it commits a match, `apply_accepted_match`
+(`hot_store.rs:2130-2260`) checks the continuation version, which the
+removal bumped, and the datum multiplicities, which it lowered, returns
+`Stale`, and the operation retries, as for any stale commit.
+
+**The replay map.** The three operations that change or check the replay
+map take the write guard, and the map is built before the guard is taken,
+so only a swap runs under it:
+
+```text
+rig(log)                                             -- replay_rspace.rs:688-697
+    fresh ← an empty map; load_replay_data(fresh, log)?   -- reads only the log
+    guard ← operation_gate.write().await
+    previous ← replace(replay map, fresh)            -- O(1) under the guard
+    drop(guard); drop(previous)                      -- the old map is freed after the guard
+
+rig_and_reset(start, log)                            -- replay_rspace.rs:662-686
+    fresh ← an empty map; load_replay_data(fresh, log)?
+    guard ← operation_gate.write().await
+    durable route:  reset_durable_view(view, start)?;  previous ← replace(replay map, fresh)
+    legacy path:    previous ← replace(replay map, fresh);  reset ← reset_inner(start)
+    drop(guard); drop(previous); return reset
+
+check_replay_data()                                  -- replay_rspace.rs:699-702
+    guard ← operation_gate.write().await
+    check_replay_data_locked()                       -- replay_rspace.rs:210-220, the parent's body
+```
+
+Each route keeps the parent's order of the reset and the swap: on the
+durable route a refused reset leaves the map as it was, as OG-35 requires.
+The two hard checkpoints already hold the write guard and call
+`check_replay_data_locked` (`replay_rspace.rs:227` and `:422`), because
+tokio's `RwLock` is not reentrant. Every replay operation looks up its COMM,
+commits and removes its bindings under one read permit, so (M): while the
+view gate is free, the replay map holds the bindings of the rigged log minus
+those of the COMMs replayed since, and `rig`, `rig_and_reset` and
+`check_replay_data` see or replace the map only at such points (races C1 to
+C3). In production the guard is uncontended: `rig` runs before the
+evaluation of a block and `check_replay_data` after it. If loading a log were
+refused, which its own partition of the log prevents, the old map would now
+stay whole instead of half rebuilt.
+
+**Install and produce.** `install` takes the channel locks of a consume on
+its channels after its read permit (`rspace.rs:605-607`,
+`replay_rspace.rs:656-658`). This is the protocol of `consume`, so it adds
+no edge to the lock order. A produce on one of the channels then runs wholly
+before or wholly after the install (race A′). If it runs before, the install
+returns its sequential result,
+`RSpaceError::BugFoundError("RUST ERROR: Installing can be done only on startup")`
+(`rspace.rs:1835-1837`, `replay_rspace.rs:1654-1656`). `restore_installs`,
+which runs under the write guard, is unchanged.
+
+**Lock order.** The order is unchanged: the view gate, then the phase-A
+channel locks in sorted order, then the phase-B channel locks in sorted
+order, then the standard-library locks of the slots, the hot store's state,
+the history cache, the replay map and the logger, none of which either
+space holds across an `.await`. The install epoch is not a lock: a reader holds nothing
+while it waits, and a window never waits on the epoch. No code path takes the
+view gate while it holds it.
+
+**Cost.** The design expects these costs; no time or memory was measured for
+this fix. A produce runs no changed statement. A consume without a match
+makes one store call instead of $`1+n`$ for a group of $`n`$ channels, and
+encodes the continuation outside the lock. A reader adds two acquire loads
+and no read-modify-write. An installation adds two read-modify-writes and a
+`notify_waiters`. `rig` and `check_replay_data` take one write guard per
+block, with an $`O(1)`$ section under it. `remove_all_data` takes one write
+section, linear in the channel's entries, where the parent's loop took $`n`$
+sections that each decoded the channel again, $`O(n^2)`$ in all. `install`
+takes two more lock phases, at startup only.
+
+**Model.** No model of this matrix has readers, the install epoch, the hot
+store's state lock, channel locks or the replay map. The view-gate model of
+the [view gates](#view-gates-owner-mutex-and-incarnations-2026-11-01)
+section takes an installation, `InstallView`, and a reset, `ResetView`, as
+single steps and has no readers; the install epoch is what makes a Rust
+installation appear to the readers as one step, which that model leaves out.
+All thirteen rows are executable-only.
+
+| ID | Required property | Test |
+|---|---|---|
+| LR-01 | The window invariant: `seq` is odd exactly while a window is open. A new epoch holds 0. Over 64 windows, `seq` is $`2i+1`$ inside window $`i`$ and $`2i+2`$ after it. A window opened in a function that returns early through `?` with an error, and one opened in a closure that panics, whose panic `catch_unwind` catches, each close: `seq` is even again and 2 higher. | `seq_is_odd_exactly_while_a_window_is_open` |
+| LR-02 | A read returns only an observation made while `seq` was even and unchanged. Three cases, each polled with a counting waker. With no window, the first observation, $`(0, 0)`$, is returned. With a window opened and closed inside the first observation, that observation, $`(0, 2)`$, is discarded and the second, $`(2, 2)`$, is returned. With a window opened inside the first observation and left open, the observation $`(0, 1)`$ is discarded and the read is pending; the window's close wakes it once, and the next poll returns $`(2, 2)`$. In every case no observation starts at an odd value, and the value returned is the current one. | `a_read_returns_only_an_observation_made_while_seq_was_even_and_unchanged` |
+| LR-03 | R0: a reader never combines two states of a paused transition. Eight cells: play and replay space, reset and hard checkpoint, in-memory and durable route. The test thread holds a read guard of the store slot, so the transition stops at its store-slot write after its history-slot write. When the root of the history slot has changed, `get_root` is polled once and must be pending. After the guard is released, the same future returns the target root, and `get_data` returns the contents of the target state. | `a_reader_never_combines_two_states_of_a_paused_transition` |
+| LR-04 | R0-installs: a reader never misses an installed continuation during a transition. The same eight cells, with a continuation installed on a channel that holds a sentinel datum. A matcher stops `restore_installs` while it matches the sentinel. `get_waiting_continuations` of the installed group, polled once, must be pending, and after the release it returns the installed continuation. | `a_reader_never_misses_an_installed_continuation_during_a_transition` |
+| LR-05 | No lost wakeup. Three readers parked on one open window, each with its own counting waker, observe nothing while it is open; its close wakes each of them exactly once, and each then returns the installed value. A reader woken into a window opened before it ran parks again, and that window's close wakes it. | `a_reader_parked_on_a_window_is_woken_when_it_closes` |
+| LR-06 | No deadlock: every transition that opens a window completes and leaves the readers ready. On the play and the replay space, on both routes, with an installed continuation, the hard checkpoint, the reset, the clear, a soft checkpoint with its revert and `take_event_log` each complete within 30 seconds, and on the replay space also `rig`, `rig_and_reset` and `check_replay_data`. After each of them the five readers complete at their first poll. | `every_window_opening_transition_completes_and_leaves_readers_ready` |
+| LR-07 | A1 and A2: a resting continuation is never visible without its joins. A hot-store double stops a consume without a match and an install on the group (x,y), on the play and the replay space, after the first store mutation returns. At the pause the continuation k is visible, and (x,y) is in the joins of x and of y. After the release the operation succeeds, and the space holds k and both joins. | `a_resting_continuation_is_never_visible_without_its_joins` |
+| LR-08 | A3: a removal of all items is never observed half done. On the play and the replay space, three data and three continuations on x are removed by `remove_all_data` and `remove_all_continuations`, which the double stops after the first store mutation. A reader then sees 3 items or none, and the removal succeeds and leaves none. | `remove_all_is_never_observed_half_done` |
+| LR-09 | B1 to B3: a removal of all items linearizes against concurrent operations. While `remove_all_*` is stopped after its first store mutation, an operation on x runs to completion: for B1, on the play space, a consume that matches one of three data; for B2, on both spaces, a produce of a datum that orders first in the store; for B3, on both spaces, a consume without a match whose continuation orders first. Both operations succeed, and the final contents are a sequential outcome: empty for B1, empty or the new item alone for B2 and B3. | `remove_all_linearizes_against_concurrent_operations` |
+| LR-10 | Each composite store mutation equals the primitive sequence that it replaces. Two hot stores over two in-memory histories that hold the same generated base run the same steps, one through the four new methods and one through the parent's primitive sequences: puts and installs of a continuation with its joins, removals of all data and of all continuations, puts of data, and reads. After every step the results, the flags of a changed revision, the resident records and the pending journals are equal; at the end the reads, `to_map`, the sorted checkpoint changes and the root that a checkpoint of the history reaches are equal. One seeded case and 256 generated ones run; the seeded case reaches each of the 15 shapes that the test counts, among them fills of a group and of a join channel from the history, duplicates, installs over an installed continuation, and removals from empty, unloaded and repeated sets. | `composite_store_mutations_equal_their_primitive_sequences` |
+| LR-11 | C1 to C3: changes of the replay map wait for replay operations in flight. On the in-memory and the durable route a logger stops a replay consume between its commit and the removal of its bindings. `rig`, `check_replay_data` and `rig_and_reset`, each polled once, are pending and leave the replay map unchanged. After the release, `rig` holds the whole log, so a replay of it reaches the play's root; `check_replay_data` returns `Ok`; and `rig_and_reset` holds exactly the bindings of its own log, at its start root. | `replay_map_changes_wait_for_replay_operations_in_flight` |
+| LR-12 | A′: an install and a produce on one channel never strand a datum. On both spaces a matcher stops `install` while it checks a sentinel datum on its channel. A produce of a matching datum on that channel, polled once, is pending. After the release it fires the installed continuation, which stays installed, and the replay space, rigged with the play's log, uses its COMM: `check_replay_data` returns `Ok`. | `install_and_produce_on_one_channel_never_strand_a_datum` |
+| LR-13 | The source of both spaces has the design's shape. Every reader observes through `install_epoch.read` and names no gate; the epoch is the last field; one window opens immediately before each history-slot write, and one closes after `restore_installs`, with the store-slot write between; `store_waiting_continuation`, `locked_install_internal` and both `remove_all_*` make one composite store call and no primitive one; `install` takes the channel locks after its read permit; `rig` and `rig_and_reset` load the log before they take the write guard and swap the map under it; `check_replay_data` holds the write guard around its check, and both replay checkpoints call the locked check; and `read` registers for the close before it parks. | `concurrent_rspace_architecture_repro_readers_and_installations_follow_the_install_epoch` |
+
+The tests are in
+[`linearizable_readers.rs`](../../../rspace++/tests/persistence/linearizable_readers.rs)
+(LR-03, LR-04, LR-06, LR-11 and LR-12),
+[`install_epoch_properties.rs`](../../../rspace++/tests/install_epoch/install_epoch_properties.rs)
+(LR-01, LR-02 and LR-05),
+[`composite_store_mutations.rs`](../../../rspace++/tests/hot_store/composite_store_mutations.rs)
+(LR-07 to LR-10) and the architecture test
+[`concurrent_rspace_architecture_repro_tests.rs`](../../../rspace++/tests/concurrent_rspace_architecture_repro_tests.rs)
+(LR-13). Every operation under test runs on a thread of its own with a
+current-thread tokio runtime, and the test thread polls a reader or an
+operation once, with a no-op waker. Each pause is a handshake over a
+channel, so no outcome depends on timing, and every wait ends after 30
+seconds (LR-06's whole run after 300) with a failure that names it, instead
+of hanging. The pauses are made by a read guard of the store slot held by
+the test (LR-03), a matcher that stops once on a sentinel datum (LR-04 in
+`restore_installs`, LR-12 in `install`), a logger that stops in `log_comm`
+(LR-11), and a hot-store double that delegates every method and stops after
+the first designated mutation returns, when no lock of the store is held
+(LR-07 to LR-09). The durable cells use the durable store of the persistence
+tests. LR-03, LR-04, LR-06, LR-11, LR-12 and LR-13 compile at the parent
+commit, and were run there with the new test files and no other change:
+LR-03 and LR-04 failed in all eight cells; LR-11 failed in its legacy cells
+of `rig` and `rig_and_reset` and in both cells of `check_replay_data`, while
+its durable cells of `rig` and `rig_and_reset`, which task 12427 had already
+gated, behaved as fixed; LR-12 failed on both spaces; LR-13 failed at its
+first assertion; and LR-06 passed. The other rows use the new types and
+methods, so they do not compile at the parent commit.
+
+The groups of LR-10 are (a), (a,b), (b,c) and (c), so that no two of them
+are orderings of one channel set. The legacy history keys the continuations
+of a group by a hash of its sorted channel hashes (`hash_from_vec`,
+`hashing/stable_hash_provider.rs:81-108`, used at
+`history/history_repository_impl.rs:188`, `:215`, `:477` and `:504`), so
+(a,b) and (b,a) share one key there. A first version of the test, with
+(b,a), failed at the checkpoint with
+`ActionError("Cannot process duplicate actions on one key.")`, because the
+stores held a continuation on one of the two groups and an emptied list on
+the other: the checkpoint changes of the two stores were equal, so the
+primitive sequences fail in the same way, and this fix does not change the
+legacy history.
+
+One more test binds no ID:
+`concurrent_readers_never_observe_a_half_installed_pair_and_always_finish`
+runs 20 000 windows that each write two atomic values, against four reader
+threads that read both through `read`; no reader sees two different values,
+and every reader finishes within 120 seconds. Its interleavings depend on the
+scheduler, so it binds no ID.
+
+**Not covered.**
+
+- The items that the design flagged and left as they are:
+  `process_match_found` and `enabled_rendezvous`, which are public and take
+  no gate, and which only tests call; the raw `get_store`,
+  `get_history_repository` and `spawn`, which each read one slot; `to_map`,
+  which holds the hot store's state lock for a time linear in the store; and
+  the store-wide state lock and the release path of the view gate's
+  semaphore.
+- A legacy installation whose history reader cannot be built after the
+  history-slot write keeps the new history with the old store, as before,
+  and its window closes, so readers then see that state. The design's
+  optional reordering, which builds the reader before the slot write, was
+  not built: the leaf's decision leaves those branches as they are.
+- `update_produce` takes no gate, as before.
+- The legacy `rig_and_reset` of the parent left a gap between its `rig` and
+  its reset, in which an operation admitted between the two ran against the
+  old root with the new map. The one guard that `rig_and_reset` now holds
+  closes it, and LR-13 checks that shape, but no behavioural test drives an
+  operation into that gap.
+- Groups that are orderings of one channel set, on the legacy history, as
+  described for LR-10.
+- Corollary 4 orders the reads of one thread, and the tests observe from one
+  thread; the order of reads of different threads that no synchronization
+  relates is not claimed.
+- A bound on a reader's wait. A reader that is woken and finds a new window
+  open waits again (LR-05), so it waits as long as the installations that
+  overlap it; Theorem 6 shows that each of them ends, not that their number
+  is bounded.
+- No time or memory measurement.
+
+**Red controls.** A red control puts one fault into the fix. The tests
+that state the faulted property must then fail, and every other test of the
+run must pass. Fifteen faults were each applied to one production file of
+the candidate tree, run once in debug, and removed. Faults 1 to 8 ran
+against the four tests of `composite_store_mutations`; faults 10, 11 and 13
+to 15 against the five tests of `linearizable_readers`; fault 9 against
+those five and LR-01, LR-02 and LR-05; and fault 12 against those five and
+the architecture tests. The failing tests of each run were predicted before
+the first run, and each prediction held. After each run the faulted file
+was restored and compared byte for byte with its content before the fault.
+
+| # | Fault | Tests that failed | Failure text |
+|---|---|---|---|
+| 1 | `RSpace::store_waiting_continuation` stores the continuation with `put_continuation` and then each join with `put_join`, as the parent did. | LR-07 | `Play UnmatchedConsume: k was visible after put_continuation while the joins were [[], []]` |
+| 2 | Fault 1 in `ReplayRSpace::store_waiting_continuation`. | LR-07 | `Replay UnmatchedConsume: k was visible after put_continuation while the joins were [[], []]` |
+| 3 | `RSpace::locked_install_internal` installs the continuation with `install_continuation` and then each join with `install_join`, as the parent did. | LR-07 | `Play Install: k was visible after install_continuation while the joins were [[], []]` |
+| 4 | Fault 3 in `ReplayRSpace::locked_install_internal`. | LR-07 | `Replay Install: k was visible after install_continuation while the joins were [[], []]` |
+| 5 | `RSpace::remove_all_data` removes the data one by one with `remove_datum`, from the last index down, as the parent did. | LR-08, LR-09 | LR-08: `Play Data: a reader saw 2 of 3 items after remove_datum`. LR-09, in its case B1: `Play MatchingConsume: remove_all succeeds after pausing at remove_datum`, with `BugFoundError("Index 1 out of bounds when removing datum (len=1)")`. |
+| 6 | Fault 5 in `ReplayRSpace::remove_all_data`. | LR-08, LR-09 | LR-08: `Replay Data: a reader saw 2 of 3 items after remove_datum`. LR-09, in its case B2: `Replay FirstOrderedProduce: ["w0"] is no sequential outcome of remove_all and produce(w3)`. |
+| 7 | `RSpace::remove_all_continuations` removes the continuations one by one with `remove_continuation`, from the last index down, as the parent did. | LR-08, LR-09 | LR-08: `Play Continuations: a reader saw 2 of 3 items after remove_continuation`. LR-09, in its case B3: `Play FirstOrderedUnmatchedConsume: ["w1"] is no sequential outcome of remove_all and consume(w3)`. |
+| 8 | Fault 7 in `ReplayRSpace::remove_all_continuations`. | LR-08, LR-09 | As under fault 7, with `Replay` in place of `Play`. |
+| 9 | `InstallEpoch::read` returns its first observation and reads no counter: its body is `observe()`. | LR-02, LR-03, LR-04, LR-05 | LR-02: `WholeWindow: only an observation with an even, unchanged counter is returned`, with the observation $`(0, 2)`$ returned. LR-03: `get_root returned a root while the store of another state was installed`, with the root ready in all eight cells. LR-04: `get_waiting_continuations missed an installed continuation during a transition`, with no continuation in all eight cells. LR-05: `a reader parks while a window is open`. |
+| 10 | `ReplayRSpace::rig` is the parent's: on the durable route it loads the log under the guard, and on the in-memory route it clears the map and loads the log with no guard. | LR-11 | `a replay map change took effect inside a replay operation that had already committed`, in the in-memory cell of `rig` alone: `rig` completed at its first poll, and after the release the map held no binding and a replay of the log did not reach the play's root. |
+| 11 | `ReplayRSpace::check_replay_data` is the parent's: it checks the map with no guard. | LR-11 | The same message, in the two cells of `check_replay_data` alone: at its first poll the check returned `Unused COMM event: replayData multimap has 2 elements left`. |
+| 12 | `ReplayRSpace::rig_and_reset` is the parent's: on the durable route it loads the log under the guard, and on the in-memory route it calls `rig` and then `reset`, which each take the guard. | LR-13 | `ReplayRSpace::rig_and_reset must build the rigged map before it takes the exclusive gate` |
+| 13 | `RSpace::install` takes no channel locks: the two lines that hash its channels and call `consume_lock` are removed. | LR-12 | `a produce stored its datum beside a continuation that an install was adding`, on the play space alone: the produce completed at its first poll without firing, and the space then held the data `d` and `sentinel` beside the installed `k`. |
+| 14 | Fault 13 in `ReplayRSpace::install`. | LR-12 | The same message, on the replay space alone, whose `check_replay_data` then returned `Unused COMM event: replayData multimap has 1 elements left`. |
+| 15 | `ReplayRSpace::reset_durable_view` opens no window. | LR-03, LR-04 | LR-03: `get_root returned a root while the store of another state was installed`, and LR-04: `get_waiting_continuations missed an installed continuation during a transition`, each in the cell of the durable reset of the replay space alone. |
+
+In each run the failed tests were exactly those of its row, and the other
+tests of the run passed: 3 under each of faults 1 to 4 and 15, 2 under
+each of faults 5 to 8, 4 under each of faults 9, 10, 11, 13 and 14, and 11
+under fault 12. Faults 1 to 8 put back the parent's sequences of primitive
+store calls. LR-07 to LR-09 observe each sequence at the pause after its
+first mutation, and LR-10 passes under each of these faults, because the
+composite methods and the primitive sequences have the same sequential
+effect, which is what it states. Under fault 5 the race shows as a failure,
+not as a stale outcome: the parent's loop removes by the indices that it
+read before the pause, and the matching consume has removed one datum, so
+index 1 no longer exists. Fault 9 removes what makes the readers
+linearizable, and a reader then observes inside a window in every cell of
+LR-03 and LR-04. LR-01 passes under it, because it calls no `read`, and so
+do LR-06, LR-11 and LR-12, in which no reader runs while a window is open.
+Faults 10 and 11 fail LR-11 only in the cells whose parent body takes no
+guard: the parent's durable `rig` already took it (task 12427), so that
+cell passes under fault 10. Fault 12 fails LR-13 alone. On the in-memory
+route the parent's `rig_and_reset` calls `rig` and then `reset`, and each
+takes the guard, so LR-11's paused consume, which holds its read permit,
+delays both; no behavioural test drives an operation into the gap between
+the two (see Not covered). Faults 13 and 14 each fail the cell of their own
+space only, and fault 15 only the cell of the window that it removes, so
+each cell observes its own space and window.
+
+Cited works:
+
+- L. Lamport, "Concurrent reading and writing", *Communications of the ACM*
+  20(11), 806–811, 1977,
+  [doi:10.1145/359863.359878](https://doi.org/10.1145/359863.359878).
+- H.-J. Boehm, "Can seqlocks get along with programming language memory
+  models?", *Proceedings of the 2012 ACM SIGPLAN Workshop on Memory Systems
+  Performance and Correctness*, 12–20, 2012,
+  [doi:10.1145/2247684.2247688](https://doi.org/10.1145/2247684.2247688).
+- M. P. Herlihy and J. M. Wing, "Linearizability: a correctness condition
+  for concurrent objects", *ACM Transactions on Programming Languages and
+  Systems* 12(3), 463–492, 1990,
+  [doi:10.1145/78969.78972](https://doi.org/10.1145/78969.78972).
+- The Rust standard library, `std::sync::atomic`, section *Memory model for
+  atomic accesses*, <https://doc.rust-lang.org/std/sync/atomic/index.html>.
+- tokio 1.53.3, `tokio::sync::Notify`,
+  <https://docs.rs/tokio/1.53.3/tokio/sync/struct.Notify.html>: the
+  documentation of `notified` (source `src/sync/notify.rs`, lines 529-531),
+  its `SeqCst` load of the state word (line 565), and the `SeqCst` writes of
+  `notify_waiters` (lines 466-468 and 759).
+
 ## Formal-to-executable derivation matrix
 
 Classification is explicit: **D** is directly entailed at the model's abstraction level, **P** is partially entailed with concrete executable refinement obligations, and **E** is executable-only. `EXEC_ONLY` is deliberate rather than a missing citation. A campaign-complete report may contain D, P, and E rows, but no unresolved mismatch class.
@@ -22164,6 +22826,19 @@ Classification is explicit: **D** is directly entailed at the model's abstractio
 | KG-02 | `EXEC_ONLY` | `EXEC_ONLY` | E | Executable-only (task 14395): the stream validator of RhoPathV2 keys returns, for every chunking of a key, the outcome of the contiguous `RhoPathV2` parser of its namespace. This matrix cites no model of a chunked reader of RhoPathV2 keys: `StreamingCodecPDA.v` proves that chunks do not change the outcome of one frame and has the V1 key shapes only, and `RhoPathV2.v` models the contiguous V2 grammar without chunks, as the section on the streaming validator of RhoPathV2 keys explains. |
 | PI-09 | `EXEC_ONLY` | `EXEC_ONLY` | E | Executable-only (task 14598): after a failed sync of `preimage.v1`, neither the owner nor the next owner over the store trusts bytes that no successful sync covered, so the index that recovery reads from a disk image without those bytes covers every acknowledged state. No model of this matrix has a page cache or the preimage file; the publication models treat a failed sync as a failure of the step that ran it, never as bytes that the operating system keeps without writing them. |
 | PI-10 | `EXEC_ONLY` | `EXEC_ONLY` | E | Executable-only (task 14607): an owner's open rewrites every byte of `preimage.v1` and syncs it before it scans the file, so it trusts no bytes that an earlier failed sync left clean in the page cache, and the index that recovery reads from a disk image without the bytes that no successful sync covered covers every acknowledged state, whatever earlier owners of the boot did. No model of this matrix has a page cache or the preimage file; the facts about buffered writes, reclaim and the reporting of write-back errors that the derivation uses are checked against the source of Linux. |
+| LR-01 | `EXEC_ONLY` | `EXEC_ONLY` | E | Executable-only (bug 14517): the counter of a space's install epoch is odd exactly while an installation window is open, also when the installation returns early with an error or unwinds. No model of this matrix has readers or the install epoch; the view-gate model takes an installation as one step. |
+| LR-02 | `EXEC_ONLY` | `EXEC_ONLY` | E | Executable-only (bug 14517): `InstallEpoch::read` returns only an observation that began and ended at one even value of the counter. The epoch and its memory orderings are properties of the Rust code, which no model of this matrix has. |
+| LR-03 | `EXEC_ONLY` | `EXEC_ONLY` | E | Executable-only (bug 14517): while an installation of a reset or of a hard checkpoint is between its history-slot write and its store-slot write, `get_root` waits, on both spaces and both routes. The view-gate model's `InstallView` and `ResetView` are single steps and the model has no readers; that a Rust installation appears to the readers as one step is what the epoch provides, and the test checks it. |
+| LR-04 | `EXEC_ONLY` | `EXEC_ONLY` | E | Executable-only (bug 14517): while `restore_installs` runs inside an installation, `get_waiting_continuations` of an installed group waits. No model of this matrix has installed continuations or readers. |
+| LR-05 | `EXEC_ONLY` | `EXEC_ONLY` | E | Executable-only (bug 14517): a reader parked on an open window is woken once by its close, and again by the close of a window that opened before it ran. Wakeups are a property of tokio's `Notify` and of the epoch, which no model of this matrix has. |
+| LR-06 | `EXEC_ONLY` | `EXEC_ONLY` | E | Executable-only (bug 14517): every transition that opens a window completes, and the five readers are ready after it. No model of this matrix has readers or the epoch. |
+| LR-07 | `EXEC_ONLY` | `EXEC_ONLY` | E | Executable-only (bug 14517): a continuation that a consume without a match or an install stores is visible only together with its group in the joins of each of its channels. No model of this matrix has the hot store's joins or its state lock. |
+| LR-08 | `EXEC_ONLY` | `EXEC_ONLY` | E | Executable-only (bug 14517): `remove_all_data` and `remove_all_continuations` remove a channel's items in one write section of the hot store. No model of this matrix has the hot store's state lock. |
+| LR-09 | `EXEC_ONLY` | `EXEC_ONLY` | E | Executable-only (bug 14517): a removal of all items and a concurrent consume or produce on the same channel end in a sequential outcome. No model of this matrix has concurrent operations on one channel of the hot store. |
+| LR-10 | `EXEC_ONLY` | `EXEC_ONLY` | E | Executable-only (bug 14517): each composite store mutation has the results, revision changes, records, pending journals, checkpoint changes and checkpoint root of the primitive sequence that it replaces. No model of this matrix has the composite methods; the test's oracle is the primitive sequence itself. |
+| LR-11 | `EXEC_ONLY` | `EXEC_ONLY` | E | Executable-only (bug 14517): `rig`, `rig_and_reset` and `check_replay_data` wait for a replay operation that is between its commit and the removal of its bindings, on both routes. No model of this matrix has replay data: the view-gate model's `ResetView` covers the reset of `rig_and_reset`, and loading a log is no step of it, as the section on the durable replay reset states. |
+| LR-12 | `EXEC_ONLY` | `EXEC_ONLY` | E | Executable-only (bug 14517): the channel locks serialize an install and a produce on one channel, so a produce that the installed continuation matches fires it. No model of this matrix has channel locks or installed continuations. |
+| LR-13 | `EXEC_ONLY` | `EXEC_ONLY` | E | Executable-only (bug 14517): the source of both spaces has the shape of the design: the readers observe through the epoch, one window covers each installation, the composite store calls replace the primitive sequences, `install` takes the channel locks, and the replay map changes under the write guard. A check of source text; no model is involved. |
 
 ## Generator discipline
 
@@ -24100,6 +24775,46 @@ registry hashes a file of this slice, so none is regenerated. No Rocq or
 TLA+ file changed, and no proof or model was run for this slice. No
 persisted byte, record kind, root, identity or wire message changed. See the
 section on backend selection for Casper's test fixtures.
+
+The 2026-11-25 fix of bug 14517 adds LR-01 to LR-13, the IDs of the new
+family LR, so the catalog/derivation/binding registry now contains **364**
+IDs. The five readers of the play and the replay space observe through the
+space's install epoch, which each reset and hard checkpoint opens around
+its installation; four composite methods of `HotStore` make the store
+mutations of `store_waiting_continuation`, `locked_install_internal`,
+`remove_all_data` and `remove_all_continuations` in one write section each;
+`rig`, `rig_and_reset` and `check_replay_data` take the write guard of the
+operation gate; and `install` takes the channel locks of its channels. No
+file other than the new `install_epoch.rs`, `rspace.rs`, `replay_rspace.rs`,
+`hot_store.rs` and the module list `rspace/mod.rs`, the new test modules
+`linearizable_readers.rs`, `install_epoch_properties.rs` and
+`composite_store_mutations.rs`, the architecture tests, the module list of
+the persistence tests, the manifest test, the list of property bindings and
+this catalog changes. On the candidate tree the tests of the three new
+modules and the manifest test passed in debug and in release (14 passed,
+none ignored), and the library test target passed in both profiles with
+1163 passed and 15 ignored (1150 and 15 before the fix). The architecture
+tests passed (7, where 6 passed before the fix), as did
+`receive_accelerator_spec` (31), `hot_store_spec` (57) and
+`accepted_match_transition_spec` with the feature
+`accepted-match-transition-experiment` (1) and with the feature
+`accepted-match-transition-instrumentation` (4), and the receive-accelerator
+and accepted-match obligation checkers passed with `--check` and with
+`--self-test`. The fifteen controls of the section on readers linearizable
+with resets and checkpoints were each applied to the candidate tree and run
+once in debug before the landing gate, and each failed exactly the tests of
+its row. Clippy of `rspace_plus_plus` with every target lists 120 findings
+before and after the fix and none in a file of the fix, and
+`rustfmt --check` passes on its Rust files. Two obligation registries record
+digests of files of the fix and are regenerated when it lands:
+`formal/workspace_regression_obligations.generated.json` records the
+SHA-256 digests of `generation_checkpoint_properties.rs` and of the module
+list `tests/persistence/mod.rs`, and
+`formal/pathmap_obligations.generated.json` records the digest of that
+registry. No Rocq or TLA+ file changed, and no proof or model was run for
+the fix. No persisted byte, record kind, root, identity, wire message, event
+log, COMM order or cost charge changed, and no crate has a new dependency.
+See the section on readers linearizable with resets and checkpoints.
 
 ## Caller-authority contract (2026-09-06)
 

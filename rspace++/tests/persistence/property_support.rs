@@ -556,6 +556,22 @@ pub(super) const PROPERTY_BINDINGS: &[(&str, &str)] = &[
         "a_second_merge_without_a_pause_returns_while_a_woken_task_waits_for_the_owner",
     ),
     ("MG-10", "the_owner_lock_is_free_after_every_release_and_wakes_every_earlier_waiter"),
+    ("LR-01", "seq_is_odd_exactly_while_a_window_is_open"),
+    ("LR-02", "a_read_returns_only_an_observation_made_while_seq_was_even_and_unchanged"),
+    ("LR-03", "a_reader_never_combines_two_states_of_a_paused_transition"),
+    ("LR-04", "a_reader_never_misses_an_installed_continuation_during_a_transition"),
+    ("LR-05", "a_reader_parked_on_a_window_is_woken_when_it_closes"),
+    ("LR-06", "every_window_opening_transition_completes_and_leaves_readers_ready"),
+    ("LR-07", "a_resting_continuation_is_never_visible_without_its_joins"),
+    ("LR-08", "remove_all_is_never_observed_half_done"),
+    ("LR-09", "remove_all_linearizes_against_concurrent_operations"),
+    ("LR-10", "composite_store_mutations_equal_their_primitive_sequences"),
+    ("LR-11", "replay_map_changes_wait_for_replay_operations_in_flight"),
+    ("LR-12", "install_and_produce_on_one_channel_never_strand_a_datum"),
+    (
+        "LR-13",
+        "concurrent_rspace_architecture_repro_readers_and_installations_follow_the_install_epoch",
+    ),
 ];
 
 pub(super) fn binding_map() -> BTreeMap<&'static str, &'static str> {

@@ -99,3 +99,4 @@ mod rho_path_v2_streaming_properties;
 #[cfg(unix)]
 mod catalog_slot_rewrite;
 mod durable_merge_checkpoint;
+mod linearizable_readers;

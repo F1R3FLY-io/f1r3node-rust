@@ -360,6 +360,18 @@ pub trait HotStore<C: Clone + Hash + Eq, P: Clone, A: Clone, K: Clone>: Sync + S
     fn put_continuation(&self, channels: &[C], wc: WaitingContinuation<P, K>) -> Option<bool>;
     fn install_continuation(&self, channels: &[C], wc: WaitingContinuation<P, K>) -> Option<()>;
     fn remove_continuation(&self, channels: &[C], index: i32) -> Option<()>;
+    fn put_continuation_with_joins(
+        &self,
+        channels: &[C],
+        continuation: WaitingContinuation<P, K>,
+    ) -> Option<bool>;
+    fn install_continuation_with_joins(
+        &self,
+        channels: &[C],
+        continuation: WaitingContinuation<P, K>,
+    ) -> Option<()>;
+    fn remove_all_data(&self, channel: &C) -> Result<(), RSpaceError>;
+    fn remove_all_continuations(&self, channels: &[C]) -> Option<()>;
     fn try_visit_resting_receive_views(
         &self,
         channels: &[C],
@@ -1341,6 +1353,180 @@ where
             state.bump_continuation_revision(channels);
         }
         removed
+    }
+
+    fn put_continuation_with_joins(
+        &self,
+        channels: &[C],
+        continuation: WaitingContinuation<P, K>,
+    ) -> Option<bool> {
+        let put_start = std::time::Instant::now();
+        metrics::counter!(HOT_STORE_PUT_CONT_CALLS_METRIC, "source" => RSPACE_METRICS_SOURCE)
+            .increment(1);
+        metrics::counter!(HOT_STORE_PUT_JOIN_CALLS_METRIC, "source" => RSPACE_METRICS_SOURCE)
+            .increment(channels.len() as u64);
+        let (group_loaded, unloaded_join_channels) = {
+            let state = self.state.read().expect("hot store state read lock");
+            let mut unloaded_join_channels: Vec<&C> = Vec::with_capacity(channels.len());
+            for channel in channels {
+                if !state.joins.is_loaded(channel) && !unloaded_join_channels.contains(&channel) {
+                    unloaded_join_channels.push(channel);
+                }
+            }
+            (state.continuations.is_loaded(channels), unloaded_join_channels)
+        };
+        let group_from_history = match group_loaded {
+            true => None,
+            false => {
+                metrics::counter!(HOT_STORE_PUT_CONT_HISTORY_FILL_METRIC, "source" => RSPACE_METRICS_SOURCE)
+                    .increment(1);
+                Some(self.get_cont_from_history_store(channels))
+            }
+        };
+        metrics::counter!(HOT_STORE_PUT_JOIN_HISTORY_FILL_METRIC, "source" => RSPACE_METRICS_SOURCE)
+            .increment(unloaded_join_channels.len() as u64);
+        let mut joins_from_history: Vec<(&C, Option<Vec<Vec<C>>>)> = unloaded_join_channels
+            .into_iter()
+            .map(|channel| (channel, Some(self.get_joins_from_history_store(channel))))
+            .collect();
+        let identity_build_start = std::time::Instant::now();
+        let prepared = PreparedContinuationRecord::encode_waiting(&continuation);
+        metrics::counter!(HOT_STORE_PUT_CONT_IDENTITY_BUILD_NS_METRIC, "source" => RSPACE_METRICS_SOURCE)
+            .increment(identity_build_start.elapsed().as_nanos() as u64);
+
+        let mut state = self.state.write().expect("hot store state write lock");
+        if !state.continuations.is_loaded(channels) {
+            state
+                .continuations
+                .set_group(channels.to_vec(), group_from_history.unwrap_or_default());
+        }
+        let existing_count = state.continuations.resting_len(channels).unwrap_or(0) as u64;
+        let identity_compare_start = std::time::Instant::now();
+        let inserted = state
+            .continuations
+            .put_prepared(channels, continuation, prepared);
+        let identity_compare_ns = identity_compare_start.elapsed().as_nanos() as u64;
+        match inserted {
+            true => state.bump_continuation_revision(channels),
+            false => {
+                metrics::counter!(HOT_STORE_PUT_CONT_DUPLICATES_METRIC, "source" => RSPACE_METRICS_SOURCE)
+                    .increment(1)
+            }
+        }
+        let joins_start = std::time::Instant::now();
+        for channel in channels {
+            if !state.joins.is_loaded(channel) {
+                let from_history = joins_from_history
+                    .iter_mut()
+                    .find(|(filled, _)| *filled == channel)
+                    .and_then(|(_, joins)| joins.take())
+                    .unwrap_or_default();
+                state.joins.set_channel(channel.clone(), from_history);
+            }
+            if state.joins.put(channel, channels) {
+                state.advance_journal_version();
+            }
+        }
+        let joins_ns = joins_start.elapsed().as_nanos() as u64;
+        drop(state);
+        metrics::counter!(HOT_STORE_PUT_CONT_EXISTING_COUNT_METRIC, "source" => RSPACE_METRICS_SOURCE)
+            .increment(existing_count);
+        metrics::counter!(HOT_STORE_PUT_CONT_IDENTITY_COMPARE_NS_METRIC, "source" => RSPACE_METRICS_SOURCE)
+            .increment(identity_compare_ns);
+        metrics::counter!(HOT_STORE_PUT_JOIN_TIME_NS_METRIC, "source" => RSPACE_METRICS_SOURCE)
+            .increment(joins_ns);
+        metrics::counter!(HOT_STORE_PUT_CONT_TIME_NS_METRIC, "source" => RSPACE_METRICS_SOURCE)
+            .increment(put_start.elapsed().as_nanos() as u64);
+        Some(inserted)
+    }
+
+    fn install_continuation_with_joins(
+        &self,
+        channels: &[C],
+        continuation: WaitingContinuation<P, K>,
+    ) -> Option<()> {
+        let mut state = self.state.write().expect("hot store state write lock");
+        state.continuations.install(channels, continuation);
+        state.bump_continuation_revision(channels);
+        for channel in channels {
+            if state.joins.install(channel, channels) {
+                state.advance_journal_version();
+            }
+        }
+        Some(())
+    }
+
+    fn remove_all_data(&self, channel: &C) -> Result<(), RSpaceError> {
+        let channel_loaded = self
+            .state
+            .read()
+            .expect("hot store state read lock")
+            .data
+            .is_loaded(channel);
+        let from_history_store = match channel_loaded {
+            true => None,
+            false => Some(self.get_data_from_history_store(channel)),
+        };
+
+        let mut state = self.state.write().expect("hot store state write lock");
+        if !state.data.is_loaded(channel) {
+            state
+                .data
+                .set_channel(channel.clone(), from_history_store.unwrap_or_default())?;
+        }
+        let entries = state.data.channel_entries(channel)?.unwrap_or_default();
+        let mut removal = BagDelta::new();
+        for entry in &entries {
+            removal
+                .record_removal(&entry.path, entry.multiplicity)
+                .map_err(DataIndexError::from)?;
+        }
+        state.data.apply_delta(&removal)?;
+        if !removal.is_empty() {
+            state.advance_journal_version();
+        }
+        Ok(())
+    }
+
+    fn remove_all_continuations(&self, channels: &[C]) -> Option<()> {
+        let group_loaded = self
+            .state
+            .read()
+            .expect("hot store state read lock")
+            .continuations
+            .is_loaded(channels);
+        let from_history_store = match group_loaded {
+            true => None,
+            false => Some(self.get_cont_from_history_store(channels)),
+        };
+
+        let mut state = hot_state_write(&self.state);
+        if !state.continuations.is_loaded(channels) {
+            state
+                .continuations
+                .set_group(channels.to_vec(), from_history_store.unwrap_or_default());
+        }
+        if state.continuations.contains_installed(channels) {
+            warn!("Attempted to remove an installed continuation");
+        }
+        let resting_paths: Vec<_> = state
+            .continuations
+            .resting_records(channels)
+            .expect("continuation group was loaded before removal")
+            .iter()
+            .map(|record| Arc::clone(record.path()))
+            .collect();
+        let mut removed_any = false;
+        for resting_path in resting_paths.iter().rev() {
+            removed_any |= state
+                .continuations
+                .remove_path(channels, resting_path)
+                .is_some();
+        }
+        if removed_any {
+            state.bump_continuation_revision(channels);
+        }
+        Some(())
     }
 
     fn try_visit_resting_receive_views(
@@ -2836,6 +3022,10 @@ mod receive_accelerator_bindings_tests;
 #[cfg(test)]
 #[path = "../../tests/hot_store/journal_rebase.rs"]
 mod journal_rebase_tests;
+
+#[cfg(test)]
+#[path = "../../tests/hot_store/composite_store_mutations.rs"]
+mod composite_store_mutations_tests;
 
 #[cfg(feature = "accepted-match-transition-experiment")]
 #[doc(hidden)]

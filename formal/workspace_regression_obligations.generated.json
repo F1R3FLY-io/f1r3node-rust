@@ -386,8 +386,8 @@
     "rspace++/libs/rspace_rhotypes/tests/affine_state_import_ffi/mod.rs": "ac5176ca7b1d2072457afd81e61e5262ac3732eb39e82742c121a587bf2ff159",
     "rspace++/src/rspace/persistence/mod.rs": "511abb3f1521d9df4f8ae82221e76446ffc865a64aaf0d2d4d31db1395d124da",
     "rspace++/src/rspace/state/rspace_state_authority.rs": "0c00a9aafbd5978cea9c849a179a311a9f2cdb844579ab0c9ad1db11c9418212",
-    "rspace++/tests/persistence/generation_checkpoint_properties.rs": "06c71c6c1c1538652b4b7aa58c146180dd3391abc66b4b38ae9516e83966b2af",
-    "rspace++/tests/persistence/mod.rs": "e7524808e3bca850524fc56ecfe268e1e3e4fb5ef80fe96ab4b85a326f415fcd",
+    "rspace++/tests/persistence/generation_checkpoint_properties.rs": "95d8fe68c0bacea058f8ceb7cf3a94b5573622ebeb9c20ec7d9eac22638f0cad",
+    "rspace++/tests/persistence/mod.rs": "f6e37b634deaca464db789fabc044ef59af08d30f6ceabc497f6bd8455b1554c",
     "rspace++/tests/state/atomic_state_authority.rs": "60204064e8d40908db50346e5df00fd9ab1da49b65fc12f4262816c955fc8181",
     "shared/Cargo.toml": "eb329b1f634d0cfbc623f9a28007d221b4f6100cb6d12638023072d73dd229c0",
     "shared/tests/workspace_regression_formal_bindings.rs": "0cc934d3b6d274c80df8bf3b093afffd3e7d3a8cc0f3cb983dac5d67e0f05946"

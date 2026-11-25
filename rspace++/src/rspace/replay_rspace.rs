@@ -25,6 +25,7 @@ use super::hashing::blake2b256_hash::Blake2b256Hash;
 use super::hashing::stable_hash_provider::StableHashSerialize;
 use super::history::history_reader::HistoryReader;
 use super::history::instances::radix_history::RadixHistory;
+use super::install_epoch::InstallEpoch;
 use super::logging::{BasicLogger, RSpaceLogger};
 use super::r#match::Match;
 use super::metrics_constants::{
@@ -74,6 +75,7 @@ pub struct ReplayRSpace<C, P, A, K> {
     /// authority must be observed as one transaction boundary.
     operation_gate: Arc<tokio::sync::RwLock<()>>,
     durable_view: Option<Arc<DurableViewV1<C, P, A, K>>>,
+    install_epoch: Arc<InstallEpoch>,
 }
 
 impl<C, P, A, K> ReplayRSpace<C, P, A, K>
@@ -105,6 +107,7 @@ where
 {
     async fn reset_inner(&self, root: &Blake2b256Hash) -> Result<(), RSpaceError> {
         let next_history = self.get_history_repository().reset(root)?;
+        let install_window = self.install_epoch.begin();
         *self.history_repository.write().expect("history write lock") = Arc::new(next_history);
 
         *self.event_log.lock().expect("event log lock") = Vec::new();
@@ -115,6 +118,7 @@ where
         let history_reader = self.get_history_repository().get_history_reader(root)?;
         self.create_new_hot_store(history_reader);
         self.restore_installs();
+        drop(install_window);
         self.replay_waiting_continuations_estimate
             .store(0, Ordering::Relaxed);
         metrics::gauge!(
@@ -133,6 +137,7 @@ where
     ) -> Result<(), RSpaceError> {
         let next_history = self.get_history_repository().reset(root)?;
         let (base, next_store) = view.view_at(&next_history.root())?;
+        let install_window = self.install_epoch.begin();
         *self.history_repository.write().expect("history write lock") = Arc::new(next_history);
         self.event_log.lock().expect("event log lock").clear();
         self.produce_counter
@@ -144,6 +149,7 @@ where
         *self.store.write().expect("store write lock") = Arc::new(next_store);
         view.record_base(base);
         self.restore_installs();
+        drop(install_window);
         self.replay_waiting_continuations_estimate
             .store(0, Ordering::Relaxed);
         metrics::gauge!(
@@ -201,12 +207,24 @@ where
         Ok(())
     }
 
+    fn check_replay_data_locked(&self) -> Result<(), RSpaceError> {
+        let replay_data = self.replay_data.lock().expect("replay data lock");
+        if replay_data.is_empty() {
+            Ok(())
+        } else {
+            Err(RSpaceError::BugFoundError(format!(
+                "Unused COMM event: replayData multimap has {} elements left",
+                replay_data.map.len()
+            )))
+        }
+    }
+
     async fn create_durable_checkpoint(
         &self,
         view: &DurableViewV1<C, P, A, K>,
     ) -> Result<Checkpoint, RSpaceError> {
         let permit = Arc::clone(&self.operation_gate).write_owned().await;
-        self.check_replay_data().await?;
+        self.check_replay_data_locked()?;
         let hot = self.get_store();
         let (root, _operation_guard) = view.checkpoint(permit, &self.operation_gate, &hot).await?;
         #[cfg(test)]
@@ -215,6 +233,7 @@ where
         );
         let (base, next_store) = view.view_at(&root)?;
         let next_history = self.get_history_repository().reset(&root)?;
+        let install_window = self.install_epoch.begin();
         *self.history_repository.write().expect("history write lock") = Arc::new(next_history);
         let log = std::mem::take(&mut *self.event_log.lock().expect("event log lock"));
         self.produce_counter
@@ -224,6 +243,7 @@ where
         *self.store.write().expect("store write lock") = Arc::new(next_store);
         view.record_base(base);
         self.restore_installs();
+        drop(install_window);
         Ok(Checkpoint { root, log })
     }
 
@@ -399,10 +419,11 @@ where
             return self.create_durable_checkpoint(view).await;
         }
         let _operation_guard = self.operation_gate.write().await;
-        self.check_replay_data().await?;
+        self.check_replay_data_locked()?;
 
         let changes = self.get_store().checkpoint_changes()?;
         let next_history = self.get_history_repository().checkpoint(changes)?;
+        let install_window = self.install_epoch.begin();
         *self.history_repository.write().expect("history write lock") = Arc::new(next_history);
 
         let history_reader = self
@@ -411,6 +432,7 @@ where
 
         self.create_new_hot_store(history_reader);
         self.restore_installs();
+        drop(install_window);
 
         Ok(Checkpoint {
             root: self.get_history_repository().root(),
@@ -437,31 +459,32 @@ where
         Ok(unpack_option(&consume_res))
     }
 
-    async fn get_data(&self, channel: &C) -> Vec<Datum<A>> { self.get_store().get_data(channel) }
-
-    async fn get_waiting_continuations(&self, channels: Vec<C>) -> Vec<WaitingContinuation<P, K>> {
-        self.get_store().get_continuations(&channels)
+    async fn get_data(&self, channel: &C) -> Vec<Datum<A>> {
+        self.install_epoch
+            .read(|| self.get_store().get_data(channel))
+            .await
     }
 
-    async fn get_joins(&self, channel: C) -> Vec<Vec<C>> { self.get_store().get_joins(&channel) }
+    async fn get_waiting_continuations(&self, channels: Vec<C>) -> Vec<WaitingContinuation<P, K>> {
+        self.install_epoch
+            .read(|| self.get_store().get_continuations(&channels))
+            .await
+    }
+
+    async fn get_joins(&self, channel: C) -> Vec<Vec<C>> {
+        self.install_epoch
+            .read(|| self.get_store().get_joins(&channel))
+            .await
+    }
 
     async fn remove_all_data(&self, channel: &C) -> Result<(), RSpaceError> {
         let _operation_guard = self.operation_gate.read().await;
-        let len = self.get_store().get_data(channel).len();
-        for index in (0..len).rev() {
-            self.get_store().remove_datum(channel, index as i32)?;
-        }
-        Ok(())
+        self.get_store().remove_all_data(channel)
     }
 
     async fn remove_all_continuations(&self, channels: Vec<C>) -> Result<(), RSpaceError> {
         let _operation_guard = self.operation_gate.read().await;
-        let len = self.get_store().get_continuations(&channels).len();
-        for index in (0..len).rev() {
-            let _ = self
-                .get_store()
-                .remove_continuation(&channels, index as i32);
-        }
+        self.get_store().remove_all_continuations(&channels);
         Ok(())
     }
 
@@ -478,9 +501,15 @@ where
             .await
     }
 
-    async fn get_root(&self) -> Blake2b256Hash { self.get_history_repository().root() }
+    async fn get_root(&self) -> Blake2b256Hash {
+        self.install_epoch
+            .read(|| self.get_history_repository().root())
+            .await
+    }
 
-    async fn to_map(&self) -> HashMap<Vec<C>, Row<P, A, K>> { self.get_store().to_map() }
+    async fn to_map(&self) -> HashMap<Vec<C>, Row<P, A, K>> {
+        self.install_epoch.read(|| self.get_store().to_map()).await
+    }
 
     async fn create_soft_checkpoint(&self) -> SoftCheckpoint<C, P, A, K> {
         let _operation_guard = self.operation_gate.write().await;
@@ -625,49 +654,51 @@ where
         continuation: K,
     ) -> Result<Option<(K, Vec<A>)>, RSpaceError> {
         let _operation_guard = self.operation_gate.read().await;
+        let channel_hashes: Vec<u64> = channels.iter().map(Self::channel_hash).collect();
+        let _channel_locks = self.consume_lock(&channel_hashes).await;
         self.locked_install_internal(channels, patterns, continuation, true)
     }
 
     async fn rig_and_reset(&self, start_root: Blake2b256Hash, log: Log) -> Result<(), RSpaceError> {
-        if let Some(view) = self.durable_view.as_deref() {
-            let _operation_guard = self.operation_gate.write().await;
-            let rigged = MultisetMultiMap::empty();
-            Self::load_replay_data(&rigged, &log)?;
-            self.reset_durable_view(view, &start_root)?;
-            *self.replay_data.lock().expect("replay data lock") = rigged;
-            return Ok(());
-        }
-        self.rig(log).await?;
-        self.reset(&start_root).await
+        let rigged = MultisetMultiMap::empty();
+        Self::load_replay_data(&rigged, &log)?;
+        let operation_guard = self.operation_gate.write().await;
+        let (previous, reset) = match self.durable_view.as_deref() {
+            Some(view) => {
+                self.reset_durable_view(view, &start_root)?;
+                let previous = std::mem::replace(
+                    &mut *self.replay_data.lock().expect("replay data lock"),
+                    rigged,
+                );
+                (previous, Ok(()))
+            }
+            None => {
+                let previous = std::mem::replace(
+                    &mut *self.replay_data.lock().expect("replay data lock"),
+                    rigged,
+                );
+                (previous, self.reset_inner(&start_root).await)
+            }
+        };
+        drop(operation_guard);
+        drop(previous);
+        reset
     }
 
     async fn rig(&self, log: Log) -> Result<(), RSpaceError> {
-        match self.durable_view {
-            Some(_) => {
-                let _operation_guard = self.operation_gate.write().await;
-                let rigged = MultisetMultiMap::empty();
-                Self::load_replay_data(&rigged, &log)?;
-                *self.replay_data.lock().expect("replay data lock") = rigged;
-                Ok(())
-            }
-            None => {
-                let replay_data = self.replay_data.lock().expect("replay data lock");
-                replay_data.clear();
-                Self::load_replay_data(&replay_data, &log)
-            }
-        }
+        let rigged = MultisetMultiMap::empty();
+        Self::load_replay_data(&rigged, &log)?;
+        let operation_guard = self.operation_gate.write().await;
+        let previous =
+            std::mem::replace(&mut *self.replay_data.lock().expect("replay data lock"), rigged);
+        drop(operation_guard);
+        drop(previous);
+        Ok(())
     }
 
     async fn check_replay_data(&self) -> Result<(), RSpaceError> {
-        let replay_data = self.replay_data.lock().expect("replay data lock");
-        if replay_data.is_empty() {
-            Ok(())
-        } else {
-            Err(RSpaceError::BugFoundError(format!(
-                "Unused COMM event: replayData multimap has {} elements left",
-                replay_data.map.len()
-            )))
-        }
+        let _operation_guard = self.operation_gate.write().await;
+        self.check_replay_data_locked()
     }
 
     async fn is_replay(&self) -> bool { true }
@@ -776,6 +807,7 @@ where
             phase_b_locks: Arc::new(DashMap::new()),
             operation_gate: Arc::new(tokio::sync::RwLock::new(())),
             durable_view: None,
+            install_epoch: Arc::new(InstallEpoch::default()),
         }
     }
 
@@ -805,6 +837,7 @@ where
             phase_b_locks: Arc::new(DashMap::new()),
             operation_gate: Arc::new(tokio::sync::RwLock::new(())),
             durable_view: None,
+            install_epoch: Arc::new(InstallEpoch::default()),
         }
     }
 
@@ -1498,13 +1531,10 @@ where
     ) -> MaybeConsumeResult<C, P, A, K> {
         if self
             .get_store()
-            .put_continuation(&channels, wc.clone())
+            .put_continuation_with_joins(&channels, wc)
             .unwrap_or(false)
         {
             self.inc_replay_waiting_continuations(&channels);
-        }
-        for channel in channels.iter() {
-            self.get_store().put_join(channel, &channels);
         }
         None
     }
@@ -1609,18 +1639,16 @@ where
                             });
                     }
 
-                    self.get_store()
-                        .install_continuation(&channels, WaitingContinuation {
+                    self.get_store().install_continuation_with_joins(
+                        &channels,
+                        WaitingContinuation {
                             patterns: Arc::new(patterns),
                             continuation: Arc::new(continuation),
                             persist: true,
                             peeks: BTreeSet::default(),
                             source: consume_ref,
-                        });
-
-                    for channel in channels.iter() {
-                        self.get_store().install_join(channel, &channels);
-                    }
+                        },
+                    );
                     Ok(None)
                 }
                 Some(_) => Err(RSpaceError::BugFoundError(
