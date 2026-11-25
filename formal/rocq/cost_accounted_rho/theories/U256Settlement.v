@@ -29,7 +29,15 @@
     amount division and the one named subtraction that stops at zero. The
     Rust type U256 (shared/src/rust/u256.rs) implements [checked_add_token],
     [checked_sub_token], [mul_u64_token], [sum_at_least_from] and
-    [monus_token]. *)
+    [monus_token].
+
+    The last part states one step of the searches of the funding families:
+    when the step computes the hold total of a node (design section 7,
+    behavior change 3). The user selected the alternative of that change on
+    2026-11-24, because the behavior is not in dev. The step that computes the
+    checked hold total before the padded check fails on a full-width conflict,
+    where exact arithmetic rejects the node. The step that computes it after
+    the check equals the exact decision. *)
 
 From Stdlib Require Import ZArith Lia Bool.Bool Lists.List.
 From CostAccountedRho Require Import SignedPhloControls NativeFundingSnapshot BoundedLedger.
@@ -593,6 +601,216 @@ Proof.
   split; [reflexivity|]. repeat split; intros; lia.
 Qed.
 
+(** *** The hold total of a node of the family searches
+
+    The feasibility search ([solve_funding_family_feasibility],
+    funding_family.rs) and the optimizer ([search_funding_family],
+    funding_family_optimizer.rs) take one node of their branch and bound at a
+    time. A node has the lower bounds [lowers] of its box and the holds
+    [holds] of its relaxed solution: [relaxed_witness] gives them in the
+    feasibility search, and [relaxed_optimum] in the optimizer. The padded sum
+    of the node adds, for each source, the larger of the lower bound and the
+    hold. The search accepts the node when its padded sum is at most the
+    exposure limit, and otherwise splits the box. The optimizer first compares
+    the node with its incumbent and prunes the node when the node is not
+    better; [pruned] is the result of that comparison, and it is [false] in
+    the feasibility search, which has no incumbent.
+
+    Before the ruling of 2026-11-24, [relaxed_witness] and [relaxed_optimum]
+    computed the checked hold total of the node before the caller compared
+    and checked the node. A node whose holds sum above the token maximum then
+    failed the whole search with Overflow. After the ruling, the caller
+    computes the checked hold total only for a node that the padded check
+    accepts. *)
+
+Definition padded_holds (lowers holds : list Z) : list Z :=
+  map (fun pair => Z.max (fst pair) (snd pair)) (combine lowers holds).
+
+Inductive node_step : Type :=
+| node_pruned
+| node_split
+| node_accepted (total : Z)
+| node_failed.
+
+(** The step before the ruling: the checked hold total comes first. *)
+Definition node_step_hold_total_first (pruned : bool) (lowers holds : list Z)
+    (limit : Z) : node_step :=
+  match apply_credits token_max 0 holds with
+  | None => node_failed
+  | Some total =>
+      if pruned then node_pruned
+      else
+        match apply_credits token_max 0 (padded_holds lowers holds) with
+        | Some padded => if padded <=? limit then node_accepted total else node_split
+        | None => node_split
+        end
+  end.
+
+(** The step after the ruling: the checked hold total comes only after the
+    padded check accepts the node. *)
+Definition node_step_hold_total_after_check (pruned : bool) (lowers holds : list Z)
+    (limit : Z) : node_step :=
+  if pruned then node_pruned
+  else
+    match apply_credits token_max 0 (padded_holds lowers holds) with
+    | Some padded =>
+        if padded <=? limit then
+          match apply_credits token_max 0 holds with
+          | Some total => node_accepted total
+          | None => node_failed
+          end
+        else node_split
+    | None => node_split
+    end.
+
+(** The exact decision of the node, with sums that cannot overflow. *)
+Definition node_step_exact (pruned : bool) (lowers holds : list Z) (limit : Z) : node_step :=
+  if pruned then node_pruned
+  else if zsum (padded_holds lowers holds) <=? limit then node_accepted (zsum holds)
+  else node_split.
+
+(** Counterexample against the step before the ruling: the root of the
+    full-width conflict of
+    [family_full_width_conflict_requires_range_search_not_token_iteration]
+    (funding_family_tests.rs). The first outcome can draw only from source 0
+    and the second only from source 1, each the token maximum, so the relaxed
+    holds are the token maximum at both sources. The lower bounds of the root
+    are zero, and the exposure limit is the token maximum. The step fails,
+    where exact arithmetic splits the box, or prunes the node when an
+    incumbent is better. *)
+Theorem ce_hold_total_first_fails_where_exact_arithmetic_rejects_the_node :
+  node_step_hold_total_first false [0; 0] [token_max; token_max] token_max = node_failed /\
+  node_step_exact false [0; 0] [token_max; token_max] token_max = node_split /\
+  node_step_hold_total_first true [0; 0] [token_max; token_max] token_max = node_failed /\
+  node_step_exact true [0; 0] [token_max; token_max] token_max = node_pruned.
+Proof. vm_compute. repeat split. Qed.
+
+Lemma padded_holds_cons : forall lower lowers hold holds,
+  padded_holds (lower :: lowers) (hold :: holds) = Z.max lower hold :: padded_holds lowers holds.
+Proof. reflexivity. Qed.
+
+Lemma padded_holds_nonneg : forall lowers holds,
+  Forall (fun value => 0 <= value) holds ->
+  Forall (fun value => 0 <= value) (padded_holds lowers holds).
+Proof.
+  induction lowers as [|lower lowers IH]; intros holds nonneg;
+    destruct holds as [|hold holds]; [cbn; constructor | cbn; constructor | cbn; constructor |].
+  rewrite padded_holds_cons. constructor.
+  - pose proof (Forall_inv nonneg) as hold_nonneg. cbv beta in hold_nonneg. lia.
+  - apply IH. exact (Forall_inv_tail nonneg).
+Qed.
+
+(** Each padded term is at least its hold, so the padded sum is at least the
+    hold total. *)
+Lemma zsum_holds_le_padded : forall lowers holds,
+  length lowers = length holds -> zsum holds <= zsum (padded_holds lowers holds).
+Proof.
+  induction lowers as [|lower lowers IH]; intros holds same_length;
+    destruct holds as [|hold holds]; cbn [length] in same_length.
+  - cbn [padded_holds combine map zsum]. lia.
+  - discriminate.
+  - discriminate.
+  - rewrite padded_holds_cons. cbn [zsum].
+    pose proof (IH holds ltac:(lia)) as rest_le.
+    pose proof (Z.le_max_r lower hold) as hold_le. lia.
+Qed.
+
+(** A checked sum that succeeds is the exact sum, and it is at most the token
+    maximum. *)
+Lemma apply_credits_some_within_token_max : forall values old total,
+  0 <= old -> old <= token_max -> Forall (fun value => 0 <= value) values ->
+  apply_credits token_max old values = Some total ->
+  total = old + zsum values /\ total <= token_max.
+Proof.
+  induction values as [|value rest IH];
+    intros old total old_nonneg old_within nonneg credited;
+    cbn [apply_credits zsum] in credited |- *.
+  - injection credited as same. subst total. split; lia.
+  - pose proof (Forall_inv nonneg) as value_nonneg. cbv beta in value_nonneg.
+    pose proof (Forall_inv_tail nonneg) as rest_nonneg.
+    unfold checked_add_bounded in credited.
+    destruct (Z.leb_spec (old + value) token_max) as [fits|above]; [|discriminate].
+    cbv beta iota in credited.
+    destruct (IH (old + value) total ltac:(lia) fits rest_nonneg credited) as [same within].
+    split; lia.
+Qed.
+
+(** A checked sum that fails exceeds the token maximum. *)
+Lemma apply_credits_none_above_token_max : forall values old,
+  0 <= old -> Forall (fun value => 0 <= value) values ->
+  apply_credits token_max old values = None -> token_max < old + zsum values.
+Proof.
+  intros values old old_nonneg nonneg refused.
+  destruct (Z.le_gt_cases (old + zsum values) token_max) as [within|above]; [|lia].
+  rewrite (apply_credits_within_token_max values old old_nonneg nonneg within) in refused.
+  discriminate.
+Qed.
+
+(** The step after the ruling equals the exact decision. When the padded check
+    accepts the node, the hold total is at most the padded sum, which is at
+    most the limit, so the checked hold total is the exact total. When the
+    checked padded sum fails, the padded sum exceeds the token maximum, which
+    is at least the limit, so exact arithmetic splits the box too. *)
+Theorem hold_total_after_check_matches_exact : forall pruned lowers holds limit,
+  length lowers = length holds ->
+  Forall (fun value => 0 <= value) holds ->
+  limit <= token_max ->
+  node_step_hold_total_after_check pruned lowers holds limit =
+  node_step_exact pruned lowers holds limit.
+Proof.
+  intros pruned lowers holds limit same_length nonneg within.
+  destruct pruned; [reflexivity|].
+  unfold node_step_hold_total_after_check, node_step_exact.
+  assert (token_nonneg : 0 <= token_max) by (apply Z.leb_le; vm_compute; reflexivity).
+  pose proof (padded_holds_nonneg lowers holds nonneg) as padded_nonneg.
+  pose proof (zsum_holds_le_padded lowers holds same_length) as holds_le.
+  destruct (apply_credits token_max 0 (padded_holds lowers holds)) as [padded|] eqn:padded_sum.
+  - destruct (apply_credits_some_within_token_max _ 0 padded ltac:(lia) token_nonneg
+      padded_nonneg padded_sum) as [same padded_within].
+    rewrite Z.add_0_l in same. subst padded.
+    destruct (Z.leb_spec (zsum (padded_holds lowers holds)) limit) as [fits|over].
+    + rewrite (checked_sum_distinct_custodies_never_fails holds nonneg ltac:(lia)).
+      reflexivity.
+    + reflexivity.
+  - pose proof (apply_credits_none_above_token_max _ 0 ltac:(lia) padded_nonneg padded_sum)
+      as above.
+    destruct (Z.leb_spec (zsum (padded_holds lowers holds)) limit) as [fits|over];
+      [lia | reflexivity].
+Qed.
+
+(** After the ruling, no node fails the search. *)
+Corollary hold_total_after_check_never_fails : forall pruned lowers holds limit,
+  length lowers = length holds ->
+  Forall (fun value => 0 <= value) holds ->
+  limit <= token_max ->
+  node_step_hold_total_after_check pruned lowers holds limit <> node_failed.
+Proof.
+  intros pruned lowers holds limit same_length nonneg within.
+  rewrite (hold_total_after_check_matches_exact pruned lowers holds limit same_length
+    nonneg within).
+  unfold node_step_exact. destruct pruned; [discriminate|].
+  destruct (zsum (padded_holds lowers holds) <=? limit); discriminate.
+Qed.
+
+(** Control: when the holds sum to at most the token maximum, the step before
+    the ruling equals the exact decision as well. So the ruling changes the
+    decision only for a node whose holds sum above the token maximum. *)
+Theorem hold_total_first_matches_exact_within_token_max : forall pruned lowers holds limit,
+  length lowers = length holds ->
+  Forall (fun value => 0 <= value) holds ->
+  limit <= token_max ->
+  zsum holds <= token_max ->
+  node_step_hold_total_first pruned lowers holds limit =
+  node_step_exact pruned lowers holds limit.
+Proof.
+  intros pruned lowers holds limit same_length nonneg within holds_within.
+  rewrite <- (hold_total_after_check_matches_exact pruned lowers holds limit same_length
+    nonneg within).
+  unfold node_step_hold_total_first, node_step_hold_total_after_check.
+  rewrite (checked_sum_distinct_custodies_never_fails holds nonneg holds_within).
+  reflexivity.
+Qed.
+
 Print Assumptions current_read_accepts_i64_max.
 Print Assumptions ce1_current_read_refuses_a_dev_balance.
 Print Assumptions ce1_nat_capture_refuses_at_i64_bound.
@@ -628,3 +846,12 @@ Print Assumptions token_settlement_conserves.
 Print Assumptions owner_share_none_iff_above_token_max.
 Print Assumptions unit_amount_division_exact.
 Print Assumptions monus_spec.
+Print Assumptions ce_hold_total_first_fails_where_exact_arithmetic_rejects_the_node.
+Print Assumptions padded_holds_cons.
+Print Assumptions padded_holds_nonneg.
+Print Assumptions zsum_holds_le_padded.
+Print Assumptions apply_credits_some_within_token_max.
+Print Assumptions apply_credits_none_above_token_max.
+Print Assumptions hold_total_after_check_matches_exact.
+Print Assumptions hold_total_after_check_never_fails.
+Print Assumptions hold_total_first_matches_exact_within_token_max.

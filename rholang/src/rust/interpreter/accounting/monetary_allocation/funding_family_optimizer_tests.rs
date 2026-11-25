@@ -938,9 +938,9 @@ fn single_outcome_family_preserves_existing_resource_and_fee_allocations() {
 // the U256 maximum (design section 6.5). The outcome needs MAX at source 1, so every family holds
 // MAX there. The optimizer selects the family that holds MAX only at source 1. The two hold-box
 // roots then make the lower-bound sum and the padded sum exceed the U256 maximum, and the search
-// treats each sum as over the limit MAX, as the BigInt sum is. The roots keep the relaxed hold
-// total at MAX, so the test does not reach the checked hold total of behavior change 3 (design
-// section 7).
+// treats each sum as over the limit MAX, as the BigInt sum is. The relaxed holds of each root sum
+// to MAX. `family_optimizer_full_width_conflict_requires_range_search` covers relaxed holds that
+// sum above the U256 maximum.
 #[test]
 fn exposure_sums_above_token_max_are_over_the_limit() {
     let capacities = [U256::MAX, U256::MAX];
@@ -985,6 +985,63 @@ fn exposure_sums_above_token_max_are_over_the_limit() {
         search_funding_family(problem, padded_over, limits()),
         Ok(None)
     );
+}
+
+// Added by the dev merge of 2026-11-18 (DR-138 item 22, the ruling of 2026-11-24): the full-width
+// conflict of the feasibility search, run through the optimizer (design section 7, behavior change
+// 3, and its alternative). The first outcome can draw only from source 0, or from either source;
+// the second outcome can draw only from source 1. Each obligation is the maximum `top`. At the
+// U256 maximum with the first outcome restricted, the relaxed optimum of the root holds MAX at
+// both sources, so its holds sum above the U256 maximum. The optimizer computes the hold total
+// only after the padded check, so the root fails the limit and the box splits. The optimizer then
+// reports no allocation when the first outcome can draw only from source 0, as the exact BigInt
+// decision does. Otherwise it reports the allocation that holds `top` at source 1 only. Before
+// the ruling, the checked hold total of the relaxed optimum refused with Overflow.
+#[test]
+fn family_optimizer_full_width_conflict_requires_range_search() {
+    let flexible = [vec![true], vec![true]];
+    let only_a = [vec![true], vec![false]];
+    let only_b = [vec![false], vec![true]];
+    for top in [amount(u64::MAX), U256::MAX] {
+        let capacities = [top, top];
+        for first in [&flexible, &only_a] {
+            let outcomes = [
+                FundingOutcomeProblem {
+                    resources: FundingMinimaxProblem {
+                        capacities: &capacities,
+                        obligations: &[top],
+                        eligible: first,
+                    },
+                    unit_fee_eligible: None,
+                },
+                FundingOutcomeProblem {
+                    resources: FundingMinimaxProblem {
+                        capacities: &capacities,
+                        obligations: &[top],
+                        eligible: &only_b,
+                    },
+                    unit_fee_eligible: None,
+                },
+            ];
+            let problem = FundingFamilyOptimizationProblem {
+                capacities: &capacities,
+                outcomes: &outcomes,
+                exposure_limit: top,
+                resource_cursor: 0,
+                fee_cursor: 0,
+            };
+            let selected =
+                optimize_funding_family(problem, limits()).expect("the full-width family is valid");
+            if first == &only_a {
+                assert!(exact(top) + exact(top) > exact(problem.exposure_limit));
+                assert_eq!(selected, None);
+                continue;
+            }
+            let selected = selected.expect("the first outcome can draw from source 1");
+            assert_eq!(selected.holds(), [U256::ZERO, top]);
+            assert_eq!(selected.total_held(), top);
+        }
+    }
 }
 
 // Added by the dev merge of 2026-11-18 (DR-138 item 22): the largest-charge B site at the U256

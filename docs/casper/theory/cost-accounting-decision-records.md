@@ -19160,6 +19160,21 @@ settle.
        the token maximum.
        `family_full_width_conflict_requires_range_search_not_token_iteration`
        pins the first step.
+
+       Amendment (item 22, 2026-11-24): `dev` does not have this behavior,
+       so the user selected the alternative of the design for the first two
+       steps. The relaxed witness and the relaxed optimum no longer compute
+       a hold total. The search computes the hold total only after the
+       padded check accepts the node (`accepted_hold_total`). The hold total
+       of an accepted node is at most its padded total, which is at most the
+       exposure limit, so its checked sum cannot fail
+       (`U256Settlement.hold_total_after_check_matches_exact`). A node whose
+       holds sum above the token maximum now fails the padded check. The
+       search then splits the box, or the optimizer prunes the node, as
+       exact arithmetic does. So only the reservation total and the batch
+       total can give `Overflow`. The pin now expects no family, and
+       `family_optimizer_full_width_conflict_requires_range_search` pins the
+       optimizer.
     4. The funding optimizer gives no allocation for a charge of exactly
        $`2^{256}`$, that is, obligations that sum to the token maximum
        plus the unit fee.
@@ -19401,6 +19416,52 @@ settle.
       runs, stops on the dead-code warning of `offered_owner_terms`. HEAD
       has the same warning, because the only call is in test-only code.
       With the flags of CI, the fuzz workspace builds.
+  - *Amendment of 2026-11-24 (hold total after the padded check).* The
+    model came first. `U256Settlement.v` states one step of a node of the
+    family searches in three forms: the earlier code, which computes the
+    hold total before the padded check, the new code, which computes it
+    after the check, and exact integer arithmetic.
+    - *Model.* The counterexample
+      `ce_hold_total_first_fails_where_exact_arithmetic_rejects_the_node`
+      shows that the earlier step fails on two holds of the token maximum,
+      where exact arithmetic splits the box, or prunes the node.
+      `hold_total_after_check_matches_exact` proves that the new step
+      equals the exact step when the exposure limit is at most the token
+      maximum, and `hold_total_after_check_never_fails` follows from it.
+      The control `hold_total_first_matches_exact_within_token_max` proves
+      that the two code forms agree when the holds sum to at most the
+      token maximum. So the amendment changes only the nodes above it. The
+      proof gate passes with 287 modules and 3397 closed assumption
+      queries: the 3388 above and the 9 new results.
+    - *Counterexamples.* Before the change, the pin
+      `family_full_width_conflict_requires_range_search_not_token_iteration`,
+      which now expects no family, failed with `Err(Search(Overflow))`.
+      `family_optimizer_full_width_conflict_requires_range_search` failed
+      with `Search(Overflow)`. After the change, both pass.
+    - *Tests.*
+      `accepted_hold_total_checks_the_padded_total_before_the_hold_total`
+      checks five cases and one negative control: the checked sum of two
+      token maxima gives `Overflow`. The property test
+      `accepted_hold_total_matches_the_exact_decision` compares the helper
+      with exact arithmetic in 1024 cases. The 65 tests of the funding
+      family modules pass. rholang passes 3919 tests (the 3916 above and
+      the 3 new tests), 70 are skipped, and its doctests pass. After the
+      run, rustfmt reflowed two lines of the new tests. The change is
+      whitespace only.
+    - *Time.* The optimizer pin takes 11.4 s alone and 11.8 s in the full
+      run. Before the change it stopped at the first `Overflow` after
+      0.711 s. It now searches both widths to the end, and the 256-bit
+      width takes most of the time (inference: the depth of the bisection
+      grows with the bit width).
+    - *Gates.* rustfmt and Clippy with `-D warnings` pass. The legacy and
+      frontier guards, the source surface, the formal source substance,
+      the documentation and the claims pass. The line references show the
+      16 Rocq and 62 source mismatches above. Lychee finds no broken link
+      in the four changed Markdown files. The Verus, Sage and TLA+ models
+      do not model the hold total of a node, so they did not run again.
+      The first run of the proof gate stopped on its scale claims, because
+      the verification article still gave 116,963 lines and 5,945 proof
+      terms. With 117,190 lines and 5,954 proof terms, it passes.
 - *Workspace.* The gates of the merge plan ran on the final tree. No
   conflict remains (G0). The lock, pin, static, format, Clippy and
   supply-chain checks pass (G1 to G3). The release build of `node` and the

@@ -4,8 +4,9 @@ use proptest::prelude::*;
 
 use super::*;
 // Added by the dev merge of 2026-11-18 (DR-138 item 22): the token-amount test helpers.
+// `from_exact` and `token_amount` serve the hold-total property of the ruling of 2026-11-24.
 use crate::rust::interpreter::accounting::test_support::{
-    amount, amount_total, amounts, exact, exact_sum, small_amount,
+    amount, amount_total, amounts, exact, exact_sum, from_exact, small_amount, token_amount,
 };
 
 fn limits() -> FundingFamilyLimits {
@@ -291,11 +292,10 @@ fn family_full_width_conflict_requires_range_search_not_token_iteration() {
     // the obligations, the exposure limit and the holds are U256 token amounts (D1). The conflict
     // runs at the old maximum, 2^64 - 1, and at the U256 maximum (design section 6.2). At the U256
     // maximum the restricted first outcome holds MAX at source 0 and the second outcome holds MAX
-    // at source 1, so the relaxed holds of the root sum above the U256 maximum. The checked hold
-    // total of the relaxed witness then refuses with Overflow, where the exact BigInt decision is
-    // no family. This is observable behavior change 3 of the design (section 7). The optional
-    // alternative of design section 7.3, which computes the hold total only after the padded check,
-    // would give Ok(None) here.
+    // at source 1, so the relaxed holds of the root sum above the U256 maximum. The search computes
+    // the hold total only after the padded check (design section 7, behavior change 3, the
+    // alternative that the user selected on 2026-11-24). So the root fails the limit, the box
+    // splits, and the search gives no family, as the exact BigInt decision does.
     // let capacities = [u64::MAX, u64::MAX];
     // let flexible = vec![vec![true], vec![true]];
     // let only_b = vec![vec![false], vec![true]];
@@ -355,10 +355,15 @@ fn family_full_width_conflict_requires_range_search_not_token_iteration() {
             let result = solve_funding_family_feasibility(problem, limits());
             if first == &only_a && top == U256::MAX {
                 assert!(exact(top) + exact(top) > exact(problem.exposure_limit));
-                assert_eq!(
-                    result,
-                    Err(FundingFamilyError::Search(FundingSearchError::Overflow))
-                );
+                // Changed by the dev merge of 2026-11-18 (DR-138 item 22, the ruling of
+                // 2026-11-24): the hold total comes only after the padded check, so the search
+                // gives no family. Before the ruling, the checked hold total of the relaxed witness
+                // refused with Overflow. It was:
+                // assert_eq!(
+                //     result,
+                //     Err(FundingFamilyError::Search(FundingSearchError::Overflow))
+                // );
+                assert_eq!(result, Ok(None));
                 continue;
             }
             let selected = result.unwrap();
@@ -597,6 +602,69 @@ fn exposure_sums_above_token_max_are_over_the_limit() {
         solve_funding_family_feasibility(problem, limits()),
         Ok(None)
     );
+}
+
+// Added by the dev merge of 2026-11-18 (DR-138 item 22, the ruling of 2026-11-24): the padded check
+// and the hold total of a node (design section 7, behavior change 3, and its alternative). An
+// accepted node reports the sum of its holds, not its padded total. A padded total above the limit,
+// or above the U256 maximum, rejects the node. Holds that sum above the U256 maximum reject the node
+// too, because their padded total is at least their sum. Their checked sum alone, which the search
+// computed first before the ruling, fails with Overflow.
+#[test]
+fn accepted_hold_total_checks_the_padded_total_before_the_hold_total() {
+    assert_eq!(
+        accepted_hold_total(&amounts(&[1, 0]), &amounts(&[0, 2]), amount(3)),
+        Ok(Some(amount(2)))
+    );
+    assert_eq!(
+        accepted_hold_total(&amounts(&[2, 0]), &amounts(&[0, 2]), amount(3)),
+        Ok(None)
+    );
+    assert_eq!(
+        accepted_hold_total(&[U256::ZERO; 2], &[U256::MAX, U256::ZERO], U256::MAX),
+        Ok(Some(U256::MAX))
+    );
+    assert_eq!(
+        accepted_hold_total(
+            &[U256::MAX, U256::ZERO],
+            &[U256::ZERO, U256::ONE],
+            U256::MAX
+        ),
+        Ok(None)
+    );
+    let full_width = [U256::MAX, U256::MAX];
+    assert!(exact_sum(&full_width) > exact(U256::MAX));
+    assert_eq!(sum(&full_width), Err(FundingSearchError::Overflow));
+    assert_eq!(
+        accepted_hold_total(&[U256::ZERO; 2], &full_width, U256::MAX),
+        Ok(None)
+    );
+}
+
+// Added by the dev merge of 2026-11-18 (DR-138 item 22, the ruling of 2026-11-24): over the whole
+// token range, the padded check and the hold total of a node equal the exact BigInt decision
+// (U256Settlement.hold_total_after_check_matches_exact). The check never fails. It accepts exactly
+// when the BigInt padded total is at most the limit, and the hold total of an accepted node is the
+// BigInt sum of its holds.
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(1024))]
+    #[test]
+    fn accepted_hold_total_matches_the_exact_decision(
+        node in (1_usize..=4).prop_flat_map(|n| (
+            prop::collection::vec(token_amount(), n),
+            prop::collection::vec(token_amount(), n),
+        )),
+        limit in token_amount(),
+    ) {
+        let (lower, holds) = node;
+        let padded: BigInt = lower
+            .iter()
+            .zip(&holds)
+            .map(|(lo, actual)| exact((*lo).max(*actual)))
+            .sum();
+        let expected = (padded <= exact(limit)).then(|| from_exact(&exact_sum(&holds)));
+        prop_assert_eq!(accepted_hold_total(&lower, &holds, limit), Ok(expected));
+    }
 }
 
 proptest! {

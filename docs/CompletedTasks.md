@@ -52,6 +52,7 @@ tasks:
       - "The P-GC counterexamples fail before the fix and pass after it, in Rocq, TLA+ and Rust."
       - "The v6 merge rule runs the retry and the split closure of dev without the removed overfill guard. DR-138 item 19 records the differences from dev that stay."
       - "The cost settlement holds each amount in the uint256 range of dev (DR-138 item 22). Its four counterexamples fail before the change and pass after it."
+      - "The funding family searches compute the hold total of a node only after the padded check (DR-138 item 22, amendment of 2026-11-24). Its two counterexamples fail before the change and pass after it."
       - "Every new dev test passes on the merged tree, ported to offered deploys where protocol 6 requires it."
       - "Gates G0 to G12 of the merge plan pass, or each failure is classified and recorded."
     verification:
@@ -70,6 +71,7 @@ tasks:
       - "After DR-138 item 22, the measured phlo of the offer in rholang_build_test is 207348 (it was 199154), because each price field of a stored seal has 34 bytes (DR-138 item 22, observable change 7). The fixed-term state root of runtime_spec changes from 3ced7553 to 3859b783, because RSpace hashes each stored price as a 32-byte vector."
       - "After DR-138 item 22, the supply-chain check reports the url advisory for nested blob: origins, which appeared after the check of 2026-11-21 passed. dev 0380cbbd4 has the same url 2.5.8. dev updates it in 41716e0be, which ca-canary carries."
       - "The uint256 bonding test of dev bonds the magnitudes of dev and passes after DR-138 item 22."
+      - "After the amendment of DR-138 item 22 (2026-11-24), the Rocq proof gate passes with 287 modules and 3397 closed assumption queries. rholang passes 3919 tests and its doctests. rustfmt, Clippy, the guards, the source surface, the formal source substance, the documentation, the claims and lychee pass. G10 shows the 16 Rocq and 62 source mismatches of HEAD."
 ```
 
 ---

@@ -2959,6 +2959,15 @@ Print Assumptions U256Settlement.token_settlement_conserves.
 Print Assumptions U256Settlement.owner_share_none_iff_above_token_max.
 Print Assumptions U256Settlement.unit_amount_division_exact.
 Print Assumptions U256Settlement.monus_spec.
+Print Assumptions U256Settlement.ce_hold_total_first_fails_where_exact_arithmetic_rejects_the_node.
+Print Assumptions U256Settlement.padded_holds_cons.
+Print Assumptions U256Settlement.padded_holds_nonneg.
+Print Assumptions U256Settlement.zsum_holds_le_padded.
+Print Assumptions U256Settlement.apply_credits_some_within_token_max.
+Print Assumptions U256Settlement.apply_credits_none_above_token_max.
+Print Assumptions U256Settlement.hold_total_after_check_matches_exact.
+Print Assumptions U256Settlement.hold_total_after_check_never_fails.
+Print Assumptions U256Settlement.hold_total_first_matches_exact_within_token_max.
 (* item 2509 — consensus-core vs diagnostic-only split of the full replay payload. *)
 Print Assumptions rb_full_replay_payload_equiv_split.
 Print Assumptions rb_full_replay_payload_equiv_implies_consensus.

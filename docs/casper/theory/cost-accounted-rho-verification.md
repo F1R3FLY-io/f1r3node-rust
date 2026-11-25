@@ -52,7 +52,7 @@ become channels, tokens become messages on those channels, and signed
 processes must consume fuel before they can communicate.
 
 This article presents a machine-checked proof of that claim, mechanized
-in **Rocq 9.1.1** across 287 modules and 116,963 lines of development, and
+in **Rocq 9.1.1** across 287 modules and 117,190 lines of development, and
 complements it with a **TLA+** finite-state model verified by TLC. The required
 aggregate gate also cross-checks symbolic N-ary authority, the typed threat and
 search-frontier models, and replay-root materialization with Apalache. The
@@ -74,7 +74,7 @@ axiom-free forward weak-barb propagation from a replicated body to both
 the primitive replicator and Meredith's reflective replication encoding
 (`preplicate_bang_encoding_body_barbs_sound`,
 `replication_encoding_forward_barb_sound`).
-All 5,945 `Qed.`/`Defined.` proof terms belong to the current source inventory.
+All 5,954 `Qed.`/`Defined.` proof terms belong to the current source inventory.
 Source counts alone do not establish that an aggregate verification run passed.
 The [economic failure observation](cost-accounting-impl/economic-failure-observation.md) connects failure-summary proofs to concurrent recorder tests and preserves the legacy public error contract.
 The [observed outcome matcher](cost-accounting-impl/observed-funding-outcome.md) binds complete execution evidence to one equivalent prepared settlement and rejects ambiguous captures.
@@ -565,7 +565,7 @@ This article proves that claim. Concretely, we contribute:
    calculus, its compositional translation back into pure rho, and the
    infrastructure (`Split`, `Join`, persistent mediators) required to
    discharge the paper's five reduction rules (Section 5). The
-   development spans 287 modules and 116,963 lines, with 5,945 `Qed.` or
+   development spans 287 modules and 117,190 lines, with 5,954 `Qed.` or
    `Defined.` proof obligations and zero `Admitted` / `admit` /
    `Axiom` declarations.
 
@@ -731,8 +731,8 @@ the proof context.
 | Metric                                           | Value                                                      |
 |--------------------------------------------------|------------------------------------------------------------|
 | Rocq source files                                | 287 modules                                                |
-| Total lines of Rocq                              | 116,963                                                    |
-| Proven lemmas and theorems (`Qed.` / `Defined.`) | 5,945                                                      |
+| Total lines of Rocq                              | 117,190                                                    |
+| Proven lemmas and theorems (`Qed.` / `Defined.`) | 5,954                                                      |
 | `Admitted` / `admit`                             | **0**                                                      |
 | Named `Axiom` declarations                       | **0**                                                      |
 | Proof assistant                                  | Rocq (Coq) 9.1.1 (also typechecks under 9.1.0)             |
@@ -1522,6 +1522,35 @@ source bill bound of the funding family cannot use a wider accumulator.
 that the bound equals a computation with a checked sum at the maximum, and
 `family_token_maximum_plus_fee_clips` shows the clip at $`T`$. They replace the
 example that summed a `u64` maximum and the fee in a `u128`.
+
+**The hold total of a node of the family searches.** The feasibility search and the
+optimizer of the funding families are branch-and-bound searches over boxes. A box
+bounds the hold of each source from below and from above. A node of the search is a
+box with the relaxed solution of the box: each outcome is solved alone within the
+upper bounds, and the hold of a source is the largest draw on it. A node with the
+lower bounds $`b_1, \dots, b_n`$ and the holds $`h_1, \dots, h_n`$ of its relaxed
+solution has the padded total $`P`$ and the hold total $`H`$:
+
+```math
+P = \sum_{i=1}^{n} \max(b_i, h_i), \qquad H = \sum_{i=1}^{n} h_i .
+```
+
+Let $`E \le T`$ be the exposure limit. The search accepts the node when
+$`P \le E`$, and otherwise splits the box. The optimizer first compares the node with
+its incumbent, and prunes the node when it is not better. Until 2026-11-24 the relaxed
+solution came with the checked hold total, so a node with $`H > T`$ stopped the whole
+search with an overflow. The holds $`h = (T, T)`$ with $`b = (0, 0)`$ and $`E = T`$
+show the failure: the checked $`H`$ fails, and exact arithmetic gives $`P = 2T > E`$
+and rejects the node (`ce_hold_total_first_fails_where_exact_arithmetic_rejects_the_node`).
+On 2026-11-24 the user selected the alternative of the design, because `dev` does
+not have this behavior. Now the search computes $`H`$ only after the padded check
+accepts the node. Each $`h_i \le \max(b_i, h_i)`$, so $`H \le P`$
+(`zsum_holds_le_padded`), and an accepted node has $`H \le P \le E \le T`$. So the
+step after the ruling equals the exact decision and never fails
+(`hold_total_after_check_matches_exact`, `hold_total_after_check_never_fails`). When
+$`H \le T`$, the step before the ruling also equals the exact decision
+(`hold_total_first_matches_exact_within_token_max`). So the ruling changes the
+decision only for a node with $`H > T`$.
 
 All results in this subsection are closed under the global context.
 

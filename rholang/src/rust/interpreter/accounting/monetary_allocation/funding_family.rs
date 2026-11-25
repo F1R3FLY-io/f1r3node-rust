@@ -99,6 +99,28 @@ pub(super) fn sum(values: &[U256]) -> Result<U256, FundingSearchError> {
     checked_amount_sum(values).ok_or(FundingSearchError::Overflow)
 }
 
+// Added by the dev merge of 2026-11-18 (DR-138 item 22, the ruling of 2026-11-24): the padded check
+// of a node, and only then its hold total (design section 7, behavior change 3, and its
+// alternative). None means that the padded total exceeds the limit, so the caller splits the box.
+// The hold total of an accepted node is at most its padded total, so its checked sum does not fail
+// (U256Settlement.hold_total_after_check_matches_exact).
+pub(super) fn accepted_hold_total(
+    lower: &[U256],
+    holds: &[U256],
+    limit: U256,
+) -> Result<Option<U256>, FundingSearchError> {
+    let padded_total = lower
+        .iter()
+        .zip(holds)
+        .try_fold(U256::ZERO, |total, (lo, actual)| {
+            total.checked_add((*lo).max(*actual))
+        });
+    if padded_total.is_none_or(|total| total > limit) {
+        return Ok(None);
+    }
+    sum(holds).map(Some)
+}
+
 pub(super) fn push(stack: &mut Vec<HoldBox>, bounds: HoldBox) -> Result<(), FundingSearchError> {
     stack
         .try_reserve_exact(1)
@@ -156,11 +178,22 @@ fn validate(
     Ok(HoldBox { lower, upper })
 }
 
+// Added by the dev merge of 2026-11-18 (DR-138 item 22, the ruling of 2026-11-24): a relaxed
+// witness without its hold total, which the search computes only for an accepted node.
+struct RelaxedFamilyWitness {
+    assignments: Vec<Vec<Vec<U256>>>,
+    totals: Vec<FundingAssignmentTotals>,
+    holds: Vec<U256>,
+}
+
 fn relaxed_witness(
     problem: FundingFamilyProblem<'_>,
     bounds: &HoldBox,
     limits: FundingFamilyLimits,
-) -> Result<Option<FundingFamilyWitness>, FundingSearchError> {
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22, the ruling of 2026-11-24): the
+    // relaxed witness has no hold total. It was:
+    // `) -> Result<Option<FundingFamilyWitness>, FundingSearchError> {`
+) -> Result<Option<RelaxedFamilyWitness>, FundingSearchError> {
     let n = problem.capacities.len();
     let count = problem.cases.len();
     let mut assignments = Vec::new();
@@ -201,12 +234,20 @@ fn relaxed_witness(
             | FundingBoxFeasibility::LowerDeficit { .. } => return Ok(None),
         }
     }
-    let total_held = sum(&holds)?;
-    Ok(Some(FundingFamilyWitness {
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22, the ruling of 2026-11-24): the hold
+    // total comes only after the padded check of the caller, so a node whose holds sum above
+    // U256::MAX splits instead of failing the search with Overflow. It was:
+    // let total_held = sum(&holds)?;
+    // Ok(Some(FundingFamilyWitness {
+    //     assignments,
+    //     totals,
+    //     holds,
+    //     total_held,
+    // }))
+    Ok(Some(RelaxedFamilyWitness {
         assignments,
         totals,
         holds,
-        total_held,
     }))
 }
 
@@ -284,7 +325,8 @@ pub fn solve_funding_family_feasibility(
         };
         // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the padded total is an exact
         // U256 sum (D1): None means that it exceeds U256::MAX, which exceeds the limit. The u128
-        // sum of u64 values could not overflow.
+        // sum of u64 values could not overflow. After the ruling of 2026-11-24,
+        // `accepted_hold_total` makes the padded check and only then computes the hold total.
         // let padded_total =
         //     bounds
         //         .lower
@@ -296,15 +338,17 @@ pub fn solve_funding_family_feasibility(
         //                 .ok_or(FundingSearchError::Overflow)
         //         })?;
         // if padded_total <= problem.exposure_limit {
-        let padded_total = bounds
-            .lower
-            .iter()
-            .zip(&witness.holds)
-            .try_fold(U256::ZERO, |total, (lo, actual)| {
-                total.checked_add((*lo).max(*actual))
-            });
-        if padded_total.is_some_and(|total| total <= problem.exposure_limit) {
-            return Ok(Some(witness));
+        //     return Ok(Some(witness));
+        // }
+        if let Some(total_held) =
+            accepted_hold_total(&bounds.lower, &witness.holds, problem.exposure_limit)?
+        {
+            return Ok(Some(FundingFamilyWitness {
+                assignments: witness.assignments,
+                totals: witness.totals,
+                holds: witness.holds,
+                total_held,
+            }));
         }
         drop(witness);
         split_hold_box(bounds, &mut stack)?;

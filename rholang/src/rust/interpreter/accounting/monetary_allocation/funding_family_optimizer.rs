@@ -5,7 +5,10 @@ use shared::rust::u256::U256;
 
 // Added by the dev merge of 2026-11-18 (DR-138 item 22): the exact U256 sum.
 use super::checked_amount_sum;
-use super::funding_family::{push, split_hold_box, sum, vector, HoldBox};
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22, the ruling of 2026-11-24): the padded
+// check and the hold total of a node come from `accepted_hold_total`. It was:
+// `use super::funding_family::{push, split_hold_box, sum, vector, HoldBox};`
+use super::funding_family::{accepted_hold_total, push, split_hold_box, vector, HoldBox};
 use super::{
     select_fixed_funding_policy, select_funding_with_unit_fee, FundingAssignmentError,
     FundingAssignmentTotals, FundingBoxProblem, FundingFamilyError, FundingFamilyLimits,
@@ -175,11 +178,22 @@ fn validate(
     Ok((HoldBox { lower, upper }, largest_charge))
 }
 
+// Added by the dev merge of 2026-11-18 (DR-138 item 22, the ruling of 2026-11-24): a relaxed
+// optimum without its hold total, which the search computes only for an accepted node.
+struct RelaxedFamilyAllocation {
+    outcomes: Vec<FundingOutcomeAllocation>,
+    holds: Vec<U256>,
+    resource_priority: FundingFamilyResourcePriority,
+}
+
 fn relaxed_optimum(
     problem: FundingFamilyOptimizationProblem<'_>,
     bounds: &HoldBox,
     limits: FundingFamilyLimits,
-) -> Result<Option<FundingFamilyAllocation>, FundingFamilyError> {
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22, the ruling of 2026-11-24): the
+    // relaxed optimum has no hold total. It was:
+    // `) -> Result<Option<FundingFamilyAllocation>, FundingFamilyError> {`
+) -> Result<Option<RelaxedFamilyAllocation>, FundingFamilyError> {
     let n = problem.capacities.len();
     let count = problem.outcomes.len();
     let mut outcomes = Vec::new();
@@ -242,18 +256,31 @@ fn relaxed_optimum(
         problem.resource_cursor,
         limits,
     )?;
-    let total_held = sum(&holds)?;
-    Ok(Some(FundingFamilyAllocation {
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22, the ruling of 2026-11-24): the hold
+    // total comes only after the comparison and the padded check of the caller, so a node whose
+    // holds sum above U256::MAX is pruned or split instead of failing the search with Overflow.
+    // It was:
+    // let total_held = sum(&holds)?;
+    // Ok(Some(FundingFamilyAllocation {
+    //     outcomes,
+    //     holds,
+    //     total_held,
+    //     resource_priority,
+    // }))
+    Ok(Some(RelaxedFamilyAllocation {
         outcomes,
         holds,
-        total_held,
         resource_priority,
     }))
 }
 
 fn compare(
-    left: &FundingFamilyAllocation,
-    right: &FundingFamilyAllocation,
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22, the ruling of 2026-11-24): the
+    // search compares relaxed optima, which have no hold total. It was:
+    // left: &FundingFamilyAllocation,
+    // right: &FundingFamilyAllocation,
+    left: &RelaxedFamilyAllocation,
+    right: &RelaxedFamilyAllocation,
     fee_cursor: usize,
 ) -> Result<Ordering, FundingFamilyError> {
     let resources = left.resource_priority.compare(&right.resource_priority)?;
@@ -306,7 +333,10 @@ fn search_funding_family(
 ) -> Result<Option<FundingFamilyAllocation>, FundingFamilyError> {
     let mut stack = Vec::new();
     push(&mut stack, root)?;
-    let mut best = None;
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22, the ruling of 2026-11-24): the
+    // incumbent is a relaxed optimum with the hold total of its accepted node. It was:
+    // `let mut best = None;`
+    let mut best: Option<(RelaxedFamilyAllocation, U256)> = None;
     while let Some(bounds) = stack.pop() {
         // Changed by the dev merge of 2026-11-18 (DR-138 item 22): an exact comparison of a U256
         // sum (D1): a sum that exceeds U256::MAX exceeds the limit. The u128 sum of u64 values
@@ -317,14 +347,17 @@ fn search_funding_family(
         let Some(relaxed) = relaxed_optimum(problem, &bounds, limits)? else {
             continue;
         };
-        if let Some(incumbent) = &best {
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22, the ruling of 2026-11-24): the
+        // incumbent sits beside its hold total. It was: `if let Some(incumbent) = &best {`
+        if let Some((incumbent, _)) = &best {
             if compare(&relaxed, incumbent, problem.fee_cursor)? != Ordering::Less {
                 continue;
             }
         }
         // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the padded total is an exact
         // U256 sum (D1): None means that it exceeds U256::MAX, which exceeds the limit. The u128
-        // sum of u64 values could not overflow.
+        // sum of u64 values could not overflow. After the ruling of 2026-11-24,
+        // `accepted_hold_total` makes the padded check and only then computes the hold total.
         // let padded = relaxed.holds.iter().zip(&bounds.lower).try_fold(
         //     0_u128,
         //     |total, (actual, lower)| {
@@ -334,21 +367,25 @@ fn search_funding_family(
         //     },
         // )?;
         // if padded <= problem.exposure_limit {
-        let padded = relaxed
-            .holds
-            .iter()
-            .zip(&bounds.lower)
-            .try_fold(U256::ZERO, |total, (actual, lower)| {
-                total.checked_add((*actual).max(*lower))
-            });
-        if padded.is_some_and(|total| total <= problem.exposure_limit) {
-            best = Some(relaxed);
+        //     best = Some(relaxed);
+        // } else {
+        if let Some(total_held) =
+            accepted_hold_total(&bounds.lower, &relaxed.holds, problem.exposure_limit)?
+        {
+            best = Some((relaxed, total_held));
         } else {
             drop(relaxed);
             split_hold_box(bounds, &mut stack)?;
         }
     }
-    Ok(best)
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22, the ruling of 2026-11-24): the
+    // selected relaxed optimum gets the hold total of its accepted node. It was: `Ok(best)`
+    Ok(best.map(|(relaxed, total_held)| FundingFamilyAllocation {
+        outcomes: relaxed.outcomes,
+        holds: relaxed.holds,
+        total_held,
+        resource_priority: relaxed.resource_priority,
+    }))
 }
 
 pub fn verify_funding_family_allocation(
