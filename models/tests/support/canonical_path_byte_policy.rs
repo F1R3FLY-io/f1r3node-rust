@@ -63,7 +63,12 @@ fn indexed_byte_policy_rejects_invalid_bounds_without_endpoint_substitution() {
         input: &input,
         consumed: 2,
     };
-    for range in [3..2, 0..3, usize::MAX..usize::MAX, 0..usize::MAX] {
+    for range in [
+        std::ops::Range { start: 3, end: 2 },
+        0..3,
+        usize::MAX..usize::MAX,
+        0..usize::MAX,
+    ] {
         assert_eq!(policy.slice(range), None);
     }
     assert_eq!(

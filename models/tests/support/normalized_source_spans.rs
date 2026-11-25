@@ -69,7 +69,9 @@ fn assert_view(
         assert_eq!(contiguous, bytes);
     }
     assert!(view.contiguous_range(0..expected.len() + 1).is_none());
-    assert!(view.contiguous_range(1..0).is_none());
+    assert!(view
+        .contiguous_range(std::ops::Range { start: 1, end: 0 })
+        .is_none());
     assert!(view.contiguous_range(usize::MAX..usize::MAX).is_none());
     let mut reader = view.reader();
     for byte in &bytes {

@@ -382,7 +382,11 @@ fn source_append_refusals_and_empty_ranges_do_not_mutate_storage() {
         arena.append_source(handle, CanonicalSourceSlot(usize::MAX), 0..1),
         Err(CanonicalBytesArenaError::UnknownSource { .. })
     ));
-    for range in [2..1, 0..4, usize::MAX..usize::MAX] {
+    for range in [
+        std::ops::Range { start: 2, end: 1 },
+        0..4,
+        usize::MAX..usize::MAX,
+    ] {
         assert!(matches!(
             arena.append_source(handle, slot, range),
             Err(CanonicalBytesArenaError::SliceOutsideSequence { .. })

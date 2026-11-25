@@ -1017,7 +1017,13 @@ fn selected_borrowed_range_preserves_identity_without_validating_unused_tail() {
     assert_eq!(value.start(), 1);
     assert!(SourceTreeWindow::from_borrowed_range(&bytes, 0..0, 31, usize::MAX).is_some());
     assert!(SourceTreeWindow::from_borrowed_range(&bytes, 1..1, 31, usize::MAX).is_none());
-    for range in [2..1, 0..5, 5..5, usize::MAX..usize::MAX, 0..usize::MAX] {
+    for range in [
+        std::ops::Range { start: 2, end: 1 },
+        0..5,
+        5..5,
+        usize::MAX..usize::MAX,
+        0..usize::MAX,
+    ] {
         assert!(SourceTreeWindow::from_borrowed_range(&bytes, range, 31, 0).is_none());
     }
 }
@@ -1127,7 +1133,11 @@ fn trimmed_exports_release_excluded_composed_roots() {
     assert_eq!(exported.start, 0);
     assert_eq!(exported.root.as_ref().unwrap().len, 4);
     assert!(root.trimmed_subview(0..12).unwrap().shares_root_with(&root));
-    for range in [8..4, 0..13, usize::MAX..usize::MAX] {
+    for range in [
+        std::ops::Range { start: 8, end: 4 },
+        0..13,
+        usize::MAX..usize::MAX,
+    ] {
         assert!(root.trimmed_subview(range).is_none());
     }
     let empty = root.trimmed_subview(6..6).unwrap();

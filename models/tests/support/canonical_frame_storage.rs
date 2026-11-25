@@ -3662,7 +3662,13 @@ fn source_forward_refusals_preserve_logical_state_and_registered_source() {
             .edge(LocatedPathByte::in_source(byte, 17, 101 + offset))
             .unwrap();
     }
-    for range in [0..0, 2..7, 3..2, 0..8, usize::MAX..usize::MAX] {
+    for range in [
+        0..0,
+        2..7,
+        std::ops::Range { start: 3, end: 2 },
+        0..8,
+        usize::MAX..usize::MAX,
+    ] {
         let before = (
             actual.current,
             actual.restore.clone(),
