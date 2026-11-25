@@ -16,6 +16,7 @@ use rspace_plus_plus::rspace::state::import_session::{
     StateImportError, StateImportPage, StateImportPublicationMode, StateImportPublicationWitness,
     StateImportSession, StateImportSpec,
 };
+use rspace_plus_plus::rspace::state::rspace_exporter::StateTransferFormat;
 use rspace_plus_plus::rspace::state::rspace_importer::RSpaceImporter;
 use tokio::sync::mpsc;
 
@@ -285,18 +286,29 @@ pub async fn stream<T: TupleSpaceRequesterOps + Send>(
     let state_hash = Blake2b256Hash::from_bytes(
         proto_util::post_state_hash(&approved_block.candidate.block).to_vec(),
     );
-    let start_request = vec![(state_hash.clone(), None)];
     let spec = StateImportSpec::new(
         [state_hash.clone()],
         StateImportPublicationMode::Activate(state_hash.clone()),
     )?;
     let session = state_importer.begin_import(spec)?;
+    let (cursor_protocol, start_request) = match state_importer.transfer_format() {
+        StateTransferFormat::DagStreamV1 => (
+            StoreItemsCursorProtocol::DagStream,
+            session
+                .resume_path()
+                .unwrap_or_else(|| vec![(state_hash.clone(), None)]),
+        ),
+        StateTransferFormat::LegacyRadix => (
+            StoreItemsCursorProtocol::AuthenticatedTerminal,
+            vec![(state_hash.clone(), None)],
+        ),
+    };
     let mut processor = TupleSpaceStreamProcessor::new(
         request_ops,
         session,
         state_hash,
         start_request,
-        StoreItemsCursorProtocol::AuthenticatedTerminal,
+        cursor_protocol,
     );
     let max_request_timeout = Duration::from_secs(128);
 

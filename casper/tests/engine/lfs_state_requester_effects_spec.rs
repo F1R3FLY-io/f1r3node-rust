@@ -14,11 +14,13 @@ use models::rust::casper::protocol::casper_message::{
 };
 use prost::bytes::Bytes;
 use rspace_plus_plus::rspace::hashing::blake2b256_hash::Blake2b256Hash;
+use rspace_plus_plus::rspace::shared::trie_exporter::dag_transfer_cursor;
 use rspace_plus_plus::rspace::state::import_session::{
     SealedStateImport, StateImportActivation, StateImportError, StateImportPage,
     StateImportPageReceipt, StateImportPublication, StateImportPublicationMode,
     StateImportPublicationWitness, StateImportSession, StateImportSpec,
 };
+use rspace_plus_plus::rspace::state::rspace_exporter::StateTransferFormat;
 use rspace_plus_plus::rspace::state::rspace_importer::RSpaceImporter;
 use shared::rust::ByteVector;
 use tokio::sync::mpsc;
@@ -104,6 +106,24 @@ fn message(
     }
 }
 
+fn dag_cursor(position: u64) -> StatePartPath { dag_transfer_cursor(&history_hash_1(), position) }
+
+fn dag_page(
+    start_path: StatePartPath,
+    last_path: StatePartPath,
+    page: &'static [u8],
+) -> StoreItemsMessage {
+    let terminal = start_path == last_path;
+    StoreItemsMessage {
+        start_path,
+        last_path,
+        history_items: vec![(history_hash_1(), Bytes::from_static(page))],
+        data_items: Vec::new(),
+        cursor_protocol: StoreItemsCursorProtocol::DagStream,
+        terminal,
+    }
+}
+
 fn injected(error: &'static str) -> StateImportError {
     StateImportError::InternalInvariant(error.to_string())
 }
@@ -129,6 +149,8 @@ struct ImportObservations {
 struct MockRSpaceImporter {
     observations: Arc<Mutex<ImportObservations>>,
     failures: Arc<Mutex<FailureInjection>>,
+    transfer_format: StateTransferFormat,
+    resume_path: Option<StatePartPath>,
 }
 
 impl MockRSpaceImporter {
@@ -136,11 +158,23 @@ impl MockRSpaceImporter {
         Self {
             observations: Arc::new(Mutex::new(ImportObservations::default())),
             failures: Arc::new(Mutex::new(failures)),
+            transfer_format: StateTransferFormat::LegacyRadix,
+            resume_path: None,
+        }
+    }
+
+    fn durable(resume_path: Option<StatePartPath>) -> Self {
+        Self {
+            transfer_format: StateTransferFormat::DagStreamV1,
+            resume_path,
+            ..Self::new(FailureInjection::default())
         }
     }
 }
 
 impl RSpaceImporter for MockRSpaceImporter {
+    fn transfer_format(&self) -> StateTransferFormat { self.transfer_format }
+
     fn begin_import(
         &self,
         spec: StateImportSpec,
@@ -152,6 +186,7 @@ impl RSpaceImporter for MockRSpaceImporter {
             .push(spec.clone());
         Ok(Box::new(MockOpenImport {
             spec,
+            resume_path: self.resume_path.clone(),
             observations: Arc::clone(&self.observations),
             failures: Arc::clone(&self.failures),
         }))
@@ -167,12 +202,15 @@ impl RSpaceImporter for MockRSpaceImporter {
 
 struct MockOpenImport {
     spec: StateImportSpec,
+    resume_path: Option<StatePartPath>,
     observations: Arc<Mutex<ImportObservations>>,
     failures: Arc<Mutex<FailureInjection>>,
 }
 
 impl StateImportSession for MockOpenImport {
     fn spec(&self) -> &StateImportSpec { &self.spec }
+
+    fn resume_path(&self) -> Option<StatePartPath> { self.resume_path.clone() }
 
     fn validate_and_stage_page(
         &mut self,
@@ -263,7 +301,7 @@ impl SealedStateImport for MockSealedImport {
 }
 
 struct MockTupleSpaceRequesterOps {
-    requests: mpsc::UnboundedSender<(StatePartPath, i32)>,
+    requests: mpsc::UnboundedSender<(StatePartPath, i32, StoreItemsCursorProtocol)>,
     fail_request: Arc<AtomicBool>,
 }
 
@@ -275,22 +313,18 @@ impl TupleSpaceRequesterOps for MockTupleSpaceRequesterOps {
         page_size: i32,
         cursor_protocol: StoreItemsCursorProtocol,
     ) -> Result<(), CasperError> {
-        assert_eq!(
-            cursor_protocol,
-            StoreItemsCursorProtocol::AuthenticatedTerminal
-        );
         if self.fail_request.load(Ordering::Acquire) {
             return Err(CasperError::StreamError(REQUEST_FAILURE.to_string()));
         }
         self.requests
-            .send((path.clone(), page_size))
+            .send((path.clone(), page_size, cursor_protocol))
             .map_err(|_| CasperError::StreamError("request observer closed".to_string()))
     }
 }
 
 struct Harness {
     responses: mpsc::Sender<StoreItemsMessage>,
-    requests: mpsc::UnboundedReceiver<(StatePartPath, i32)>,
+    requests: mpsc::UnboundedReceiver<(StatePartPath, i32, StoreItemsCursorProtocol)>,
     stream_items: mpsc::UnboundedReceiver<Result<ST<StatePartPath>, CasperError>>,
     observations: Arc<Mutex<ImportObservations>>,
     task: tokio::task::JoinHandle<()>,
@@ -306,9 +340,23 @@ impl Harness {
         failures: FailureInjection,
         fail_request: bool,
     ) -> Result<Self, CasperError> {
+        Self::with_importer(timeout, MockRSpaceImporter::new(failures), fail_request).await
+    }
+
+    async fn durable(
+        timeout: Duration,
+        resume_path: Option<StatePartPath>,
+    ) -> Result<Self, CasperError> {
+        Self::with_importer(timeout, MockRSpaceImporter::durable(resume_path), false).await
+    }
+
+    async fn with_importer(
+        timeout: Duration,
+        importer: MockRSpaceImporter,
+        fail_request: bool,
+    ) -> Result<Self, CasperError> {
         let (response_tx, response_rx) = mpsc::channel(16);
         let (request_tx, request_rx) = mpsc::unbounded_channel();
-        let importer = MockRSpaceImporter::new(failures);
         let observations = Arc::clone(&importer.observations);
         let stream = lfs_tuple_space_requester::stream(
             &approved_block(),
@@ -342,10 +390,32 @@ impl Harness {
     }
 
     async fn next_request(&mut self) -> (StatePartPath, i32) {
+        let (path, page_size, cursor_protocol) = self.next_request_with_protocol().await;
+        assert_eq!(
+            cursor_protocol,
+            StoreItemsCursorProtocol::AuthenticatedTerminal
+        );
+        (path, page_size)
+    }
+
+    async fn next_request_with_protocol(
+        &mut self,
+    ) -> (StatePartPath, i32, StoreItemsCursorProtocol) {
         tokio::time::timeout(Duration::from_secs(1), self.requests.recv())
             .await
             .expect("request timeout")
             .expect("request channel closed")
+    }
+
+    async fn remaining_requests(&mut self) -> Vec<(StatePartPath, i32, StoreItemsCursorProtocol)> {
+        let mut remaining = Vec::new();
+        while let Some(request) = tokio::time::timeout(Duration::from_secs(1), self.requests.recv())
+            .await
+            .expect("the request channel stayed open after the stream ended")
+        {
+            remaining.push(request);
+        }
+        remaining
     }
 
     async fn next_item(&mut self) -> Result<ST<StatePartPath>, CasperError> {
@@ -740,5 +810,223 @@ mod tests {
             .await
             .expect("resend state")
             .is_finished());
+    }
+
+    #[tokio::test]
+    async fn a_durable_requester_sends_only_the_dag_stream_protocol() {
+        let mut harness = Harness::durable(Duration::from_secs(60), None)
+            .await
+            .expect("create stream");
+        let mut requests = Vec::with_capacity(2);
+        requests.push(harness.next_request_with_protocol().await);
+        assert!(!harness
+            .next_item()
+            .await
+            .expect("initial state")
+            .is_finished());
+
+        harness
+            .send(dag_page(dag_cursor(0), dag_cursor(3), b"objects 0 to 2"))
+            .await;
+        requests.push(harness.next_request_with_protocol().await);
+        assert!(!harness.next_item().await.expect("page state").is_finished());
+
+        harness
+            .send(dag_page(dag_cursor(3), dag_cursor(3), b"end of the stream"))
+            .await;
+        assert!(harness
+            .next_item()
+            .await
+            .expect("final state")
+            .is_finished());
+        harness.assert_no_request().await;
+
+        assert_eq!(
+            requests,
+            vec![
+                (
+                    dag_cursor(0),
+                    PAGE_SIZE,
+                    StoreItemsCursorProtocol::DagStream
+                ),
+                (
+                    dag_cursor(3),
+                    PAGE_SIZE,
+                    StoreItemsCursorProtocol::DagStream
+                ),
+            ],
+            "a durable requester must request every page under the DAG stream protocol"
+        );
+        let observed = harness.observations.lock().expect("observation lock");
+        let staged = observed
+            .staged_pages
+            .iter()
+            .map(|page| {
+                (
+                    page.start_path.clone(),
+                    page.advertised_next_path.clone(),
+                    page.history_items.clone(),
+                    page.data_items.len(),
+                )
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(staged, vec![
+            (
+                dag_cursor(0),
+                dag_cursor(3),
+                vec![(history_hash_1(), b"objects 0 to 2".to_vec())],
+                0
+            ),
+            (
+                dag_cursor(3),
+                dag_cursor(3),
+                vec![(history_hash_1(), b"end of the stream".to_vec())],
+                0
+            ),
+        ]);
+        assert_eq!((observed.seal_count, observed.publish_count), (1, 1));
+        assert_eq!(observed.activations, vec![history_hash_1()]);
+    }
+
+    #[tokio::test]
+    async fn a_durable_requester_never_falls_back_after_a_refusal() {
+        let mut harness = Harness::durable(Duration::from_millis(30), None)
+            .await
+            .expect("create stream");
+        assert_eq!(
+            harness.next_request_with_protocol().await,
+            (
+                dag_cursor(0),
+                PAGE_SIZE,
+                StoreItemsCursorProtocol::DagStream
+            ),
+            "a durable requester must open with the DAG stream protocol"
+        );
+        assert!(!harness
+            .next_item()
+            .await
+            .expect("initial state")
+            .is_finished());
+
+        let (resent_path, resent_page_size, resent_protocol) =
+            harness.next_request_with_protocol().await;
+        assert_eq!(
+            resent_protocol,
+            StoreItemsCursorProtocol::DagStream,
+            "the requester sent a legacy protocol after a refusal"
+        );
+        assert_eq!((resent_path, resent_page_size), (dag_cursor(0), PAGE_SIZE));
+
+        harness
+            .send(message(
+                history_path_1(),
+                history_path_1(),
+                history_1(),
+                data_1(),
+            ))
+            .await;
+        let refusal = loop {
+            match harness.next_item().await {
+                Ok(state) => assert!(!state.is_finished()),
+                Err(refusal) => break refusal,
+            }
+        };
+        assert!(
+            matches!(
+                &refusal,
+                CasperError::RuntimeError(reason)
+                    if reason.contains("requested DagStream, received AuthenticatedTerminal")
+            ),
+            "a response under the legacy protocol must be refused, found {refusal:?}"
+        );
+        for (_, _, cursor_protocol) in harness.remaining_requests().await {
+            assert_eq!(
+                cursor_protocol,
+                StoreItemsCursorProtocol::DagStream,
+                "the requester sent a legacy protocol after a refusal"
+            );
+        }
+        let observed = harness.observations.lock().expect("observation lock");
+        assert!(
+            observed.staged_pages.is_empty(),
+            "a response under another protocol must be refused before staging"
+        );
+        assert_eq!((observed.seal_count, observed.publish_count), (0, 0));
+    }
+
+    #[tokio::test]
+    async fn a_durable_requester_starts_at_the_resume_path() {
+        let resume_path = dag_cursor(5);
+        let mut harness = Harness::durable(Duration::from_secs(60), Some(resume_path.clone()))
+            .await
+            .expect("create stream");
+        assert_eq!(
+            harness.next_request_with_protocol().await,
+            (
+                resume_path.clone(),
+                PAGE_SIZE,
+                StoreItemsCursorProtocol::DagStream
+            ),
+            "a durable requester must start at the resume path of its session"
+        );
+        assert!(!harness
+            .next_item()
+            .await
+            .expect("initial state")
+            .is_finished());
+        harness.assert_no_request().await;
+
+        harness
+            .send(dag_page(dag_cursor(0), dag_cursor(2), b"objects 0 to 1"))
+            .await;
+        harness.assert_no_request().await;
+        assert!(
+            harness
+                .observations
+                .lock()
+                .expect("observation lock")
+                .staged_pages
+                .is_empty(),
+            "a page before the resume path was not requested and must not be staged"
+        );
+
+        harness
+            .send(dag_page(
+                resume_path.clone(),
+                dag_cursor(9),
+                b"objects 5 to 8",
+            ))
+            .await;
+        assert_eq!(
+            harness.next_request_with_protocol().await,
+            (
+                dag_cursor(9),
+                PAGE_SIZE,
+                StoreItemsCursorProtocol::DagStream
+            )
+        );
+        assert!(!harness.next_item().await.expect("page state").is_finished());
+
+        harness
+            .send(dag_page(dag_cursor(9), dag_cursor(9), b"end of the stream"))
+            .await;
+        assert!(harness
+            .next_item()
+            .await
+            .expect("final state")
+            .is_finished());
+
+        let observed = harness.observations.lock().expect("observation lock");
+        assert_eq!(observed.begun_specs.len(), 1);
+        assert_eq!(
+            observed
+                .staged_pages
+                .iter()
+                .map(|page| page.start_path.clone())
+                .collect::<Vec<_>>(),
+            vec![resume_path, dag_cursor(9)]
+        );
+        assert_eq!((observed.seal_count, observed.publish_count), (1, 1));
+        assert_eq!(observed.activations, vec![history_hash_1()]);
     }
 }

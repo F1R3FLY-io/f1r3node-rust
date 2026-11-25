@@ -1956,18 +1956,25 @@ impl StoreItemsMessage {
             }
             StoreItemsCursorProtocol::AuthenticatedTerminal
             | StoreItemsCursorProtocol::DagStream => {
+                let protocol_name = match response_protocol {
+                    StoreItemsCursorProtocol::AuthenticatedTerminal => "authenticated",
+                    StoreItemsCursorProtocol::DagStream => "DAG stream",
+                    StoreItemsCursorProtocol::LegacyEmptyTerminal
+                    | StoreItemsCursorProtocol::Unspecified
+                    | StoreItemsCursorProtocol::Unknown(_) => {
+                        unreachable!("only protocols 2 and 3 share the start-repeating cursor rule")
+                    }
+                };
                 if self.terminal {
                     if self.last_path != self.start_path {
-                        return Err(
-                            "authenticated terminal response must repeat startPath as lastPath"
-                                .to_string(),
-                        );
+                        return Err(format!(
+                            "{protocol_name} terminal response must repeat startPath as lastPath"
+                        ));
                     }
                 } else if self.last_path.is_empty() || self.last_path == self.start_path {
-                    return Err(
-                        "authenticated non-terminal response must carry a distinct continuation cursor"
-                            .to_string(),
-                    );
+                    return Err(format!(
+                        "{protocol_name} non-terminal response must carry a distinct continuation cursor"
+                    ));
                 }
                 Ok(self.last_path.clone())
             }
@@ -2961,9 +2968,9 @@ mod tests {
             let refusal = response(dag_stream, forged_last_path, true)
                 .canonical_advertised_next_path(dag_stream)
                 .expect_err("a terminal DAG stream response must repeat startPath as lastPath");
-            assert!(
-                refusal.contains("must repeat startPath as lastPath"),
-                "unexpected refusal of a terminal DAG stream response: {refusal}"
+            assert_eq!(
+                refusal, "DAG stream terminal response must repeat startPath as lastPath",
+                "unexpected refusal of a terminal DAG stream response"
             );
         }
 
@@ -2976,11 +2983,29 @@ mod tests {
             let refusal = response(dag_stream, forged_continuation, false)
                 .canonical_advertised_next_path(dag_stream)
                 .expect_err("a non-terminal DAG stream response must carry a distinct cursor");
-            assert!(
-                refusal.contains("must carry a distinct continuation cursor"),
-                "unexpected refusal of a non-terminal DAG stream response: {refusal}"
+            assert_eq!(
+                refusal,
+                "DAG stream non-terminal response must carry a distinct continuation cursor",
+                "unexpected refusal of a non-terminal DAG stream response"
             );
         }
+
+        let authenticated = StoreItemsCursorProtocol::AuthenticatedTerminal;
+        let refusal = response(authenticated, Vec::new(), true)
+            .canonical_advertised_next_path(authenticated)
+            .expect_err("a terminal authenticated response must repeat startPath as lastPath");
+        assert_eq!(
+            refusal, "authenticated terminal response must repeat startPath as lastPath",
+            "the authenticated terminal refusal text changed"
+        );
+        let refusal = response(authenticated, start_path.clone(), false)
+            .canonical_advertised_next_path(authenticated)
+            .expect_err("a non-terminal authenticated response must carry a distinct cursor");
+        assert_eq!(
+            refusal,
+            "authenticated non-terminal response must carry a distinct continuation cursor",
+            "the authenticated non-terminal refusal text changed"
+        );
 
         for (requested, answered) in [
             (dag_stream, StoreItemsCursorProtocol::LegacyEmptyTerminal),

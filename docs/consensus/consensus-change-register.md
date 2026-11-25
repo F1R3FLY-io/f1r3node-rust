@@ -6353,6 +6353,74 @@ from an empty cursor. Explicit V1 alone accepts the legacy empty terminal, while
 terminal cursor to equal the requested start cursor. In both epochs the transport claim must equal
 the importer-authenticated staging receipt before the session advances.
 
+Cursor epoch V3, 2026-11-25: protobuf value 3 (`STORE_ITEMS_CURSOR_PROTOCOL_DAG_STREAM`,
+`models/src/main/protobuf/CasperMessage.proto:435`) carries the durable store's DAG transfer
+stream. It adds no field, and the V1 and V2 request and response bytes are unchanged
+(`models/src/rust/casper/protocol/casper_message.rs:2729`). The epochs a node serves follow its
+exporter's `transfer_format()`: `LegacyRadix` by default
+(`rspace++/src/rspace/state/rspace_exporter.rs:33`), `DagStreamV1` for the durable exporter
+(`rspace++/src/rspace/history/durable_history_repository.rs:524`). Admission (`validate_request`,
+`casper/src/rust/engine/state_export_admission.rs:54-136`) matches the pair (format, epoch).
+`LegacyRadix` admits V1 and V2 with their existing bounds (:70-98). `DagStreamV1` admits V3 alone,
+with `skip` 0, `take` between 1 and 1,024 (:64-68, :99-110), and a start path that
+`parse_dag_transfer_cursor` accepts (:111; `rspace++/src/rspace/shared/trie_exporter.rs:212-261`):
+the 32-byte root alone (position 0), or the root followed by one 32-byte position component made
+of 24 zero bytes and a non-zero big-endian `u64`, with no child index on either component. Every
+other pair is refused as not served by this node (:113-120, text at :46-52): a legacy exporter
+refuses V3 at admission, and its default `get_transfer_page` would refuse with `BackendMismatch` if
+it were reached (`rspace_exporter.rs:35-40`); a durable exporter refuses V1 and V2 the same way.
+Admission runs before the export gate and the verified-root check
+(`casper/src/rust/engine/running.rs:582-592`), and a refused request returns from the handler before
+`stream_message_to_peer` (:654-656), so the requester receives no answer; an LMDB node and a durable
+node therefore cannot transfer state to each other under any epoch. A V3 root must be in the
+verified-root catalog, as for V1 and V2 (`require_verified_root`,
+`state_export_admission.rs:138-149`, called at `running.rs:592`).
+
+An admitted V3 request is answered by `dag_stream_response` (`state_export_admission.rs:151-173`),
+which `running.rs:594-595` selects by format in place of the radix export. It takes one page from
+the exporter's `get_transfer_page` for the start cursor; the durable exporter bounds a page at 1,024
+objects and 64 MiB (`durable_history_repository.rs:272-273`), and a page is terminal exactly when it
+advances the stream by no object (:320-336). The response carries exactly one history item, keyed by
+the root with the page bytes as its value, no data item, epoch V3, the terminal flag, and as
+`lastPath` the exporter's next cursor, or the start cursor itself when the page is terminal
+(`state_export_admission.rs:161-164`), whatever the `take`. The existing response budget
+(`validate_response`, :175-196) and the transport call (`running.rs:647-656`) apply unchanged.
+
+A joining node chooses its epoch from its importer's `transfer_format()`
+(`casper/src/rust/engine/lfs_tuple_space_requester.rs:294-305`): `LegacyRadix` by default
+(`rspace++/src/rspace/state/rspace_importer.rs:15`), `DagStreamV1` for the durable importers
+(`durable_history_repository.rs:601`, `:636`). Under `DagStreamV1` it requests V3, starting at the
+import session's `resume_path()`, which is the staged frontier of an interrupted import
+(`durable_history_repository.rs:695-700`), or at `[(root, None)]` when the session has none; under
+`LegacyRadix` it requests V2 from `[(root, None)]` as before. The epoch is fixed for the whole
+import: the stream processor receives it once (`lfs_tuple_space_requester.rs:306-312`), and every
+request and every resend after an idle timeout uses it (:171-178, :363-368). A response under
+another epoch, or a V3 response whose cursor shape is malformed, is refused by
+`canonical_advertised_next_path` before anything is staged (`lfs_tuple_space_requester.rs:194-196`;
+`casper_message.rs:1932-1937`, :1957-1980). The refusal ends the import stream with an error, and
+the requester has no path that falls back to V1 or V2. V3 uses V2's cursor-shape rule (a terminal
+response repeats `startPath` as `lastPath`; a non-terminal response carries a distinct, non-empty
+continuation), with refusal texts that name the DAG stream (:1971, :1976); the V2 texts are
+unchanged.
+
+For V3 the staging receipt binds the terminal claim, not the advertised cursor. The durable importer
+accepts exactly one history item, keyed by the import root, no data item, and a start cursor at its
+staged frontier (`durable_history_repository.rs:712-732`); unlike the radix importer
+(`rspace++/src/rspace/state/instances/rspace_importer_store.rs:158`), it does not compare the
+advertised `lastPath` with its own next cursor. The requester refuses a response whose terminal
+claim differs from the receipt (`lfs_tuple_space_requester.rs:224-229`) and continues from the
+receipt's cursor, never from the advertised one (:231-232). V3 changes no canonical Rholang protobuf
+or bincode bytes, block or event hash, post-state root, or metering; like V1 and V2 it is
+peer-transfer and availability behaviour outside valid consensus execution. Its executable
+specification is `each_backend_serves_only_its_own_protocols`,
+`a_dag_stream_request_needs_a_dag_cursor_and_no_skip` and
+`a_dag_stream_response_carries_one_page_and_the_next_cursor` (`state_export_admission.rs:429`, :501,
+:555); `a_durable_requester_sends_only_the_dag_stream_protocol`,
+`a_durable_requester_never_falls_back_after_a_refusal` and
+`a_durable_requester_starts_at_the_resume_path`
+(`casper/tests/engine/lfs_state_requester_effects_spec.rs:816`, :892, :958); and
+`dag_stream_terminal_response_must_repeat_the_start_path` (`casper_message.rs:2949`).
+
 For valid states, this checkpoint changes no canonical Rholang protobuf or bincode bytes, block or
 event hash, COMM order, spatial verdict, match bindings, post-state root, or metering. The typed
 physical key and verified-root catalog are local storage metadata. Relative to the former fail-open
