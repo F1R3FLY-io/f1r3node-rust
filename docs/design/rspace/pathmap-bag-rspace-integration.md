@@ -3218,6 +3218,379 @@ identity suffix would still assign different complete RhoPath prefixes to equal 
 That repair must be channel-specific; the public reversible canonical-path codec must continue to
 round-trip root metadata.
 
+## RhoPath key grammar as a semantic-profile parameter
+
+This section records the design that makes the RhoPath key grammar a parameter of the semantic
+profile of an RSpace store, and it quotes the owner's answers to the three questions of the
+key-grammar design, Q1 to Q3 (pgmcp artifact 1763). It changes no code. Part of the design is in
+the code at commit `7d129631a`, the base of this section; the rest is planned by the leaves
+`rspace-key-grammar-*` of task 6021, a leaf being a tracker task without subtasks. Every statement
+below says whether it describes landed code or a plan, and every planned part names the leaf that
+adds it. Line numbers are those of commit `7d129631a`. A bare file name such as `startup.rs`
+names the file in `rspace++/src/rspace/persistence/durable/`; `semantic.rs`, `manifest.rs`,
+`mutation.rs` and `object.rs` are in `rspace++/src/rspace/persistence/`, and `rho_path.rs`,
+`hot_store.rs`, `data_index.rs`, `record_index.rs`, `receive_accelerator.rs`, `rspace.rs`,
+`replay_rspace.rs` and `reporting_rspace.rs` are in `rspace++/src/rspace/`.
+
+The design follows from the outcome of pgmcp experiment 487 (2026-11-12), which
+[Channel identity per key profile](#channel-identity-per-key-profile) records: by the
+experiment's pre-registered rule, the key grammar becomes a parameter of the store's semantic
+profile, and the choice between the grammars is made at cutover with a workload benchmark. The
+[cutover benchmark protocol](../pathmap/rhopath-grammar-cutover-comparison-protocol.md)
+pre-registers that benchmark; its decision rule is pgmcp experiment 489.
+
+### Key-grammar terms
+
+| Term | Meaning in this section |
+|---|---|
+| Key grammar | The rules by which a store builds the byte keys under which it files data, continuations and joins, and by which it parses and validates those keys. |
+| RhoPathV1, RhoPathV2 | The two key grammars, both in `rho_path.rs`. Every RhoPathV1 key begins with the four bytes `RHP\x01` and every RhoPathV2 key with `RHP\x02`, so no byte string is a key of both (Rocq theorem `v1_v2_domains_are_prefix_disjoint`, `formal/rocq/stack_safe_pda/theories/RhoPathV2.v`). RhoPathV1 frames a channel's identity bytes, and in a datum key also its structure bytes; RhoPathV2 frames the channel's RCI2 image. |
+| Frame | The self-delimiting form of a byte string inside a key, defined below the table. |
+| Semantic profile | The identifier of the types and encodings of a store's state: the trait `SemanticProfile` (`semantic.rs` 56), which names four value types (channel, pattern, datum, continuation) and a 16-byte `ID`. |
+| Profile ID | The `ID` of a profile, a `SemanticProfileId` of 16 bytes, for example the ASCII bytes `RSpace.Rust.V1` followed by two zero bytes. |
+| Durable store | The store of the durable backend: a PathMap DAG store in one directory, with a catalog, a write-ahead log (WAL) and content-addressed objects. |
+| Catalog slot | `CatalogSlotV1` (`catalog.rs` 124), the record that names a durable store's current state; it holds the store's profile ID. |
+| Semantic manifest | `SemanticStateManifestV1` (`manifest.rs` 129), the object that names one state by its schema epoch, its profile ID, the roots of its three namespaces (data, continuations, joins) and an optional legacy history root. |
+| Durable state root | `DurableStateRootV1` (`state_root.rs` 18), the BLAKE2b-256 digest of a state's semantic manifest. The Rocq model calls this identity version `DirectManifestV1` (`formal/rocq/stack_safe_pda/theories/RSpaceDirectManifestIdentity.v`). |
+| LMDB history root | The root of the radix history that RSpace keeps in LMDB mode. |
+| Hot store | RSpace's in-memory store (`hot_store.rs`) with its indexes: the data index, the record stores of continuations and joins, and the receive accelerator. Its journal holds the key of every entry that a step changes. |
+| `KG` | The type parameter that names the key grammar of a component (planned). |
+| Monomorphization | The compiler's instantiation of generic code once per type argument: a component with the parameter `KG` is compiled once for RhoPathV1 and once for RhoPathV2, and its calls into the grammar are resolved at compile time. |
+| Landed, planned | Landed: in the code at commit `7d129631a`. Planned: added by the named leaf, which has not landed at that commit. |
+
+Keys of both grammars are concatenations of fixed bytes and frames. For a byte string
+$`x = x_1 x_2 \cdots x_n`$, writing bytes in hexadecimal and concatenation as juxtaposition,
+
+```math
+\operatorname{frame}(x) = e(x_1)\, e(x_2) \cdots e(x_n)\ \mathtt{00}\ \mathtt{00},
+\qquad
+e(b) =
+\begin{cases}
+\mathtt{00}\ \mathtt{FF} & \text{if } b = \mathtt{00},\\
+b & \text{otherwise.}
+\end{cases}
+```
+
+Every zero byte of $`x`$ is followed by `FF` inside the frame, so the first `00 00` of a frame is
+its end: a frame delimits itself, and a parser reads a key from left to right without length
+fields (`append_frame`, `rho_path.rs` 2195).
+
+### The owner's answers to the key-grammar questions
+
+This section lands after the owner answered Q1 to Q3, on 2026-11-17. Each answer is quoted exactly,
+with the pgmcp record that holds it.
+
+**Q1, the layout of the RhoPathV2 datum key.** Option (a) of the question makes the RhoPathV2
+datum key the frame of the channel's RCI2 image followed by the datum-relative bytes of RhoPathV1.
+The owner first wrote, on 2026-11-17:
+
+> "(a) sounds good so long as there are no issues mixing V1 and V2."
+
+Asked in the refined questions of 2026-11-17 to confirm option (a), the owner answered:
+
+> "yes"
+
+Records: pgmcp memory entities `c4131/ruling/2026-11-17-answers-3-5-6-7` (the first answer) and
+`c4131/ruling/2026-11-23-refined-answers` (the confirmation). Leaf 14394 landed the layout (commit
+`3d50ab9b5`); [Datum keys of the two grammars](#datum-keys-of-the-two-grammars) shows it. The design
+meets the condition of the first answer by never mixing the grammars: a store holds the keys of
+one grammar only, the grammar that its profile ID names
+([One grammar per store, chosen once](#one-grammar-per-store-chosen-once)).
+
+**Q2, the persisted profile ID `RSpace.Rust.V2`.** Option (a) of the refined question reads
+"Approve the ID RSpace.Rust.V2, and allow a V2 store to be created whenever the creating code asks
+for one, in every build." Under it a store that nobody asks for is a V1 store, and the owner
+chooses between V1 and V2 at the cutover go-ahead (task 14443; stop points 6021 and 7936), after
+the cutover benchmark (pgmcp experiment 489) has measured both. The owner's answer, of 2026-11-17:
+
+> "go with the recommendation, (a)"
+
+Record: pgmcp memory entity `c4131/ruling/2026-11-23-refined-answers`. Earlier, on 2026-11-12,
+answering question Q2 of an earlier list (pgmcp artifact 1731), the owner had written:
+
+> "For Q2, wait for the numbers, but IIRC V2 is where all the research has been directed so it will likely be superior to V1."
+
+Record: pgmcp memory entity `c4131/ruling/2026-11-12-answers-Q1-Q11`.
+
+**Q3, criterion 954 of task 6021.** Criterion 954 of task 6021
+(`rhopath-v2-rci2-activation-bridge`) is the V1/V2 lifecycle differential, and the fourth
+activation condition of register entry CBR-053 asks for the same kind of differential. Q3 asked
+the owner to approve four amendments: (1) the criterion's test moves to two Rholang tests,
+`cargo://rholang/tests/rho_path_v2_lifecycle.rs` (Rholang runtime with LMDB history) and
+`cargo://rholang/tests/rho_path_v2_durable_lifecycle.rs` (durable backend); (2) "post-state roots"
+becomes "LMDB-history post-state roots; on the durable backend, identical decoded state content and
+equal play/replay roots within each profile"; (3) the criterion adds "for channels equal as Par but
+different in legacy bytes, V2 follows Par equality; a V1 divergence is recorded as a V1 defect";
+(4) CBR-053's fourth condition is reworded the same way. The owner's answer, of 2026-11-17:
+
+> "Go with recommendation, (a)."
+
+Records: pgmcp memory entity `c4131/ruling/2026-11-17-answers-3-5-6-7` and decision receipt 730 on
+task 6021 (2026-11-17T03:35:35Z). The receipt applies amendments 1 to 3 to the tracker, splitting
+the criterion into `criterion-954` (the LMDB-history test) and `criterion-954-durable` (the durable
+test), and assigns amendment 4, a change of the register's wording, to this section's leaf; the
+register's entry CBR-053 states the reworded condition in its paragraph of 2026-11-25.
+
+### Datum keys of the two grammars
+
+For a channel $`c`$ and a datum record $`d`$ whose value is $`a`$, let $`\sigma(v)`$ and
+$`\iota(v)`$ be the structure and identity bytes of a value $`v`$ (`rho_path_structure` and
+`rho_path_identity` of `RhoPathEncode`), let $`\delta(d)`$ be the canonical encoding of the datum
+record (`encode_datum`, `rspace++/src/rspace/serializers/serializers.rs` 259), and let
+$`\operatorname{RCI2}(c)`$ be the channel's RCI2 image. The two grammars give the datum these
+keys; at commit `7d129631a` the data index files it under the first, and under the V2 profile it
+will file it under the second (leaf 14399):
+
+```text
+RhoPathV1 datum key:   RHP 01 │ 01 │ frame(σ(c)) frame(ι(c)) │ frame(σ(a)) δ(d)
+RhoPathV2 datum key:   RHP 02 │ 01 │ frame(RCI2(c))          │ frame(σ(a)) δ(d)
+                       magic    kind channel part              datum-relative bytes
+```
+
+Legend: `RHP 01` and `RHP 02` are the four magic bytes, the ASCII letters `RHP` followed by the
+version byte; `01` is the datum kind; `│` separates the parts and is not a byte of the key;
+`frame` is defined above; the last field, $`\delta(d)`$, is not framed, because the end of the key
+delimits it. The datum-relative bytes are `RhoPathV1::relative_datum_key` (`rho_path.rs` 1204) in
+both grammars. The data index builds the V1 key with `RhoPathV1::datum_prefix` (1035) and
+`RSpaceDataIndex::datum_path` (`data_index.rs` 1496); `RhoPathV2::datum_key` (1798) builds the V2
+key from the image and the same relative bytes (leaf 14394, commit `3d50ab9b5`). The two keys of
+one datum on one channel therefore differ only in the magic and the channel part.
+
+### The grammar traits
+
+Four traits describe a key grammar; a fifth, `RhoPathStreamValidate` (`rho_path.rs` 1302), is the
+interface of a streaming validator, which receives a key in chunks (`push`) and then accepts or
+refuses it (`finish`).
+
+| Trait | What it provides | Defined at | Implemented at commit `7d129631a` | Planned |
+|---|---|---|---|---|
+| `RhoPathKeySyntax` | The byte syntax of a grammar, with no channel type: the four-byte `MAGIC`; borrowed views of a parsed datum, continuation and join key; the parsers of the three kinds of key and of a continuation's channel group; the join record path; whole-key validation per namespace (`validate_key`); a streaming validator (`stream_validator`) | `rho_path.rs` 1307 | for `RhoPathV1` (1387) | for `RhoPathV2`, leaf 14397 |
+| `RhoPathGrammar<C>` | Building keys from channels of type `C`: `datum_prefix`, `continuation_prefix`, `join_prefix` and `channel_field` | 1325 | for `RhoPathV1` and every `C: RhoPathEncode` (1448) | for `RhoPathV2`, leaf 14397 |
+| `RhoPathGrammarDecode<C>` | Decoding channels from keys: from a parsed datum, continuation or join key, from a datum prefix (`prefix_channel`), and the legacy identity bytes of a datum prefix (`prefix_legacy_identity`) | 1332 | for `RhoPathV1` and every `C: RhoPathEncode + ColdStoreDecode` (1458) | for `RhoPathV2`, leaf 14397 |
+| `RhoPathChannelImage` | A channel's RCI2 image and the channel of an image, which RhoPathV2 needs from its channel type | 1342 | for `String` (1368) and for `Par` (`models/src/rust/rspace_path.rs` 80) | none |
+
+Leaf 14393 defined the first three traits and `RhoPathStreamValidate`, and implemented them for
+RhoPathV1 (commit `0c57c45b6`); leaf 14396 defined `RhoPathChannelImage` and implemented it for
+`Par` (commit `06e1eafee`). RhoPathV2 implements none of the four at commit `7d129631a`: its key
+builders and parsers are inherent functions of `RhoPathV2` (1565), and its streaming validator
+`RhoPathStreamValidatorV2` (2011; leaf 14395, commit `b1e115ed2`) has inherent methods only.
+
+### The profile names the grammar
+
+At commit `7d129631a`, `SemanticProfile` (`semantic.rs` 56) names the four value types and the
+`ID`, and its one production implementation, `RSpaceSemanticProfile<C, P, A, K>` (74), has the ID
+`RSpace.Rust.V1` followed by two zero bytes (`RSPACE_SEMANTIC_PROFILE_ID`, 76). Every semantic
+manifest and every catalog slot of a store records the profile ID, so a state cannot be admitted
+under another profile by accident. Leaf 14398 (`rspace-key-grammar-profile-binding`, planned)
+adds the key grammar to the profile: `SemanticProfile` gains the associated type `KeyGrammar`,
+bounded by `RhoPathGrammarDecode<Self::Channel>`, and the profile type becomes
+`RSpaceSemanticProfile<C, P, A, K, KG = RhoPathV1>`, with one profile per grammar:
+
+| Profile | Key grammar | Profile ID, 16 bytes | At commit `7d129631a` |
+|---|---|---|---|
+| `RSpaceSemanticProfile<C, P, A, K>`, that is `KG = RhoPathV1` | RhoPathV1 | `RSpace.Rust.V1` and two zero bytes | landed; no key-grammar leaf changes it |
+| `RSpaceSemanticProfile<C, P, A, K, RhoPathV2>`, for a channel type with `RhoPathChannelImage` | RhoPathV2 | `RSpace.Rust.V2` and two zero bytes | planned, leaf 14398 |
+
+The V1 profile keeps its ID and its grammar, so a V1 store keeps its bytes and its roots. The leaves
+of the durable path then work in the profile's grammar: semantic validation (14402); the mutation
+codec (14403), whose `RSpaceMutationBatchV1<G = RhoPathV1>` validates keys with `G::validate_key`
+and streams them through `G::stream_validator`; recovery (14404); the durable readers (14405); and
+the owner's publication and reconciliation (14407), which use `P::KeyGrammar`.
+
+### The type parameter KG
+
+The components that build or parse keys in memory gain a type parameter `KG` that names the key
+grammar, with the default `RhoPathV1`; all of this is planned.
+
+| Component | Types at commit `7d129631a` | Planned types | Leaf |
+|---|---|---|---|
+| Data index | `RSpaceDataIndex` (`data_index.rs` 1331), `RSpaceDataStore<C, A>` (1920) | `RSpaceDataIndex<KG = RhoPathV1>`, `RSpaceDataStore<C, A, KG = RhoPathV1>` | 14399 `rspace-key-grammar-data-index` |
+| Record stores | `RSpaceContinuationStore<C, P, K>` (`record_index.rs` 1213), `RSpaceJoinStore<C>` (1761) | `RSpaceContinuationStore<C, P, K, KG = RhoPathV1>`, `RSpaceJoinStore<C, KG = RhoPathV1>` | 14400 `rspace-key-grammar-record-index` |
+| Receive accelerator | `ReceiveOccurrenceIndex` (`receive_accelerator.rs` 16), `ReceiveOccurrences<C, P, K>` (336) | `KG`, default `RhoPathV1`, on these types or on their functions; groups parsed with `KG::parse_continuation_group`, prefixes built with `KG::continuation_prefix` | 14401 `rspace-key-grammar-receive-accelerator` |
+| Hot store | `HotStore<C, P, A, K>` (`hot_store.rs` 352), `InMemHotStoreState<C, P, A, K>` (702), `InMemHotStore<C, P, A, K>` (1117) | `HotStore<C, P, A, K, KG = RhoPathV1>`, `InMemHotStoreState<C, P, A, K, KG = RhoPathV1>`, `InMemHotStore<C, P, A, K, KG = RhoPathV1>` | 14406 `rspace-key-grammar-hot-store` |
+| `RSpace` | `RSpace<C, P, A, K>` (`rspace.rs` 98) | `RSpace<C, P, A, K, KG = RhoPathV1>` | 14410 `rspace-key-grammar-rspace-seam` |
+| `ReplayRSpace` | `ReplayRSpace<C, P, A, K>` (`replay_rspace.rs` 60) | `ReplayRSpace<C, P, A, K, KG = RhoPathV1>` | 14410 |
+| `ReportingRspace` | `ReportingRspace<C, P, A, K>` (`reporting_rspace.rs` 92) | `ReportingRspace<C, P, A, K, KG = RhoPathV1>` | 14410 |
+
+Why a type parameter with a default. The default keeps every existing name meaning what it means
+now: `RSpace<C, P, A, K>` is the V1 instantiation, so code that names no grammar, the LMDB-mode
+constructors `RSpace::create` and `create_with_replay` among it, stays on RhoPathV1 (leaf 14410
+keeps those constructors V1). A type parameter, rather than a grammar value tested at run time,
+fixes the grammar of a store's in-memory components for their lifetime: each grammar's functions
+are called through the type and resolved at compile time (monomorphization), and no key is built
+or parsed behind a branch on the grammar. The one runtime choice is which instantiation to
+construct, once per store.
+
+### Durable keys are the hot store's keys
+
+The durable store writes the hot store's index keys byte for byte (landed). The hot store journals
+the key of every entry that a step changes. `put_datum` (`hot_store.rs` 1661), for example,
+journals the data index's own key of the datum: `RSpaceDataIndex::datum_path(channel, &d)` for a
+channel that is not loaded, and otherwise the path that `RSpaceDataStore::insert`
+(`data_index.rs` 2092) receives from the index. At a checkpoint,
+`mutation_batch_from_pending_with_counts` (`hot_store.rs` 259) builds the mutation batch from the
+journals: it records each path of the data and join journals with `record_data` and `record_join`
+(`mutation.rs` 1109 and 1167), and each path of the continuation journal with
+`record_continuation_transitions` (1219), which calls `record_continuation` (1182). Each of these
+validates the path, with RhoPathV1's parsers at commit `7d129631a` (`validate_key`, 1763), and
+records the same bytes. No step re-encodes a key between the hot store and the durable store, so
+the grammar of a store's hot store is the grammar of its durable keys.
+
+Two requirements follow. The hot store and the store's profile must use one grammar: leaf 14406
+makes `create_from_durable` take a durable view of `RSpaceSemanticProfile<C, P, A, K, KG>`, and
+leaf 14407 makes the owner's `from_view` accept only a hot store of the profile's grammar, a type
+equality rather than a runtime check. And the batch must validate keys with the profile's grammar,
+which leaf 14403 provides.
+
+### One grammar per store, chosen once
+
+A store holds the keys of one grammar only, the grammar that its profile ID names. Creation
+records the profile (landed): `create_empty_store_v1::<P>` (`startup.rs` 1420) writes `P::ID`
+into the genesis manifest (1139), the generation checkpoint descriptor (1162) and the catalog slot
+(1302), and every later manifest of the store records the same ID.
+
+The grammar is chosen once per store, where a durable store is opened or created (planned, leaf
+14410). At commit `7d129631a` the only production code that opens or creates a durable store is
+`DurableOwnerSlotV1::open` (`rspace++/src/rspace/state/rspace_state_authority.rs` 1244): when the
+store directory holds no store file it creates an empty store with `create_empty_store_v1`, and in
+both cases it then recovers and admits the store with `recover_read_authority`. The node reaches
+it through `DurableBackendV1::owner_slot` (1170). Both functions name the profile
+`RSpaceSemanticProfile<C, P, A, K>`, which at that commit is the V1 profile. Leaf 14410 makes this
+the single selection point:
+
+- opening reads the catalog's profile ID and constructs the V1 or the V2 instantiation behind the
+  existing `ISpace` trait object, with the durable history repository of the same profile;
+- creating takes an explicit grammar argument whose default is RhoPathV1;
+- there is no other runtime branch, and the LMDB-mode constructors stay RhoPathV1.
+
+A store of the other profile is refused before any of its keys is scanned (planned, leaf 14404).
+The typed refusal exists at commit `7d129631a`: `DurableAdmissionErrorV1::ProfileMismatch`, with
+the fields `expected` and `actual` (`admission.rs` 606), which `admit_physical_source` (2443)
+returns when the catalog's profile ID is not the ID of the profile it admits under (2454 to 2459).
+At that commit it comes late: physical recovery, `recover_index_bound_v1` (`startup.rs` 726),
+reads the catalog token (733) and then scans the authorized WAL chain (738), streaming every
+mutation key through RhoPathV1's streaming validator (`RhoPathStreamValidatorV1`, `mutation.rs`
+764 to 766), and admission runs after it. Leaf 14404 compares `catalog.profile_id()` with `P::ID`
+right after the catalog token is read and returns the same `ProfileMismatch` there, and
+`admit_physical_source` keeps its own check. A store of the other grammar is then refused by its
+ID, never by a key that the wrong grammar fails to parse.
+
+![One durable store, one key grammar: the selection when a store is opened or created, the profile check before any key is scanned, the hot store working in the grammar, and the checkpoint into the durable root](figures/rhopath-key-grammar-selection.svg)
+
+The figure follows one request for a durable store from the wiring chain to the durable state
+root. Each lane names the leaf that adds its planned steps. Green steps are landed at commit
+`7d129631a`, blue steps are planned, the red exit is the typed refusal, the amber step is the
+durable state root, and white diamonds are decisions. Both branches of the first decision join
+before recovery, because `DurableOwnerSlotV1::open` recovers a store that it has just created.
+
+### What the profile changes in roots and consensus
+
+No RhoPath key byte enters the event trace or the LMDB history: at commit `7d129631a` no file
+under `rspace++/src/rspace/trace/` or `rspace++/src/rspace/history/` builds or parses a RhoPath
+key. The choice of profile therefore changes no event byte, no history byte, no LMDB history
+root, no replay byte and no consensus encoding.
+
+The durable state root does change. With $`H`$ for BLAKE2b-256 and $`M_P(s)`$ for the semantic
+manifest of a state $`s`$ under the profile $`P`$,
+
+```math
+\operatorname{root}_P(s) = H\bigl(\operatorname{bytes}(M_P(s))\bigr),
+\qquad
+M_P(s) = \bigl(\mathit{epoch},\ \mathit{id}_P,\ r^{P}_{\mathrm{data}}(s),\ r^{P}_{\mathrm{cont}}(s),\ r^{P}_{\mathrm{join}}(s),\ \ell(s)\bigr),
+```
+
+where $`\mathit{id}_P`$ is the profile ID, which the manifest's canonical bytes contain
+(`manifest.rs` 206); each $`r^{P}_{n}(s)`$ is the object reference of the radix DAG that holds the
+keys of namespace $`n`$ in the grammar of $`P`$, whose nodes carry the key bytes as prefixes and
+edges (`CanonicalDagNode`, `object.rs` 133); and $`\ell(s)`$ is the optional legacy history root.
+The manifests of the two profiles differ at least in the profile ID, so for all states $`s`$ and
+$`s'`$
+
+```math
+\mathit{id}_{\mathrm{V1}} \neq \mathit{id}_{\mathrm{V2}}
+\;\Longrightarrow\;
+M_{\mathrm{V1}}(s) \neq M_{\mathrm{V2}}(s')
+\;\Longrightarrow\;
+\operatorname{root}_{\mathrm{V1}}(s) \neq \operatorname{root}_{\mathrm{V2}}(s'),
+```
+
+the second implication holding unless $`H`$ collides on the two manifests. The same contents
+therefore have one durable root under `RSpace.Rust.V1` and another under `RSpace.Rust.V2`; even
+the genesis root of an empty store, `DurableStateRootV1::store_genesis::<P>()` (`state_root.rs`
+25), differs. This is why `criterion-954-durable` compares durable states of the two grammars by
+their decoded content, and play and replay roots only within one profile (leaf 14412).
+
+Where consensus sees the durable root, at commit `7d129631a`: with the node's default backend,
+`storage.rspace-backend = lmdb`, the state hashes of blocks are LMDB history roots, which the
+grammar does not touch. With `storage.rspace-backend = durable` (commit `81d282c3e`; off by
+default and not supported for production use), they are durable roots: since commit `8ec5b69e2`
+the pre-state hash of a genesis block is then the durable empty-state hash, "which is visible to
+consensus", in that commit's words. Two nodes on the durable backend therefore agree on state
+hashes only when their stores have the same profile. The pinned durable empty-state hash,
+`RuntimeManager::durable_empty_state_hash_fixed`
+(`casper/src/rust/util/rholang/runtime_manager.rs` 1385), is that of a store of the profile
+`RSpace.Rust.V1`.
+
+### Status: selectable, not activated
+
+When leaves 14398 and 14410 have landed, RhoPathV2 is a selectable, non-default semantic profile:
+under the owner's answer to Q2, the code that creates a durable store may ask for
+`RSpace.Rust.V2` in every build, and a store that nobody asks for is a RhoPathV1 store. The owner
+chooses the default grammar at the cutover go-ahead (task 14443), after the cutover benchmark has
+measured both grammars. Making RhoPathV2 selectable activates nothing: RhoPathV1 stays the default,
+and entry [CBR-053](../../consensus/consensus-change-register.md#cbr-053) of the consensus change
+register stays `UNVERIFIED`. The register's paragraph of 2026-11-25 in that entry names the leaves
+that supply evidence for each of its four activation conditions.
+
+### Landing order of the key-grammar leaves
+
+A leaf may land once every leaf that it depends on has landed (the tracker's gate is
+`claimed_done`). The level of a leaf is the length of the longest chain of dependencies that ends
+at it, counted from a leaf with no dependency in the family; leaves of one level do not depend on
+one another. The dependencies are the tracker's 34 dependency edges of these leaves on 2026-11-25;
+one of them leads to task 14426 (`rspace-preimage-index-publication`), outside the family.
+
+| Level | Leaf | Public ID | Title | Depends on | At commit `7d129631a` |
+|---|---|---|---|---|---|
+| 0 | 14392 | `rspace-key-grammar-design-records` | "Record the" and this section's heading, then "in the design documents" | none | this section |
+| 0 | 14393 | `rspace-key-grammar-trait-v1` | Define the RhoPath grammar traits and implement them for RhoPathV1 | none | landed, `0c57c45b6` |
+| 0 | 14413 | `rspace-key-grammar-cutover-benchmark-protocol` | Pre-register the workload benchmark that decides the default key grammar at cutover | none | landed, `510b36333` |
+| 1 | 14394 | `rspace-key-grammar-v2-datum-relative` | Make the RhoPathV2 datum key reuse the V1 datum-relative bytes | 14393 | landed, `3d50ab9b5` |
+| 1 | 14396 | `rspace-key-grammar-channel-image-adapter` | Expose the RCI2 channel image to rspace++ through RhoPathChannelImage | 14393 | landed, `06e1eafee` |
+| 2 | 14395 | `rspace-key-grammar-v2-stream-validator` | Add the streaming RhoPathV2 key validator | 14394 | landed, `b1e115ed2` |
+| 2 | 14408 | `rspace-key-grammar-image-bridge` | Add the collision-safe RCI2 image bridge with first exact representatives | 14396 | landed, `052e61886` |
+| 3 | 14397 | `rspace-key-grammar-v2-trait-impl` | Implement the RhoPath grammar traits for RhoPathV2 | 14394, 14395, 14396 | planned |
+| 4 | 14398 | `rspace-key-grammar-profile-binding` | Bind the key grammar to the semantic profile and add the V2 profile | 14397 | planned |
+| 4 | 14399 | `rspace-key-grammar-data-index` | Re-point the data index through the key grammar | 14397 | planned |
+| 4 | 14400 | `rspace-key-grammar-record-index` | Re-point the record index and ordered receive admission through the key grammar | 14397 | planned |
+| 4 | 14401 | `rspace-key-grammar-receive-accelerator` | Re-point the receive accelerator through the key grammar | 14397 | planned |
+| 4 | 14403 | `rspace-key-grammar-mutation-codec` | Re-point the mutation codec through the key grammar | 14397 | planned |
+| 5 | 14402 | `rspace-key-grammar-semantic-validation` | Re-point semantic validation through the profile's key grammar | 14398 | planned |
+| 6 | 14404 | `rspace-key-grammar-durable-recovery` | Recover durable stores with the profile's key grammar and refuse another profile before any key scan | 14398, 14402, 14403 | planned |
+| 7 | 14405 | `rspace-key-grammar-durable-readers` | Read durable states with the profile's key grammar | 14402, 14404 | planned |
+| 8 | 14406 | `rspace-key-grammar-hot-store` | Thread the key grammar through the hot store | 14399, 14400, 14401, 14403, 14404, 14405 | planned |
+| 9 | 14407 | `rspace-key-grammar-owner-seam` | Publish and reconcile owner checkpoints with the profile's key grammar | 14404, 14406, 14426 (outside the family) | planned |
+| 9 | 14409 | `rspace-key-grammar-bridge-egress` | Use the first exact representative when the V2 hot store hands channels out | 14406, 14408 | planned |
+| 10 | 14410 | `rspace-key-grammar-rspace-seam` | Thread the key grammar through RSpace, ReplayRSpace and ReportingRspace and select it when a durable store is opened | 14406, 14407, 14409 | planned |
+| 11 | 14411 | `rspace-key-grammar-lifecycle-differential` | Prove V1 and V2 lifecycle equivalence through the Rholang runtime | 14410 | planned |
+| 11 | 14412 | `rspace-key-grammar-durable-lifecycle-differential` | Prove V1 and V2 lifecycle equivalence on the durable backend | 14410 | planned |
+
+The two longest chains, drawn below, end at leaves 14411 and 14412 and have twelve leaves each. A
+leaf of a chain can land only after the leaf before it, so a chain gives the order in which its
+leaves land:
+
+```text
+14393 ─▶ 14394 ─▶ 14395 ─▶ 14397 ─▶ 14398 ─▶ 14402 ─▶ 14404 ─▶ 14405 ─▶ 14406 ─▶ 14407 ─▶ 14410 ─┬─▶ 14411
+  ●0       ●1       ●2       ○3       ○4       ○5       ○6       ○7       ○8       ○9       ○10  └─▶ 14412
+                                                                                                       ○11
+```
+
+Legend: each number is a leaf of the table above; `─▶` points from a leaf to a leaf that depends on
+it; `●` marks a leaf landed at commit `7d129631a` and `○` a planned one, followed by the leaf's
+level. Every other leaf joins this chain where the table's dependency column says. Leaf 14398
+makes RhoPathV2 a profile, and leaf 14410 makes it selectable; leaves 14411 and 14412 supply the
+differential evidence that CBR-053's fourth activation condition asks for.
+
 ## Matching architecture
 
 The optimized path is staged and directional:

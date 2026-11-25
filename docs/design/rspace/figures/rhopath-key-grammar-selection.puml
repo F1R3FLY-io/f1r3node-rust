@@ -1,0 +1,94 @@
+@startuml rhopath-key-grammar-selection
+skinparam backgroundColor #F7FAFC
+skinparam shadowing false
+skinparam defaultFontName SansSerif
+skinparam ArrowColor #334155
+skinparam ActivityBorderColor #334155
+skinparam ActivityFontColor #0F172A
+skinparam ActivityDiamondBorderColor #334155
+skinparam ActivityDiamondBackgroundColor #FFFFFF
+skinparam ActivityDiamondFontColor #0F172A
+skinparam SwimlaneBorderColor #64748B
+skinparam SwimlaneTitleFontColor #0F172A
+skinparam NoteBorderColor #64748B
+skinparam NoteBackgroundColor #FFFFFF
+<style>
+activityDiagram {
+  .landed {
+    BackgroundColor #DCFCE7
+  }
+  .planned {
+    BackgroundColor #DBEAFE
+  }
+  .refusal {
+    BackgroundColor #FEE2E2
+  }
+  .root {
+    BackgroundColor #FEF3C7
+  }
+}
+</style>
+
+title One durable store, one key grammar KG
+
+|#F1F5F9|Selection point (leaf 14410)|
+start
+:the wiring chain asks for the durable store
+(DurableBackendV1::owner_slot); <<landed>>
+if (does the store directory hold store files?) then (yes: open)
+  :read the profile ID that the catalog of the store records; <<planned>>
+  if (which profile ID?) then (RSpace.Rust.V1)
+    :KG = RhoPathV1; <<planned>>
+  else (RSpace.Rust.V2)
+    :KG = RhoPathV2; <<planned>>
+  endif
+else (no: create)
+  :KG = the grammar argument, RhoPathV1 when none is given; <<planned>>
+  :create_empty_store_v1 writes the ID of the profile
+  into the genesis manifest and the catalog; <<landed>>
+endif
+|#ECFDF5|Recovery and admission (leaf 14404)|
+:read the catalog token; <<landed>>
+if (catalog profile ID = ID of the profile of KG?
+checked before any key is scanned) then (equal)
+  :scan the write-ahead log and admit the state,
+  parsing every key with the profile's KeyGrammar; <<planned>>
+else (different)
+  :refuse: DurableAdmissionErrorV1::ProfileMismatch
+  carries the expected and the actual ID,
+  and no key has been scanned; <<refusal>>
+  stop
+endif
+|#F1F5F9|Selection point (leaf 14410)|
+:construct RSpace<C, P, A, K, KG> and the durable history
+repository of the same profile, behind the ISpace trait object; <<planned>>
+|#FFF7ED|Hot store and its indexes (leaves 14399, 14400, 14401, 14406)|
+:produce, consume and install: the data index, the record stores
+and the receive accelerator build and parse keys with KG,
+and the journal records every changed key; <<planned>>
+|#FEFCE8|Durable store|
+:checkpoint: mutation_batch_from_pending_with_counts copies
+every journal path, byte for byte, into the mutation batch; <<landed>>
+:SemanticStateManifestV1 records the profile ID and the
+three namespace roots, the radix DAGs that hold the key bytes; <<landed>>
+:DurableStateRootV1 = BLAKE2b-256 digest of the manifest
+(identity version DirectManifestV1); <<root>>
+note right
+  No RhoPath key byte enters the event trace
+  or the LMDB history and its root, so these,
+  and the replay that checks them, are the same
+  under both profiles. The durable root covers
+  the profile ID and the key bytes: equal contents
+  give different roots under the two profiles.
+end note
+stop
+
+legend right
+  |= Colour |= Meaning |
+  |<#DCFCE7>| landed at commit 7d129631a |
+  |<#DBEAFE>| planned by the leaf named on the lane |
+  |<#FEE2E2>| typed refusal |
+  |<#FEF3C7>| durable state root |
+  |<#FFFFFF>| decision |
+endlegend
+@enduml

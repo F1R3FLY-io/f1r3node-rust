@@ -2831,6 +2831,41 @@ neither byte-native production equivalence nor the intended resource bound is cl
 remains `UNVERIFIED` until that replay is eliminated, the typed fallback is removed, and the full
 activation gates above pass.
 
+**CBR-053 RhoPath key grammar as a semantic-profile parameter (2026-11-25, leaf 14392).** Under
+the owner's answer of 2026-11-17 to key-grammar question Q2, "go with the recommendation, (a)",
+RhoPathV2 becomes a selectable, non-default semantic profile, a semantic profile being the
+identifier of the types and encodings, key grammar included, that every state of a durable store
+records. Leaf 14398 (`rspace-key-grammar-profile-binding`) adds the profile `RSpace.Rust.V2`
+beside the unchanged `RSpace.Rust.V1`, and leaf 14410 (`rspace-key-grammar-rspace-seam`) lets the
+code that creates a durable store ask for it; a store that nobody asks for stays on RhoPathV1, and
+the owner chooses the default grammar at the cutover go-ahead, after the cutover benchmark. Neither
+leaf has landed at commit `7d129631a`. This is preparatory evidence, not an activation: RhoPathV1
+stays the default, and no RhoPathV1 key, event byte, history byte or LMDB-history root changes. A
+durable store's root, the digest of its semantic manifest, covers the profile ID and the key bytes
+and so differs between the two profiles by construction; on a node that runs on the durable
+backend, which commit `81d282c3e` made selectable and off by default, block state hashes are such
+roots, the genesis pre-state hash among them (commit `8ec5b69e2`), and the register's entry for
+that backend is task `rspace-dag-backend-consensus-register-entry`. The owner's answer of 2026-11-17 to question Q3,
+"Go with recommendation, (a).", approves amendment 4 of decision receipt 730 on task 6021, which
+rewords the fourth activation condition above as criterion 954 of that task was reworded: the
+complete play/replay/checkpoint/reset/export/import differential proves the selected COMM, the
+event trace and the LMDB-history post-state root and, on the durable backend, identical decoded
+state content and equal play/replay roots within each profile; for channels equal as `Par` but
+different in legacy bytes, V2 follows `Par` equality, and a V1 divergence is recorded as a V1
+defect. The leaves of task 6021 that supply evidence for the four conditions are, for root
+`locally_free`, the V2 image frame, which holds only a channel's RCI2 image, with the Rocq theorem
+`root_locally_free_is_quotiented_out` (`formal/rocq/stack_safe_pda/theories/ChannelImage.v`,
+commit `3b1b0f610`), which shows that the image does not depend on the root `locally_free`; for
+the collision-checked legacy-digest/image bridge, `rspace-key-grammar-image-bridge` (landed,
+commit `052e61886`) and `rspace-key-grammar-bridge-egress` (planned); for ordered matcher groups
+distinct from unordered history group identity, `rspace-key-grammar-record-index` and
+`rspace-key-grammar-receive-accelerator` (planned) and `rspace-key-grammar-image-bridge`; and for
+the complete differential, `rspace-key-grammar-lifecycle-differential` and
+`rspace-key-grammar-durable-lifecycle-differential` (planned; `criterion-954` and
+`criterion-954-durable` of task 6021). The integration report's
+[key-grammar section](../design/rspace/pathmap-bag-rspace-integration.md#rhopath-key-grammar-as-a-semantic-profile-parameter)
+records the design and the owner's answers. CBR-053 remains `UNVERIFIED`.
+
 The 2026-08-26 certified-egress checkpoint changes a separate physical path: protobuf publication
 of outer RSpace graphs that contain PathMap-backed `ParBag` owners. Generated preflight constructs a
 typed completion transcript and an exact frame-local owner census. Singleton owners stream directly;

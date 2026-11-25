@@ -11,8 +11,23 @@ image. It must be disjoint from V1, prefix-free at every variable-length boundar
 independent of Rust allocation/layout, and compatible with a sidecar legacy-digest
 bridge. A legacy digest is only a routing hint; it is never a semantic key.
 
-This proposal does not change event, history, state-root, replay, or consensus bytes.
-It also does not make RCI2 physical ACT bytes part of a key.
+This proposal does not change event, history, LMDB-history root, replay, or consensus
+bytes. It also does not make RCI2 physical ACT bytes part of a key.
+
+It does change one root. A durable store, the PathMap DAG store of RSpace's durable
+backend, names each state by its root, the DirectManifestV1 digest: `DurableStateRootV1`,
+the BLAKE2b-256 digest of the state's semantic manifest. The manifest holds the store's
+profile ID and the roots of the radix DAGs that hold its keys, so the durable root covers
+the profile ID and the key bytes, and it differs between the two profiles. The profile ID
+is the 16-byte identifier of a store's semantic profile, the types and encodings of its
+state; once leaf 14398 (`rspace-key-grammar-profile-binding`, planned) binds the key
+grammar to the profile, the unchanged ID `RSpace.Rust.V1` names RhoPathV1 and the new ID
+`RSpace.Rust.V2` names RhoPathV2. On a node that runs on the durable backend, which is off
+by default, the state hashes of blocks are durable roots, the genesis pre-state hash among
+them (commit `8ec5b69e2`), so two such nodes agree on them only when their stores have the
+same profile. The
+[integration report](pathmap-bag-rspace-integration.md#rhopath-key-grammar-as-a-semantic-profile-parameter)
+records the design.
 
 ## Common framing
 
@@ -100,8 +115,9 @@ prefix-free and lets the checked cursor reject trailing bytes unambiguously.
 ## Legacy bridge and namespace policy
 
 V2 keys live in a version-disjoint namespace from V1 (`RHP 02` versus `RHP 01`). A
-store may contain both only when its manifest names the format version explicitly;
-one PathMap authority must never silently interpret a V1 key as V2 or vice versa.
+store holds exactly one grammar, named by its profile ID: a store of the profile
+`RSpace.Rust.V1` holds only V1 keys, and a store of the profile `RSpace.Rust.V2` only V2
+keys. One PathMap authority must never silently interpret a V1 key as V2 or vice versa.
 
 For each resident V2 channel, the bridge stores `{rci2_image, legacy_digest,
 legacy_preimage_status}`. A legacy-digest bucket is allowed to contain multiple
