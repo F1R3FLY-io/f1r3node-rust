@@ -24560,6 +24560,270 @@ Association* 41(236):557–566, 1946,
 [doi:10.1080/01621459.1946.10501898](https://doi.org/10.1080/01621459.1946.10501898), for the test
 of the paired rounds.
 
+### J-263 — 2026-11-25: Casper's merge and multi-node suites on the durable backend (task 14431)
+
+**QUESTION.** Do Casper's merge suite and multi-node suite pass when their test fixtures keep the
+RSpace state in the *durable store*, the PathMap-based RSpace backend of
+`rspace++/src/rspace/persistence/durable/`, and do their merges then run on that store? By the
+owner's ruling of 2026-11-11 (pgmcp note 27978) the durable backend is accepted when the node and
+Rholang running on it are bisimilar to the semantics of the Rho calculus (Meredith and Radestock),
+nondeterminism included. Two systems are *bisimilar* (Park) when every step that one of them can
+take, the other can match with a step of the same observable outcome, and the two states reached are
+again bisimilar. LMDB is not a reference: each mode below is judged by the suites' own assertions,
+and no assertion compares a result of one mode with a result of the other.
+
+The entry uses these terms.
+
+- A *merge* combines the post-states of several blocks. Casper's merger first computes *trie
+  actions*: for every key of the history that the merged deploys changed, the records that the
+  merged state holds under that key. It then resets the history repository to the *merge base*, a
+  state that the merged blocks share (for `dag_merger::merge`, the post-state of the last finalized
+  block), calls `do_checkpoint` with the actions, and takes the root of the repository that comes
+  back as the merged state (`apply_trie_actions_fn` in
+  [`dag_merger.rs`](../../../casper/src/rust/merging/dag_merger.rs)).
+- An *RSpace scope* is the name under which a test's store manager keeps its RSpace state; managers
+  with the same scope share that state. A test isolates itself with a new scope, and it reaches the
+  genesis state through the scope under which genesis was built.
+- *LMDB mode* is a test process in which the environment variable `F1R3_RSPACE_BACKEND` is unset,
+  so every fixture keeps the RSpace state in LMDB, as before task 14430. *Durable mode* is a test
+  process with `F1R3_RSPACE_BACKEND=durable`.
+- A *suite* is the set of tests that one name filter of `cargo test` selects in Casper's integration
+  test target `mod`: `merging::` selects the tests of `casper/tests/merging/`, and `multi_node::`
+  those of `casper/tests/multi_node/`. The target's other tests are reported as *filtered out*.
+- CM-01 and CM-02 are acceptance labels of task 14431, not IDs of the property registry.
+- The *harness time* of a run is the `finished in` figure of the test harness. Its *wall time* is
+  the difference of two `date -u` readings taken before and after the command; it includes cargo's
+  start.
+- A *red control* puts one fault into a copy of the tree and requires a named test to fail with a
+  named error.
+
+Two commits made the question testable. Commit `85f2793b5` (task 14428) made `do_checkpoint` of the
+durable history repository publish. Until then it refused every action list with
+`HistoryError::BackendMismatch(History)`; now it decodes the actions through a reader of the merge
+base and has the store publish the base's contents with the actions applied, as a successor of the
+base
+([catalog section](generation-checkpoint-invariant-catalog-2026-08-28.md#casper-merge-actions-as-a-durable-checkpoint-2026-11-23)).
+Commit `dd617df71` (task 14430) added a seam to Casper's two test fixture modules, which build the
+store managers of most of Casper's tests. In durable mode, every store manager that their scoped
+constructors return serves the RSpace state from a durable store, one per RSpace scope and LMDB
+directory of a test process
+([catalog section](generation-checkpoint-invariant-catalog-2026-08-28.md#backend-selection-for-caspers-test-fixtures-2026-11-25)).
+The seam reads the variable at run time, so one build serves both modes.
+
+**DERIVED — what the suites exercise.** Read in the sources of the base `59621e7d9`; nothing in
+this part was run.
+
+| File | Tests (ignored) | RSpace state in durable mode | Merge |
+|---|---|---|---|
+| [`merging/merge_number_channel_spec.rs`](../../../casper/tests/merging/merge_number_channel_spec.rs) | 4 (0) | a new scope for each test, through `mk_runtime_manager`, `mk_test_rnode_store_manager_shared` and the seam | Each test runs `test_case`: it evaluates the deploys of two branches, builds a `DeployChainIndex` for each deploy chain, and calls `conflict_set_merger::compute_merged_state`, whose apply closure resets the repository to the branches' common state and calls `do_checkpoint`. The merged value of a number channel is written by a `TrieInsertBinaryProduce` action. CM-01 is `multiple_branches_should_merge_number_channels`. |
+| `merging/merging_cases.rs` | 1 (0) | the scope of the genesis that the process builds once, through `with_runtime_manager`, `mk_test_rnode_store_manager_from_genesis` and the seam | None: the test computes one state for two deploys and checks how their event-log indices and deploy chains relate. |
+| `merging/conflict_detection_perf_spec.rs` | 11 (3) | none: the tests build their deploy chains from synthetic data with `DeployChainIndex::from_parts` and use no store manager | None. The three ignored tests are the benchmarks `event_indexed_load_shape_disjoint`, `_overlapping` and `_depends`. |
+| [`multi_node/bridge_contract_concurrent_merge.rs`](../../../casper/tests/multi_node/bridge_contract_concurrent_merge.rs) | 1 (0) | one scope, shared by the test's own genesis (`mk_test_rnode_store_manager_shared`) and its three nodes (`mk_test_rnode_store_manager_with_shared_rspace` with the scope of that genesis), through the seam | Each of nodes 0, 1 and 2 creates a block on genesis, nodes 0 and 1 with a bridge deploy; the nodes sync in pairs; node 0 then creates a block with a trigger deploy. That block's parents are among the three siblings, the latest blocks of the three validators, and the test asserts that there are at least two, so no parent is an ancestor of another and neither fast path of `compute_parents_post_state` applies. The whole DAG, genesis and three blocks, is far below the function's fallback bounds of 512 blocks and a distance of 256 blocks, and the first computation for that set of parents finds nothing in its cache: the function calls `dag_merger::merge`. CM-02 is `two_concurrent_bridges_should_merge_without_rejection`. |
+
+```text
+                         F1R3_RSPACE_BACKEND=durable
+ ──────────────────────────────────────────────────────────────────────────────────────
+ CM-01  merge_number_channel_spec              CM-02  bridge_contract_concurrent_merge
+ test_case: compute_merged_state               node 0's block over three siblings:
+ with the test's own apply closure             compute_parents_post_state,
+                                               dag_merger::merge, apply_trie_actions_fn
+          │                                               │
+          └───────────────────────┬───────────────────────┘
+                                  ▼
+        history repository: reset(merge base), then do_checkpoint(trie actions)
+                                  │  durable mode: decode the actions through a reader of
+                                  │  the merge base; publish the base's contents with the
+                                  │  actions applied, as a successor of the base (task 14428)
+                                  ▼
+        the durable store of the test's RSpace scope (seam of task 14430)
+```
+
+Legend: the variable above the rule holds for both columns. Each column names an acceptance label,
+its test file and the calls through which its merge reaches the history repository. `│`, `└`, `┘`
+and `┬` join the two call paths, `▼` points to the code that runs next, and the text beside the
+lower `│` says what that code does in durable mode.
+
+Two more facts come from reading. Both tests also read states by their root hash:
+`DeployChainIndex::new` reads the pre-state and the post-state of each deploy chain, and
+`dag_merger::merge` reads the merge base. CM-01's test builds its deploy chains with
+`DeployChainIndex::new`, and Casper builds the deploy chains of a block's index with it too
+([`block_index.rs`](../../../casper/src/rust/merging/block_index.rs)). And no state transfer takes
+place: the multi-node test only creates blocks and calls `sync_with_one`, which exchanges block
+messages, and nothing in it requests a last-finalized state.
+
+**HYPOTHESIS.** Registered in the task's ledger before the first run.
+
+- *Literal roots.* No run of 64 hexadecimal digits in the two test directories, and at least one
+  elsewhere in `casper/tests`, which shows that the pattern is live.
+- *Build.* The build of the test target exits with status 0. Its time was guessed at 10 to 60
+  minutes, without a basis on this host.
+- *Counts.* Both modes give the same counts. `merging::` selects 16 tests: 13 pass, 3 are ignored,
+  and 849 are filtered out, because the target holds 865 tests at the base ($`16 + 849 = 865`$: 864
+  counted at `cc33d0994`, plus CD-01 of `dd617df71`). `multi_node::` selects 1 test, which passes,
+  and 864 are filtered out.
+- *Acceptance.* CM-01 and CM-02 pass in durable mode.
+- *Time.* In each suite the harness time in durable mode is within a factor of 3 of the time in
+  LMDB mode (a weak guess; a larger factor would be a finding, not a failure).
+- *Memory.* No run is killed by the memory cap of 16 GiB with the harness's default number of test
+  threads.
+- *Red control.* With the refusal that `85f2793b5` removed put back into `do_checkpoint`,
+  `rspace_plus_plus` and the packages that depend on it compile with unused-item warnings and no
+  error, and CM-01, run alone in durable mode, is the only failing test, with
+  ``called `Result::unwrap()` on an `Err` value: BackendMismatch(History)`` at line 417 of its file,
+  where the test unwraps the merged state, and exit status 101.
+- *Links.* The link checker prints the same verdict for this file at the base and with this entry,
+  apart from the number of references, and the verdict is a pass.
+
+**DECISIONS.**
+
+1. No test file changes. The task allows a change to a test of the two directories only where the
+   test asserts a literal state root, and the check below finds none.
+2. Before the four runs, the test target was built once, by
+   `cargo test --locked --offline -j 8 -p casper --release --test mod --no-run`, so that no run's
+   wall time includes compilation.
+3. LMDB mode removes the variable with `env -u F1R3_RSPACE_BACKEND`, so that it is unset whatever
+   the caller's environment holds.
+4. The red control runs CM-01 alone, with `-- --exact`, so that its failing set can hold only that
+   test.
+
+**MEASURED — literal state roots.**
+`rg -n '[0-9A-Fa-f]{64}' casper/tests/merging casper/tests/multi_node` printed nothing (exit
+status 1), while the same pattern matches in 19 files elsewhere in `casper/tests`. The 32-byte
+literals of the two directories are synthetic inputs:
+`vec![0xAAu8; 32]` and `vec![0xBBu8; 32]` are the source block hashes that CM-01's file gives to
+`DeployChainIndex::new`, and the perf spec builds channel hashes, datum hashes and a post-state from
+constant bytes for `DeployChainIndex::from_parts`. None of them is compared with a root that a
+backend produced, so no test file changes, and this entry is the whole change of task 14431.
+
+**MEASURED — the four runs.** All four ran on 2026-11-25 on an export of the base `59621e7d9`, in
+release, one after another, through the campaign's cargo wrapper (memory cap 16 GiB), with `-j 8`
+and the harness's default number of test threads. They used the build of decision 2 (467
+`Compiling` lines, 2 min 51 s), and none of them printed a `Compiling` line. Each of the two
+commands below ran once with the variable removed from the environment
+(`env -u F1R3_RSPACE_BACKEND`) and once with `env F1R3_RSPACE_BACKEND=durable` in front of it.
+
+```sh
+cargo test --locked --offline -j 8 -p casper --release --test mod merging::
+cargo test --locked --offline -j 8 -p casper --release --test mod multi_node::
+```
+
+| Run | Mode | Filter | `test result:` | Harness time | Wall time |
+|---|---|---|---|---|---|
+| L1 | LMDB | `merging::` | `ok. 13 passed; 0 failed; 3 ignored; 0 measured; 849 filtered out` | 17.73 s | 18 s |
+| L2 | LMDB | `multi_node::` | `ok. 1 passed; 0 failed; 0 ignored; 0 measured; 864 filtered out` | 56.79 s | 58 s |
+| D1 | durable | `merging::` | `ok. 13 passed; 0 failed; 3 ignored; 0 measured; 849 filtered out` | 16.86 s | 17 s |
+| D2 | durable | `multi_node::` | `ok. 1 passed; 0 failed; 0 ignored; 0 measured; 864 filtered out` | 40.25 s | 41 s |
+
+In each mode 14 tests passed, 13 in `merging::` and 1 in `multi_node::`, and the same three
+benchmarks were ignored.
+
+- CM-01: `merging::merge_number_channel_spec::multiple_branches_should_merge_number_channels`
+  passed in durable mode (D1), as in LMDB mode (L1).
+- CM-02:
+  `multi_node::bridge_contract_concurrent_merge::two_concurrent_bridges_should_merge_without_rejection`
+  passed in durable mode (D2), as in LMDB mode (L2). Its assertions held: each of the three sibling
+  blocks and node 0's merge block was valid on the node that created it, the merge block had at
+  least two parents, and neither bridge deploy was rejected.
+- No suite was slower in durable mode: 16.86 s against 17.73 s, and 40.25 s against 56.79 s. Each
+  figure comes from one run, and the load average differed between the runs (6.65 to 9.23 at their
+  starts), so the figures show that durable mode was not slower here and do not rank the modes.
+
+**RED CONTROL.** In the export, the body of `do_checkpoint` in
+[`durable_history_repository.rs`](../../../rspace++/src/rspace/history/durable_history_repository.rs)
+was replaced by the refusal that `85f2793b5` removed, word for word: the parameter `_actions` and
+the body `Err(HistoryError::BackendMismatch(AuthorityBackendMismatch::History))`. In durable mode,
+
+```sh
+cargo test --locked --offline -j 8 -p casper --release --test mod merging::merge_number_channel_spec::multiple_branches_should_merge_number_channels -- --exact
+```
+
+recompiled seven packages, from `rspace_plus_plus` to `casper`, with 11 warnings, all about items
+that the refusal leaves unused (three imports of the repository and the merge decoder of task 14428
+in `durable_history_reader.rs`), and gave
+`test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 864 filtered out`, exit status
+101. The test evaluated its deploys and built its deploy chains (2 and 3), then panicked at
+`casper/tests/merging/merge_number_channel_spec.rs:417:6` with
+``called `Result::unwrap()` on an `Err` value: BackendMismatch(History)``, as predicted. DERIVED
+from the measurement: the fault lies in the durable repository only, and in LMDB mode the LMDB
+repository's `do_checkpoint` runs instead, so the fault could fail the test only because its merge
+ran through the durable repository. The control therefore shows that the durable-mode command runs
+CM-01's merge on the durable store, and that CM-01 needs the merge checkpoint of task 14428. The
+file was then copied back from the base, and `cmp` found the two identical.
+
+**RESULT.** At the base, `merging::` and `multi_node::` pass in both modes with the same counts.
+CM-01 passes on the durable store, and it fails there with the repository's `BackendMismatch`
+refusal when the merge checkpoint of task 14428 is taken out. CM-02's test passes in durable mode.
+Two predictions did not hold, and they are kept here. The build took 2 min 51 s, not 10 to 60
+minutes; the guess had no basis on this host. And the link check of this file does not pass at the
+base: it reports two problems of the checker's own (see the verification boundary), so the
+acceptance became the same two problems with this entry, and no other. Every other prediction held:
+the literal roots, the build's exit status, the counts, CM-01 and CM-02, the factor of 3, the
+memory cap and the red control.
+
+**STATUS OF THE CLAIMS.** Nothing is proved by this entry: no theorem is added and no theory file
+changes. Run: the literal-root check, the build, the four suite runs, the red control and the
+restoration of its file, and the link check of this file at the base and with this entry. Derived
+by reading and not checked by a machine: the table of what the suites exercise; that CM-02's merge
+block reaches `dag_merger::merge` and, through `apply_trie_actions_fn`, the durable repository's
+`do_checkpoint` (no control was run on CM-02); that the multi-node test transfers no state; and the
+scope of CM-02's assertions, stated in the boundary.
+
+**PATHMAP LEARNING.** None new. The runs reached PathMap only through the durable store's existing
+code, and no figure here isolates a PathMap cost.
+
+**VERIFICATION BOUNDARY.** Every check ran on an export of `59621e7d9`: the red control on that
+export with the fault in place, and the second link check on that export with this entry added.
+None ran through the landing gate.
+
+| Check | Scope | Result | Log | SHA-256 |
+|---|---|---|---|---|
+| literal state roots | `rg -n '[0-9A-Fa-f]{64}' casper/tests/merging casper/tests/multi_node`, and the same pattern over `casper/tests` | no match in the two directories (exit status 1); matches in 19 other files | `01-hex-literal-check.log` | `2f516c2d2aeea76c03d34e8b99e7d69a6d83994360b731ec00de85eb14b8a63b` |
+| the build | `cargo test --locked --offline -j 8 -p casper --release --test mod --no-run`, LMDB mode | exit status 0; 467 `Compiling` lines; 2 min 51 s | `10-build-no-run.log` | `1639f0d0f3645a98f37e57613d3a2493447a03d23fe1efd3b5a2a0d15559d827` |
+| L1 | LMDB mode, `merging::` | 13 passed, 0 failed, 3 ignored, 849 filtered out | `11-lmdb-merging.log` | `1ea90c2777a00d65bdcaed0fcf3d1de5b36e89305b2e7690fbc42d23b22984c5` |
+| L2 | LMDB mode, `multi_node::` | 1 passed, 0 failed, 0 ignored, 864 filtered out | `12-lmdb-multi-node.log` | `2344ce1ff2342aa63d8983a077843f712de3ef0cdbcae7042b7e8c9e515e963b` |
+| D1 | durable mode, `merging::` | 13 passed, 0 failed, 3 ignored, 849 filtered out; CM-01 passed | `13-durable-merging.log` | `f4e6ca745a7113a88a64c26de67701c1a9f8c7bb6bf2d88f75e59ba8cf0874cf` |
+| D2 | durable mode, `multi_node::` | 1 passed, 0 failed, 0 ignored, 864 filtered out; CM-02's test passed | `14-durable-multi-node.log` | `fcb86d9743d26a79be225102c17d3c4494ae171b7dfdd75265cc477280a90470` |
+| the fault | `diff -u` of the faulted file against the base | the parameter `_actions` and the refusal, nothing else | `19-red-fault-apply.log` | `eeee8bae47229cf2a937693f39c05279f847eaeb15ce548472c7a2fafe9e5f6c` |
+| the red control | durable mode, CM-01 alone with `--exact` | 0 passed, 1 failed, 864 filtered out; `BackendMismatch(History)` at line 417; exit status 101 | `20-red-control-checkpoint-refused.log` | `2d693bef250f54741ef20df1766ada301660e5b8d342d11e8d387239504bbfb2` |
+| the restoration | `cp` of the file from the base, then `cmp` | identical | `21-red-restore-cmp.log` | `18b81e3aca64e3f3f7455219ffec0b7aa89f0e8f32758413cf839a2e96aa5fd3` |
+| links at the base | `python3 -B docs/technical-reports/tools/check_links.py` on this file, at the base | FAIL: 221 references, 2 problems, at lines 19447 and 19962 | `02-check-links-base.log` | `bd4b92a2f62fd2dd11cf90bd94ace994019ace5cf0a257be7fba6c2aac868194` |
+| links with this entry | the same command | FAIL: 231 references, the same 2 problems and no other | `30-check-links-candidate.log` | none: see below |
+
+The two problems of the link check are the checker's own. The links at lines 19447 and 19962 have
+a destination in angle brackets that contains parentheses, which CommonMark allows and which the
+checker's pattern cuts at the first closing parenthesis. The log of the second link check has no
+digest here because that check reads this file, so its log was written after this table. Bug 14647
+(commit `7f844b155`) has since taught the checker this form, so the check no longer reports these
+two links.
+
+These are agent-run results; independent review and the approved pgmcp verification recipe remain
+required.
+
+**BOUNDARY.**
+
+- CM-02 rests on the test's existing assertions, and these do not cover every validator. A node
+  processes a block that it receives through `sync_with_one` in `handle_receive` of
+  [`test_node.rs`](../../../casper/tests/helper/test_node.rs), which discards the block status that
+  the processing returns, and the merge block is never sent to nodes 1 and 2. The run therefore
+  does not show, validator by validator, that every replayed post-state hash agreed; it shows what
+  the assertions above state. Asserting more needs a change to the test, which task 14431 does not
+  make; task 14648 makes it.
+- The counts filtered out, 849 and 864, depend on the size of the test target at the base, 865
+  tests.
+- One host (x86-64 Linux), release builds only, one run of each command. No workflow under
+  `.github/workflows` sets the variable, so any run of these suites there is in LMDB mode.
+- The tables above hold every figure that was measured, so no measurement file accompanies this
+  entry.
+- No production source, test source, persisted byte, root or wire message changes; PathMap is
+  neither patched nor forked.
+
+Cited works: L. G. Meredith and M. Radestock, "A Reflective Higher-order Calculus", *Electronic
+Notes in Theoretical Computer Science* 141(5):49–67, 2005,
+[doi:10.1016/j.entcs.2005.05.016](https://doi.org/10.1016/j.entcs.2005.05.016), for the Rho
+calculus; D. Park, "Concurrency and automata on infinite sequences", *Theoretical Computer Science,
+5th GI-Conference*, Lecture Notes in Computer Science 104:167–183, Springer, 1981,
+[doi:10.1007/BFb0017309](https://doi.org/10.1007/BFb0017309), for bisimulation.
+
 ## Upstream PathMap integration request register
 
 This register separates local integration code from changes worth proposing to PathMap's
