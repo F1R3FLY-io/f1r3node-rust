@@ -413,7 +413,7 @@ fn try_owner_over(root: &Path) -> (Store, Result<Owner, DurableRSpaceTransaction
     (hot, owner)
 }
 
-fn owner_over(root: &Path) -> (Store, Owner) {
+pub(super) fn owner_over(root: &Path) -> (Store, Owner) {
     let (hot, owner) = try_owner_over(root);
     let owner = owner.unwrap_or_else(|error| panic!("an owner opens over the store: {error:?}"));
     (hot, owner)

@@ -405,6 +405,7 @@ pub(super) const PROPERTY_BINDINGS: &[(&str, &str)] = &[
     ("PUB-18", "checkpoint_publication_is_byte_exact_restart_equivalent_and_keeps_one_lease"),
     ("PUB-19", "catalog_uncertainty_classifies_both_old_and_new_observable_outcomes"),
     ("PUB-20", "catalog_uncertainty_classifies_both_old_and_new_observable_outcomes"),
+    ("PUB-21", "a_recovery_rewrites_the_selected_catalog_slot_before_adopting_it"),
     ("SEM-01", "dormant_checkpoint_publisher_has_no_runtime_accounting_capability"),
     ("SEM-02", "physical_layout_variation_preserves_semantics_and_exact_successor"),
     ("SEM-03", "checkpoint_publication_is_byte_exact_restart_equivalent_and_keeps_one_lease"),

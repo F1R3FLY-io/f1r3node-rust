@@ -83,8 +83,9 @@ pub(crate) use io::{CATALOG_FILE_NAME_V1, DurableIoOperation, WRITER_LOCK_FILE_N
 pub(crate) use io::{DurableDirectoryV1, DurableIoError};
 #[cfg(test)]
 pub(crate) use io::{
-    DurableIoFailpointV1, arm_catalog_slot_write_prefix, arm_durable_io_failpoint,
-    arm_reclamation_intent_write_prefix, armed_durable_io_failpoint,
+    DurableIoFailpointV1, arm_catalog_slot_write_prefix, arm_catalog_sync_loss,
+    arm_durable_io_failpoint, arm_reclamation_intent_write_prefix, armed_durable_io_failpoint,
+    take_catalog_sync_loss,
 };
 #[cfg(all(test, unix))]
 pub(crate) use io::{

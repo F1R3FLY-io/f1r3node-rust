@@ -1,0 +1,83 @@
+@startuml catalog-rewrite-at-recovery
+' ============================================================================
+' A recovery of catalog.v1 after a commit whose sync failed (bug 14606):
+' before the fix, reconcile, reconcile_adoption and the next owner's startup
+' selected the slot that the failed sync left clean in the page cache and let
+' their caller acknowledge its state, while the disk kept the old bytes of
+' that slot; the fix rewrites the whole image that the recovery verified,
+' both slots, and syncs the file before the recovery returns.
+'
+' Diagram type: a SEQUENCE DIAGRAM. The defect and its fix are orderings of
+' reads, writes and write-backs across the page cache and the disk, so the
+' interleaving is the whole story. The alternative block shows the two
+' orderings that follow the same failed commit.
+'
+' Colour convention:
+'   BLUE   #1565C0 / #BBDEFB  the publication or adoption and its commit
+'   GREEN  #2E7D32 / #C8E6C9  the recovery: reconcile, reconcile_adoption or a startup
+'   AMBER  #EF6C00 / #FFE0B2  catalog.v1 as the page cache holds it
+'   SLATE  #455A64 / #CFD8DC  the disk
+'   RED    #C62828 / #FFCDD2  the failure, the lost bytes and their effects
+'   TEAL   #00695C / #B2DFDB  the rewrite and sync that this leaf adds
+' ============================================================================
+skinparam backgroundColor #FAFAFA
+skinparam defaultFontName "DejaVu Sans"
+skinparam shadowing false
+skinparam ArrowThickness 1.4
+skinparam SequenceLifeLineBorderColor #90A4AE
+skinparam SequenceGroupBorderColor #455A64
+skinparam SequenceGroupHeaderFontColor #263238
+skinparam NoteBorderColor #455A64
+
+title <b>A recovery of catalog.v1 after a commit whose sync failed</b>\nslot <latex>a</latex> holds the predecessor <latex>A</latex>; the commit writes the successor <latex>N</latex> into the other slot <latex>i</latex>, where the disk holds <latex>O</latex>
+
+participant "<b>Publication</b>\nor adoption: its commit" as Commit #BBDEFB
+participant "<b>Recovery</b>\nrecover_index_bound_v1" as Recovery #C8E6C9
+participant "<b>catalog.v1</b>\nin the page cache" as Cache #FFE0B2
+participant "<b>Disk</b>" as Disk #CFD8DC
+
+== A commit whose sync fails ==
+Commit -[#1565C0]> Cache : write <latex>N</latex> into slot <latex>i</latex>; the page is dirty
+Commit -[#1565C0]> Cache : fsync
+Cache -[#C62828]>x Disk : write-back of the page fails
+note right of Cache #FFCDD2
+  The page stays in memory, marked clean,
+  holding <latex>A</latex> and <latex>N</latex>; the disk keeps <latex>A</latex> and <latex>O</latex>.
+  A later fsync finds nothing dirty to write.
+end note
+Cache -[#C62828]-> Commit : CatalogCommitIndeterminate
+note over Commit #FFCDD2
+  The owner's phase stays RecoveryRequired,
+  and it refuses every commit until reconcile
+  succeeds; a writer is dropped with its lease.
+end note
+
+alt <b>before this leaf: select from the page cache, write nothing</b>
+  Recovery -[#2E7D32]> Cache : read the image
+  Cache -[#EF6C00]-> Recovery : <latex>I</latex> holds <latex>A</latex> and <latex>N</latex>: <latex>N</latex> has the higher epoch, select <latex>N</latex>
+  Recovery -[#2E7D32]> Recovery : the pack verifies against <latex>N</latex>;\nthe caller acknowledges <latex>N</latex>
+  Disk -[#C62828]> Disk : <b>crash</b> before a later commit: the disk holds <latex>A</latex> and <latex>O</latex>
+  note over Recovery, Disk #FFCDD2
+    Recovery selects <latex>A</latex>: the acknowledged state <latex>N</latex> is lost.
+  end note
+else <b>with the rewrite (this leaf): rewrite the verified image, sync, then return</b>
+  Recovery -[#2E7D32]> Cache : read the image
+  Cache -[#EF6C00]-> Recovery : <latex>I</latex> holds <latex>A</latex> and <latex>N</latex>: select <latex>N</latex>
+  Recovery -[#2E7D32]> Recovery : the pack verifies against <latex>N</latex>,\nexactly the image that it read
+  Recovery -[#00695C]> Cache : write slot First of <latex>I</latex>
+  Recovery -[#00695C]> Cache : write slot Second of <latex>I</latex>:\nevery block of the file is dirty (M5)
+  Recovery -[#00695C]> Cache : fsync
+  Cache -[#455A64]> Disk : write-back of the page succeeds: the disk holds <latex>I</latex>
+  note right of Disk #B2DFDB
+    A reclaim now returns <latex>I</latex>
+    from the disk: the page cache and
+    the disk agree on all 672 bytes.
+  end note
+  Recovery -[#2E7D32]> Recovery : return; the caller acknowledges <latex>N</latex>
+  Disk -[#455A64]> Disk : <b>crash</b> before a later commit: the disk holds <latex>I</latex>
+  note over Recovery, Disk #B2DFDB
+    Recovery selects <latex>N</latex>, the acknowledged state. A failed write or sync fails the
+    recovery, and nothing is acknowledged; a crash during the rewrite leaves <latex>A</latex> in slot <latex>a</latex>.
+  end note
+end
+@enduml

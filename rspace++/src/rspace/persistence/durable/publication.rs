@@ -34,7 +34,7 @@ use super::io::{
 use super::limits::{DurableLimitError, DurableLimitKind, DurableLimits};
 use super::pack::{PackFormatError, PackHeaderV1, PackTerminalIdentityV1};
 use super::startup::{
-    DurableStartupErrorV1, recover_physical_from_lease_v1, recover_physical_with_lease_v1,
+    DurableStartupErrorV1, recover_published_from_lease_v1, recover_published_with_lease_v1,
     resolve_reclamation_candidate_v1,
 };
 use crate::rspace::persistence::canonical::CanonicalSink;
@@ -846,9 +846,10 @@ impl<P: SemanticProfile> CheckpointPublicationAuthorityV1<P> {
 
         // The only authority returned to the caller is reconstructed by the
         // same path used after an operating-system process restart.
-        let physical = recover_physical_with_lease_v1(lease, recovery_limits, wal_limits).map_err(
-            |error| GenerationCheckpointPublicationErrorV1::PublishedRecovery(Box::new(error)),
-        )?;
+        let physical = recover_published_with_lease_v1(lease, recovery_limits, wal_limits)
+            .map_err(|error| {
+                GenerationCheckpointPublicationErrorV1::PublishedRecovery(Box::new(error))
+            })?;
         #[cfg(test)]
         run_generation_checkpoint_publication_hook(
             GenerationCheckpointPublicationHookPointV1::AfterPhysicalRecovery,
@@ -1053,7 +1054,7 @@ pub(crate) fn publish_incremental_with_terminal_v1<P: SemanticProfile>(
         retain_terminal,
     )?;
     swap_incremental_catalog(lease, &authority, successor_image)?;
-    let physical = recover_physical_from_lease_v1(lease, recovery_limits, wal_limits)
+    let physical = recover_published_from_lease_v1(lease, recovery_limits, wal_limits)
         .map_err(|error| IncrementalPublicationErrorV1::PublishedRecovery(Box::new(error)))?;
     #[cfg(test)]
     incremental_publication_test_point(

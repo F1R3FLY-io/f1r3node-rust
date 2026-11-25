@@ -768,6 +768,7 @@ fn model_property_manifest_is_unique_and_exhaustive() {
         include_str!("durable_rspace_spawn.rs"),
         include_str!("../../../node/src/rust/configuration/model.rs"),
         include_str!("rho_path_v2_streaming_properties.rs"),
+        include_str!("catalog_slot_rewrite.rs"),
     ]
     .concat();
     for (id, target) in PROPERTY_BINDINGS {

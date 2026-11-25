@@ -520,6 +520,7 @@ The Rust property target is `rspace++/tests/persistence/generation_checkpoint_pr
 | PUB-18 | Restart after success preserves semantic state, all six inventory scalars, retention bytes, and terminal authority for a nontrivial fixture. | Generate a bounded canonical DAG with shared subgraphs and one to four retained states. |
 | PUB-19 | A later successful restart does not retroactively change an earlier Indeterminate or Published error classification. | Retain the original error value across repair/restart and compare its outcome. |
 | PUB-20 | Cleanup or retry mutation never runs after the uncertainty boundary in the same publication attempt. | Seed recognizable successor evidence and inject every post-boundary failure. |
+| PUB-21 | After a commit whose catalog sync fails, a recovery that can select the slot that the commit wrote, that is `reconcile` of the same owner after a publication of a journal or an adoption of an import, or the startup of the next owner over the same directory, rewrites and syncs the whole catalog image that it verified before its caller acknowledges the state of the selected slot; when the disk image of the catalog lacks the slots that no successful sync covered, the store recovered over that image selects the acknowledged state and not its predecessor. | Arm a one-shot loss of the catalog's sync before a journal publication, recovered by the same owner's `reconcile` or by the next owner's startup, and before an import adoption, recovered by `reconcile`; require `CatalogCommitIndeterminate` with the sync error, rebuild the disk image with the recorded old bytes of every catalog slot that no successful sync covered, and compare the state recovered over it with the acknowledged state and with the predecessor. |
 
 ### Semantic accounting, resources, and totality
 
@@ -16378,9 +16379,10 @@ sync failed back from the page cache and did not write them again, so the
 owed sync could succeed although they never reached the disk. The cuts above
 remove that exposure for `preimage.v1` within one owner, and the rewrite at
 an owner's open (bug 14607) removes it for every later owner. The catalog
-slot of the store has the same exposure, because a slot whose sync failed
-is read back by
-`reconcile` and not written again; it is bug 14606. The pack and the store
+slot of the store had the same exposure, because a slot whose sync failed
+was read back by a recovery and not written again; the rewrite of the
+catalog image that those recoveries verified (bug 14606) removes it. The
+pack and the store
 index do not: a publication syncs both before the catalog appoints their new
 tails, and the bytes of a failed publication beyond the appointed tails are
 never read back, because the store index is rebuilt to its appointed length
@@ -19213,9 +19215,12 @@ commit `e98b0207c`.
    whose sync failed and acknowledges its state. The next owner's startup in
    the same boot selects it the same way, and nothing writes that slot again
    before a later publication commits the other slot, so a crash in between
-   can lose the acknowledged state. **Exposed.** Its fix is another change, a
-   rewrite and sync of the selected slot before a recovery adopts it, and it
-   is filed as bug 14606.
+   can lose the acknowledged state. **Exposed.** Its fix is another change,
+   filed as bug 14606: a recovery now rewrites and syncs the whole catalog
+   image that it verified before its caller acknowledges the selected state,
+   as the section on
+   [a recovery rewriting the catalog image that it verified](#a-recovery-rewrites-the-catalog-image-that-it-verified-2026-11-25)
+   shows.
 5. **`preimage.v1`.** **Exposed before this slice**: the scan of the index
    that the same owner reopened in `record_channel_preimages`
    (`rspace_authority.rs:1799-1902`), or that the next owner opened through
@@ -19423,7 +19428,11 @@ the same limit for its own tests: nothing there models a lost page cache.
 
 **Not in this slice.**
 
-- The catalog slot is bug 14606.
+- The catalog slot is bug 14606, which later closed it: a recovery now
+  rewrites and syncs the catalog image that it verified before its caller
+  acknowledges the selected state, as the section on
+  [a recovery rewriting the catalog image that it verified](#a-recovery-rewrites-the-catalog-image-that-it-verified-2026-11-25)
+  shows.
 - Three paths remained on which an owner could open the index while $`F`$
   held lost bytes, each after a failure in the same boot:
   1. an earlier owner stopped between a failed sync of the file and the cut
@@ -19984,6 +19993,533 @@ Cited works:
 - fsync(2), *Linux manual page*,
   <https://man7.org/linux/man-pages/man2/fsync.2.html>.
 
+### A recovery rewrites the catalog image that it verified (2026-11-25)
+
+Bug 14606,
+`a-catalog-slot-whose-sync-failed-is-adopted-from-the-page-cache-a-crash-before-the-next-catalog-sync-loses-an-acknowledged-publication-aa2692`,
+changes the physical recovery that runs before a slot of `catalog.v1` is
+adopted after a failed commit. Such a recovery now writes the whole catalog
+image that it read and verified back to the file, both slots, and syncs the
+file before it returns, so the slot that it selects is on the disk when its
+caller acknowledges the state of that slot. Case 4 of the section on
+[the tail of the preimage file after a failed sync](#the-tail-of-the-preimage-file-after-a-failed-sync-2026-11-24)
+found the defect and left it to this bug. The facts M1 to M3 are those of
+that section, which states them for `preimage.v1`; they hold for any file,
+and they are used here for `catalog.v1`, as are the facts M5 to M7 of the
+section on
+[the owner's open rewriting the preimage file](#the-owners-open-rewrites-the-preimage-file-2026-11-24).
+Line numbers in this section are those of this commit. No file format
+changes.
+
+**The defect.** Every publication that changes the catalog, of a journal,
+of an import adoption or of a generation checkpoint, ends in a *commit*: it
+writes the successor's slot into the inactive slot of `catalog.v1` and then
+syncs the file, and a failure of either step is
+`CatalogCommitIndeterminate` (`publish_catalog_compare_and_swap`,
+`publication.rs:1657-1709`, and `publish_catalog_slot_compare_and_swap`,
+`:1711-1751`). When the sync fails, the page that holds the new slot can
+stay in the page cache, clean (M2): every process of the boot reads the new
+slot, the disk keeps the old bytes of that slot, and a later `fsync` finds
+nothing dirty to write (Rebello et al., 2020; Corbet, 2018; the PostgreSQL
+wiki page "Fsync Errors"). Three recoveries then read the catalog through
+the page cache (`read_catalog_token`, `startup.rs:613-618`), can select the
+new slot by its higher epoch, verify the pack against it, and let their
+caller acknowledge its state:
+
+1. the owner's `reconcile` (`rspace_authority.rs:1353-1414`), which settles
+   a publication of a journal;
+2. `reconcile_adoption` (`rspace_authority.rs:1585-1630`), to which
+   `reconcile` hands a pending adoption of an import;
+3. the startup of the next owner or writer in the same boot
+   (`recover_physical_writer_v1`, `startup.rs:303-309`).
+
+Before this slice none of them wrote the catalog, and nothing wrote the
+page of the new slot again before a later commit. A crash in between left
+the old bytes of the slot on the disk, and the recovery after the crash
+selected the predecessor: the state that the caller had acknowledged was
+lost. The upper branch of the figure below shows this path.
+
+**Terms.** In this section:
+
+- $`F`$ and $`D`$ are the contents of `catalog.v1` in the page cache, as
+  the processes of one boot read it, and on the disk, as a recovery after a
+  crash reads it. The file is always $`672`$ bytes long
+  (`CATALOG_IMAGE_LEN`): only the genesis of a store sets its length, when
+  it creates the file (`create_catalog`, `io.rs:1747-1756`), every later
+  open requires that length (`FileLengthExpectation::Exact`), and every slot
+  write checks it again. Slot First is the bytes $`[0, 336)`$ of the file
+  and slot Second the bytes $`[336, 672)`$ (`CATALOG_SLOT_LEN`,
+  `catalog.rs:19-20`).
+- A byte of $`F`$ is *lost* when, in the current boot, a sync of the file
+  failed after the byte was written and before any sync of the file
+  succeeded, and no write has covered the byte since, as the section on the
+  tail defines it for `preimage.v1`.
+- An *image* is a value of the $`672`$ bytes. For an image $`X`$, $`X[k]`$
+  is its slot $`k`$, and $`X_b`$ is its byte at the offset $`b`$.
+- $`\operatorname{select}(X)`$ is the outcome of
+  `CatalogSelectionV1::select` (`catalog.rs:421-466`, with `select_two`,
+  `:541-583`) on the image $`X`$, and it depends on the bytes of $`X`$
+  alone. `CatalogSlotV1::parse` (`:335`) reads a slot of zero bytes as
+  empty, and a slot whose CRC32C does not match its bytes, or whose fields
+  fail their checks, as corrupt. When one slot is valid and the other is
+  empty or corrupt, the valid slot is selected. When both are valid, they
+  must name one store and one profile; if their epochs are equal they must
+  be identical, and otherwise the higher epoch must exceed the lower by
+  exactly 1, and its slot is selected. Two empty slots select nothing, and
+  every other image is an error.
+- A *commit* is the slot write and the sync of one of the two functions
+  above. The authority of a commit selects a slot $`a`$, which holds the
+  predecessor's slot $`A`$; the commit writes only the other slot $`i`$
+  (`inactive_slot_index`), with the successor's slot $`N`$, which is valid
+  and names the store and the profile of $`A`$ with the epoch of $`A`$
+  plus 1 (`CatalogSlotV1::successor`, `catalog.rs:271-299`, and
+  `CatalogAuthorityTokenV1::successor_image`, `:507-538`).
+- The catalog is *at rest* when $`F = D`$.
+- A *rewriting recovery* is a recovery that runs
+  `rewrite_catalog_image_v1`, and $`I`$ is the image of the token that it
+  read and verified.
+
+**Facts of the store.** Besides M1 to M3 and M5 to M7, the argument uses
+four facts. The first three describe the code outside tests; the fourth is
+an assumption that the store already makes.
+
+- (L) Only the holder of the store's writer lease reads or writes
+  `catalog.v1`, and at most one lease exists at a time, across processes.
+  The lease is an exclusive lock on the writer lock file, which
+  `DurableDirectoryV1::try_acquire_writer` (`io.rs:1127-1153`) takes with
+  `File::try_lock`. A handle that can write the catalog comes only from
+  `DurableWriterLeaseV1::create_catalog` or `open_catalog`
+  (`io.rs:1747-1768`), which both borrow the lease mutably, and the
+  read-only `DurableDirectoryV1::open_catalog` (`io.rs:1155`) is called
+  only by code that holds the lease.
+- (W) Four functions write `catalog.v1`: the genesis of a store
+  (`startup.rs:1392-1406`), which creates the file and so never writes an
+  existing catalog; the two commit functions, which write one slot each;
+  and `rewrite_catalog_image_v1`.
+- (C) A crash empties the page cache, so the next boot starts with
+  $`F = D`$. A write-back that a crash interrupts leaves each sector of its
+  page with its old bytes or its new bytes on the disk: M3 states this for
+  a failed write-back, and the store assumes it of every positional write.
+- (T) A slot whose byte at each offset is the byte of one of two slots
+  there, and which equals neither of them, is corrupt or empty. This is the
+  assumption about torn slots on which every commit of the store relies;
+  CAT-01 and PUB-09 test it for every torn prefix of a slot.
+
+**Algorithm.** A name in angle brackets is a part that is defined under it.
+
+```text
+recover_index_bound(directory, lease, mode) → recovery:   -- recover_index_bound_v1, startup.rs:726-857
+    token := read_catalog_token(directory)       -- the image I, read from F; select(I) = (k, B)
+    first := the scan of the pack chain that token appoints, verified
+             against the catalog read once more             -- verify_catalog_scan
+    if the authority of first ≠ token exactly: Err(CatalogAuthorityChanged)
+    match mode:                                              -- lines 747-753
+        RewriteAndSync:     ⟨rewrite I and sync it⟩?;  catalog_syncs := 1
+        PublishedAndSynced: catalog_syncs := 0
+    verify the store index against first; when it is not valid, rebuild it,
+        verify it again, read the token once more, and require that it
+        equals token exactly
+    return the recovery of (k, B), with file_syncs = catalog_syncs,
+        plus 1 when the index was rebuilt
+
+⟨rewrite I and sync it⟩ ≡                      -- rewrite_catalog_image_v1, startup.rs:383-403
+    catalog := lease.open_catalog()             -- a new read-write file description
+    catalog.write_catalog_slot(First,  I[0, 336))     -- positioned writes
+    catalog.write_catalog_slot(Second, I[336, 672))
+    catalog.sync_catalog_all()                  -- fsync of the file
+```
+
+`recover_physical_from_lease_v1` (`startup.rs:353-359`) and
+`recover_physical_with_lease_v1` (`:330-337`) run the recovery in the mode
+`RewriteAndSync`; the new `recover_published_from_lease_v1` (`:361-367`) and
+`recover_published_with_lease_v1` (`:339-346`) run it in the mode
+`PublishedAndSynced`. All four reach `recover_index_bound_v1` through
+`recover_from_lease_v1` (`:369-381`). An error of either write or of the
+sync fails the recovery, so its caller acknowledges nothing.
+
+**Which recoveries rewrite.**
+
+| Recovery | Call | Mode | Reason |
+|---|---|---|---|
+| `reconcile` | `rspace_authority.rs:1371` | `RewriteAndSync` | it follows a commit that failed, possibly at its sync |
+| `reconcile_adoption` | `rspace_authority.rs:1599` | `RewriteAndSync` | the same, for an adoption |
+| the startup of an owner or a writer | `startup.rs:308`, in `recover_physical_writer_v1`, which `recover_and_admit_v1` (`admission.rs:2397-2405`) calls for `recover_read_authority` and `recover_read_authority_from_directory` (`mod.rs:737-766`) | `RewriteAndSync` | it can follow a failed commit of an earlier holder of the lease in the same boot |
+| `acquire_cold_checked` | `admission.rs:2424` | `RewriteAndSync` | only tests call it |
+| the checkpoint publication | `publication.rs:849` | `PublishedAndSynced` | it runs only after its commit (`:793`) and the sync of the directory (`:806-808`) succeeded |
+| the incremental publication of a writer | `publication.rs:1057` | `PublishedAndSynced` | it runs only after `swap_incremental_catalog` (`:1278-1303`) committed and synced the directory |
+
+The owner's own publication, `publish_trusted_incremental_v1`
+(`publication.rs:1092`), runs no recovery.
+
+**Why the whole image.** Writing the selected slot $`k`$ alone would make
+$`B`$ durable, but the catalog would be at rest afterwards only if the
+other slot held no lost byte or lay wholly in blocks of the file system
+that the write of slot $`k`$ covers. M5 marks dirty the blocks that a write
+covers, not the bytes, and slot Second crosses the offset 512, so on a file
+system with blocks of 512 bytes part of slot Second lies in a block that a
+write of slot First does not cover. The other slot can hold lost bytes: a
+commit whose positioned write stopped after a prefix of the slot (the fault
+of PUB-09), followed by a failed write-back of the page, leaves the torn
+bytes clean in the page cache and other bytes on the disk, and the recovery
+then selects the predecessor's slot. A crash image whose torn slot differs
+from $`I`$ selects $`\operatorname{select}(I)`$ only under (T). Writing
+both slots makes the crash image $`I`$ itself, whatever the size of a
+block, so Theorem 4 below needs no premise about the other slot, and every
+successful recovery leaves the catalog at rest, which Lemma 3 needs. Every
+later read of the catalog then returns $`I`$ (Lemma 1), so the final check
+of the rebuilt branch (`startup.rs:833-838`) and the compare-and-swap of
+the next commit (`publication.rs:1663-1666` and `:1722-1725`) can no longer
+fail because a lost page was dropped. Both slots lie in the first page of
+the file, so the second write adds no page to the sync.
+
+![Sequence diagram of a recovery of catalog.v1 after a commit whose sync failed, with four participants: the publication or adoption and its commit in blue, the recovery, recover_index_bound_v1, in green, catalog.v1 as the page cache holds it in amber, and the disk in slate. Slot a holds the predecessor A; the commit writes the successor N into the other slot i, where the disk holds O. First, a commit whose sync fails: the commit writes N into slot i, which leaves the page dirty, and calls fsync; the write-back of the page fails, in red; a note says that the page stays in memory, marked clean, holding A and N, that the disk keeps A and O, and that a later fsync finds nothing dirty to write. The commit returns CatalogCommitIndeterminate, and a note says that the owner's phase stays RecoveryRequired, so that it refuses every commit until reconcile succeeds, and that a writer is dropped with its lease. Then two alternatives. Before this leaf, select from the page cache and write nothing: the recovery reads the image I, which holds A and N; N has the higher epoch and is selected; the pack verifies against N, and the caller acknowledges N; a crash before a later commit leaves A and O on the disk, and a red note says that recovery then selects A, so that the acknowledged state N is lost. With the rewrite, this leaf, which rewrites the verified image, syncs, then returns: the recovery reads I, which holds A and N, selects N, and verifies the pack against N, exactly the image that it read; in teal it writes slot First of I and slot Second of I, which makes every block of the file dirty, fact M5, and calls fsync; the write-back of the page succeeds, so the disk holds I, and a teal note says that a reclaim now returns I from the disk, so that the page cache and the disk agree on all 672 bytes. The recovery returns, and the caller acknowledges N; a crash before a later commit leaves I on the disk, and a teal note says that recovery selects N, the acknowledged state, that a failed write or sync fails the recovery, so that nothing is acknowledged, and that a crash during the rewrite leaves A in slot a.](figures/catalog-rewrite-at-recovery.svg)
+
+The source of the figure is
+[`catalog-rewrite-at-recovery.puml`](figures/catalog-rewrite-at-recovery.puml).
+
+**Correctness.** Lemma 1 is about a rewrite that succeeds, Lemma 2 about
+the time between a commit and the next successful rewrite, and Lemma 3
+shows that every commit begins at rest. Theorem 4 shows that the selection
+of a recovery survives a crash, and Corollary 5 shows what a crash during
+a recovery can leave.
+
+**Lemma 1 (a rewrite that succeeds).** Let both writes and the sync of a
+rewriting recovery succeed. Then right after the sync $`F = D = I`$, no
+page of the file is dirty, and no byte of it is lost; until the next write
+of the file, every read returns $`I`$ and $`D`$ stays $`I`$.
+
+*Proof.* (a) Nothing else writes the file while the recovery runs (L).
+
+(b) Each write puts the bytes of $`I`$ into the page cache at the offsets of
+its slot and marks dirty every block that it covers, whatever bytes the
+block held before (M5). The two writes cover $`[0, 672)`$, so afterwards
+$`F = I`$ and every block of the file is dirty.
+
+(c) The sync succeeded through the file description that the writes used,
+after that description was opened, and nothing else wrote the file
+meanwhile, so every block of the file holds on the disk the bytes last
+written to it (M7), which are the bytes of $`I`$: $`D = I`$. A successful
+`fsync` writes every dirty page (M1), so no page is dirty afterwards. Each
+byte was last written by the rewrite, and a sync succeeded after that
+write, so no byte is lost.
+
+(d) Until the next write of the file no page becomes dirty, so no
+write-back changes $`D`$, and a clean page that is dropped is read back
+from the disk (M6), which holds $`I`$. So every read returns $`I`$, and
+$`D`$ stays $`I`$. ∎
+
+**Lemma 2 (between a commit and the next successful rewrite).** Let a commit
+begin while the catalog is at rest with the image $`J`$, and let $`Y`$ be
+the image that $`F`$ holds right after the positioned write of the commit.
+Let $`P`$ be the time from that write until the next commit begins or a
+rewriting recovery's sync succeeds, whichever comes first. Then throughout
+$`P`$, also across a crash, every byte $`b`$ of the file holds $`J_b`$ or
+$`Y_b`$ in the page cache and on the disk. In particular slot $`a`$ holds
+$`A`$ in the page cache and on the disk throughout $`P`$, every image that
+a recovery reads in $`P`$ holds $`A`$ in slot $`a`$, and at every offset of
+slot $`i`$ the file holds the byte of $`J[i]`$ or the byte of $`N`$ there.
+
+*Proof.* The positioned write moves the bytes of $`N`$ into slot $`i`$ in
+order; when it fails, it stops after a prefix, possibly empty, and a crash
+during the write counts as a write that stopped after a prefix. It writes
+nothing outside slot $`i`$, so $`Y`$ equals $`J`$ outside slot $`i`$, in
+particular $`Y[a] = J[a] = A`$, and each byte of $`Y[i]`$ is the byte of
+$`N`$ or of $`J[i]`$ at its offset. Right after the write, $`F = Y`$ and
+$`D = J`$, since a write changes only the page cache, so the claim holds.
+By (L) and (W) the only writes of the file during $`P`$ are those of
+rewriting recoveries: a genesis does not write an existing file, and a
+commit ends $`P`$. A recovery runs under the lease after the commit has
+returned, so it reads its image $`I`$ during $`P`$, and $`I = F`$ at that
+read. Each event during $`P`$ gives a byte a value that the byte held in
+the page cache or on the disk earlier in $`P`$, so it keeps the claim:
+
+- a write of a rewriting recovery, complete or stopped after a prefix,
+  gives $`F_b`$ the value $`I_b`$, which $`F_b`$ held at the read;
+- a write-back that succeeds gives $`D_b`$ the value $`F_b`$ for each byte
+  of its page;
+- a write-back that fails leaves each sector of its page with its old or
+  its new bytes on the disk, so each byte with $`D_b`$ or $`F_b`$ (M3), and
+  leaves $`F`$ as it was (M2);
+- a drop of a clean page gives $`F_b`$ the value $`D_b`$ (M6);
+- a crash leaves each sector that is being written back with $`D_b`$ or
+  $`F_b`$ in each byte, and the next boot starts with $`F = D`$ (C).
+
+Nothing else changes $`F`$ or $`D`$, and the length never changes. Since
+$`J`$ and $`Y`$ agree on slot $`a`$, slot $`a`$ holds $`A`$ in both
+throughout $`P`$. ∎
+
+**Lemma 3 (at rest before every commit).** Every commit begins while the
+catalog is at rest.
+
+*Proof.* (a) Four events bring the catalog to rest, and nothing that
+follows them leaves rest before the next commit begins:
+
+1. the start of a boot (C);
+2. a rewriting recovery whose writes and sync succeed (Lemma 1);
+3. a commit whose write and sync succeed, when it began at rest with the
+   image $`J`$: right after its sync, every block that the commit wrote
+   holds on the disk the bytes that the page cache holds for it (M7, with
+   the bytes of that block that the commit did not write equal to those of
+   $`J`$ in both), and every other block held $`J`$ in the page cache and
+   on the disk before the commit and was not written since, so $`F = D`$;
+4. once at rest with an image $`K`$, the catalog stays at rest while no
+   commit begins. A drop of a clean page gives $`F`$ the value of $`D`$, a
+   write-back writes $`F`$ over the equal $`D`$, and a crash keeps
+   $`D = K`$. A rewriting recovery that begins at rest reads $`I = K`$ and
+   writes the bytes of $`K`$, so after any of its writes, whether it
+   succeeds, fails or is cut short by a crash, $`F = D = K`$.
+
+(b) After a commit that fails, the holder of the lease begins no commit
+before a rewriting recovery's sync succeeds:
+
+- The owner's publication of a journal and its adoption of an import both
+  commit inside `publish_mutation` (`rspace_authority.rs:1268-1351`), which
+  sets the pending phase to `RecoveryRequired` before the commit (`:1330`)
+  and to `AwaitingAck` only after the publication returned `Ok` (`:1346`),
+  hence after its commit's sync succeeded. Every path to `publish_mutation`
+  refuses while a phase is pending: `capture_bound_journal`
+  (`:1062-1064`), which every publication of a bound journal runs first,
+  `checkpoint_view_from_base` (`:1126-1128`) and `adopt_import`
+  (`:1488-1490`); `close` refuses too (`:1028-1030`). Only `reconcile`
+  moves a phase out of `RecoveryRequired`: it, or `reconcile_adoption`,
+  runs its rewriting recovery first, and changes or clears the phase only
+  after that recovery returned `Ok` (`:1371-1413` and `:1599-1629`), hence
+  after its sync succeeded.
+- A writer's publication consumes the writer and its lease
+  (`publish_incremental_transaction_v1`, `admission.rs:2068-2085`, and
+  `publish_generation_checkpoint_v1`, `publication.rs:724`), and no error
+  returns them.
+
+(c) A new holder of the lease begins a commit only after a successful
+rewriting recovery under its own lease: an owner is built only from a view
+of `recover_read_authority_from_directory` (`mod.rs:751-766`), and a writer
+comes only from `recover_and_admit_v1` or from a publication whose commit
+succeeded; `recover_and_admit_v1` runs `recover_physical_writer_v1`, whose
+recovery rewrites.
+
+So between the start of a boot, or the start of a lease, and any commit,
+the catalog came to rest by event 1, 2 or 3 of (a) and stayed at rest
+until that commit began by event 4: after a failed commit, (b) and (c)
+require event 2 before the next commit. ∎
+
+**Theorem 4 (the selection of a recovery survives a crash).** Let a
+rewriting recovery return `Ok` with the token whose image is $`I`$ and
+whose selection is $`(k, B) = \operatorname{select}(I)`$. Then from its
+sync until the next commit begins, $`D = I`$, and a recovery after a crash
+in that time selects $`(k, B)`$.
+
+*Proof.* The recovery returned `Ok`, so its writes and its sync succeeded,
+and right after the sync $`F = D = I`$ (Lemma 1). Until the next commit
+begins, the catalog stays at rest with the image $`I`$ (Lemma 3, event 4),
+so $`D = I`$. A crash in that time leaves $`D = I`$, the next boot starts
+with $`F = D`$ (C), and the recovery after the crash reads $`I`$ and
+selects $`\operatorname{select}(I) = (k, B)`$. ∎
+
+**The acknowledged states after a crash.** `reconcile` and
+`reconcile_adoption` acknowledge the state of the slot that their recovery
+selected: the successor when the recovery selected the slot that the
+commit wrote (`acknowledge_successor` and `acknowledge_adoption`), or the
+predecessor when it selected the predecessor's slot. When the phase is
+already `AwaitingAck`, the commit's sync succeeded, so the catalog is at
+rest with the successor's slot in place (Lemma 3, event 3), and `reconcile`
+acknowledges it without a recovery. An owner or writer built by a startup
+serves the state of the slot that its recovery selected. Each recovery
+acts only after it returned `Ok`, and by Theorem 4, from its sync until the
+next commit begins, every crash leaves an image whose selection is that
+slot. The next commit begins at rest (Lemma 3), with that slot as its
+predecessor's slot, which Lemma 2 keeps in place in the page cache and on
+the disk until a later rewriting recovery succeeds; when that commit
+fails, a crash in that time selects the acknowledged state or the
+successor that the commit wrote (Corollary 5), and when it succeeds, its
+own successor is acknowledged. So a crash never takes the store back behind
+a state that a recovery let its caller acknowledge. PUB-21 tests this for
+the three recoveries.
+
+**Corollary 5 (a crash during a recovery).** Let a commit begin at rest
+with the image $`J`$ and fail. A crash at any time before a rewriting
+recovery's sync succeeds, in particular while a recovery runs, leaves on
+the disk an image that holds $`A`$ in slot $`a`$ and, at every offset of
+slot $`i`$, the byte of $`J[i]`$ or the byte of $`N`$ there. The recovery
+after the crash selects $`A`$ or $`N`$, the two outcomes of the
+indeterminate commit, as after a crash right after the commit failed.
+
+*Proof.* The commit failed, so no commit begins before a rewriting
+recovery's sync succeeds (Lemma 3, (b) and (c)), and the time in question
+lies within $`P`$ of Lemma 2, which gives the bytes of the image. Three
+cases remain for slot $`i`$:
+
+1. It holds $`J[i]`$. The image is $`J`$. The commit's compare-and-swap
+   read $`J`$ and found it equal to its authority's image, and that
+   authority selected slot $`a`$, so $`\operatorname{select}(J)`$ is
+   $`A`$.
+2. It holds $`N`$. $`N`$ is valid, of the store and the profile of $`A`$,
+   with the epoch of $`A`$ plus 1, so $`N`$ is selected.
+3. It holds neither. By (T) slot $`i`$ is corrupt or empty, so it is
+   passed over, and the valid $`A`$ is selected.
+
+The crash images that the commit's own failed write-back can leave have
+the same form (M3 and (C)), so a crash during a recovery leaves the
+selection where a crash right after the commit would leave it. ∎
+
+**Cost.** For each rewriting recovery:
+
+- one more read-write open of `catalog.v1` under the store's checks, two
+  positioned writes of 336 bytes, which both fall in the first page of the
+  file, and one `fsync` of the file, which writes that page and the
+  metadata that the writes changed (fsync(2));
+- no new buffer: the writes take their bytes from the image that the token
+  already holds;
+- the `fsync` is the only step that waits for the device.
+
+`DurableStartupWorkV1::file_syncs` counts the sync: a rewriting recovery
+that finds the store index valid now reports 1 sync of a file (0 before),
+and one that rebuilds the index reports 2 (1 before); a recovery in the
+mode `PublishedAndSynced` reports what it reported before. Publications pay
+nothing: their recoveries run in that mode, and the owner's publication
+runs no recovery. The cost is therefore paid once per startup of an owner
+or a writer, and once per `reconcile` or `reconcile_adoption` that runs a
+recovery, that is, after a failed commit.
+
+**Locks.** No lock is added. Every rewrite runs inside its recovery, under
+the writer lease that the recovery already holds, and nothing reads the
+catalog meanwhile (L). `reconcile` and `reconcile_adoption` hold the owner
+exclusively (`&mut self`), so their exclusive section grows by the two
+writes and the sync, once per reconcile that runs a recovery. The
+acknowledgement that the rewrite protects happens in that same section, so
+the rewrite cannot move out of it. A startup rewrites before any owner
+exists.
+
+**Formal counterparts.** The checkpoint publication model
+`RSpaceGenerationCheckpointPublication.tla` keeps a volatile and a durable
+image of the inactive slot. Its action `FailDuringUncertainWrite`, a
+failure of the slot write or of the catalog sync, lets the durable image be
+the old image, a torn slot or the new slot, but it makes the volatile image
+the new slot only when the durable image is the new slot too, and torn
+otherwise; the restarts that follow (`RestartSelectOld`, `RestartSelectNew`
+and `RestartRejectDamagedNew`) select from the durable image. No state of
+the model therefore holds the new slot in the page cache while the disk
+keeps the old one, which is the state that this slice handles, and no model
+of this matrix has a page cache under the catalog. PUB-21 is
+executable-only, and Lemmas 1 to 3, Theorem 4 and Corollary 5 derive it
+from M1 to M3, M5 to M7, (L), (W), (C) and (T). M1 to M3 and M5 to M7 are
+checked against the source of Linux, as the sections that state them
+describe, and (T) is the assumption that CAT-01 and PUB-09 test.
+
+**Tests.** Test builds of `io.rs` gain a one-shot fault of the catalog's
+sync, kept in the thread-local `CATALOG_SYNC_LOSS` (`io.rs:143-151`): an
+armed flag, a tripped flag, and for each slot written while the fault was
+armed a `CatalogSlotLossV1` (`:128-133`) with the path, the slot, the bytes
+that the slot held before that write, and whether the slot was written
+again after the fault tripped (`CatalogSyncLossV1`, `:136-140`).
+
+- `arm_catalog_sync_loss` (`:154-163`) requires that nothing is armed,
+  tripped or recorded, and arms the fault.
+- While the fault is armed, `write_catalog_slot` (`:808-846`) reads the
+  bytes of a slot that has no record for its path before it writes the
+  slot, and records them (`armed_unrecorded_catalog_slot`, `:179-188`, and
+  `note_written_catalog_slot`, `:191-212`). After the fault has tripped, a
+  write of a recorded slot marks the record written again.
+- The next `sync_catalog_all` (`:848-861`) disarms the fault, marks it
+  tripped, keeps only the records of its own path, and fails before
+  `sync_all` with `DurableIoError::Io` for the operation `SyncFile`
+  (`lose_unsynced_catalog_slots`, `:215-234`), as a failed `fsync` fails.
+  A later successful sync of the same path removes the records of the slots
+  written again since the fault tripped (`record_successful_catalog_sync`,
+  `:237-244`).
+- `take_catalog_sync_loss` (`:166-176`) requires that the fault tripped,
+  and returns the offset and the recorded bytes of every slot whose record
+  remains: the slots that no successful sync covered.
+
+The seam assumes that the last sync of the catalog before the fault is
+armed succeeded, so that the bytes that it records are those on the disk,
+and that no other sync of the catalog fails while the fault is armed or a
+record remains. It counts a slot as durable only when the slot itself was
+written again and synced: a write of the other slot, whose block may hold
+both slots (M5), earns it nothing. The crash image that the test builds is
+therefore never more durable than the one that M1 to M3 and M5 to M7
+allow. `durable/mod.rs` re-exports the two functions to the tests.
+
+The test `a_recovery_rewrites_the_selected_catalog_slot_before_adopting_it`
+(PUB-21, lines 24-102 of the new module
+[`catalog_slot_rewrite.rs`](../../../rspace++/tests/persistence/catalog_slot_rewrite.rs),
+which is built on Unix only) runs three cases, `SameOwner`, `NextOwner` and
+`Adoption`, each on a fresh store of the durable owner's fixture. In each
+case the owner first publishes a datum on a and a continuation on the
+group (a,b), the predecessor. The fault is then armed, and the step that
+must fail runs: for `SameOwner` and `NextOwner` the owner publishes a
+journal that puts a datum on c and installs a continuation on (c,a,b), and
+for `Adoption` it adopts an import that was staged in the store's directory
+from a state that another store exported, and sealed. That step must fail
+with
+`Publication(CatalogCommitIndeterminate(Io { operation: SyncFile, .. }))`,
+and the owner's pending terminal, the slot that the commit wrote, must
+name a state other than the predecessor. The recovery then runs:
+`reconcile` for `SameOwner` and `Adoption`, and for `NextOwner` the owner
+is dropped and a new owner is opened over the same directory
+(`owner_over`), whose startup recovers. The acknowledged state must be the
+state of the pending terminal. The crash image is a copy of the store's
+files (`store_files`) in which the recorded bytes are written back into
+`catalog.v1` at the offsets that `take_catalog_sync_loss` returns, and the
+state recovered over the copy (`recovered_state`) must be the acknowledged
+state and not the predecessor. For each case the test records whether the
+refusal is that error, whether the pending terminal names a state other
+than the predecessor, whether the recovery acknowledged the state of the
+pending terminal, whether the recovered state is the acknowledged state,
+and whether it is the predecessor; it compares the records of the three
+cases with the expected ones at once, so a failure shows each case's
+result. The test reuses helpers of other modules, which are now
+`pub(super)`: `owner_over` of `preimage_publication.rs`, and
+`ExportedState`, `exported_states`, `staged`, `sealed` and
+`recovered_state` of `transfer_import_adoption.rs`. The manifest test of
+`generation_checkpoint_properties.rs` now also searches the new module for
+the functions that the property bindings name. In `durable_startup.rs`, the
+test `missing_index_is_rebuilt_exactly_then_mandatorily_verified_on_reopen`
+now expects 2 syncs from the recovery that rebuilds the index (line 542)
+and 1 from the recovery that verifies it on reopen (line 571).
+
+Five controls each put one fault into the candidate tree, and the modules
+`catalog_slot_rewrite` and `durable_startup` were run on each in debug,
+once before the landing gate and once in it; the verification record
+gives the results.
+
+1. No writes: `rewrite_catalog_image_v1` keeps its sync and loses both
+   writes. PUB-21 must fail in all three cases, with the predecessor
+   selected from the crash image, and no other test may fail.
+2. No sync: both writes stay and the sync goes. PUB-21 must fail in all
+   three cases in the same way, because no sync covers the rewritten
+   slots, and no other test may fail.
+3. `reconcile` recovers without the rewrite: it calls
+   `recover_published_from_lease_v1` at `rspace_authority.rs:1371`. PUB-21
+   must fail for `SameOwner` alone, and no other test may fail.
+4. The startup recovers without the rewrite: `recover_physical_writer_v1`
+   calls `recover_published_with_lease_v1` at `startup.rs:308`. PUB-21 must
+   fail for `NextOwner` alone, and
+   `missing_index_is_rebuilt_exactly_then_mandatorily_verified_on_reopen`
+   must fail at line 542, with 1 sync where it expects 2.
+5. `reconcile_adoption` recovers without the rewrite: it calls
+   `recover_published_from_lease_v1` at `rspace_authority.rs:1599`. PUB-21
+   must fail for `Adoption` alone, and no other test may fail.
+
+Under controls 1 and 2 the tests of `durable_startup` still pass, because
+the mode of the recovery, not the rewrite, reports the sync. Controls 3 to
+5 show that each of the three recoveries needs its own rewrite.
+
+Cited works:
+
+- A. Rebello, Y. Patel, R. Alagappan, A. C. Arpaci-Dusseau and R. H.
+  Arpaci-Dusseau, "Can applications recover from fsync failures?", *2020
+  USENIX Annual Technical Conference (USENIX ATC 20)*, 2020,
+  <https://www.usenix.org/conference/atc20/presentation/rebello>.
+- "Fsync Errors", *PostgreSQL Wiki*,
+  <https://wiki.postgresql.org/wiki/Fsync_Errors>.
+- J. Corbet, "PostgreSQL's fsync() surprise", *LWN.net*, 18 April 2018,
+  <https://lwn.net/Articles/752063/>.
+- The Linux kernel, release 7.3 (tag `v7.3`),
+  <https://github.com/torvalds/linux/tree/v7.3>, whose files the section on
+  the owner's open rewriting the preimage file lists for M5 to M7.
+- fsync(2), *Linux manual page*,
+  <https://man7.org/linux/man-pages/man2/fsync.2.html>.
+
 ## Formal-to-executable derivation matrix
 
 Classification is explicit: **D** is directly entailed at the model's abstraction level, **P** is partially entailed with concrete executable refinement obligations, and **E** is executable-only. `EXEC_ONLY` is deliberate rather than a missing citation. A campaign-complete report may contain D, P, and E rows, but no unresolved mismatch class.
@@ -20193,6 +20729,7 @@ Classification is explicit: **D** is directly entailed at the model's abstractio
 | PUB-18 | `DescriptorInventoriesAreExact`, `SemanticStateIsPreserved` | `acknowledgement_requires_recovery_readmission_and_same_semantics` | P | Generated DAG/report equality is executable. |
 | PUB-19 | `RestartCompletionPreservesOriginalOutcome` | `EXEC_ONLY` | D | Outcome value is immutable across restart. |
 | PUB-20 | `PreflightAndCleanupPrecedeMutation` | `EXEC_ONLY` | P | Physical successor evidence is executable. |
+| PUB-21 | `EXEC_ONLY` | `EXEC_ONLY` | E | Executable-only (task 14606): a recovery that can adopt a slot of `catalog.v1` after a failed commit, that is `reconcile`, `reconcile_adoption` or the startup of an owner or a writer, rewrites the whole catalog image that it verified and syncs the file before it returns, so a crash after its caller acknowledged the state of the selected slot recovers that state. `RSpaceGenerationCheckpointPublication.tla` keeps a volatile and a durable image of the inactive slot, but after a failed slot write or catalog sync its volatile image is the new slot only when the durable image is the new slot too, and its restarts select from the durable image, so no state of the model holds the new slot in the page cache while the disk keeps the old one; the facts about buffered writes, reclaim and the reporting of write-back errors that the derivation uses are checked against the source of Linux, and the assumption about torn slots is the one that CAT-01 and PUB-09 test. |
 | SEM-01 | `CheckpointPreservesSemanticAccounting` | `checkpoint_publication_preserves_seeded_runtime_budget` | P | Production-adapter capability is executable. |
 | SEM-02 | `PhysicalAccountingIsSeparated` | `checkpoint_publication_preserves_seeded_runtime_budget` | P | Physical-layout and future typed-ledger separation are executable. |
 | SEM-03 | `SemanticStateIsPreserved`, `AcknowledgementRequiresRestartPathReadmission` | `acknowledgement_requires_recovery_readmission_and_same_semantics` | P | Canonical reports/roots are executable. |
@@ -22116,6 +22653,48 @@ file of the fix, so none is regenerated. No Rocq or TLA+ file changed, and
 no proof or model was run for the fix. No persisted byte, record kind, root,
 identity or wire message changed, and no crate has a new dependency. See the
 section on the owner's open rewriting the preimage file.
+
+The 2026-11-25 fix of bug 14606 adds PUB-21, so the
+catalog/derivation/binding registry now contains **344** IDs. The physical
+recovery that `reconcile`, `reconcile_adoption` and the startup of an owner
+or a writer run now rewrites the whole catalog image that it verified and
+syncs the file before it returns (`rewrite_catalog_image_v1`), and the two
+recoveries that follow a successful commit run without the rewrite
+(`recover_published_from_lease_v1` and `recover_published_with_lease_v1`).
+No file other than `startup.rs`, `publication.rs`, `io.rs` and
+`durable/mod.rs`, the new module `catalog_slot_rewrite.rs`, the modules
+`durable_startup.rs`, `preimage_publication.rs` and
+`transfer_import_adoption.rs`, the module list of the persistence tests,
+the manifest test, the list of property bindings, this catalog, one figure
+with its source and two obligation registries changes. On the candidate
+tree the test of
+`catalog_slot_rewrite`, the tests of `durable_startup` and the manifest test
+passed in debug and in release (19 passed, 1 ignored), and the library test
+target passed in both profiles with 1142 passed and 15 ignored (1141 and 15
+before the fix). The five controls of the section on a recovery rewriting
+the catalog image that it verified were each applied to a copy of the
+candidate tree and run in debug against the modules `catalog_slot_rewrite`
+and `durable_startup`, before the landing gate and in it. Under controls 1
+and 2 PUB-21 alone failed, in all three cases; under controls 3 and 5
+PUB-21 alone failed, for `SameOwner` and for `Adoption` respectively; under
+control 4 PUB-21 failed for `NextOwner` alone, and
+`missing_index_is_rebuilt_exactly_then_mandatorily_verified_on_reopen`
+failed at line 542 with 1 sync where it expects 2. In every failed case of
+PUB-21 the state recovered over the crash image was the predecessor.
+Clippy of `rspace_plus_plus` with every target lists 120 findings before
+and after the fix; the only one in a file of the fix, that the variants of
+`DurableStartupHookPointV1` share the prefix `Before`, precedes the fix and
+moved from line 75 to line 76 of `startup.rs`. `rustfmt --check` passes on
+its Rust files. Two obligation registries were regenerated:
+`formal/workspace_regression_obligations.generated.json` records the SHA-256
+digests of `generation_checkpoint_properties.rs` and of the module list
+`tests/persistence/mod.rs`, both changed by the fix, and
+`formal/pathmap_obligations.generated.json` records the digest of that
+registry; both registry checks pass on the final tree. No Rocq or TLA+ file
+changed, and no proof or model was run for
+the fix. No persisted byte, record kind, root, identity or wire message
+changed, and no crate has a new dependency. See the section on a recovery
+rewriting the catalog image that it verified.
 
 ## Caller-authority contract (2026-09-06)
 

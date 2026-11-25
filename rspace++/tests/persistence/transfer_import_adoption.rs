@@ -124,7 +124,7 @@ fn second_source() -> Vec<Step> {
     ]
 }
 
-struct ExportedState {
+pub(super) struct ExportedState {
     manifest: ObjectRefV1,
     binding: TransferBindingV1,
     contents: Contents,
@@ -184,7 +184,7 @@ fn exported<Q: SemanticProfile>(
     }
 }
 
-fn exported_states(batches: &[Vec<Step>]) -> Vec<ExportedState> {
+pub(super) fn exported_states(batches: &[Vec<Step>]) -> Vec<ExportedState> {
     let (scratch, hot, gate, mut owner) = fixture();
     let mut contents = Contents::default();
     let mut published = Vec::with_capacity(batches.len());
@@ -453,7 +453,10 @@ fn legacy_destination(legacy_root: LegacyHistoryRoot) -> LegacyDestination {
     }
 }
 
-fn staged<Q: SemanticProfile>(store: &Path, state: &ExportedState) -> DurableImportSessionV1<Q> {
+pub(super) fn staged<Q: SemanticProfile>(
+    store: &Path,
+    state: &ExportedState,
+) -> DurableImportSessionV1<Q> {
     let mut session = DurableImportSessionV1::<Q>::begin_import(
         store,
         state.binding,
@@ -481,7 +484,7 @@ fn resumed<Q: SemanticProfile>(store: &Path, state: &ExportedState) -> DurableIm
     .expect("a complete staging that an adoption left behind resumes")
 }
 
-fn sealed<S, Q: SemanticProfile>(sealing: Sealing<S, Q>) -> S {
+pub(super) fn sealed<S, Q: SemanticProfile>(sealing: Sealing<S, Q>) -> S {
     match sealing {
         Ok(sealed) => sealed,
         Err(refused) => {
@@ -534,7 +537,7 @@ fn bound_probe(trial: &Trial, current: DurableStateRootV1, contents: Contents) -
     probe
 }
 
-fn recovered_state(files: &StoreFiles) -> (DurableStateRootV1, u64) {
+pub(super) fn recovered_state(files: &StoreFiles) -> (DurableStateRootV1, u64) {
     let scratch = trial_scratch("transfer-import-adoption-recovered-");
     for (name, bytes) in files {
         let file = scratch.path().join(name);

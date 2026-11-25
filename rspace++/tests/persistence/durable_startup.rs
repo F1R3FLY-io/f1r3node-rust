@@ -539,7 +539,7 @@ fn missing_index_is_rebuilt_exactly_then_mandatorily_verified_on_reopen() {
     assert!(rebuild_work.wal_bytes_read() >= 2 * rebuilt.recovered().scanned_bytes());
     assert_eq!(rebuild_work.index_bytes_read(), rebuilt.recovered().expected_index_tail());
     assert_eq!(rebuild_work.index_bytes_written(), rebuilt.recovered().expected_index_tail());
-    assert_eq!(rebuild_work.file_syncs(), 1);
+    assert_eq!(rebuild_work.file_syncs(), 2);
     assert_eq!(rebuild_work.directory_syncs(), 1);
     let canonical = fs::read(&index_path).unwrap();
 
@@ -568,7 +568,7 @@ fn missing_index_is_rebuilt_exactly_then_mandatorily_verified_on_reopen() {
     );
     assert_eq!(verify_work.index_bytes_read(), verified.recovered().expected_index_tail());
     assert_eq!(verify_work.index_bytes_written(), 0);
-    assert_eq!(verify_work.file_syncs(), 0);
+    assert_eq!(verify_work.file_syncs(), 1);
     assert_eq!(verify_work.directory_syncs(), 0);
 }
 

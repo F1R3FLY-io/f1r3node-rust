@@ -124,6 +124,125 @@ pub(super) fn trip_durable_io_failpoint(
     })
 }
 
+#[cfg(test)]
+struct CatalogSlotLossV1 {
+    path: PathBuf,
+    slot: CatalogSlotIndexV1,
+    durable: [u8; CATALOG_SLOT_LEN],
+    rewritten: bool,
+}
+
+#[cfg(test)]
+struct CatalogSyncLossV1 {
+    armed: bool,
+    tripped: bool,
+    slots: Vec<CatalogSlotLossV1>,
+}
+
+#[cfg(test)]
+thread_local! {
+    static CATALOG_SYNC_LOSS: std::cell::RefCell<CatalogSyncLossV1> = const {
+        std::cell::RefCell::new(CatalogSyncLossV1 {
+            armed: false,
+            tripped: false,
+            slots: Vec::new(),
+        })
+    };
+}
+
+#[cfg(test)]
+pub(crate) fn arm_catalog_sync_loss() {
+    CATALOG_SYNC_LOSS.with(|loss| {
+        let mut loss = loss.borrow_mut();
+        assert!(
+            !loss.armed && !loss.tripped && loss.slots.is_empty(),
+            "a catalog sync loss is already armed or recorded"
+        );
+        loss.armed = true;
+    });
+}
+
+#[cfg(test)]
+pub(crate) fn take_catalog_sync_loss() -> Vec<(u64, [u8; CATALOG_SLOT_LEN])> {
+    CATALOG_SYNC_LOSS.with(|loss| {
+        let mut loss = loss.borrow_mut();
+        assert!(loss.tripped, "the armed catalog sync loss was never reached");
+        loss.tripped = false;
+        std::mem::take(&mut loss.slots)
+            .into_iter()
+            .map(|lost| (lost.slot.offset(), lost.durable))
+            .collect()
+    })
+}
+
+#[cfg(test)]
+fn armed_unrecorded_catalog_slot(path: &Path, slot: CatalogSlotIndexV1) -> bool {
+    CATALOG_SYNC_LOSS.with(|loss| {
+        let loss = loss.borrow();
+        loss.armed &&
+            !loss
+                .slots
+                .iter()
+                .any(|lost| lost.path == path && lost.slot == slot)
+    })
+}
+
+#[cfg(test)]
+fn note_written_catalog_slot(
+    path: &Path,
+    slot: CatalogSlotIndexV1,
+    durable: Option<[u8; CATALOG_SLOT_LEN]>,
+) {
+    CATALOG_SYNC_LOSS.with(|loss| {
+        let mut loss = loss.borrow_mut();
+        if let Some(durable) = durable {
+            loss.slots.push(CatalogSlotLossV1 {
+                path: path.to_path_buf(),
+                slot,
+                durable,
+                rewritten: false,
+            });
+        }
+        let tripped = loss.tripped;
+        loss.slots
+            .iter_mut()
+            .filter(|lost| tripped && lost.path == path && lost.slot == slot)
+            .for_each(|lost| lost.rewritten = true);
+    });
+}
+
+#[cfg(test)]
+fn lose_unsynced_catalog_slots(path: &Path) -> Result<(), DurableIoError> {
+    CATALOG_SYNC_LOSS.with(|loss| {
+        let mut loss = loss.borrow_mut();
+        match std::mem::take(&mut loss.armed) {
+            false => Ok(()),
+            true => {
+                loss.tripped = true;
+                loss.slots.retain(|lost| lost.path == path);
+                Err(DurableIoError::Io {
+                    operation: DurableIoOperation::SyncFile,
+                    path: path.to_path_buf(),
+                    source: io::Error::other(
+                        "injected catalog sync failure: the slots that no successful sync covered \
+                         are lost",
+                    ),
+                })
+            }
+        }
+    })
+}
+
+#[cfg(test)]
+fn record_successful_catalog_sync(path: &Path) {
+    CATALOG_SYNC_LOSS.with(|loss| {
+        let mut loss = loss.borrow_mut();
+        let tripped = loss.tripped;
+        loss.slots
+            .retain(|lost| !(tripped && lost.path == path && lost.rewritten));
+    });
+}
+
 #[cfg(all(test, unix))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum DurableStorageFaultV1 {
@@ -711,7 +830,19 @@ impl DurableWritableFileV1<'_> {
                 )),
             });
         }
-        self.write_all_at(slot.offset(), bytes)
+        #[cfg(test)]
+        let durable = match armed_unrecorded_catalog_slot(self.file.path(), slot) {
+            true => {
+                let mut durable = [0; CATALOG_SLOT_LEN];
+                self.read_exact_at(slot.offset(), &mut durable)?;
+                Some(durable)
+            }
+            false => None,
+        };
+        self.write_all_at(slot.offset(), bytes)?;
+        #[cfg(test)]
+        note_written_catalog_slot(self.file.path(), slot, durable);
+        Ok(())
     }
 
     pub(crate) fn sync_catalog_all(&mut self) -> Result<(), DurableIoError> {
@@ -721,7 +852,12 @@ impl DurableWritableFileV1<'_> {
             DurableIoOperation::SyncFile,
             self.file.path(),
         )?;
-        self.sync_all()
+        #[cfg(test)]
+        lose_unsynced_catalog_slots(self.file.path())?;
+        self.sync_all()?;
+        #[cfg(test)]
+        record_successful_catalog_sync(self.file.path());
+        Ok(())
     }
 }
 

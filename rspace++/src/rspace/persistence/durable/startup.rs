@@ -31,9 +31,10 @@ use super::recovery::{
     scan_catalog_authorized_pack_chain, stage_catalog_verified_data_in_source_order,
 };
 use super::{
-    CommittedObjectIndexV1, DurableFormatError, DurableLimitConfig, DurableLimitError,
-    DurableLimitKind, DurableLimits, INDEX_HEADER_LEN_V1, INDEX_RECORD_LEN_V1, IndexFormatError,
-    IndexGenerationV1, ObjectIndexHeaderV1, ObjectIndexRecordV1, PACK_HEADER_LEN_V1,
+    CATALOG_SLOT_LEN, CommittedObjectIndexV1, DurableFormatError, DurableLimitConfig,
+    DurableLimitError, DurableLimitKind, DurableLimits, INDEX_HEADER_LEN_V1, INDEX_RECORD_LEN_V1,
+    IndexFormatError, IndexGenerationV1, ObjectIndexHeaderV1, ObjectIndexRecordV1,
+    PACK_HEADER_LEN_V1,
 };
 use crate::rspace::persistence::canonical::{
     CanonicalEncode, CanonicalFormatError, CanonicalSink, ObjectRefV1,
@@ -335,17 +336,70 @@ pub(crate) fn recover_physical_with_lease_v1(
     Ok(PhysicallyRecoveredDurableWriterV1 { lease, recovered })
 }
 
+pub(crate) fn recover_published_with_lease_v1(
+    mut lease: DurableWriterLeaseV1,
+    limits: DurableLimits,
+    wal_limits: LogPackDecodeLimits,
+) -> Result<PhysicallyRecoveredDurableWriterV1, DurableStartupErrorV1> {
+    let recovered = recover_published_from_lease_v1(&mut lease, limits, wal_limits)?;
+    Ok(PhysicallyRecoveredDurableWriterV1 { lease, recovered })
+}
+
+enum CatalogRecoveryV1 {
+    RewriteAndSync,
+    PublishedAndSynced,
+}
+
 pub(crate) fn recover_physical_from_lease_v1(
     lease: &mut DurableWriterLeaseV1,
     limits: DurableLimits,
     wal_limits: LogPackDecodeLimits,
 ) -> Result<IndexBoundPhysicalRecoveryV1, DurableStartupErrorV1> {
+    recover_from_lease_v1(lease, limits, wal_limits, CatalogRecoveryV1::RewriteAndSync)
+}
+
+pub(crate) fn recover_published_from_lease_v1(
+    lease: &mut DurableWriterLeaseV1,
+    limits: DurableLimits,
+    wal_limits: LogPackDecodeLimits,
+) -> Result<IndexBoundPhysicalRecoveryV1, DurableStartupErrorV1> {
+    recover_from_lease_v1(lease, limits, wal_limits, CatalogRecoveryV1::PublishedAndSynced)
+}
+
+fn recover_from_lease_v1(
+    lease: &mut DurableWriterLeaseV1,
+    limits: DurableLimits,
+    wal_limits: LogPackDecodeLimits,
+    catalog_recovery: CatalogRecoveryV1,
+) -> Result<IndexBoundPhysicalRecoveryV1, DurableStartupErrorV1> {
     lease.remove_reclamation_temporary()?;
     let candidate = lease.read_reclamation_candidate()?;
     let reader = lease.directory().try_clone_reader()?;
-    let recovered = recover_index_bound_v1(&reader, lease, limits, wal_limits)?;
+    let recovered = recover_index_bound_v1(&reader, lease, limits, wal_limits, catalog_recovery)?;
     resolve_reclamation_candidate_v1(lease, candidate, recovered.catalog_authority().slot())?;
     Ok(recovered)
+}
+
+fn rewrite_catalog_image_v1(
+    lease: &mut DurableWriterLeaseV1,
+    authority: &CatalogAuthorityTokenV1,
+) -> Result<(), DurableStartupErrorV1> {
+    let (first, second) = authority.image().split_at(CATALOG_SLOT_LEN);
+    let mut catalog = lease.open_catalog()?;
+    catalog.write_catalog_slot(
+        CatalogSlotIndexV1::First,
+        first
+            .try_into()
+            .expect("a catalog image begins with its first slot"),
+    )?;
+    catalog.write_catalog_slot(
+        CatalogSlotIndexV1::Second,
+        second
+            .try_into()
+            .expect("a catalog image ends with its second slot"),
+    )?;
+    catalog.sync_catalog_all()?;
+    Ok(())
 }
 
 pub(super) fn resolve_reclamation_candidate_v1(
@@ -674,6 +728,7 @@ fn recover_index_bound_v1(
     lease: &mut DurableWriterLeaseV1,
     limits: DurableLimits,
     wal_limits: LogPackDecodeLimits,
+    catalog_recovery: CatalogRecoveryV1,
 ) -> Result<IndexBoundPhysicalRecoveryV1, DurableStartupErrorV1> {
     let authority = read_catalog_token(directory)?;
     let catalog = authority.slot();
@@ -689,6 +744,13 @@ fn recover_index_bound_v1(
             RecoveryError::CatalogAuthorityChanged,
         ));
     }
+    let catalog_syncs = match catalog_recovery {
+        CatalogRecoveryV1::RewriteAndSync => {
+            rewrite_catalog_image_v1(lease, &authority)?;
+            1
+        }
+        CatalogRecoveryV1::PublishedAndSynced => 0,
+    };
     let first_probe = PhysicalIndexProbeV1::open(directory, header, appointed_tail)?
         .verify_against_authority(first.object_index())
         .map_err(DurableStartupErrorV1::Recovery)?;
@@ -702,7 +764,7 @@ fn recover_index_bound_v1(
                 wal_bytes_read,
                 index_bytes_read: first_probe.bytes_read,
                 index_bytes_written: 0,
-                file_syncs: 0,
+                file_syncs: catalog_syncs,
                 directory_syncs: 0,
             },
         });
@@ -788,7 +850,7 @@ fn recover_index_bound_v1(
             wal_bytes_read: total_physical_read_bytes,
             index_bytes_read,
             index_bytes_written: appointed_tail,
-            file_syncs: 1,
+            file_syncs: catalog_syncs + 1,
             directory_syncs: 1,
         },
     })
