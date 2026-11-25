@@ -18,15 +18,21 @@ use crate::rspace::hashing::blake2b256_hash::Blake2b256Hash;
 use crate::rspace::hot_store_action::HotStoreAction;
 use crate::rspace::hot_store_trie_action::HotStoreTrieAction;
 use crate::rspace::persistence::{
-    DurableExportSessionV1, DurablePublishedCoreV1, DurableRSpaceTransactionError,
-    DurableStateReadHandleErrorV1, DurableStateRootV1, DurableViewReaderV1, SemanticProfile,
-    TransferExportErrorV1, TransferPageLimitsV1, TransferPageViewV1, TransferTokenV1,
+    DurableExportSessionV1, DurableImportSessionV1, DurablePublishedCoreV1,
+    DurableRSpaceTransactionError, DurableSealedImportV1, DurableStateReadHandleErrorV1,
+    DurableStateRootV1, DurableViewReaderV1, RSpaceSemanticProfile, SemanticProfile,
+    TransferExportErrorV1, TransferImportErrorV1, TransferPageLimitsV1, TransferPageViewV1,
+    TransferStagingOutcomeV1, TransferTokenV1,
 };
 use crate::rspace::shared::trie_exporter::{
     AuthenticatedTraversalPage, KeyHash, NodePath, StateExportError, TrieExporter, Value,
     dag_transfer_cursor, parse_dag_transfer_cursor,
 };
-use crate::rspace::state::import_session::{StateImportError, StateImportSession, StateImportSpec};
+use crate::rspace::state::import_session::{
+    SealedStateImport, StateImportActivation, StateImportError, StateImportPage,
+    StateImportPageReceipt, StateImportPublication, StateImportPublicationMode,
+    StateImportPublicationWitness, StateImportSession, StateImportSpec,
+};
 use crate::rspace::state::rspace_exporter::{
     RSpaceExporter, StateTransferFormat, StateTransferPage,
 };
@@ -72,7 +78,7 @@ where P::Channel: Clone + Hash + Eq
         let (root, reader) = pinned_state(&published, None)?;
         Ok(Self {
             exporter: Arc::new(DurableRSpaceExporterV1::new(published.clone())),
-            importer: Arc::new(DurableRSpaceImporterV1),
+            importer: Arc::new(UnattachedRSpaceImporterV1),
             genesis: DurableStateRootV1::store_genesis::<P>(),
             published,
             root,
@@ -81,8 +87,17 @@ where P::Channel: Clone + Hash + Eq
         })
     }
 
-    pub(crate) fn attached_to(self, owner: DurableMergeOwnerV1<P>) -> Self {
+    pub(crate) fn attached_to(self, owner: DurableMergeOwnerV1<P>) -> Self
+    where RSpaceSemanticProfile<P::Channel, P::Pattern, P::Datum, P::Continuation>: SemanticProfile<
+                Channel = P::Channel,
+                Pattern = P::Pattern,
+                Datum = P::Datum,
+                Continuation = P::Continuation,
+            > {
         Self {
+            importer: Arc::new(DurableRSpaceImporterV1 {
+                owner: owner.clone(),
+            }),
             owner: Some(owner),
             ..self
         }
@@ -580,9 +595,11 @@ where P::Channel: Clone + Hash + Eq
     }
 }
 
-struct DurableRSpaceImporterV1;
+struct UnattachedRSpaceImporterV1;
 
-impl RSpaceImporter for DurableRSpaceImporterV1 {
+impl RSpaceImporter for UnattachedRSpaceImporterV1 {
+    fn transfer_format(&self) -> StateTransferFormat { StateTransferFormat::DagStreamV1 }
+
     fn begin_import(
         &self,
         _spec: StateImportSpec,
@@ -595,5 +612,201 @@ impl RSpaceImporter for DurableRSpaceImporterV1 {
         _hash: Blake2b256Hash,
     ) -> Result<Option<ByteVector>, StateImportError> {
         Err(StateImportError::BackendMismatch(AuthorityBackendMismatch::History))
+    }
+}
+
+type DurableTransferOwnerV1<C, P, A, K> = Weak<dyn DurableViewOwnerV1<C, P, A, K>>;
+
+fn closed_transfer_owner() -> StateImportError {
+    StateImportError::DagTransfer("the durable owner of this store has closed".to_string())
+}
+
+fn transfer_import_refusal(refusal: impl std::fmt::Display) -> StateImportError {
+    StateImportError::DagTransfer(refusal.to_string())
+}
+
+struct DurableRSpaceImporterV1<C, P, A, K> {
+    owner: DurableTransferOwnerV1<C, P, A, K>,
+}
+
+impl<C, P, A, K> RSpaceImporter for DurableRSpaceImporterV1<C, P, A, K>
+where RSpaceSemanticProfile<C, P, A, K>:
+        SemanticProfile<Channel = C, Pattern = P, Datum = A, Continuation = K>
+{
+    fn transfer_format(&self) -> StateTransferFormat { StateTransferFormat::DagStreamV1 }
+
+    fn begin_import(
+        &self,
+        spec: StateImportSpec,
+    ) -> Result<Box<dyn StateImportSession>, StateImportError> {
+        let root = match spec.roots() {
+            [] => return Err(StateImportError::NoTargetRoots),
+            [root] => root.clone(),
+            roots => return Err(StateImportError::MultipleTargetRoots { roots: roots.len() }),
+        };
+        let target = DurableStateRootV1::try_from(&root)?;
+        let owner = self.owner.upgrade().ok_or_else(closed_transfer_owner)?;
+        let limits =
+            TransferPageLimitsV1::new(DAG_TRANSFER_PAGE_MAX_BYTES, DAG_TRANSFER_PAGE_MAX_OBJECTS)
+                .expect("the DAG transfer page limits admit at least one object");
+        let (session, resumed) = match owner.begin_transfer_import(target, limits) {
+            Ok(begun) => begun,
+            Err(refusal) => {
+                return Err(match *refusal {
+                    TransferImportErrorV1::StagingInUse { .. } => StateImportError::StagingInUse,
+                    other => transfer_import_refusal(other),
+                });
+            }
+        };
+        Ok(Box::new(DurableImportStagingV1 {
+            spec,
+            root,
+            resumed,
+            session,
+            owner: self.owner.clone(),
+        }))
+    }
+
+    fn get_history_item(
+        &self,
+        _hash: Blake2b256Hash,
+    ) -> Result<Option<ByteVector>, StateImportError> {
+        Err(StateImportError::BackendMismatch(AuthorityBackendMismatch::History))
+    }
+}
+
+struct DurableImportStagingV1<C, P, A, K>
+where RSpaceSemanticProfile<C, P, A, K>:
+        SemanticProfile<Channel = C, Pattern = P, Datum = A, Continuation = K>
+{
+    spec: StateImportSpec,
+    root: Blake2b256Hash,
+    resumed: bool,
+    session: DurableImportSessionV1<RSpaceSemanticProfile<C, P, A, K>>,
+    owner: DurableTransferOwnerV1<C, P, A, K>,
+}
+
+impl<C, P, A, K> StateImportSession for DurableImportStagingV1<C, P, A, K>
+where RSpaceSemanticProfile<C, P, A, K>:
+        SemanticProfile<Channel = C, Pattern = P, Datum = A, Continuation = K>
+{
+    fn spec(&self) -> &StateImportSpec { &self.spec }
+
+    fn resume_path(&self) -> Option<NodePath> {
+        match self.resumed {
+            true => Some(dag_transfer_cursor(&self.root, self.session.frontier().position())),
+            false => None,
+        }
+    }
+
+    fn validate_and_stage_page(
+        &mut self,
+        page: StateImportPage,
+    ) -> Result<StateImportPageReceipt, StateImportError> {
+        let StateImportPage {
+            start_path,
+            history_items,
+            data_items,
+            ..
+        } = page;
+        let (key, bytes) = match (history_items.as_slice(), data_items.is_empty()) {
+            ([(key, bytes)], true) => (key, bytes),
+            (items, _) => {
+                return Err(StateImportError::NotDagTransferPage {
+                    history_items: items.len(),
+                    data_items: data_items.len(),
+                });
+            }
+        };
+        if *key != self.root {
+            return Err(StateImportError::PageRootOutsideImport(key.clone()));
+        }
+        let (cursor_root, position) = parse_dag_transfer_cursor(&start_path)
+            .map_err(|refusal| StateImportError::InvalidStartPath(refusal.to_string()))?;
+        if *cursor_root != self.root {
+            return Err(StateImportError::PageRootOutsideImport(cursor_root.clone()));
+        }
+        let start = self.session.frontier().position();
+        if position != start {
+            return Err(StateImportError::UnexpectedStartPath(start_path));
+        }
+        match self.session.stage_page(bytes) {
+            Ok(TransferStagingOutcomeV1::Staged(token)) => Ok(StateImportPageReceipt {
+                next_path: dag_transfer_cursor(&self.root, token.position()),
+                terminal: false,
+                history_objects_staged: usize::try_from(token.position() - start)
+                    .expect("a staged page holds at most the page limit's objects"),
+                cold_leaves_staged: 0,
+            }),
+            Ok(TransferStagingOutcomeV1::Complete(token)) => Ok(StateImportPageReceipt {
+                next_path: dag_transfer_cursor(&self.root, token.position()),
+                terminal: true,
+                history_objects_staged: 0,
+                cold_leaves_staged: 0,
+            }),
+            Err(refusal) => Err(transfer_import_refusal(refusal)),
+        }
+    }
+
+    fn seal(self: Box<Self>) -> Result<Box<dyn SealedStateImport>, StateImportError> {
+        let Self {
+            spec,
+            session,
+            owner,
+            ..
+        } = *self;
+        let sealed = owner
+            .upgrade()
+            .ok_or_else(closed_transfer_owner)?
+            .seal_transfer_import(session)
+            .map_err(transfer_import_refusal)?;
+        Ok(Box::new(DurableSealedTransferV1 {
+            spec,
+            sealed,
+            owner,
+        }))
+    }
+}
+
+struct DurableSealedTransferV1<C, P, A, K>
+where RSpaceSemanticProfile<C, P, A, K>:
+        SemanticProfile<Channel = C, Pattern = P, Datum = A, Continuation = K>
+{
+    spec: StateImportSpec,
+    sealed: DurableSealedImportV1<RSpaceSemanticProfile<C, P, A, K>>,
+    owner: DurableTransferOwnerV1<C, P, A, K>,
+}
+
+impl<C, P, A, K> SealedStateImport for DurableSealedTransferV1<C, P, A, K>
+where RSpaceSemanticProfile<C, P, A, K>:
+        SemanticProfile<Channel = C, Pattern = P, Datum = A, Continuation = K>
+{
+    fn spec(&self) -> &StateImportSpec { &self.spec }
+
+    fn publish(
+        self: Box<Self>,
+        witness: &StateImportPublicationWitness,
+    ) -> Result<StateImportPublication, StateImportError> {
+        let Self {
+            spec,
+            sealed,
+            owner,
+        } = *self;
+        let owner = owner.upgrade().ok_or_else(closed_transfer_owner)?;
+        let (adopted, generation) =
+            futures::executor::block_on(owner.adopt_transfer_import(sealed, witness))
+                .map_err(|refusal| StateImportError::DagTransfer(format!("{refusal:?}")))?;
+        let root = Blake2b256Hash::from(adopted);
+        let activation = match spec.publication_mode() {
+            StateImportPublicationMode::Activate(_) => Some(StateImportActivation {
+                root: root.clone(),
+                generation,
+            }),
+            StateImportPublicationMode::PreserveCurrent => None,
+        };
+        Ok(StateImportPublication {
+            verified_roots: vec![root],
+            activation,
+        })
     }
 }

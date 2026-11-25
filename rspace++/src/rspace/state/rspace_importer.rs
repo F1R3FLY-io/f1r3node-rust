@@ -2,6 +2,7 @@ use shared::rust::ByteVector;
 
 use crate::rspace::hashing::blake2b256_hash::Blake2b256Hash;
 use crate::rspace::state::import_session::{StateImportError, StateImportSession, StateImportSpec};
+use crate::rspace::state::rspace_exporter::StateTransferFormat;
 
 /// Authority boundary for importing an untrusted RSpace snapshot.
 ///
@@ -11,6 +12,8 @@ use crate::rspace::state::import_session::{StateImportError, StateImportSession,
 /// finally consume the sealed capability to publish verified roots. There is
 /// therefore no API state in which peer bytes can directly appoint a root.
 pub trait RSpaceImporter: Send + Sync {
+    fn transfer_format(&self) -> StateTransferFormat { StateTransferFormat::LegacyRadix }
+
     fn begin_import(
         &self,
         spec: StateImportSpec,

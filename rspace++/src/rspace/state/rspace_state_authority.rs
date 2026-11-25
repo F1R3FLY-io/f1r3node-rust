@@ -34,11 +34,13 @@ use crate::rspace::history::instances::radix_history::{PreparedHistoryCheckpoint
 use crate::rspace::history::roots_store::CurrentRoot;
 use crate::rspace::hot_store::{DurableJournalBaseV1, HotStore, HotStoreInstances, HotStoreState};
 use crate::rspace::persistence::{
-    DurableAdmissionErrorV1, DurableDirectoryV1, DurableIoError, DurablePublishedCoreV1,
-    DurableRSpaceAuthorityV1, DurableRSpaceTransactionError, DurableStateReadHandleErrorV1,
-    DurableStateRootV1, DurableStoreGenesisErrorV1, DurableViewReaderV1, GenerationLeaseRegistryV1,
-    OwnerIncarnationV1, RSpaceSemanticProfile, SemanticProfile, ViewBaseV1, ViewCheckpointLimitsV1,
-    create_empty_store_v1, recover_read_authority,
+    DurableAdmissionErrorV1, DurableDirectoryV1, DurableImportSessionV1, DurableIoError,
+    DurablePublishedCoreV1, DurableRSpaceAuthorityV1, DurableRSpaceTransactionError,
+    DurableSealedImportV1, DurableStateReadHandleErrorV1, DurableStateRootV1,
+    DurableStoreGenesisErrorV1, DurableViewReaderV1, GenerationLeaseRegistryV1, OwnerIncarnationV1,
+    RSpaceSemanticProfile, SemanticProfile, TransferBindingV1, TransferImportErrorV1,
+    TransferPageLimitsV1, ViewBaseV1, ViewCheckpointLimitsV1, abort_import, create_empty_store_v1,
+    recover_read_authority,
 };
 use crate::rspace::rho_path::RhoPathEncode;
 use crate::rspace::serializers::cold_store_decode::ColdStoreDecode;
@@ -236,6 +238,8 @@ where S::Channel: Clone + Hash + Eq
     generation_leases: GenerationLeaseRegistryV1,
     incarnation: OwnerIncarnationV1,
     checkpoint_limits: ViewCheckpointLimitsV1,
+    store_directory: PathBuf,
+    transfer_staging: tokio::sync::Mutex<()>,
 }
 
 #[async_trait]
@@ -263,6 +267,35 @@ pub(crate) trait DurableViewOwnerV1<C, P, A, K>: Send + Sync {
         P: Clone,
         A: Clone,
         K: Clone;
+
+    fn begin_transfer_import(
+        &self,
+        root: DurableStateRootV1,
+        limits: TransferPageLimitsV1,
+    ) -> Result<
+        (DurableImportSessionV1<RSpaceSemanticProfile<C, P, A, K>>, bool),
+        Box<TransferImportErrorV1>,
+    >
+    where
+        RSpaceSemanticProfile<C, P, A, K>:
+            SemanticProfile<Channel = C, Pattern = P, Datum = A, Continuation = K>;
+
+    fn seal_transfer_import(
+        &self,
+        session: DurableImportSessionV1<RSpaceSemanticProfile<C, P, A, K>>,
+    ) -> Result<DurableSealedImportV1<RSpaceSemanticProfile<C, P, A, K>>, Box<TransferImportErrorV1>>
+    where
+        RSpaceSemanticProfile<C, P, A, K>:
+            SemanticProfile<Channel = C, Pattern = P, Datum = A, Continuation = K>;
+
+    async fn adopt_transfer_import(
+        &self,
+        sealed: DurableSealedImportV1<RSpaceSemanticProfile<C, P, A, K>>,
+        witness: &StateImportPublicationWitness,
+    ) -> Result<(DurableStateRootV1, u64), Box<DurableRSpaceTransactionError>>
+    where
+        RSpaceSemanticProfile<C, P, A, K>:
+            SemanticProfile<Channel = C, Pattern = P, Datum = A, Continuation = K>;
 }
 
 pub(crate) struct DurableViewV1<C, P, A, K> {
@@ -1299,6 +1332,8 @@ where
             incarnation,
             checkpoint_limits: backend.limits,
             owner: DurableOwnerLockV1::new(owner),
+            store_directory: directory.path().to_path_buf(),
+            transfer_staging: tokio::sync::Mutex::new(()),
         })
     }
 
@@ -1430,6 +1465,86 @@ where
         cache: HotStoreState<C, P, A, K>,
     ) -> Result<Box<dyn HotStore<C, P, A, K>>, DurableBackendErrorV1> {
         Self::store_on(self, base, cache)
+    }
+
+    fn begin_transfer_import(
+        &self,
+        root: DurableStateRootV1,
+        limits: TransferPageLimitsV1,
+    ) -> Result<
+        (DurableImportSessionV1<RSpaceSemanticProfile<C, P, A, K>>, bool),
+        Box<TransferImportErrorV1>,
+    > {
+        let Ok(_staging) = self.transfer_staging.try_lock() else {
+            return Err(Box::new(TransferImportErrorV1::StagingInUse {
+                path: self.store_directory.clone(),
+            }));
+        };
+        let directory = self.store_directory.as_path();
+        let binding = TransferBindingV1::new(root, RSpaceSemanticProfile::<C, P, A, K>::ID);
+        let bounds = self
+            .checkpoint_limits
+            .publication
+            .admission
+            .per_state_structural;
+        match DurableImportSessionV1::resume_import(directory, binding, limits, bounds) {
+            Ok(session) => Ok((session, true)),
+            Err(TransferImportErrorV1::NoStaging { .. }) => {
+                DurableImportSessionV1::begin_import(directory, binding, limits, bounds)
+                    .map(|session| (session, false))
+                    .map_err(Box::new)
+            }
+            Err(
+                TransferImportErrorV1::BindingMismatch { .. } |
+                TransferImportErrorV1::IncompleteStaging { .. },
+            ) => {
+                abort_import(directory).map_err(Box::new)?;
+                DurableImportSessionV1::begin_import(directory, binding, limits, bounds)
+                    .map(|session| (session, false))
+                    .map_err(Box::new)
+            }
+            Err(refusal) => Err(Box::new(refusal)),
+        }
+    }
+
+    fn seal_transfer_import(
+        &self,
+        session: DurableImportSessionV1<RSpaceSemanticProfile<C, P, A, K>>,
+    ) -> Result<DurableSealedImportV1<RSpaceSemanticProfile<C, P, A, K>>, Box<TransferImportErrorV1>>
+    {
+        session
+            .seal(
+                self.checkpoint_limits
+                    .publication
+                    .admission
+                    .current_semantics,
+            )
+            .map_err(|refused| {
+                let (_session, refusal) = *refused;
+                Box::new(refusal)
+            })
+    }
+
+    async fn adopt_transfer_import(
+        &self,
+        sealed: DurableSealedImportV1<RSpaceSemanticProfile<C, P, A, K>>,
+        witness: &StateImportPublicationWitness,
+    ) -> Result<(DurableStateRootV1, u64), Box<DurableRSpaceTransactionError>> {
+        let staging = self.transfer_staging.lock().await;
+        let mut owner = self.owner().lock().await;
+        let adopted = owner.adopt_import(sealed, self.checkpoint_limits);
+        drop(staging);
+        let settled = match adopted {
+            Ok(adopted) => {
+                witness.record_authoritative_publication();
+                owner
+                    .reconcile(self.checkpoint_limits.publication)
+                    .map(|state| (adopted.root(), state.generation()))
+            }
+            Err(refusal) => Err(refusal),
+        };
+        drop(owner);
+        settled.map_err(Box::new)
     }
 }
 

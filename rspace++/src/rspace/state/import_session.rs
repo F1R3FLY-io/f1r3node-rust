@@ -142,6 +142,8 @@ impl StateImportPublicationWitness {
 pub trait StateImportSession: Send {
     fn spec(&self) -> &StateImportSpec;
 
+    fn resume_path(&self) -> Option<NodePath> { None }
+
     fn validate_and_stage_page(
         &mut self,
         page: StateImportPage,
@@ -213,6 +215,15 @@ pub enum StateImportError {
     Store(KvStoreError),
     Root(RootError),
     BackendMismatch(AuthorityBackendMismatch),
+    MultipleTargetRoots {
+        roots: usize,
+    },
+    StagingInUse,
+    NotDagTransferPage {
+        history_items: usize,
+        data_items: usize,
+    },
+    DagTransfer(String),
 }
 
 impl std::fmt::Display for StateImportError {
@@ -322,6 +333,22 @@ impl std::fmt::Display for StateImportError {
             Self::BackendMismatch(error) => {
                 write!(f, "state import authority backend mismatch: {error}")
             }
+            Self::MultipleTargetRoots { roots } => write!(
+                f,
+                "state import names {roots} target roots, but a DAG transfer imports exactly one"
+            ),
+            Self::StagingInUse => {
+                write!(f, "state import staging is held by a live session of this store")
+            }
+            Self::NotDagTransferPage {
+                history_items,
+                data_items,
+            } => write!(
+                f,
+                "state import page is not one DAG transfer page: it holds {history_items} history \
+                 item(s) and {data_items} data item(s)"
+            ),
+            Self::DagTransfer(error) => write!(f, "state import DAG transfer refused: {error}"),
         }
     }
 }

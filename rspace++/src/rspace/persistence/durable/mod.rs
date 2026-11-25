@@ -30,14 +30,6 @@ mod rspace_authority;
 mod startup;
 mod state_root;
 mod transfer_export;
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "only unit tests stage imported pages until task \
-                  rspace-dag-transfer-trait-binding stages transfer pages through it"
-    )
-)]
 mod transfer_import;
 mod view_reader;
 
@@ -156,16 +148,19 @@ pub(crate) use startup::{
 pub(crate) use state_root::{DurableStateReadHandleErrorV1, DurableStateRootV1};
 #[cfg(test)]
 pub(crate) use state_root::{ResolvedDurableStateV1, resolve_retained_state};
+#[cfg(test)]
+pub(crate) use transfer_export::TransferPageFormatErrorV1;
 pub(crate) use transfer_export::{
-    DurableExportSessionV1, TransferExportErrorV1, TransferPageLimitsV1, TransferPageViewV1,
-    TransferTokenV1,
+    DurableExportSessionV1, TransferBindingV1, TransferExportErrorV1, TransferPageLimitsV1,
+    TransferPageViewV1, TransferTokenV1,
+};
+pub(crate) use transfer_import::{
+    DurableImportSessionV1, DurableSealedImportV1, TransferImportErrorV1, TransferStagingOutcomeV1,
+    abort_import,
 };
 #[cfg(test)]
-pub(crate) use transfer_export::{TransferBindingV1, TransferPageFormatErrorV1};
-#[cfg(test)]
 pub(crate) use transfer_import::{
-    DurableImportSessionV1, TransferFrontierFormatErrorV1, TransferImportBoundV1,
-    TransferImportErrorV1, TransferObjectRefusalV1, TransferStagingOutcomeV1, abort_import,
+    TransferFrontierFormatErrorV1, TransferImportBoundV1, TransferObjectRefusalV1,
 };
 pub(crate) use view_reader::DurableViewReaderV1;
 

@@ -9649,8 +9649,8 @@ private, non-authoritative staging of the pages that an export session
 serves, with a durable frontier from which an interrupted import resumes. Its
 code is
 [`transfer_import.rs`](../../../rspace++/src/rspace/persistence/durable/transfer_import.rs).
-Only unit tests call it until task `rspace-dag-transfer-trait-binding` stages
-transfer pages through it. Finalisation, the cold admission of a complete
+Only unit tests called it until task `rspace-dag-transfer-trait-binding`,
+which stages transfer pages through it. Finalisation, the cold admission of a complete
 staging and its publication, is a later task: nothing here admits, seals or
 publishes a state. Staging never writes the store's packs, catalog or index,
 and no open of the store reads it. Recovery and reclamation open fixed names
@@ -9915,9 +9915,11 @@ and the test-only `trip_durable_io_failpoint`. In `transfer_export.rs`,
 `TRANSFER_PAGE_VERSION_V1` becomes `pub(super)` and the new `pub(super)`
 accessor `TransferPageViewV1::records` returns a parsed page's record region,
 so the importer shares the page decoder and the version instead of copying
-them. `durable/mod.rs` mounts the module with a dead-code expectation naming
-task `rspace-dag-transfer-trait-binding` and re-exports its types to the
-tests. No persisted record kind, byte layout, magic number or file name of
+them. `durable/mod.rs` mounted the module with a dead-code expectation naming
+task `rspace-dag-transfer-trait-binding`, which that task removed, and
+re-exported its types to the tests; since that task the session, the sealed
+import, the error, the staging outcome and `abort_import` are re-exported to
+the crate. No persisted record kind, byte layout, magic number or file name of
 the store changes; the staging directory and its frontier record are the
 private, non-authoritative files that the transfer contract's staging and
 frontier rows call for.
@@ -9987,8 +9989,9 @@ A seal publishes nothing and writes nothing: it reads `objects.v1` through
 the session's own descriptor, opens no file of the store, and changes no
 byte of the staging or of the store directory outside it. Publishing a
 sealed import is the next task, `rspace-dag-import-adoption`. Only unit
-tests call the seal; outside test builds it stays under the module's
-dead-code expectation, which names task `rspace-dag-transfer-trait-binding`.
+tests called the seal until task `rspace-dag-transfer-trait-binding`, which
+seals a staged import through it and removed the module's dead-code
+expectation that named it.
 
 **Terms.** The terms of the import staging section apply: the closure
 $`C(M)`$ of the state whose semantic manifest is $`M`$ and its size
@@ -10351,9 +10354,9 @@ share, and it removes the staging after the acknowledgement. Under ruling Q1
 of 2026-11-12 nothing is activated: the step `activate_retained` of the plan
 of 2026-11-11 does not exist, and a retained state is used by resetting a
 view to it. The entry point is refused while a publication is pending, as
-the checkpoint entry points are. Only unit tests call it; outside test
-builds it stays under the dead-code expectation of the module `persistence`,
-which names task 7931. No persisted byte, record kind, root, identity or
+the checkpoint entry points are. Only unit tests called it until task
+`rspace-dag-transfer-trait-binding`, whose importer publishes a sealed
+import through it. No persisted byte, record kind, root, identity or
 wire message changes.
 
 **Terms.** The terms of the import seal section and of the section on
@@ -10968,7 +10971,7 @@ with the operation gate's typed mismatch (OG-12):
 | `checkpoint_at`, `current_authority_root` | `HistoryError::BackendMismatch(Roots)` |
 | the exporter's `get_page` and `get_history_items` | `StateExportError::BackendMismatch(History)` |
 | the exporter's `get_data_items` | `StateExportError::BackendMismatch(Cold)` |
-| the importer's `begin_import` and `get_history_item` | `StateImportError::BackendMismatch(History)` |
+| the importer's `begin_import` on a repository without an owner, and its `get_history_item` | `StateImportError::BackendMismatch(History)` |
 
 Until task 14427 this table also listed `get_history_reader` and
 `get_history_reader_struct` with `checkpoint`; they now serve the
@@ -12832,7 +12835,7 @@ before it looks at its arguments:
 |---|---|
 | `initialize_for_records`, `current_verified_root`, `current_root`, `known_verified_root`, `activate_known`, `contains_verified_root` | `RootError::BackendMismatch(Roots)`. `RootError` had no typed mismatch; the variant and its conversion from `AuthorityBackendMismatch` are new. |
 | `commit_local_checkpoint` | `HistoryError::BackendMismatch(History)`, before the prepared checkpoint's authority is compared. |
-| `begin_import`, `accept_import_page`, `seal_import` | `StateImportError::BackendMismatch(History)`, as the durable repository's importer refuses `begin_import`. |
+| `begin_import`, `accept_import_page`, `seal_import` | `StateImportError::BackendMismatch(History)`, as the importer of a durable repository without an owner refuses `begin_import`. |
 | `publish_import` | `StateImportError::BackendMismatch(Roots)`. |
 
 `HistoryRepositoryInstances::repository` over a durable authority therefore
@@ -14889,6 +14892,299 @@ served, with the message
 the returned cursor repeats the requested position, TX-07 fails in its first
 seeded script. If the parser accepts a position of fewer than 32 bytes,
 TX-09 fails. The verification record gives their results.
+
+### DAG transfer pages through the RSpace importer trait (2026-11-25)
+
+Task 14437, leaf `rspace-dag-transfer-trait-binding`, stages the pages of a
+DAG transfer through the trait that the node hands to Casper as its importer
+of the RSpace state, `RSpaceImporter` in
+[`rspace_importer.rs`](../../../rspace++/src/rspace/state/rspace_importer.rs),
+and seals and publishes the staged state through the session traits of
+[`import_session.rs`](../../../rspace++/src/rspace/state/import_session.rs).
+With the
+[exporter binding](#dag-transfer-pages-through-the-rspace-exporter-trait-2026-11-13)
+it completes the binding of the DAG transfer to the two traits. The importer
+of a durable repository, `DurableRSpaceImporterV1` in
+[`durable_history_repository.rs`](../../../rspace++/src/rspace/history/durable_history_repository.rs),
+composes the three steps that earlier tasks built: the
+[import staging](#durable-state-transfer-import-staging-2026-11-12), the
+[import seal](#durable-state-transfer-import-seal-2026-11-13) and the
+[import adoption](#durable-state-transfer-import-adoption-2026-11-17).
+Until this task it refused `begin_import`.
+
+Nothing here is wire-visible. No file of Casper, of the node, of the
+communication layer or of the models changes, no wire message, persisted
+byte, record kind, file name, root or identity changes, and the crate gains
+no dependency. A page of the legacy protocols is refused before anything is
+staged (row DT-02); the exchange of DAG transfer cursors between peers is
+task `casper-dag-transfer-cursor-protocol`. The two new trait methods have
+default bodies, and no code outside the crate matches the variants of
+`StateImportError` exhaustively, so the LMDB importer, Casper's test
+doubles and every other implementor of the traits need no change and keep
+their behaviour.
+
+**Terms.**
+
+| Term | Meaning |
+|---|---|
+| Binding | A durable state root $`r`$, the digest of the state's semantic manifest, together with the store's semantic profile. The staging holds the pages of one binding at a time (DT-06). |
+| Staging | The private directory `transfer-import.v1` of the store directory, with the staged log `objects.v1` and the frontier record `frontier.v1` of the import staging section. |
+| Frontier | The number $`f`$ of objects of the stream that the staging holds. The next page starts at position $`f`$. |
+| Live staging | A staging whose log is locked by a live session or a sealed import: an advisory lock on `objects.v1`, held through an open file description. |
+| Abandoned staging | A staging that no live session or sealed import holds, as a dropped session leaves it. |
+| Incomplete staging | A staging directory without a log, or with a log but without a frontier record, as a begin interrupted before its first frontier record leaves it. |
+| Start cursor | The cursor of the position at which a page starts, in the grammar of the exporter binding section. |
+| Owner reference | The weak reference to the store's owner slot, `Weak<dyn DurableViewOwnerV1>`, that a durable repository holds once it is attached (`attached_to`); the repository of a view that `RSpace::create` opens over a durable authority is attached. The importer, its sessions and its sealed imports hold copies of it, and each call upgrades it only for its own duration, as a merge does, so none of them keeps the slot or its writer lease alive (OG-13). |
+| Staging lock | The new mutex `transfer_staging` of the owner slot, held by every step that creates or removes the staging directory. |
+
+**The traits.**
+
+| Method | Default body | `DurableRSpaceImporterV1` (attached repository) | Importer of a repository without an owner |
+|---|---|---|---|
+| `RSpaceImporter::transfer_format()` | `StateTransferFormat::LegacyRadix` | `StateTransferFormat::DagStreamV1` | `StateTransferFormat::DagStreamV1` |
+| `RSpaceImporter::begin_import(spec)` | none, the method is required | resumes, begins or replaces the staging of the one root, below | refused with `BackendMismatch(History)`, as before |
+| `RSpaceImporter::get_history_item(hash)` | none, the method is required | refused with `BackendMismatch(History)`, unchanged: it is diagnostic and has no production caller | the same |
+| `StateImportSession::resume_path()` | `None` | the cursor of the frontier when the session resumed a staging, otherwise `None` | no session exists |
+| `StateImportSession::validate_and_stage_page(page)` | none, the method is required | stages one transfer page and returns its receipt, below | no session exists |
+| `StateImportSession::seal()` | none, the method is required | the import seal, under the store's semantic limits | no session exists |
+| `SealedStateImport::publish(witness)` | none, the method is required | the import adoption, the witness and the receipt, below | no session exists |
+
+`StateImportError` gains four variants: `MultipleTargetRoots { roots }`,
+`StagingInUse`, `NotDagTransferPage { history_items, data_items }`, and
+`DagTransfer(text)`, which carries the text of a refusal of the staging or
+of the seal (its `Display`), of the adoption (its `Debug` form, because
+`DurableRSpaceTransactionError` has no `Display`), or the text
+`the durable owner of this store has closed`. Those refusals are neither
+`Clone` nor `PartialEq`, as `StateImportError` is, so the importer keeps
+their text.
+
+**The flow.** One transfer from its first call to its receipt, with the
+locks that each step takes:
+
+```text
+caller                importer, session              owner slot                    staging
+  │                           │                           │                           │
+  │ begin_import(spec)        │                           │                           │
+  ├──────────────────────────▶│ one root r                │                           │
+  │                           ├── begin_transfer_import ─▶│                           │
+  │                           │                           │ try_lock(staging lock)    │
+  │                           │                           ├── resume, abort, begin ──▶│ log locked
+  │                           │◀──────── session ─────────┤ staging lock freed        │
+  │◀──────── session ─────────┤                           │                           │
+  │ validate_and_stage_page   │                           │                           │
+  ├──────────────────────────▶│ shape, cursor             │                           │
+  │                           ├─────── stage_page ────────┊──────────────────────────▶│ append, record
+  │◀──────── receipt ─────────┤                           │                           │
+  │ seal()                    │                           │                           │
+  ├──────────────────────────▶├── seal_transfer_import ──▶│                           │
+  │                           │                           ├── seal(semantic limits) ─▶│ read the log
+  │◀──────────────────────────┤◀───── sealed import ──────┤                           │
+  │ publish(witness)          │                           │                           │
+  ├──────────────────────────▶├── adopt_transfer_import ─▶│                           │
+  │                           │                           │ lock staging, lock owner  │
+  │                           │                           │ adopt_import: publish     │
+  │                           │                           ├───── sealed.abort() ─────▶│ removed
+  │                           │                           │ free staging lock         │
+  │                           │                           │ record the witness        │
+  │                           │                           │ reconcile: g              │
+  │                           │                           │ free owner lock           │
+  │                           │◀──────── (r, g) ──────────┤                           │
+  │◀──────── receipt ─────────┤                           │                           │
+```
+
+Legend: `│` is a lifeline, `──▶` a call and `◀──` its return, `┊` marks a
+lifeline that a call passes without involving it, and text beside a
+lifeline is a step that the component runs. A page is staged through the
+session's own open log, without the owner slot. The adoption runs inside
+`futures::executor::block_on`; `adopt_import` publishes the state, waits
+for its acknowledgement and then removes the staging with `sealed.abort()`.
+In the diagram, `r` and `g` are the root $`r`$ and the generation $`g`$ of
+the receipt below.
+
+**Beginning an import.** A specification holds its roots sorted and without
+repeats, and the staging holds one binding at a time, so an import names
+exactly one root:
+
+```text
+begin_import(spec):
+  roots ← spec.roots()
+  roots = [ ]      → refuse NoTargetRoots                -- StateImportSpec::new refuses it first
+  roots = [ h ]    → go on with h
+  otherwise        → refuse MultipleTargetRoots{|roots|}
+  r ← the durable root of h, or refuse Root(InvalidRootHash)   -- StateImportSpec::new requires 32 bytes
+  owner ← upgrade(owner reference), or refuse DagTransfer   -- the slot is gone
+  try_lock(staging lock), or refuse StagingInUse         -- another begin or an adoption holds it
+  b ← (r, the store's profile)
+  case resume_import(b) of                               -- import staging section
+    a session         → return it, resumed
+    NoStaging         → return begin_import(b), new
+    BindingMismatch   → abort_import; return begin_import(b), new   -- abandoned staging of another binding
+    IncompleteStaging → abort_import; return begin_import(b), new   -- an interrupted begin
+    StagingInUse      → refuse StagingInUse                         -- a live session or sealed import
+    any other refusal → refuse DagTransfer(its text)
+  a refusal of abort_import or begin_import → refuse DagTransfer(its text)
+  the staging lock is released on return
+```
+
+Legend: `←` binds a name, `→` gives the outcome of a case, and `--` starts a
+remark.
+
+`resume_import` locks the staged log before it reads the frontier record, so
+a live staging is never compared with the binding and never removed: while a
+session or a sealed import lives, a second import, of the same root or of
+another, is refused. A damaged staging, with a malformed frontier record, a
+frontier record of another transfer version, or a log that resume cannot
+re-admit, is refused with its text and kept, because it is neither a staging
+of another binding nor an interrupted begin. `resume_path()` of a resumed
+session is `dag_transfer_cursor(r, f)` at its current frontier $`f`$, the
+position at which the peer must continue; a session that began a new staging
+returns `None`.
+
+**Staging a page.** A page of the DAG transfer is one transfer page, carried
+as the only history item of a `StateImportPage` under the key $`r`$, with no
+data item. The checks run in this order, and a refused page leaves the
+staging as it was:
+
+| Check | Refusal |
+|---|---|
+| one history item and no data item | `NotDagTransferPage { history_items, data_items }`: every page of the legacy protocols, which carry radix nodes and cold leaves |
+| the item's key is $`r`$ | `PageRootOutsideImport(key)` |
+| the start cursor parses (`parse_dag_transfer_cursor`) | `InvalidStartPath(text)` |
+| the start cursor's root is $`r`$ | `PageRootOutsideImport(root)` |
+| the start cursor's position is the frontier $`f`$ | `UnexpectedStartPath(start cursor)` |
+| `stage_page` accepts the bytes: a transfer page of the binding, root and profile, at position $`f`$, whose objects the staging admits | `DagTransfer(text)` of the staging's refusal, which changes nothing on disk (TX-02); an I/O failure while the page is written fails the session, as the import staging section describes |
+
+`stage_page` compares the page's own root, profile and position with the
+binding and the frontier, which the cursor has matched, so a page whose
+bytes disagree with its cursor is refused as well. The receipt of a page of
+$`k > 0`$ objects holds the cursor of position $`f + k`$, `terminal` false
+and $`k`$ history objects. The receipt of the empty page that completes the
+stream holds the cursor of $`f`$, which is its start cursor, `terminal` true
+and no object. These are the `next_cursor` and `terminal` of the exporter's
+page. The page's `advertised_next_path`, `skip` and `take` are not read: the
+importer derives the next cursor from what it staged.
+
+**Sealing and publishing.** `seal()` runs the import seal of the session
+under the store's semantic limits, which the owner keeps private. A refused
+seal drops the session and keeps its staging, which a later `begin_import`
+of the same root resumes. `publish(witness)` runs the import adoption
+through the owner reference and the synchronous bridge of the merge checkpoint
+(`futures::executor::block_on`), with the witness, and returns the receipt:
+
+| Mode | `verified_roots` | `activation` |
+|---|---|---|
+| `PreserveCurrent` | `[r]` | `None` |
+| `Activate(r)` | `[r]` | `Some(StateImportActivation { root: r, generation: g })` |
+
+Here $`g`$ is the generation of the store's catalog state after the
+adoption, which the owner reads with `reconcile` before it releases the
+owner lock. The owner records the witness as soon as `adopt_import`
+returns, which is after the adoption's acknowledgement, and before
+`reconcile` and the receipt, as the trait requires of an implementation
+that marks the authority-effect boundary before any fallible receipt
+construction: a refused `reconcile` returns an error with the witness
+recorded, and a refused adoption records none. `adopt_import` resolves the
+published state and removes the staging after its acknowledgement; a
+refusal of either step returns an error without the witness although the
+state is published. Under ruling Q1 of 2026-11-12 the two
+modes publish in the same way and differ only in the receipt: a retained
+state is used by resetting a view to it, and no reader depends on which
+state was published last. An import of a root that the store already
+retains publishes nothing: the adoption resolves the retained state and
+aborts the sealed import, the store's current state stays as it was, and
+$`g`$ is then the generation of that current state, which may be another
+root's.
+
+**The locks.** The staging directory is created by the staging's
+`begin_import` (the directory, then the log, then the log's lock, then the
+first frontier record) and is removed by `abort_import` and by the
+adoption, whose `sealed.abort()` unlinks the frontier record and the log
+before it removes the directory. A begin decision running beside one of
+these steps could find the directory without its log, take it for an
+interrupted begin, and remove a staging that is being created or race the
+adoption's removal. Every one of these steps runs in the store's owner slot:
+its owner holds the store's writer lease, which admits one live owner of a
+store directory at a time in any process, and no production path closes an
+owner before its slot is dropped. Two locks of the slot therefore order
+every such step:
+
+| Step | Staging lock | Owner lock (task 14428) | Waits |
+|---|---|---|---|
+| begin decision | `try_lock`, held for the decision | not taken | never: a busy lock is refused as `StagingInUse` |
+| seal | not taken | not taken | no: it reads the log through the session's own descriptor |
+| adoption | `lock().await` first, released right after `adopt_import` | `lock().await` second, held for `adopt_import`, the witness and `reconcile` | asynchronously |
+| checkpoints and the other owner exits | not taken | unchanged | unchanged |
+
+Only the adoption holds both locks, and it always takes them in the same
+order, while a begin decision never waits, so the wait-for graph has no
+cycle. The owner's critical section is `adopt_import`, the witness and
+`reconcile`, the adoption's own work, as in the other owner exits: an
+adoption that meets a running begin decision,
+which can re-admit a whole staged log, waits for it before it takes the
+owner lock, not while it holds it. The staging lock is tokio's mutex because
+its guard is held across the await of the owner lock and the adoption's
+future must be `Send`; neither guard is held across any other await.
+
+**Cost.** Write $`S(f)`$ for the canonical bytes of the first $`f`$ objects
+of the stream and $`B`$ for a page's bytes.
+
+- A begin that resumes re-reads and re-hashes the staged log,
+  $`\Theta(S(f))`$; a new staging is a constant number of file operations,
+  and a replaced staging is first removed.
+- A page costs $`\Theta(B)`$ for the decoding, the digests and the append,
+  plus the syncs of the import staging section; the shape and cursor checks
+  are $`O(1)`$.
+- The seal and the publication cost what the seal and adoption sections
+  give; the receipt is $`O(1)`$. The importer adds no memory that grows with
+  the state beyond the session's closure index of the import staging
+  section.
+
+**Changes outside the importer.**
+
+- `rspace_state_authority.rs`, outside the leaf's list of files by the
+  coordinator's ruling of 2026-11-25: the owner slot `DurableOwnerSlotV1`
+  gains the private fields `store_directory`, which has no accessor, and
+  `transfer_staging`, and the owner trait `DurableViewOwnerV1` gains
+  `begin_transfer_import`, `seal_transfer_import` and
+  `adopt_transfer_import`, which the slot implements. Their where clauses
+  name the profile with its four associated types,
+  `SemanticProfile<Channel = C, Pattern = P, Datum = A, Continuation = K>`;
+  a clause without them would hide the profile's implementation, and
+  `<RSpaceSemanticProfile<C, P, A, K> as SemanticProfile>::Channel` could
+  then not be normalized to `C`. The trait is private to the crate, and the
+  slot is its only implementor.
+- `durable/mod.rs` no longer expects `transfer_import` to be dead outside
+  tests, and it and `persistence/mod.rs` re-export the session, the sealed
+  import, the binding, the error, the staging outcome and `abort_import` to
+  the crate. Items that only unit tests use stay under the dead-code
+  expectation of the module `persistence`.
+- `attached_to` installs the durable importer. `new` keeps an importer that
+  refuses `begin_import`, as `do_checkpoint` refuses a merge on a repository
+  without an owner.
+
+**The TX rows.** The tests are in `transfer_trait_binding.rs`. A source
+store publishes two states: the first holds data on three channels, two
+receives on two groups and their joins, and the second adds a datum and a
+receive. Pages are served by the exporter of the source's own repository or
+by an exporter with one object per page, and they are offered to the
+importer that the repository of a new durable store, opened as a node opens
+it, returns. Generations are read from `catalog.v1`, independently of the
+code under test. Row DT-02's test is named in the trait-binding witness
+table.
+
+| ID | Required property | Test |
+|---|---|---|
+| TX-10 | A state moved through the traits has the same root and contents. The first state is served by the exporter of the source's repository, which reports `DagStreamV1` and has the production limits, and the source's hash-keyed reads of it hold data, joins and continuations. For each publication mode a new store's importer reports `DagStreamV1`, and `begin_import` of a one-root specification returns a session with that specification and no resume path. Each page, offered with its start cursor, returns the receipt whose next cursor and terminal flag are the exporter's and whose object count is the difference of the two positions. The session seals, and `publish` records the witness and returns the root as the only verified root, with an activation in mode `Activate` only, whose generation is the catalog's, one more than before the import. The store's current root is the imported root, its typed reads equal the model of the source's contents, its hash-keyed reads (data and joins for each channel hash, continuations for each group hash) equal the source's, `contains_verified_root` holds, and no staging is left. | `a_state_moved_through_the_traits_has_the_same_root_and_contents` |
+| TX-11 | An interrupted and resumed transfer equals an uninterrupted one. With one object per page, one store imports the whole stream in mode `Activate`. A second store, which starts at the same catalog generation, stages the first half of the pages and is closed, its session, importer, view and owner dropped; its frontier record names the root at the position of the next page. Reopened from its directory, it resumes on `begin_import`: the resume path is the cursor of that position, and the pages that the source serves from that cursor are the rest of the stream. The receipts of both halves, the publication with its activation generation, and the typed reads equal those of the uninterrupted import, the reopened store's current root is the imported root, and no staging is left. | `an_interrupted_and_resumed_transfer_equals_an_uninterrupted_one` |
+| TX-12 | A specification with two roots is refused. A specification of the two states that the source published is refused with `MultipleTargetRoots { roots: 2 }` in both modes, and every file of the new store, other than the empty file that holds the writer lease, stays as it was. A specification that repeats one root names one root, and `begin_import` then begins its staging at position 0. | `a_specification_with_two_roots_is_refused` |
+| TX-13 | An abandoned staging of another root is replaced and a live one is not. A session of root A stages one page and is dropped. `begin_import` of root B then returns a session without a resume path, the frontier record names B at position 0, the log is empty, and A's next page is refused. An empty staging directory, which a crash after its creation leaves, is replaced in the same way by a session of A. While that session lives with one page staged, `begin_import` of B and of A are refused with `StagingInUse`, and A's staging stays byte for byte; the session then stages the rest of A's stream and publishes it, A's typed reads equal the model, and no staging is left. | `an_abandoned_staging_of_another_root_is_replaced_and_a_live_one_is_not` |
+
+The red control changes one production line: if the importer reads the
+shape of a page without its data items, a page whose only history item is
+the next transfer page and which also carries a data item is staged, and
+`a_legacy_page_is_refused_before_anything_is_staged` fails with
+`a legacy page was staged by the durable importer`. The verification record
+gives its result.
 
 ### RCI2 image bridge with first exact legacy representatives (2026-11-13)
 
@@ -22750,6 +23046,10 @@ Classification is explicit: **D** is directly entailed at the model's abstractio
 | TX-07 | `EXEC_ONLY` | `EXEC_ONLY` | E | Executable-only (task 14436): the pages that the durable exporter returns through the `RSpaceExporter` trait equal, in bytes, next cursor and terminal flag, the pages of one export session of the same state under the same limits, and an object larger than a page is refused where that session refuses it. `RSpaceDagStateTransfer.tla` serves the next object of an abstract closure of two objects from a pinned session and is not among this matrix's TLA+ sources, and no cited model represents page bytes, page limits, the trait or its cursor. |
 | TX-08 | `EXEC_ONLY` | `EXEC_ONLY` | E | Executable-only (task 14436): a request at a position that no live export session has served returns the page of one uninterrupted session, the exporter never holds more than four sessions or their generation leases, and it releases the least recently used session first. `RSpaceDagStateTransfer.tla` resumes one pinned session at its acknowledged frontier and is not among this matrix's TLA+ sources, and no cited model represents a set of export sessions, its bound or the order in which it releases them. |
 | TX-09 | `EXEC_ONLY` | `EXEC_ONLY` | E | Executable-only (task 14436): the two shapes of a DAG transfer cursor, the refusal of every other shape with `InvalidPath` by the parser and by the exporter, and the refusal of a root that the store does not retain, which leaves no generation lease behind. The cursor is an encoding inside the Rust path type `NodePath`, which no model represents. |
+| TX-10 | `EXEC_ONLY` | `EXEC_ONLY` | E | Executable-only (task 14437): a state moved from one durable store to another through `RSpaceExporter::get_transfer_page`, `RSpaceImporter::begin_import`, `StateImportSession::validate_and_stage_page` and `seal`, and `SealedStateImport::publish` is retained by the importing store at the same root, with typed and hash-keyed reads equal to the source's; each receipt carries the exporter's next cursor and terminal flag, and the publication receipt names the root and an activation exactly in mode `Activate`. `RSpaceDagStateTransfer.tla` moves an abstract closure of two objects and `RSpaceAffineImportLifecycle.tla` publishes an abstract imported root; neither is among this matrix's TLA+ sources, and no cited model represents the traits, their cursors, their receipts or the publication receipt. |
+| TX-11 | `EXEC_ONLY` | `EXEC_ONLY` | E | Executable-only (task 14437): an importing store that is closed after part of a stream and reopened resumes through `begin_import` at the cursor of its persisted frontier, and the transfer ends with the receipts, the publication and the reads of an uninterrupted one. `RSpaceDagStateTransfer.tla` resumes a token at its acknowledged frontier and is not among this matrix's TLA+ sources; no cited model represents the reopening of a store, the trait's resume path or the cursor encoding. |
+| TX-12 | `EXEC_ONLY` | `EXEC_ONLY` | E | Executable-only (task 14437): an import specification that names more than one root is refused before any file of the store changes, because a DAG transfer session binds exactly one state root (ruling D1) and the staging holds one binding at a time. `RSpaceDagStateTransfer.tla` binds each session to one abstract binding digest by construction and is not among this matrix's TLA+ sources; no cited model represents an import specification or its roots. |
+| TX-13 | `EXEC_ONLY` | `EXEC_ONLY` | E | Executable-only (task 14437): `begin_import` replaces a staging that no live session or sealed import holds, whether it is a staging of another root or one that an interrupted begin left incomplete, with a staging of the requested root at frontier 0, and while a live session holds the staging it refuses with `StagingInUse` and changes nothing. `RSpaceDagStateTransfer.tla` states `StagingIsSessionBound` over its one token and is not among this matrix's TLA+ sources; no cited model represents the staging directory, the advisory lock of its log or the owner slot's staging lock. |
 | HR-01 | `EXEC_ONLY` | `EXEC_ONLY` | E | Executable-only (task 14294): the contents that a view reset to a retained root reads. No model represents a durable view, its reset or its lazy reader's results. |
 | HR-02 | `EXEC_ONLY` | `EXEC_ONLY` | E | Executable-only (task 14294): the refusal, from every view, of roots that the owner's current ledger does not count, with no change to the store directory. No model states a lookup of a retained state by its manifest digest. |
 | HR-03 | `EXEC_ONLY` | `EXEC_ONLY` | E | Executable-only (task 14294): a reset reaches no directory failpoint and changes no file. The failpoints are a test seam of the Rust I/O layer, which no model represents. |
@@ -24812,6 +25112,45 @@ the fix. No persisted byte, record kind, root, identity, wire message, event
 log, COMM order or cost charge changed, and no crate has a new dependency.
 See the section on readers linearizable with resets and checkpoints.
 
+The 2026-11-25 DAG transfer trait binding slice of task 7940 (task 14437)
+adds TX-10 to TX-13, so the catalog/derivation/binding registry now
+contains **368** IDs. The manifest test's executable sources gain
+`transfer_trait_binding.rs`. No file other than `rspace_importer.rs`,
+`import_session.rs`, `durable_history_repository.rs`, `durable/mod.rs`,
+`persistence/mod.rs` and `rspace_state_authority.rs`, the new module
+`transfer_trait_binding.rs`, the module list of the persistence tests, the
+manifest test, the list of property bindings and this catalog changes. No
+test of another module changes: the nine tests of the durable history
+repository module are as they were, among them
+`legacy_operations_refuse_with_their_typed_backend_mismatch`, which asserts
+that the importer of a repository without an owner refuses `begin_import`.
+On the candidate tree
+the five tests of the new module, the seven tests of
+`transfer_import_staging`, those nine tests and the manifest test passed in
+debug and in release (22 passed, none ignored), and the library test target
+passed in both profiles with 1168 passed and 15 ignored (1163 and 15 before
+the slice). One control was applied to the importer's check of a page's
+shape, which then reads the data items as absent, and run in debug against
+the same 22 tests: `a_legacy_page_is_refused_before_anything_is_staged`
+alone failed, with the message
+`a legacy page was staged by the durable importer`, because the first page
+it offers, the next transfer page with a data item beside it, was staged.
+The faulted file was restored and compared with its copy. Clippy of
+`rspace_plus_plus` with every target lists 120 findings before and after
+the slice, none in a file of the slice. `rustfmt --check` passes on its
+Rust files. Three obligation registries record SHA-256 digests of files of
+the slice and are regenerated when it lands:
+`formal/workspace_regression_obligations.generated.json` records those of
+`persistence/mod.rs`, `rspace_state_authority.rs`,
+`generation_checkpoint_properties.rs` and the module list
+`tests/persistence/mod.rs`, `formal/affine_import_obligations.generated.json`
+that of `rspace_state_authority.rs`, and the aggregate
+`formal/pathmap_obligations.generated.json` holds the same digests. No Rocq
+or TLA+ file changed, and no proof or model was run for the slice. No persisted
+byte, record kind, file name, root, identity or wire message changed, no
+file of Casper or of the node changed, and no crate has a new dependency.
+See the section on DAG transfer pages through the RSpace importer trait.
+
 ## Caller-authority contract (2026-09-06)
 
 **Status: verified abstract contract; legacy caller observations exercised; durable
@@ -25557,6 +25896,24 @@ state is used by resetting a view to it.
 | ID | Witness test | Clause witnessed | Clause not realized |
 |---|---|---|---|
 | DT-09 | `only_a_sealed_import_of_the_binding_root_is_published`, `an_adopted_state_is_retained_and_reads_equal_the_source` | Only an admitted, sealed closure of a supported session is published, and only at its binding root. The argument of the adoption is a sealed import, which only the seal makes, after the full cold admission of the complete closure (DT-08). Adoptions of imports of the store's profile into a store that holds only its genesis and into a store that holds other states each publish exactly the binding root. An import sealed before the store's current state moved is published on the state that is current when the owner is called, exactly at its binding root and one generation later. An import of another profile, whether its roots are those of another state or those of the current state, an import without a legacy-history root into a store whose current state carries one, and an import that carries the current state's legacy-history root are each refused before any write: the first three as an inheritance mismatch, the last as a root that the store cannot resolve. The current state, every file of the store and the staging stay as they were. The restated stale-activation clause: the transaction is built on the store's current state inside the owner call, which holds the owner, and `require_incremental_base` refuses any other base. No adoption test reaches that refusal, because an adoption reads its base inside the call. That a receipt with a foreign base, a stale receipt and a replayed receipt are refused `AuthorityMismatch` at the bind, before the first write, is witnessed by `production_bind_refuses_foreign_stale_and_replayed_receipts` (TS-07). | `PreserveCurrent`: a mode that adds an imported state to the retained states without making it the store's current state does not exist. The activation itself: under ruling Q1 there is none, and no expected generation is taken from a caller. The negotiation of a supported session with a peer and the capability of the FFI boundary are task 7940. |
+
+### Trait-binding witnesses (task 14437, 2026-11-25)
+
+Task 14437 binds the DAG transfer to the importer traits, described in the
+[DAG transfer pages through the RSpace importer trait](#dag-transfer-pages-through-the-rspace-importer-trait-2026-11-25)
+section. Its test witnesses the trait-side clauses of row DT-02, which
+stays **Future**: a row is marked **Executable** only when every clause of
+its required executable property is realized, and DT-02 has two clauses
+that are not. The importer negotiates nothing. It speaks one format,
+`DagStreamV1`, whose transfer version is the page layout's version, 1, and
+it binds every session to the requested root and the store's own profile,
+so no session of another version or profile can begin through the trait.
+A page is checked at the trait before the staging sees it, and a page that
+the staging refuses changes nothing on disk.
+
+| ID | Witness test | Trait-binding clause witnessed | Clause not realized |
+|---|---|---|---|
+| DT-02 | `a_legacy_page_is_refused_before_anything_is_staged` | No legacy-page fallback, and a foreign profile is refused before any page is staged or token written. A session of one state, after its first page, is offered thirteen pages at its frontier, and each is refused with its exact typed refusal: four pages of the legacy shape (the next transfer page with a data item beside it, a data item alone, two history items, no item) with `NotDagTransferPage`; a radix node under its own hash with `PageRootOutsideImport`; a radix node under the root, which is not a transfer page, with the staging's page-format refusal; a transfer page of another state, and the next transfer page restamped with a foreign profile under a valid checksum, with the staging's `PageBinding`; start cursors of another state, beyond the frontier and empty with `PageRootOutsideImport`, `UnexpectedStartPath` and `InvalidStartPath`; and the staged page again and a later page at the frontier's cursor with the staging's `PositionMismatch`. No page is staged, the staging directory with its log and its frontier record stays byte for byte, and the session then stages the rest of the stream and publishes it. | The peer clause: negotiating with a legacy-only peer, or with a peer of a foreign profile, is task `casper-dag-transfer-cursor-protocol`, which carries the cursors between peers; here no peer is asked for its formats. The bridge clause: under ruling D1 no session holds a bridge identity, so an unactivated bridge cannot be named. |
 
 ## Refinement completion rule
 

@@ -98,5 +98,5 @@
     }
   ],
   "runtime_authority": "rspace++/src/rspace/state/rspace_state_authority.rs",
-  "runtime_authority_sha256": "0c00a9aafbd5978cea9c849a179a311a9f2cdb844579ab0c9ad1db11c9418212"
+  "runtime_authority_sha256": "6f2e6624a14ab49e171199e3316d43809abd290cd47056526f2f539f271612bc"
 }
