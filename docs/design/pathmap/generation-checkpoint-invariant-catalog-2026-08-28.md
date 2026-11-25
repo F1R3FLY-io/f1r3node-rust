@@ -22922,6 +22922,246 @@ batch refuses. The returned root is that of $`B`$ with X's datum, which still
 holds `v1` on `b`, instead of the twin's root of $`A`$ with that datum. Each
 test fails at its first cross-base checkpoint.
 
+### RhoPath grammar traits for RhoPathV2 (2026-11-25)
+
+Task 14397, leaf `rspace-key-grammar-v2-trait-impl` of the key-grammar
+design, implements the four traits of the section on the RhoPath key grammar
+traits for `RhoPathV2` in
+[`rho_path.rs`](../../../rspace++/src/rspace/rho_path.rs), and adds
+`RhoPathV2::parse_continuation_group`, which parses the prefix of a V2
+continuation key without its identity. No caller uses the V2 implementation
+yet: no store writes V2 keys, and this slice changes no call site and no
+behaviour.
+
+The terms *key*, *key grammar*, *frame* and *raw* are those of the section on
+the RhoPath key grammar traits. Three more are used below.
+
+- The **image** of a channel is the byte string that
+  `RhoPathChannelImage::rho_path_channel_image` returns for it. A V2 key
+  holds images where a V1 key holds `rho_path_identity()`.
+- A **group prefix** is a V2 continuation key without its identity frame:
+  the magic, the kind `02`, the version `01`, the count, one frame per
+  channel and the group end `00 01`.
+- The **count-0 header** is the 14 bytes `RHP 02 02 01` followed by eight
+  zero bytes: the magic, the kind and the version of a continuation key, and
+  the count 0.
+
+**The keys.** The V2 keys are those of the
+[RhoPathV2 outer wire grammar](../rspace/rhopath-v2-wire-grammar.md). This
+slice does not change them.
+
+```text
+ datum          RHP 02 │ 01 │ F(channel image) │ F(datum structure) │ datum identity
+                └─────── datum prefix ───────┘
+ continuation   RHP 02 │ 02 │ 01 │ count │ F(channel image) … │ 00 01 │ F(continuation identity)
+                └─────────────── continuation prefix ───────────────┘
+ join           RHP 02 │ 03 │ F(indexed channel image) │ 00 01 │ F(join record)
+                └─────────────── join prefix ────────────────┘
+```
+
+Legend: `F(x)` is the frame of `x`, and a field without `F` is raw. `RHP 02`
+is the four magic bytes `52 48 50 02`. The byte after the magic is the kind
+of the key, and the byte `01` after the kind `02` is the collection version.
+`count` is the number $`n \ge 1`$ of channels, eight bytes with the most
+significant first, and `00 01` ends a channel group. `│` separates fields and
+is not a byte, and `…` stands for one frame per further channel. The bracket
+under a key marks its prefix, which is what the builder of that name returns;
+the continuation prefix is a group prefix.
+
+**The V2 implementation.** Each item calls the `RhoPathV2` function that
+builds or parses the same bytes:
+
+| Item | V2 |
+|---|---|
+| `MAGIC` | `RhoPathV2::MAGIC`, `RHP 02`. |
+| `parse_datum`, `parse_continuation`, `parse_join` | The `RhoPathV2` functions of the same names. The views are `RhoPathV2DatumView`, `RhoPathV2ContinuationView` and the pair of frames, of the indexed channel and of the record, that `RhoPathV2::parse_join` returns. |
+| `parse_continuation_group` | The new `RhoPathV2::parse_continuation_group`, described below. |
+| `datum_channel_prefix_len` | `RhoPathV2DatumView::channel_prefix_len`. |
+| `continuation_group` | `RhoPathV2ContinuationView::channel_group`: the channel frames of the view with the profile `Rci2V2`. |
+| `join_record` | The record frame of the view, unescaped into an owned byte string. |
+| `join_record_path` | The join prefix followed by the frame of the record. The path of the join prefix of a channel and a record is therefore `RhoPathV2::join_key` of the image and the record, the shape of the Rocq theorem `join_identity_is_framed`. |
+| `validate_key` | `RhoPathV2::parse_datum`, `parse_continuation` or `parse_join`, chosen by the namespace. |
+| `stream_validator` | `RhoPathStreamValidatorV2::datum`, `continuation` or `join`, chosen by the namespace. The trait's `push` and `finish` are the validator's own. |
+| `datum_prefix`, `join_prefix` | `RhoPathV2::datum_prefix` and `RhoPathV2::join_prefix` of the image of the channel. |
+| `continuation_prefix` | `RhoPathV2::continuation_prefix` of the images of the channels, in order. For no channel, which that function refuses with `EmptyChannelGroup`, it is the count-0 header. |
+| `channel_field` | The image of the channel. |
+
+`RhoPathKeySyntax` requires `Copy + Default + Send + Sync + 'static`, so the
+unit struct `RhoPathV2` now derives `Clone`, `Copy` and `Default`, as
+`RhoPathV1` does.
+
+**The group parse.** `RhoPathV2::parse_continuation_group` accepts exactly a
+group prefix. It returns the `ReceiveChannelGroup` of the profile `Rci2V2`
+that borrows the $`n`$ channel frames in key order, so every channel keeps
+its position, and a channel that occurs twice keeps both. Its refusals, in
+the order of its checks:
+
+| Input | Refusal |
+|---|---|
+| Fewer than 14 bytes, or another magic. | `InvalidMagic` |
+| Another kind. | `InvalidKind` with the kind. |
+| Another version. | `InvalidCollectionVersion` with the version. |
+| A count that does not fit a `usize`. | `TrailingBytes` |
+| The count 0, whatever follows (the Rocq theorem `continuation_zero_count_bytes_are_rejected`). | `EmptyChannelGroup` |
+| One of the $`n`$ frames is cut short, or holds `00` followed by a byte other than `00` and `FF`. With a count above the number of frames, the frame after the last one starts at the group end `00 01`. | `TruncatedFrame`, or `InvalidEscape` with the byte: `InvalidEscape(1)` for a count above the number of frames. |
+| No group end after the $`n`$-th frame. With a count below the number of frames, the next frame stands where the group end should be. The bytes of the Rocq theorem `continuation_count_mismatch_is_rejected`, the count 1 and one empty frame, end there. | `TruncatedFrame` |
+| A byte after the group end. | `TrailingBytes` |
+
+Up to the group end, `parse_continuation` checks the same bytes in the same
+order and returns the same refusals; after it, it reads the identity frame.
+The new function is a parser of its own and does not call
+`parse_continuation`, which this slice does not change, so KG-03 compares two
+independent parsers.
+
+**The prefix of no channel.** A trait builder returns bytes for every slice
+of channels, but `RhoPathV2::continuation_prefix` has none for the empty
+slice, and the Rocq theorem `empty_continuation_is_rejected` states the same
+of `continuation_key`. The trait returns the count-0 header. Every V2 parser
+and the V2 stream validator refuse the count 0 before they read further, so
+no key that `validate_key` or the stream validator of `RhoPathV2` admits in
+any namespace begins with the header. For V1 the prefix of no channel is
+`RHP 01 02 01 00 01`, which no admitted V1 key extends either, because
+`RhoPathV1::parse_continuation` refuses a group without a channel.
+
+**The decoders.** A V2 key holds images, so the decoders decode an image
+with `RhoPathChannelImage::from_rho_path_channel_image` where the V1 decoders
+cold-decode an identity, and they accept a channel only when its image is
+the image in the key:
+
+| Decoder | The image that it decodes | Refusals, in the order of the checks |
+|---|---|---|
+| `decode_datum_channel` | The channel frame of the view, unescaped. | `Detail` with the text of the image decoder; `Mismatch` with `channel identity does not re-encode exactly`. |
+| `decode_continuation_channels` | Each channel frame of the view, unescaped, in key order. | For each channel, those of `decode_datum_channel`. |
+| `decode_join_channel` | The indexed channel frame of the view, unescaped. | `Detail` with the text of the image decoder; `Mismatch` with `indexed channel does not re-encode exactly`. |
+| `prefix_channel` | The channel frame of a datum prefix, unescaped. | `Path` with the error of `RhoPathV2::parse_datum_prefix`; `Path` with `TrailingBytes` when a byte follows the channel frame; then those of `decode_datum_channel`. |
+| `prefix_legacy_identity` | As `prefix_channel`. | Those of `prefix_channel`. It returns `rho_path_identity()` of the decoded channel. |
+
+The texts are those of the V1 decoders. The implementation requires
+`ColdStoreDecode` of the channel type, as the leaf states, but no V2 decoder
+calls it, so the refusal `ColdDecode` does not occur. `RhoPathV2::parse_datum_prefix`
+itself still accepts bytes after the channel frame; only the two prefix
+decoders refuse them, as `RhoPathV1::parse_datum_prefix` refuses them for
+V1.
+
+**Not in this slice.** No caller: no store writes V2 keys, and only the tests
+of this slice use the V2 implementation. No persisted byte, record kind,
+root, identity or wire message changes.
+
+**Tests.** The module
+[`kg_trait_v2.rs`](../../../rspace++/tests/persistence/kg_trait_v2.rs)
+reaches every trait item through a function that is generic over the
+grammar, and it does not import the traits, as `kg_trait_v1.rs` does, so a
+call `RhoPathV2::name` in the module can only be the inherent function. The
+channel types are `String` and a probe channel whose image is a tag byte
+followed by a payload: the tag `01`, and the alias tag `02`, decode to the
+channel of that payload, whose image has the tag `01`; another tag and the
+empty image are refused with a text. The identity of the probe channel is
+its bincode encoding, which `legacy_prefix` decodes. The generated bytes of a
+field favour `00`, `01` and `FF`. Each property runs 256 cases from the fixed
+seed 14397 and writes no file of failures.
+
+1. `v2_datum_prefix_is_a_prefix_of_every_datum_key_of_the_channel`. For two
+   generated strings, two generated probe channels and the first probe
+   channel with a zero byte appended to its payload, and for one to four
+   generated datums, the datum prefix through the traits is
+   `RhoPathV2::datum_prefix` of the image and `channel_field` is the image.
+   Every datum key of the channel begins with the prefix and continues with
+   `RhoPathV1::relative_datum_key` of the datum; `datum_channel_prefix_len`
+   of the key is the length of the prefix; `validate_key` and the stream
+   validator admit the key; `decode_datum_channel` returns the channel; and
+   `prefix_channel` refuses the whole key with `Path(TrailingBytes)`. A datum
+   key of another channel begins with the prefix exactly when the two images
+   are equal. `prefix_channel` returns the channel for the prefix,
+   `prefix_legacy_identity` is `rho_path_identity()` of the channel and
+   cold-decodes to it, and every proper truncation of the prefix is refused
+   by both prefix decoders with `Path` and the error of
+   `parse_datum_prefix`. It is bound to no ID.
+2. `v2_continuation_group_parse_equals_the_full_key_view_group` (KG-03). A
+   group of two to seven channels, one to six drawn from three generated
+   strings or three generated probe channels and then the first of them once
+   more, so that a channel repeats. The continuation prefix through the
+   traits is `RhoPathV2::continuation_prefix` of the images, and a
+   continuation key of the group begins with it. `parse_continuation_group`
+   of the prefix, through the traits and inherent alike, equals
+   `continuation_group` of the key's view: the profile `Rci2V2`, the count,
+   the frames, and for each image of the group every position at which it
+   occurs. Both groups refuse a `LegacyV1` query. The prefix alone is
+   refused by `parse_continuation` with `TruncatedFrame`; `validate_key` and
+   the stream validator admit the key, which ends with the frame of its
+   identity; and `decode_continuation_channels` returns the group in order.
+3. `v2_continuation_group_parse_rejects_zero_count_mismatch_and_trailing_bytes`.
+   For one to four generated images, and for the same images with the first
+   repeated at the end, the group parse accepts the group prefix. It refuses
+   with `EmptyChannelGroup` the count-0 header, the header followed by
+   `00 01`, the prefix with its count set to 0 and the bytes of
+   `continuation_zero_count_bytes_are_rejected`, and `parse_continuation`
+   refuses the key with its count set to 0 in the same way. With the count
+   set to $`n + 1`$ or $`n + 2`$ the group parse of the prefix and
+   `parse_continuation` of the key both refuse with `InvalidEscape(1)`, and
+   with $`n - 1`$, for $`n \ge 2`$, both with `TruncatedFrame`; both refuse
+   the bytes of `continuation_count_mismatch_is_rejected` with
+   `TruncatedFrame`. The group parse refuses the prefix followed by one to
+   seven generated bytes, the prefix followed by `00 01` and the whole key
+   with `TrailingBytes`. It is bound to no ID.
+4. `v2_empty_continuation_prefix_is_extended_by_no_admitted_key`. The
+   continuation prefix of no channel through the traits is the count-0
+   header for both channel types, while `RhoPathV2::continuation_prefix` and
+   `RhoPathV2::continuation_key` refuse no channel with `EmptyChannelGroup`.
+   The header, the header followed by up to 47 generated bytes, the header
+   followed by the frames, group end and identity frame of a real key, and
+   the bytes of `continuation_zero_count_bytes_are_rejected` are refused by
+   `parse_continuation` and by the group parse with `EmptyChannelGroup`, by
+   the group parse of `RhoPathV1` with `InvalidMagic`, and in every namespace
+   by `validate_key` and the stream validator of both grammars: by those of
+   `RhoPathV2` with `EmptyChannelGroup` in the continuation map and
+   `InvalidKind(2)` in the two other namespaces, and by those of `RhoPathV1`
+   with `InvalidMagic`. For a string and a probe channel, the V1 and V2 datum
+   key, continuation key and join record path are each admitted by their
+   grammar, and none begins with the header. It is bound to no ID.
+5. `v2_join_record_path_frames_the_record_and_round_trips`. For a string and
+   a probe channel, and for one to four generated records together with the
+   empty record, `00` and `00 FF 00`, the join prefix through the traits is
+   `RhoPathV2::join_prefix` of the image, and `join_record_path` of it and a
+   record is `RhoPathV2::join_key` of the image and the record. The length
+   of the path is that of the prefix and the record, plus one byte for each
+   zero byte of the record, plus two; the path ends with `00 00`;
+   `join_record` returns the record, and the path of the returned record is
+   the same path; `validate_key` and the stream validator admit it; and
+   `decode_join_channel` returns the channel. One record path begins with
+   another exactly when their records are equal. It is bound to no ID.
+6. `v2_decoders_refuse_undecodable_images_with_a_typed_error`. Keys that
+   parse but hold an image that does not decode: ten byte strings that are
+   not UTF-8, under `String`, and an image with an unknown tag and the empty
+   image, under the probe channel. All five decoders refuse them with
+   `Detail` and the text of the image decoder. An image with the alias tag is
+   refused with `Mismatch` and the texts of the table, and the image with the
+   tag `01` is decoded to the probe channel by `decode_datum_channel`,
+   `decode_continuation_channels`, `decode_join_channel` and
+   `prefix_channel`. It is bound to no ID.
+7. `v1_and_v2_keys_of_one_channel_never_parse_under_the_other_grammar`.
+   `MAGIC` is `RHP 01` for `RhoPathV1` and `RHP 02` for `RhoPathV2`. For a
+   string and a probe channel, the datum key, the continuation key of the
+   channel written twice and the join record path of each grammar are
+   admitted in their namespace by their own grammar. They and the three
+   prefixes of their grammar are refused with `InvalidMagic` in every
+   namespace by `validate_key` and the stream validator of the other
+   grammar, and by its group parse, and none of them begins with a prefix of
+   the other grammar. The prefix decoders of each grammar refuse the datum
+   prefix of the other with `Path(InvalidMagic)`. It is bound to no ID.
+
+One control puts one fault into `rho_path.rs`, and the seven tests were run
+with it; the verification record gives the result.
+
+1. The group parse accepts bytes after the group end: its last check
+   `cursor != prefix.len()` becomes `cursor > prefix.len()`, which cannot
+   hold once the group end has been read. Test 3 must fail, and no other.
+
+**The KG-03 row.**
+
+| ID | Required property | Test |
+|---|---|---|
+| KG-03 | V2 prefixes, the prefix-only group parse and join record paths agree with the full-key parsers. For a group of generated channels of two types in which a channel repeats, the continuation prefix through the traits is `RhoPathV2::continuation_prefix` of the images and heads a continuation key of the group, and `parse_continuation_group` of the prefix, through the traits and inherent alike, equals `continuation_group` of the key's view: the profile `Rci2V2`, the count, the frames and every position of each image. The prefix alone is not a key, and the key is admitted by `validate_key` and the stream validator and decodes to the group in order. Tests 1 and 3 to 7 of the module check the datum prefix, the refusals of the group parse, the prefix of no channel, the join record path, the decoders and the separation of the two grammars. | `v2_continuation_group_parse_equals_the_full_key_view_group` |
+
 ## Formal-to-executable derivation matrix
 
 Classification is explicit: **D** is directly entailed at the model's abstraction level, **P** is partially entailed with concrete executable refinement obligations, and **E** is executable-only. `EXEC_ONLY` is deliberate rather than a missing citation. A campaign-complete report may contain D, P, and E rows, but no unresolved mismatch class.
@@ -23299,6 +23539,7 @@ Classification is explicit: **D** is directly entailed at the model's abstractio
 | CV-01 | `EXEC_ONLY` | `EXEC_ONLY` | E | Executable-only (task 14356): two views spawned from one durable `RSpace` and reset to different roots each take a hard checkpoint after a produce, in either order, and each returns the root that a twin store reaches from the same base with the same operations. The owner model's `ResetView` and `CallSpawn` change only the view that they act on, and `PublishedSuccessorIsOfViewBase` makes the target of a pending record the successor of its own base; the model has no `RSpace`, no store manager and no contents, so that the space keeps these properties at its seam is checked by the test, not by the model. |
 | CV-02 | `EXEC_ONLY` | `EXEC_ONLY` | E | Executable-only (task 14356): a view that has reset and produced checkpoints after its source spawned another view, returns the twin store's root, and leaves the other view at the source's base. As for CV-01, `CallSpawn` and `PublishedSuccessorIsOfViewBase` state the owner's part, and the space's part is checked by the test. |
 | CV-03 | `EXEC_ONLY` | `EXEC_ONLY` | E | Executable-only (task 14356): on seeded and generated interleavings of spawn, reset, produce, consume and hard checkpoint over two or three views driven from one task, every checkpoint succeeds and returns the twin store's root of its own base and journal, and no run waits for a lock that only its own task could release. No model of this matrix has several spaces driven from one task, the contents of their operations, or a time bound. |
+| KG-03 | `EXEC_ONLY` | `EXEC_ONLY` | E | Executable-only (task 14397): the V2 implementation of the RhoPath grammar traits builds the prefixes and join record paths of the `RhoPathV2` functions, and the prefix-only group parse returns the group of the view of the full key. `RhoPathV2.v` models the contiguous V2 grammar, and the tests replay its fixtures `continuation_zero_count_bytes_are_rejected` and `continuation_count_mismatch_is_rejected`, but it has no prefix-only group parser and no model states a property of Rust trait dispatch, as the section on the RhoPath grammar traits for RhoPathV2 explains, so this matrix cites no model. |
 
 ## Generator discipline
 
@@ -25341,6 +25582,42 @@ proof or model was run for the slice. No persisted byte, record kind, root,
 identity, wire message, event log, COMM order or cost charge changed, and no
 crate has a new dependency. See the section on views at different roots
 interleaved on one task.
+
+The 2026-11-25 grammar trait slice of task 14397 adds KG-03, so the
+catalog/derivation/binding registry now contains **372** IDs. The manifest
+test's executable sources gain `kg_trait_v2.rs`. The slice implements the
+four RhoPath grammar traits for `RhoPathV2` in `rho_path.rs`, which no
+production code calls yet, adds `RhoPathV2::parse_continuation_group`, and
+derives `Clone`, `Copy` and `Default` for `RhoPathV2`. No file other than
+`rho_path.rs`, the new test module `kg_trait_v2.rs`, the module list of the
+persistence tests, the manifest test, the list of property bindings, this
+catalog and the design of the PathMap Bag and RSpace matching integration
+changes. On the candidate tree the seven tests of the new module passed in
+debug and in release (7 passed, none ignored), and the library test target
+passed in both profiles with 1178 passed and 15 ignored (1171 and 15 before
+the slice), the manifest test among them. The control of the section on the
+RhoPath grammar traits for RhoPathV2 was applied to the candidate tree and
+run once in debug against the seven tests of the module, whose
+configuration fixes the seed and persists no failure. With bytes after the
+group end accepted, test 3 alone failed, with the message
+`the group parse refuses trailing bytes after the group end`: the group
+parse returned a group where `Err(TrailingBytes)` was expected, and the
+shrunk input was the group prefix of one empty image followed by one zero
+byte. The faulted file was restored from a copy of the candidate and
+compared with it. Clippy of `rspace_plus_plus` with every target lists 120
+findings before and after the slice and none in a file of this slice, and
+`rustfmt --check` passes on its Rust files. The RhoPathV2 obligation checker
+passes with `--check` and with `--self-test`. Three obligation registries
+record digests of files of this slice and are regenerated when it lands:
+`formal/ordered_receive_view_obligations.generated.json` records the
+SHA-256 digest of `rho_path.rs`,
+`formal/workspace_regression_obligations.generated.json` those of
+`generation_checkpoint_properties.rs` and of the module list
+`tests/persistence/mod.rs`, and `formal/pathmap_obligations.generated.json`
+those of all three. No Rocq or TLA+ file changed, and no proof or model was
+run for this slice. No persisted byte, record kind, root, identity or wire
+message changed, and no crate has a new dependency. See the section on the
+RhoPath grammar traits for RhoPathV2.
 
 ## Caller-authority contract (2026-09-06)
 

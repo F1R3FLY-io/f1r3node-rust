@@ -103,3 +103,4 @@ mod linearizable_readers;
 #[cfg(unix)]
 mod transfer_trait_binding;
 mod concurrent_views;
+mod kg_trait_v2;

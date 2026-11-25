@@ -1524,6 +1524,180 @@ fn decode_exact_channel<C: ColdStoreDecode>(
     }
 }
 
+const CHANNEL_IMAGE_MISMATCH: &str = "channel identity does not re-encode exactly";
+const INDEXED_CHANNEL_IMAGE_MISMATCH: &str = "indexed channel does not re-encode exactly";
+
+impl RhoPathStreamValidate for RhoPathStreamValidatorV2 {
+    fn push(&mut self, chunk: &[u8]) -> Result<(), RhoPathError> {
+        RhoPathStreamValidatorV2::push(self, chunk)
+    }
+
+    fn finish(self) -> Result<(), RhoPathError> { RhoPathStreamValidatorV2::finish(self) }
+}
+
+impl RhoPathKeySyntax for RhoPathV2 {
+    const MAGIC: [u8; 4] = RhoPathV2::MAGIC;
+    type DatumView<'a> = RhoPathV2DatumView<'a>;
+    type ContinuationView<'a> = RhoPathV2ContinuationView<'a>;
+    type JoinView<'a> = (&'a [u8], &'a [u8]);
+    type StreamValidator = RhoPathStreamValidatorV2;
+
+    fn parse_datum(path: &[u8]) -> Result<Self::DatumView<'_>, RhoPathError> {
+        RhoPathV2::parse_datum(path)
+    }
+
+    fn datum_channel_prefix_len(view: &Self::DatumView<'_>) -> usize { view.channel_prefix_len() }
+
+    fn parse_continuation(path: &[u8]) -> Result<Self::ContinuationView<'_>, RhoPathError> {
+        RhoPathV2::parse_continuation(path)
+    }
+
+    fn continuation_group<'a>(view: &Self::ContinuationView<'a>) -> ReceiveChannelGroup<'a> {
+        view.channel_group()
+    }
+
+    fn parse_continuation_group(prefix: &[u8]) -> Result<ReceiveChannelGroup<'_>, RhoPathError> {
+        RhoPathV2::parse_continuation_group(prefix)
+    }
+
+    fn parse_join(path: &[u8]) -> Result<Self::JoinView<'_>, RhoPathError> {
+        RhoPathV2::parse_join(path)
+    }
+
+    fn join_record<'a>(view: &Self::JoinView<'a>) -> Cow<'a, [u8]> {
+        let (_, join_record_frame) = *view;
+        Cow::Owned(decode_frame(join_record_frame))
+    }
+
+    fn join_record_path(join_prefix: &[u8], join_record: &[u8]) -> Vec<u8> {
+        let mut output = Vec::with_capacity(
+            join_prefix
+                .len()
+                .saturating_add(join_record.len())
+                .saturating_add(2),
+        );
+        output.extend_from_slice(join_prefix);
+        append_frame(&mut output, join_record);
+        output
+    }
+
+    fn validate_key(namespace: SemanticNamespace, path: &[u8]) -> Result<(), RhoPathError> {
+        match namespace {
+            SemanticNamespace::DataBag => RhoPathV2::parse_datum(path).map(|_| ()),
+            SemanticNamespace::ContinuationMap => RhoPathV2::parse_continuation(path).map(|_| ()),
+            SemanticNamespace::JoinBag => RhoPathV2::parse_join(path).map(|_| ()),
+        }
+    }
+
+    fn stream_validator(namespace: SemanticNamespace) -> Self::StreamValidator {
+        match namespace {
+            SemanticNamespace::DataBag => RhoPathStreamValidatorV2::datum(),
+            SemanticNamespace::ContinuationMap => RhoPathStreamValidatorV2::continuation(),
+            SemanticNamespace::JoinBag => RhoPathStreamValidatorV2::join(),
+        }
+    }
+}
+
+impl<C: RhoPathEncode + RhoPathChannelImage> RhoPathGrammar<C> for RhoPathV2 {
+    fn datum_prefix(channel: &C) -> Vec<u8> {
+        RhoPathV2::datum_prefix(&channel.rho_path_channel_image())
+    }
+
+    fn continuation_prefix(channels: &[C]) -> Vec<u8> {
+        match channels {
+            [] => {
+                let mut output =
+                    Vec::with_capacity(RhoPathV2::MAGIC.len() + 2 + std::mem::size_of::<u64>());
+                output.extend_from_slice(&RhoPathV2::MAGIC);
+                output.extend_from_slice(&[
+                    RhoPathV2::CONTINUATION_KIND,
+                    RhoPathV2::COLLECTION_VERSION,
+                ]);
+                output.extend_from_slice(&0_u64.to_be_bytes());
+                output
+            }
+            channels => {
+                let channel_images = channels
+                    .iter()
+                    .map(RhoPathChannelImage::rho_path_channel_image)
+                    .collect::<Vec<_>>();
+                let channel_image_slices =
+                    channel_images.iter().map(Vec::as_slice).collect::<Vec<_>>();
+                RhoPathV2::continuation_prefix(&channel_image_slices)
+                    .expect("a non-empty group of in-memory channels has a RhoPathV2 prefix")
+            }
+        }
+    }
+
+    fn join_prefix(channel: &C) -> Vec<u8> {
+        RhoPathV2::join_prefix(&channel.rho_path_channel_image())
+    }
+
+    fn channel_field(channel: &C) -> Vec<u8> { channel.rho_path_channel_image() }
+}
+
+impl<C: RhoPathEncode + RhoPathChannelImage + ColdStoreDecode> RhoPathGrammarDecode<C>
+    for RhoPathV2
+{
+    fn decode_datum_channel(view: &Self::DatumView<'_>) -> Result<C, RhoPathChannelError> {
+        decode_exact_channel_image::<C>(&view.channel_image(), CHANNEL_IMAGE_MISMATCH)
+    }
+
+    fn decode_continuation_channels(
+        view: &Self::ContinuationView<'_>,
+    ) -> Result<Vec<C>, RhoPathChannelError> {
+        let mut channels = Vec::with_capacity(view.channel_count());
+        for channel_image_frame in view.channel_frames() {
+            channels.push(decode_exact_channel_image::<C>(
+                &decode_frame(channel_image_frame),
+                CHANNEL_IMAGE_MISMATCH,
+            )?);
+        }
+        Ok(channels)
+    }
+
+    fn decode_join_channel(view: &Self::JoinView<'_>) -> Result<C, RhoPathChannelError> {
+        let (indexed_channel_frame, _) = *view;
+        decode_exact_channel_image::<C>(
+            &decode_frame(indexed_channel_frame),
+            INDEXED_CHANNEL_IMAGE_MISMATCH,
+        )
+    }
+
+    fn prefix_channel(datum_prefix: &[u8]) -> Result<C, RhoPathChannelError> {
+        decode_exact_channel_image::<C>(
+            &exact_v2_datum_prefix_image(datum_prefix)?,
+            CHANNEL_IMAGE_MISMATCH,
+        )
+    }
+
+    fn prefix_legacy_identity(datum_prefix: &[u8]) -> Result<Vec<u8>, RhoPathChannelError> {
+        <Self as RhoPathGrammarDecode<C>>::prefix_channel(datum_prefix)
+            .map(|channel| channel.rho_path_identity())
+    }
+}
+
+fn decode_exact_channel_image<C: RhoPathChannelImage>(
+    channel_image: &[u8],
+    mismatch: &'static str,
+) -> Result<C, RhoPathChannelError> {
+    let channel =
+        C::from_rho_path_channel_image(channel_image).map_err(RhoPathChannelError::Detail)?;
+    if channel.rho_path_channel_image() != channel_image {
+        return Err(RhoPathChannelError::Mismatch(mismatch));
+    }
+    Ok(channel)
+}
+
+fn exact_v2_datum_prefix_image(datum_prefix: &[u8]) -> Result<Vec<u8>, RhoPathChannelError> {
+    let channel_image_frame =
+        RhoPathV2::parse_datum_prefix(datum_prefix).map_err(RhoPathChannelError::Path)?;
+    if RhoPathV2::MAGIC.len() + 1 + channel_image_frame.len() != datum_prefix.len() {
+        return Err(RhoPathChannelError::Path(RhoPathError::TrailingBytes));
+    }
+    Ok(decode_frame(channel_image_frame))
+}
+
 pub fn encode_structural_sequence<'a>(parts: impl IntoIterator<Item = &'a [u8]>) -> Vec<u8> {
     let parts = parts.into_iter();
     let (lower, _) = parts.size_hint();
@@ -1562,6 +1736,7 @@ impl Default for StructuralSequenceEncoder {
 /// RhoPathV2's schema-level envelope.  The codec accepts already-canonical
 /// byte slices from the semantic layer; it never materializes Par collections
 /// or sorts trie entries.  All parsing is cursor-based and iterative.
+#[derive(Clone, Copy, Default)]
 pub struct RhoPathV2;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1925,6 +2100,44 @@ impl RhoPathV2 {
             encoded_channels,
             channel_count: count,
             identity_frame,
+        })
+    }
+
+    pub fn parse_continuation_group(
+        prefix: &[u8],
+    ) -> Result<ReceiveChannelGroup<'_>, RhoPathError> {
+        if prefix.len() < 14 || prefix[..4] != Self::MAGIC {
+            return Err(RhoPathError::InvalidMagic);
+        }
+        if prefix[4] != Self::CONTINUATION_KIND {
+            return Err(RhoPathError::InvalidKind(prefix[4]));
+        }
+        if prefix[5] != Self::COLLECTION_VERSION {
+            return Err(RhoPathError::InvalidCollectionVersion(prefix[5]));
+        }
+        let mut count_bytes = [0u8; 8];
+        count_bytes.copy_from_slice(&prefix[6..14]);
+        let count = usize::try_from(u64::from_be_bytes(count_bytes))
+            .map_err(|_| RhoPathError::TrailingBytes)?;
+        if count == 0 {
+            return Err(RhoPathError::EmptyChannelGroup);
+        }
+        let mut cursor = 14;
+        for _ in 0..count {
+            let _ = take_frame(prefix, &mut cursor)?;
+        }
+        let encoded_channels = &prefix[14..cursor];
+        if prefix.get(cursor..cursor.saturating_add(GROUP_END.len())) != Some(&GROUP_END) {
+            return Err(RhoPathError::TruncatedFrame);
+        }
+        cursor += GROUP_END.len();
+        if cursor != prefix.len() {
+            return Err(RhoPathError::TrailingBytes);
+        }
+        Ok(ReceiveChannelGroup {
+            profile: ReceiveChannelProfile::Rci2V2,
+            encoded_channels,
+            channel_count: count,
         })
     }
 

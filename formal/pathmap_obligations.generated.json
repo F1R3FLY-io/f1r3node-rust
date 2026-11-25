@@ -2453,7 +2453,7 @@
       "checker": "scripts/check-ordered-receive-view-obligations.py",
       "family": "ordered_receive_view",
       "manifest": "formal/ordered_receive_view_obligations.generated.json",
-      "manifest_sha256": "4958a757d137e43a404d4ae89893f9de9aa7d196dc87e7e7de699b6b40d920c7",
+      "manifest_sha256": "f815461e42aa074f3ced51553004785f74f98ac5b92d01bcef858e7749be3cd5",
       "obligations": {
         "boundary": "Concrete witnesses assert each capstone on fixtures and generated records; the source mutants show the production checks observe each property. Neither is a formal Rust refinement proof, and the RCI2 profile is admitted only from explicit keys.",
         "mutants": {
@@ -2875,7 +2875,7 @@
           "models/tests/cold_store_records.rs": "e9e38b6f861d66c0fec90bf174b793f217e8e41eb16dfd1d02568298173b9f6a",
           "rholang/tests/ordered_receive_view_rholang.rs": "10191077f1417dd08700179902c088fbfff77f143dab0570ed02f003f827a413",
           "rspace++/src/rspace/ordered_receive.rs": "3b4a8a4bd5dfeaee77f55d3453a827cb99b24904f4b1f4a5432ae71f7a5c2373",
-          "rspace++/src/rspace/rho_path.rs": "adfd9c53829e0e40ae7f777884b16404ebb36fbd94f47ed985c5cd89432d6565",
+          "rspace++/src/rspace/rho_path.rs": "3ae54dff8d163fd5ba296118365bd186e3e79da5c448e9733b9a8152df97085a",
           "rspace++/tests/ordered_receive_view_spec.rs": "056600fdd0262df83e2a8082403f71477127ed757283a44baae103e864cd9fae",
           "scripts/generate-ordered-receive-view-mutant.py": "3d01cbaa8f4ee260f3e26f2f3f73738e9621a57cc441a39374a86d01a87de9e7"
         }
@@ -9056,7 +9056,7 @@
       "checker": "scripts/check-workspace-regression-obligations.py",
       "family": "workspace_regression",
       "manifest": "formal/workspace_regression_obligations.generated.json",
-      "manifest_sha256": "80c00add393ad9c792b70c726155a1ba1d16c11de833ef64aa3027bc0906e38a",
+      "manifest_sha256": "56208a62a5ff2d6e204553a8e6e5c728743a2af211823249fbc2e3cf8ce83146",
       "obligations": {
         "controls": [
           {
@@ -9286,8 +9286,8 @@
           "rholang/tests/epathmap_replay_equivalence_spec.rs": "9925b245d2ebe4c6a5d9d0e1193058dcac9565168e7caa351c638c0d1f836849",
           "rspace++/src/rspace/persistence/mod.rs": "c994f8178c6f2ae90645f41035aa0e4ebbd401fe8c044593cf380139965c4e83",
           "rspace++/src/rspace/state/rspace_state_authority.rs": "6f2e6624a14ab49e171199e3316d43809abd290cd47056526f2f539f271612bc",
-          "rspace++/tests/persistence/generation_checkpoint_properties.rs": "73e6bb6196377cce82077c98a94eb0f9a40de29f30af3694f45b03b5f2b4cdb7",
-          "rspace++/tests/persistence/mod.rs": "4c9e4b7c63682eaf4f17274f6685239884cdeb86c8a1bdc97a68b2b1498b748e",
+          "rspace++/tests/persistence/generation_checkpoint_properties.rs": "9d6a568a9817141e23bb502721488f34a6b9088e9ba7e07f0484697c6bb283f2",
+          "rspace++/tests/persistence/mod.rs": "f64c027ba06ad7d1d6b0ad1b0d95e83b2d78da3544ed3be0e9942caea4f4ef9b",
           "rspace++/tests/state/atomic_state_authority.rs": "60204064e8d40908db50346e5df00fd9ab1da49b65fc12f4262816c955fc8181",
           "shared/Cargo.toml": "eb329b1f634d0cfbc623f9a28007d221b4f6100cb6d12638023072d73dd229c0",
           "shared/tests/workspace_regression_formal_bindings.rs": "4d7e6f65072f21d219d631f12c5e1bf45fa13c331735c18abb1743087ad804fc"

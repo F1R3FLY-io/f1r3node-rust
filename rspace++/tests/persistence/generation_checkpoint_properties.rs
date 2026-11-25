@@ -777,6 +777,7 @@ fn model_property_manifest_is_unique_and_exhaustive() {
         include_str!("../install_epoch/install_epoch_properties.rs"),
         include_str!("../concurrent_rspace_architecture_repro_tests.rs"),
         include_str!("concurrent_views.rs"),
+        include_str!("kg_trait_v2.rs"),
     ]
     .concat();
     for (id, target) in PROPERTY_BINDINGS {

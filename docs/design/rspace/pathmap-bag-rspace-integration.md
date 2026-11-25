@@ -3370,9 +3370,9 @@ refuses it (`finish`).
 
 | Trait | What it provides | Defined at | Implemented at commit `7d129631a` | Planned |
 |---|---|---|---|---|
-| `RhoPathKeySyntax` | The byte syntax of a grammar, with no channel type: the four-byte `MAGIC`; borrowed views of a parsed datum, continuation and join key; the parsers of the three kinds of key and of a continuation's channel group; the join record path; whole-key validation per namespace (`validate_key`); a streaming validator (`stream_validator`) | `rho_path.rs` 1307 | for `RhoPathV1` (1387) | for `RhoPathV2`, leaf 14397 |
-| `RhoPathGrammar<C>` | Building keys from channels of type `C`: `datum_prefix`, `continuation_prefix`, `join_prefix` and `channel_field` | 1325 | for `RhoPathV1` and every `C: RhoPathEncode` (1448) | for `RhoPathV2`, leaf 14397 |
-| `RhoPathGrammarDecode<C>` | Decoding channels from keys: from a parsed datum, continuation or join key, from a datum prefix (`prefix_channel`), and the legacy identity bytes of a datum prefix (`prefix_legacy_identity`) | 1332 | for `RhoPathV1` and every `C: RhoPathEncode + ColdStoreDecode` (1458) | for `RhoPathV2`, leaf 14397 |
+| `RhoPathKeySyntax` | The byte syntax of a grammar, with no channel type: the four-byte `MAGIC`; borrowed views of a parsed datum, continuation and join key; the parsers of the three kinds of key and of a continuation's channel group; the join record path; whole-key validation per namespace (`validate_key`); a streaming validator (`stream_validator`) | `rho_path.rs` 1307 | for `RhoPathV1` (1387) | for `RhoPathV2`, leaf 14397, landed after `7d129631a` |
+| `RhoPathGrammar<C>` | Building keys from channels of type `C`: `datum_prefix`, `continuation_prefix`, `join_prefix` and `channel_field` | 1325 | for `RhoPathV1` and every `C: RhoPathEncode` (1448) | for `RhoPathV2`, leaf 14397, landed after `7d129631a` |
+| `RhoPathGrammarDecode<C>` | Decoding channels from keys: from a parsed datum, continuation or join key, from a datum prefix (`prefix_channel`), and the legacy identity bytes of a datum prefix (`prefix_legacy_identity`) | 1332 | for `RhoPathV1` and every `C: RhoPathEncode + ColdStoreDecode` (1458) | for `RhoPathV2`, leaf 14397, landed after `7d129631a` |
 | `RhoPathChannelImage` | A channel's RCI2 image and the channel of an image, which RhoPathV2 needs from its channel type | 1342 | for `String` (1368) and for `Par` (`models/src/rust/rspace_path.rs` 80) | none |
 
 Leaf 14393 defined the first three traits and `RhoPathStreamValidate`, and implemented them for
@@ -3565,7 +3565,7 @@ one of them leads to task 14426 (`rspace-preimage-index-publication`), outside t
 | 1 | 14396 | `rspace-key-grammar-channel-image-adapter` | Expose the RCI2 channel image to rspace++ through RhoPathChannelImage | 14393 | landed, `06e1eafee` |
 | 2 | 14395 | `rspace-key-grammar-v2-stream-validator` | Add the streaming RhoPathV2 key validator | 14394 | landed, `b1e115ed2` |
 | 2 | 14408 | `rspace-key-grammar-image-bridge` | Add the collision-safe RCI2 image bridge with first exact representatives | 14396 | landed, `052e61886` |
-| 3 | 14397 | `rspace-key-grammar-v2-trait-impl` | Implement the RhoPath grammar traits for RhoPathV2 | 14394, 14395, 14396 | planned |
+| 3 | 14397 | `rspace-key-grammar-v2-trait-impl` | Implement the RhoPath grammar traits for RhoPathV2 | 14394, 14395, 14396 | landed after `7d129631a` |
 | 4 | 14398 | `rspace-key-grammar-profile-binding` | Bind the key grammar to the semantic profile and add the V2 profile | 14397 | planned |
 | 4 | 14399 | `rspace-key-grammar-data-index` | Re-point the data index through the key grammar | 14397 | planned |
 | 4 | 14400 | `rspace-key-grammar-record-index` | Re-point the record index and ordered receive admission through the key grammar | 14397 | planned |
@@ -6193,7 +6193,7 @@ The table compares the keys that the two profiles build; both key builders, `Rho
 
 | | RhoPathV1, active at the base commit | RhoPathV2, not active |
 |---|---|---|
-| Datum key of a datum on channel $`c`$ | `RHP\x01`, the datum kind, a frame with the structure of $`c`$ and one with its identity (`RhoPathV1::datum_prefix`), then the datum's own frames | `RHP\x02`, the datum kind, a frame with the RCI2 image of $`c`$, then frames with the datum's structure and identity (`RhoPathV2::datum_key`) |
+| Datum key of a datum on channel $`c`$ | `RHP\x01`, the datum kind, a frame with the structure of $`c`$ and one with its identity (`RhoPathV1::datum_prefix`), then the datum's own frames | `RHP\x02`, the datum kind, a frame with the RCI2 image of $`c`$, then a frame with the datum's structure and the unframed canonical encoding of the datum (`RhoPathV2::datum_key`) |
 | Continuation prefix of $`(c_1, \dots, c_n)`$ | `RHP\x01`, the continuation kind, a version byte, a frame with the identity of each channel in order, a group end (`RhoPathV1::continuation_prefix`) | `RHP\x02`, the continuation kind, a version byte, the count $`n`$ as eight big-endian bytes, a frame with the RCI2 image of each channel in order, a group end (`RhoPathV2::continuation_prefix`) |
 | Join prefix of $`c`$ | `RHP\x01`, the join kind, a version byte, a frame with the identity of $`c`$, a group end (`RhoPathV1::join_prefix`) | `RHP\x02`, the join kind, a frame with the RCI2 image of $`c`$, a group end (`RhoPathV2::join_prefix`) |
 | Agreement with name equality | continuation and join keys agree; datum keys are finer, because their structure frame also separates root `locally_free` | every key agrees, as far as the RCI2 image does |

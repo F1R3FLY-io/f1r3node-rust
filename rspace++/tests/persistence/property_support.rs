@@ -579,6 +579,7 @@ pub(super) const PROPERTY_BINDINGS: &[(&str, &str)] = &[
     ("CV-01", "two_views_reset_to_different_roots_both_checkpoint_in_either_order"),
     ("CV-02", "a_reset_and_changed_view_checkpoints_after_its_source_spawns_another"),
     ("CV-03", "interleaved_views_on_one_task_return_the_roots_of_their_own_operations"),
+    ("KG-03", "v2_continuation_group_parse_equals_the_full_key_view_group"),
 ];
 
 pub(super) fn binding_map() -> BTreeMap<&'static str, &'static str> {
