@@ -580,6 +580,22 @@ pub(super) const PROPERTY_BINDINGS: &[(&str, &str)] = &[
     ("CV-02", "a_reset_and_changed_view_checkpoints_after_its_source_spawns_another"),
     ("CV-03", "interleaved_views_on_one_task_return_the_roots_of_their_own_operations"),
     ("KG-03", "v2_continuation_group_parse_equals_the_full_key_view_group"),
+    ("RC-01", "rc_01_durable_comms_are_reference_members_and_rest_only_on_an_empty_set"),
+    (
+        "RC-02",
+        "rc_02_durable_enabled_rendezvous_equals_the_reference_set_and_is_empty_after_every_operation",
+    ),
+    ("RC-03", "rc_03_durable_contents_agree_per_channel_and_ordered_list_after_every_step"),
+    ("LC-01", "lc_01_internal_steps_keep_the_contents_and_a_revert_restores_the_soft_checkpoint"),
+    ("LC-02", "lc_02_a_reset_gives_the_contents_recorded_at_its_root_and_a_clear_gives_none"),
+    (
+        "LC-03",
+        "lc_03_equal_contents_give_equal_roots_and_different_contents_different_roots_across_reopen",
+    ),
+    (
+        "LC-04",
+        "lc_04_replaying_the_play_log_on_a_second_store_gives_the_same_results_contents_and_roots",
+    ),
 ];
 
 pub(super) fn binding_map() -> BTreeMap<&'static str, &'static str> {

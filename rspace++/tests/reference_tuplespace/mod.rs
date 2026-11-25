@@ -1004,6 +1004,7 @@ pub struct ModeReport {
     pub kinds: BTreeMap<StepKind, StepCounts>,
     pub enabled_set_sizes: BTreeMap<usize, usize>,
     pub fired_installed: usize,
+    pub fired: BTreeMap<FiredBody<String, GuardedContinuation>, usize>,
     pub rejected_by_guard: usize,
     pub membership: PropertyTally,
     pub enabled_sets: PropertyTally,
@@ -1049,10 +1050,10 @@ pub struct ConformanceReport {
 }
 
 #[derive(Clone, Copy, Debug)]
-struct TraceLabel {
-    mode: &'static str,
-    source: &'static str,
-    number: u64,
+pub struct TraceLabel {
+    pub mode: &'static str,
+    pub source: &'static str,
+    pub number: u64,
 }
 
 impl Display for TraceLabel {
@@ -1175,7 +1176,9 @@ async fn lockstep_step(
                     {
                         report.fired_installed += 1;
                     }
-                    reference.perform(operation, member).issued_again
+                    let firing = reference.perform(operation, member);
+                    *report.fired.entry(firing.body).or_default() += 1;
+                    firing.issued_again
                 }
                 [] => {
                     report.membership.record(false, || {
@@ -1242,7 +1245,25 @@ async fn run_trace(
         })
         .collect();
     let mut reference = TestReference::new(matcher);
-    let mut queue: VecDeque<(TestOperation, usize)> = program
+    let completed =
+        run_steps(space, &mut reference, program, &installed, reissue_depth_limit, label, report)
+            .await;
+    if completed {
+        report.completed_traces += 1;
+    }
+    completed
+}
+
+pub async fn run_steps(
+    space: &dyn SpaceUnderTest,
+    reference: &mut TestReference<'_>,
+    operations: &[TestOperation],
+    installed: &BTreeSet<GuardedContinuation>,
+    reissue_depth_limit: usize,
+    label: TraceLabel,
+    report: &mut ModeReport,
+) -> bool {
+    let mut queue: VecDeque<(TestOperation, usize)> = operations
         .iter()
         .map(|operation| (operation.clone(), 0))
         .collect();
@@ -1256,9 +1277,9 @@ async fn run_trace(
         let context = StepContext {
             label,
             step,
-            installed: &installed,
+            installed,
         };
-        match lockstep_step(space, &mut reference, &operation, &context, report).await {
+        match lockstep_step(space, reference, &operation, &context, report).await {
             StepVerdict::Stop => return false,
             StepVerdict::Continue(issued_again) if depth < reissue_depth_limit => {
                 for issued in issued_again.into_iter().rev() {
@@ -1268,7 +1289,6 @@ async fn run_trace(
             StepVerdict::Continue(issued_again) => report.dropped_reissues += issued_again.len(),
         }
     }
-    report.completed_traces += 1;
     true
 }
 

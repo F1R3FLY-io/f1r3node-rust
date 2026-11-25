@@ -23162,6 +23162,175 @@ with it; the verification record gives the result.
 |---|---|---|
 | KG-03 | V2 prefixes, the prefix-only group parse and join record paths agree with the full-key parsers. For a group of generated channels of two types in which a channel repeats, the continuation prefix through the traits is `RhoPathV2::continuation_prefix` of the images and heads a continuation key of the group, and `parse_continuation_group` of the prefix, through the traits and inherent alike, equals `continuation_group` of the key's view: the profile `Rci2V2`, the count, the frames and every position of each image. The prefix alone is not a key, and the key is admitted by `validate_key` and the stream validator and decodes to the group in order. Tests 1 and 3 to 7 of the module check the datum prefix, the refusals of the group parse, the prefix of no channel, the join record path, the decoders and the separation of the two grammars. | `v2_continuation_group_parse_equals_the_full_key_view_group` |
 
+### Durable backend in lockstep with the eager reference (2026-11-25)
+
+Task 14307 runs the eager reference of task 14306 and its lockstep driver
+against play and replay spaces on the durable backend, and adds the
+lifecycle operations that the driver of task 14306 does not perform: the
+soft checkpoint and its revert, the hard checkpoint, the reset to an earlier
+root, the clear, the spawn, and the close followed by a reopen. The
+reference, the driver and the program generator are those of
+[`reference_tuplespace/mod.rs`](../../../rspace++/tests/reference_tuplespace/mod.rs);
+the tests are in
+[`durable_reference_conformance.rs`](../../../rspace++/tests/durable_reference_conformance.rs).
+No test compares the durable backend with LMDB mode, and no assertion names
+the member of an enabled set that play chooses.
+
+**Terms.** The *contents* of a space are two multisets: the data resting on
+each channel, each with its persistence flag, and the continuations resting
+on each ordered channel list, each with its patterns, its persistence flag
+and its peek positions. A *rendezvous* is a resting continuation together
+with one datum for each channel of its list, such that the patterns match
+the data and the guard of the continuation accepts the bindings.
+$`E(S)`$ is the set of rendezvous that the contents $`S`$ enable. The *eager
+reference* holds contents and enumerates, for an arriving operation, every
+rendezvous that the operation completes. The *lockstep driver* applies each
+operation of a program to the space under test and to the reference, lets
+the reference perform the member that the space fired, and checks after
+every step three things: a COMM of the space is a member of the reference's
+enabled set, and the space rests an operation only when that set is empty;
+the space's `enabled_rendezvous()` equals the reference's $`E(S)`$ and is
+empty; and the contents of the two agree per channel and per ordered list.
+A *root* is the value that a hard checkpoint returns, and the *store
+genesis* is the root of a store that holds nothing. A *fired body* is a
+fired continuation together with its bindings.
+
+**The statements refined.** The Rocq file
+`formal/rocq/stack_safe_pda/theories/RSpaceEagerReference.v` states, as
+`Definition`s, five obligations that relate an implementation to the
+reference. A configuration is the current contents together with the map
+from each recorded root to the contents recorded at it. O1: an internal step
+leaves the configuration equivalent. O2: a visible step is a step of the
+reference with the same label. O3: every step of the reference is available
+after internal steps. O4: a reset to a recorded root yields the contents
+recorded at it. O5: a checkpoint returns the root of the current contents,
+that root respects multiset equality, and equal roots of recorded contents
+imply equal contents. The integration design
+(`docs/design/rspace/pathmap-bag-rspace-integration.md`) adds K1, a root is a
+function of the contents, and K3, a replay of the play's own log agrees with
+the play on roots and results. It also classes the hard checkpoint, the soft
+checkpoint, the spawn and the reopen as internal steps for the contents, a
+revert as a reset to the contents of its soft checkpoint, and a clear as a
+reset to the empty contents.
+
+| Row | Refines | Checked on the durable backend |
+|---|---|---|
+| RC-01 | O2 for the labels of a COMM and of a rest, and the rest half of O3 | every COMM of play and of replay is a member of the reference's enabled set; an operation rests only when that set is empty |
+| RC-02 | O3 at rest | `enabled_rendezvous()` equals $`E(S)`$, after every operation (where it is empty) and on staged states |
+| RC-03 | O2, for the contents after each step | the contents agree per channel and per ordered list after every step |
+| LC-01 | O1 | the soft checkpoint, the hard checkpoint, the spawn, and the reopen followed by a reset to the root the view last held keep the contents; a revert restores those of its soft checkpoint |
+| LC-02 | O4 | a reset to each returned root gives the contents recorded at it; a clear leaves no stored item |
+| LC-03 | O5 and K1 | equal contents give equal roots and different contents different roots, also after a reopen |
+| LC-04 | K3 | replaying the play's log on a second store gives the same fired bodies, contents and roots |
+
+| ID | Required property | Test |
+|---|---|---|
+| RC-01 | On the durable backend, every COMM is a member of the reference's enabled set, and an operation rests only when that set is empty, in play and in replay. 64 generated programs of 40 operations (seeds 0 to 63) each run on a durable store of their own: the play space runs the program in lockstep with a reference, and the replay space, rigged with the play's event log at the start root, runs it again with a reference of its own. Some operation meets an enabled set of two or more members, some fires and some rests. | `rc_01_durable_comms_are_reference_members_and_rest_only_on_an_empty_set` |
+| RC-02 | On the durable backend, after every operation of RC-01's programs, `enabled_rendezvous()` equals the reference's $`E(S)`$ and is empty, in play and in replay. On 64 staged states (seeds 1000 to 1063), each written into the hot store of a fresh durable store, it equals $`E(S)`$; some staged state enables a rendezvous, the states enable more rendezvous than there are states that enable one, and some state enables rendezvous over repeated identical data. | `rc_02_durable_enabled_rendezvous_equals_the_reference_set_and_is_empty_after_every_operation` |
+| RC-03 | On the durable backend, after every step of RC-01's programs and on every staged state of RC-02, the contents of the space equal the reference's per channel and per ordered channel list, in play and in replay. | `rc_03_durable_contents_agree_per_channel_and_ordered_list_after_every_step` |
+| LC-01 | O1 on the durable backend. 32 programs (seeds 0 to 31) are each cut into six segments, run in lockstep. The five boundaries between them hold, in one of the 24 orders that the seed modulo 24 selects, a soft checkpoint followed at the next boundary by a revert to it, a hard checkpoint, a spawn after a hard checkpoint, whose space carries on, and a reopen: a hard checkpoint at a root $`r_v`$; on odd seeds, a spawned sibling that runs the next segment and publishes a root $`r_s`$; a close of every space and of the store manager; a reopen of the store, which must open at the last published root; and a reset to $`r_v`$. After the soft checkpoint, the hard checkpoint, the spawn, and the reset after the reopen, the contents read from the space equal the reference's; after the revert they equal the contents at the soft checkpoint. Some revert changes the contents, some reopen opens at a root whose contents differ from those at $`r_v`$, and some step that changes the view's base runs over resting data. | `lc_01_internal_steps_keep_the_contents_and_a_revert_restores_the_soft_checkpoint` |
+| LC-02 | O4 on the durable backend. 32 programs are each cut into five segments, run in lockstep, and each followed by a hard checkpoint, whose root is recorded with the reference's contents; the store genesis is recorded with the installed continuations alone. At boundaries that the seed selects, the space is reset to a recorded root that the seed selects, and the run carries on from there. At the end the space is reset to every recorded root in turn and then cleared. After each reset the root is the target and the contents read equal those recorded at it; after the clear the space holds only its installed continuations and its root is the store genesis. Some reset during the run changes the contents, some goes to the store genesis, and some clear removes stored items. | `lc_02_a_reset_gives_the_contents_recorded_at_its_root_and_a_clear_gives_none` |
+| LC-03 | O5 and K1 on the durable backend. For 16 programs, store X plays the program in lockstep and checkpoints at a root $`r_1`$ with contents $`C_1`$. Store Y builds $`C_1`$ from its installed continuations and its stored items in ascending order, and then, after a clear, in descending order; each checkpoint must return $`r_1`$. After another clear, Y builds $`C_1`$ with one stored item fewer, or with one datum more on a fresh channel when $`C_1`$ stores no item, and the checkpoint must return a root $`r_2 \neq r_1`$. Both stores are closed and reopened: X opens at $`r_1`$ and Y at $`r_2`$. After a clear, Y builds $`C_1`$ in a rotated order and must return $`r_1`$, and after another clear the differing contents and must return $`r_2`$. Across the 16 programs, for records with equal installed continuations, equal stored contents hold exactly when the roots are equal. | `lc_03_equal_contents_give_equal_roots_and_different_contents_different_roots_across_reopen` |
+| LC-04 | K3 on the durable backend. 32 programs are each cut into four blocks. Store A plays each block in lockstep and checkpoints. The replay space of store B is rigged by `rig_and_reset` with the block's log at the block's start root, replays the block in lockstep with a reference of its own, passes `check_replay_data` and checkpoints. For every block the two roots are equal, the multisets of fired bodies are equal, the two references hold equal contents, and the contents read from store B equal them. After one block that the seed selects the replay space is replaced by a spawn of it, and after another the replay store is closed and reopened, and must open at the last root that it published. | `lc_04_replaying_the_play_log_on_a_second_store_gives_the_same_results_contents_and_roots` |
+
+**How the stores are opened and read.** Every store is opened as the node
+opens one: `LmdbDirStoreManager::new` over a fresh directory, with the
+databases `rspace-history` and `rspace-roots` mapped to the environment
+`rspace/history` and `rspace-cold` to `rspace/cold`, as the node maps them
+(each environment with a map size of 16 MiB);
+`select_rspace_backend("rspace", RSpaceBackendSelection::Durable)`;
+`r_space_stores`; and `RSpace::create` or `RSpace::create_with_replay`. A
+close drops the spaces and shuts the manager down, and a reopen builds a new
+manager over the same directory. When a store has been closed for the last
+time, every file below its directory lies below `rspace/durable`, and
+`rspace/durable/catalog.v1` exists: the store used the durable backend and
+no LMDB environment, which is the witness of the
+[backend selection per store prefix](#durable-backend-selection-per-store-prefix-2026-11-12).
+Each row checks it for each of its stores (128 for RC-01 to RC-03). The
+durable hot store fills a channel or an ordered list from the durable view
+when it is first read, and `to_map`, which the driver compares after every
+step, lists only the records that are filled. After every lifecycle step the
+tests therefore read every channel of the program and every ordered list of
+those channels, of each length from one to the program's largest arity (39
+lists for three channels and arity 3); this observes the contents and fills
+every record, so the driver's next comparison is complete again.
+
+**Installed continuations.** The reference counts an install as a resting
+persistent continuation. The implementation keeps the installed
+continuations of a space in a set of their own, which every reset, hard
+checkpoint and clear restores and which no checkpoint publishes; a spawned
+or reopened space has none, and the node installs its system processes on
+every new space. The tests install the program's continuations again on a
+spawned or reopened space, and each must rest. For the same reason the
+contents recorded at the store genesis, and those after a clear, are the
+installed continuations alone, and LC-03 compares the roots of two records
+only when their installed continuations are equal, as they are within one
+program.
+
+**Choices.** Programs, staged states and the re-issue depth limit are those
+of task 14306 (`generate_program(seed, 40)`, depth 3). Every other choice of
+the tests is a fixed function of the seed, and every failure message names
+the row, the seed and the boundary, block or step. A soft checkpoint and its
+revert sit at adjacent boundaries, with one segment between them, so the
+revert receives the view's base of its soft checkpoint and restores the
+snapshot exactly
+([soft-checkpoint revert](#durable-soft-checkpoint-revert-with-a-journal-rebase-2026-11-17)).
+Each row counts the situations that it requires and fails when one of them
+never occurred. In the run of 2026-11-25: RC-01 to RC-03, 3016 steps in play
+and in replay, with 1086 COMMs and 1930 rests each; LC-01, 32 reverts that
+change the contents, 16 reopens at a root whose contents differ, and 90
+base-changing steps over resting data; LC-02, 64 resets during the run (56
+that change the contents, 32 to the store genesis), 192 resets to every
+recorded root and 27 clears over stored items; LC-03, 16 equal pairs of each
+of the three orders, 7 differences by a datum, 9 by a continuation, 16 after
+the reopen and 48 comparisons across programs, while every operation of
+store Y's rebuilds rested; LC-04, 128 blocks compared, of which 123 fired and
+96 started at a published root other than the store genesis, 32 spawns and
+32 reopens of the replay store.
+
+**The change to the driver.** The driver created a fresh reference for each
+program inside a private function, and kept no record of what fired. Task
+14307 changes `reference_tuplespace/mod.rs` in three places: `TraceLabel`
+and its fields become public; the loop of `run_trace` moves unchanged into a
+new public function `run_steps`, which the lifecycle rows call with a
+reference that persists across segments, blocks and lifecycle steps; and
+`ModeReport` gains `fired`, the multiset of fired bodies, which LC-04
+compares. No check of task 14306 reads `fired`, and every other statement
+runs in the same order as before.
+
+**Not covered.**
+
+- O3 in full. RC-02 checks that the implementation's enabled set equals
+  $`E(S)`$; that every member of a set of two or more members can be
+  performed is the subject of task 14308.
+- Concurrency. Every space is driven from one thread, and no lifecycle step
+  overlaps an operation.
+- A revert across a change of the view's base, and crash recovery: every
+  reopen follows a clean close.
+- Guarded installed continuations, which the generator of task 14306 does
+  not produce.
+- LMDB mode, by design.
+- No time or memory measurement.
+
+**Red controls.** A red control puts one fault into production code. The
+tests that state the faulted property must then fail, and every other test
+of the run must pass. Two faults were each applied to one production file of
+the candidate tree, run once in debug against the seven tests, and removed.
+The failing tests of each run were predicted before the first run, and each
+prediction held. After each run the faulted file was restored and compared
+byte for byte with its content before the fault.
+
+| # | Fault | Tests that failed | Failure text |
+|---|---|---|---|
+| 1 | `DurableViewReaderV1::get_data_canonical` drops the last datum of every non-empty answer, so a space that reads a channel's data from a durable base misses one datum. | LC-01, LC-02, LC-04 | LC-01: `LC-01 seed 1 boundary 3 (Hard): after the hard checkpoint at ...`; 31 of its 192 lifecycle checks failed, and the sixteen that the test keeps follow hard checkpoints, spawns and reopens. LC-02: `LC-02 seed 0 boundary 2: after the checkpoint at ...`, where the space holds no datum and the reference holds the persistent datum `1` on channel `a`. LC-04: `LC-04 seed 1 block 1: the play store after its checkpoint`. |
+| 2 | `RSpace::reset_durable_view` installs the history of the target root but keeps the previous store and the previous base, so a reset or a clear of a play space leaves its previous contents in place. | LC-01, LC-02, LC-03 | LC-01: `LC-01 seed 1 boundary 4 (Reopen): after the reopen and the reset to ...`, on exactly the sixteen odd seeds, whose reopened space opens at the sibling's root. LC-02: `LC-02 seed 0 boundary 1: after the reset to ...`, the store genesis. LC-03: `LC-03 store Y membership: 1 of 617 checks failed`, with `LC-03 descending rebuild on store Y of seed 11 step 22`: after the clear kept the previous contents, a produce of `4` on `a` fired the persistent join on the list `[a, a]` with two copies of the datum, where the reference's enabled set was empty. |
+
+Under both faults RC-01 to RC-03 pass, since they read only the store
+genesis and reset only replay spaces, which have a reset of their own. LC-03
+passes under fault 1, since it reads data only at the store genesis or after
+a clear, and LC-04 passes under fault 2, since it resets only the replay
+space.
+
 ## Formal-to-executable derivation matrix
 
 Classification is explicit: **D** is directly entailed at the model's abstraction level, **P** is partially entailed with concrete executable refinement obligations, and **E** is executable-only. `EXEC_ONLY` is deliberate rather than a missing citation. A campaign-complete report may contain D, P, and E rows, but no unresolved mismatch class.
@@ -23540,6 +23709,13 @@ Classification is explicit: **D** is directly entailed at the model's abstractio
 | CV-02 | `EXEC_ONLY` | `EXEC_ONLY` | E | Executable-only (task 14356): a view that has reset and produced checkpoints after its source spawned another view, returns the twin store's root, and leaves the other view at the source's base. As for CV-01, `CallSpawn` and `PublishedSuccessorIsOfViewBase` state the owner's part, and the space's part is checked by the test. |
 | CV-03 | `EXEC_ONLY` | `EXEC_ONLY` | E | Executable-only (task 14356): on seeded and generated interleavings of spawn, reset, produce, consume and hard checkpoint over two or three views driven from one task, every checkpoint succeeds and returns the twin store's root of its own base and journal, and no run waits for a lock that only its own task could release. No model of this matrix has several spaces driven from one task, the contents of their operations, or a time bound. |
 | KG-03 | `EXEC_ONLY` | `EXEC_ONLY` | E | Executable-only (task 14397): the V2 implementation of the RhoPath grammar traits builds the prefixes and join record paths of the `RhoPathV2` functions, and the prefix-only group parse returns the group of the view of the full key. `RhoPathV2.v` models the contiguous V2 grammar, and the tests replay its fixtures `continuation_zero_count_bytes_are_rejected` and `continuation_count_mismatch_is_rejected`, but it has no prefix-only group parser and no model states a property of Rust trait dispatch, as the section on the RhoPath grammar traits for RhoPathV2 explains, so this matrix cites no model. |
+| RC-01 | `EXEC_ONLY` | `EXEC_ONLY` | E | Executable-only (task 14307): refines obligation O2 of `RSpaceEagerReference.v` for the labels of a COMM and of a rest, and the half of O3 that lets an operation rest only on an empty enabled set, on play and replay spaces of the durable backend. O2 and O3 are `Definition`s of a theory outside this manifest's Rocq sources, so the row cites no formal artifact. |
+| RC-02 | `EXEC_ONLY` | `EXEC_ONLY` | E | Executable-only (task 14307): refines obligation O3 of `RSpaceEagerReference.v` at rest: the enabled set of the durable play and replay spaces equals the reference's $`E(S)`$ after every operation and on staged states. That every member of a set of two or more members can be performed is not claimed here (task 14308). |
+| RC-03 | `EXEC_ONLY` | `EXEC_ONLY` | E | Executable-only (task 14307): refines obligation O2 of `RSpaceEagerReference.v` for the contents after each step: the successor contents of every visible step of the durable spaces equal the reference's, per channel and per ordered channel list. |
+| LC-01 | `EXEC_ONLY` | `EXEC_ONLY` | E | Executable-only (task 14307): refines obligation O1 of `RSpaceEagerReference.v`: the soft checkpoint, the hard checkpoint, the spawn and the reopen followed by a reset to the root the view last held are internal steps that keep the contents of a durable space, and a revert, which the integration design treats as a reset to the snapshot, restores the contents of its soft checkpoint. |
+| LC-02 | `EXEC_ONLY` | `RSpaceDirectManifestIdentity.direct_resolution_is_exact` | P | Partially entailed (task 14307): refines obligation O4 of `RSpaceEagerReference.v`, with a clear as the reset to the empty contents. The theorem gives that a coherent durable store resolves the root of each current or retained state to that state's own namespace roots. The executable refinement obligations are that a hard checkpoint publishes namespace roots that encode the contents, that a reset installs a view whose reads return exactly the contents under those roots, together with the space's installed continuations, and that the store retains every state it published. |
+| LC-03 | `EXEC_ONLY` | `RSpaceDirectManifestIdentity.direct_root_is_function_of_semantic_roots` | P | Partially entailed (task 14307): refines obligation O5 of `RSpaceEagerReference.v` and K1 of the integration design. The theorem gives that the published root is an injective function of the current namespace roots. The executable refinement obligation is that the namespace roots are an injective function of the stored contents, whatever the order of the operations, the clears between them and the reopens of the store; installed continuations are not part of them. |
+| LC-04 | `EXEC_ONLY` | `EXEC_ONLY` | E | Executable-only (task 14307): refines K3 of the integration design: replaying a play's log on a second durable store, block by block from the play's roots, gives the play's roots, fired bodies and contents, across a spawn of the replay space and a reopen of the replay store. |
 
 ## Generator discipline
 
@@ -25618,6 +25794,36 @@ those of all three. No Rocq or TLA+ file changed, and no proof or model was
 run for this slice. No persisted byte, record kind, root, identity or wire
 message changed, and no crate has a new dependency. See the section on the
 RhoPath grammar traits for RhoPathV2.
+
+The 2026-11-25 slice of task 14307 adds RC-01 to RC-03 and LC-01 to LC-04,
+the IDs of the new families RC and LC, so the catalog/derivation/binding
+registry now contains **379** IDs. The new integration-test target
+`durable_reference_conformance` runs the eager reference and the lockstep
+driver of task 14306 against play and replay spaces of the durable backend,
+which each store selects through the store manager, and adds the lifecycle
+rows. No production source changes. No file other than the new test file,
+the driver module `reference_tuplespace/mod.rs`, the manifest test, the list
+of property bindings and this catalog changes. On the candidate tree the
+seven tests passed in debug and in release (7 passed, none ignored);
+`reference_conformance` (6 passed) and `reservation_permutation_differential`
+(5 passed), the two other targets that declare the driver module, passed in
+debug on the author's tree (this slice on commit `59621e7d9`) as they did
+before the slice; and the library test target, which holds
+the manifest test, passed in both profiles with 1178 passed and 15 ignored,
+as before the slice. The two controls of the section on the durable backend
+in lockstep with the eager reference were each applied to the candidate tree
+and run once in debug, and each failed exactly the tests of its row in the
+table. Clippy of `rspace_plus_plus` with every target lists 120 findings
+before and after the slice and none in a file of the slice, and
+`rustfmt --check` passes on its Rust files. Two obligation registries record
+the SHA-256 digest of `generation_checkpoint_properties.rs` and are
+regenerated when the slice lands:
+`formal/workspace_regression_obligations.generated.json` and
+`formal/pathmap_obligations.generated.json`. No Rocq or TLA+ file changed,
+and no proof or model was run for the slice. No persisted byte, record kind,
+root, identity, wire message, event log, COMM order or cost charge changed,
+and no crate has a new dependency. See the section on the durable backend in
+lockstep with the eager reference.
 
 ## Caller-authority contract (2026-09-06)
 
