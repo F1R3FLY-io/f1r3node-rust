@@ -44,9 +44,11 @@ DEFAULT_FILES = [
 ]
 
 # inline links and images: [text](target) / ![alt](target); targets with
-# titles ("...") are split off. Reference-style links are not used in this
-# tree and are not handled.
-LINK_RE = re.compile(r'!?\[[^\]]*\]\(([^)\s]+)(?:\s+"[^"]*")?\)')
+# titles ("...") are split off. A target in angle brackets, [text](<target>),
+# is read up to its closing ">" and may contain parentheses (CommonMark link
+# destinations); group 1 holds it, group 2 any other target. Reference-style
+# links are not used in this tree and are not handled.
+LINK_RE = re.compile(r'!?\[[^\]]*\]\((?:<([^<>\n]*)>|([^)\s]+))(?:\s+"[^"]*")?\)')
 
 # fenced-code regions must not contribute link candidates
 FENCE_RE = re.compile(r'^\s*(```|~~~)')
@@ -69,7 +71,7 @@ def candidates(path: Path) -> list[tuple[int, str]]:
         if in_fence:
             continue
         for m in LINK_RE.finditer(line):
-            out.append((lineno, m.group(1)))
+            out.append((lineno, m.group(1) if m.group(1) is not None else m.group(2)))
     return out
 
 
