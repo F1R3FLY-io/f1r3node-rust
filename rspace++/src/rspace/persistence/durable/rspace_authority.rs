@@ -713,6 +713,12 @@ where P::Channel: Clone + Hash + Eq
     },
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum AdoptionModeV1 {
+    PreserveCurrent,
+    Activate,
+}
+
 #[derive(Clone, Copy)]
 struct AdoptionTargetV1 {
     binding: ObjectRefV1,
@@ -1480,6 +1486,7 @@ where P::Channel: Clone + Hash + Eq
     pub(crate) fn adopt_import<Q: SemanticProfile>(
         &mut self,
         sealed: DurableSealedImportV1<Q>,
+        mode: AdoptionModeV1,
         limits: ViewCheckpointLimitsV1,
     ) -> Result<(DurableStateRootV1, Option<TransferImportErrorV1>), DurableRSpaceTransactionError>
     {
@@ -1490,11 +1497,11 @@ where P::Channel: Clone + Hash + Eq
             return Err(DurableRSpaceTransactionError::Unresolved(phase));
         }
         let binding = sealed.manifest();
-        if self
+        let retained = self
             .source
             .retained_closure()
-            .counts_semantic_root(binding.digest())
-        {
+            .counts_semantic_root(binding.digest());
+        if let (AdoptionModeV1::PreserveCurrent, true) = (mode, retained) {
             let adopted = self
                 .source
                 .resolve(DurableStateRootV1::of_manifest(binding))

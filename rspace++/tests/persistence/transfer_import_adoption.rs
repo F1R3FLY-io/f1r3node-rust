@@ -34,7 +34,7 @@ use crate::rspace::persistence::closure::RetainedUnionClosureReportV1;
 use crate::rspace::persistence::difference::StateDifferenceLimits;
 use crate::rspace::persistence::durable::journal_owner_hooks::{self, JournalOwnerHookPoint};
 use crate::rspace::persistence::durable::{
-    DurableAdmissionLimitsV1, DurableImportSessionV1, DurablePublishedCoreV1,
+    AdoptionModeV1, DurableAdmissionLimitsV1, DurableImportSessionV1, DurablePublishedCoreV1,
     DurableRSpaceAuthorityV1, DurableRSpacePublicationLimitsV1, DurableRSpaceTransactionError,
     DurableStateRootV1, DurableViewReaderV1, JournalPublicationPhaseV1, PREIMAGE_FILE_NAME_V1,
     TransferBindingV1, TransferImportErrorV1, TransferPageLimitsV1, TransferPageViewV1,
@@ -635,7 +635,11 @@ fn adopt_in_order(
         let import = sealed(
             staged::<Profile>(trial.path(), source).seal(SemanticValidationLimits::unbounded()),
         );
-        let adopted = adoption_of(trial.owner.adopt_import(import, view_limits()));
+        let adopted = adoption_of(trial.owner.adopt_import(
+            import,
+            AdoptionModeV1::PreserveCurrent,
+            view_limits(),
+        ));
         assert_eq!(
             (
                 adopted,
@@ -707,7 +711,11 @@ fn only_a_sealed_import_of_the_binding_root_is_published() {
         .cloned()
         .expect("the trial records its current state");
     let generation = moved.slot().state().generation();
-    let adopted = adoption_of(moved.owner.adopt_import(import, view_limits()));
+    let adopted = adoption_of(moved.owner.adopt_import(
+        import,
+        AdoptionModeV1::PreserveCurrent,
+        view_limits(),
+    ));
     let reached = moved.owner.current_root();
     assert!(
         reached == source.root(),
@@ -732,7 +740,9 @@ fn only_a_sealed_import_of_the_binding_root_is_published() {
             .seal(SemanticValidationLimits::unbounded()),
     );
     let image = store_image(moved.path());
-    let refused = moved.owner.adopt_import(import, view_limits());
+    let refused = moved
+        .owner
+        .adopt_import(import, AdoptionModeV1::PreserveCurrent, view_limits());
     let reached = moved.owner.current_root();
     assert!(
         reached == source.root(),
@@ -773,7 +783,9 @@ fn only_a_sealed_import_of_the_binding_root_is_published() {
             .seal(SemanticValidationLimits::unbounded()),
     );
     let image = store_image(other.path());
-    let refused = other.owner.adopt_import(import, view_limits());
+    let refused = other
+        .owner
+        .adopt_import(import, AdoptionModeV1::PreserveCurrent, view_limits());
     let reached = other.owner.current_root();
     assert!(
         reached == before,
@@ -812,7 +824,9 @@ fn only_a_sealed_import_of_the_binding_root_is_published() {
             .seal(SemanticValidationLimits::unbounded()),
     );
     let image = store_image(legacy.scratch.path());
-    let refused = legacy.owner.adopt_import(import, view_limits());
+    let refused = legacy
+        .owner
+        .adopt_import(import, AdoptionModeV1::PreserveCurrent, view_limits());
     let reached = legacy.owner.current_root();
     assert!(
         reached == before,
@@ -846,7 +860,10 @@ fn only_a_sealed_import_of_the_binding_root_is_published() {
             .seal(SemanticValidationLimits::unbounded()),
     );
     let image = store_image(inherited.scratch.path());
-    let refused = inherited.owner.adopt_import(import, view_limits());
+    let refused =
+        inherited
+            .owner
+            .adopt_import(import, AdoptionModeV1::PreserveCurrent, view_limits());
     assert_eq!(
         (
             inherited.owner.current_root(),
@@ -898,7 +915,11 @@ fn crash_and_adopt_again(
         }
     });
     let interruption = match catch_unwind(AssertUnwindSafe(|| {
-        adoption_of(trial.owner.adopt_import(import, view_limits()))
+        adoption_of(trial.owner.adopt_import(
+            import,
+            AdoptionModeV1::PreserveCurrent,
+            view_limits(),
+        ))
     })) {
         Ok(completed) => format!("completed with {completed:?}"),
         Err(payload) => panic_text(payload.as_ref()).to_owned(),
@@ -968,7 +989,11 @@ fn crash_and_adopt_again(
     let import = sealed(
         resumed::<Profile>(trial.path(), source).seal(SemanticValidationLimits::unbounded()),
     );
-    let second = adoption_of(trial.owner.adopt_import(import, view_limits()));
+    let second = adoption_of(trial.owner.adopt_import(
+        import,
+        AdoptionModeV1::PreserveCurrent,
+        view_limits(),
+    ));
     assert_eq!(
         (
             second,
@@ -995,7 +1020,11 @@ fn completes_without_passing(source: &ExportedState, point: JournalOwnerHookPoin
         let passed = Rc::clone(&passed);
         move || passed.set(true)
     });
-    let adopted = adoption_of(trial.owner.adopt_import(import, view_limits()));
+    let adopted = adoption_of(trial.owner.adopt_import(
+        import,
+        AdoptionModeV1::PreserveCurrent,
+        view_limits(),
+    ));
     drop(hook);
     assert_eq!(
         (adopted, passed.get(), trial.slot().state().generation(), staging_left(trial.path())),
@@ -1114,7 +1143,9 @@ fn a_difference_beyond_the_limits_is_refused_before_any_write() {
         };
         let import = sealed(session.seal(SemanticValidationLimits::unbounded()));
         let image = store_image(trial.path());
-        let refused = trial.owner.adopt_import(import, limits);
+        let refused = trial
+            .owner
+            .adopt_import(import, AdoptionModeV1::PreserveCurrent, limits);
         assert_eq!(
             (
                 store_image(trial.path()) == image,
@@ -1130,7 +1161,11 @@ fn a_difference_beyond_the_limits_is_refused_before_any_write() {
     let import = sealed(
         resumed::<Profile>(trial.path(), source).seal(SemanticValidationLimits::unbounded()),
     );
-    let adopted = adoption_of(trial.owner.adopt_import(import, view_limits()));
+    let adopted = adoption_of(trial.owner.adopt_import(
+        import,
+        AdoptionModeV1::PreserveCurrent,
+        view_limits(),
+    ));
     assert_eq!(
         (
             adopted,
@@ -1162,7 +1197,9 @@ fn an_acknowledged_adoption_returns_the_published_state_beside_a_failed_staging_
                 .expect("plant an entry in the import staging");
         }
     });
-    let adopted = trial.owner.adopt_import(import, view_limits());
+    let adopted = trial
+        .owner
+        .adopt_import(import, AdoptionModeV1::PreserveCurrent, view_limits());
     drop(hook);
     let reported = match &adopted {
         Ok((

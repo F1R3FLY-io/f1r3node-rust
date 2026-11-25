@@ -5,8 +5,9 @@ use super::owner_cross_base_checkpoint::{Contents, Step, apply_all, view_limits}
 use super::preimage_publication::owner_over;
 use super::transfer_import_adoption::{exported_states, recovered_state, sealed, staged};
 use crate::rspace::persistence::durable::{
-    DurableIoError, DurableIoOperation, DurableRSpaceTransactionError, DurableStateRootV1,
-    IncrementalPublicationErrorV1, arm_catalog_sync_loss, take_catalog_sync_loss,
+    AdoptionModeV1, DurableIoError, DurableIoOperation, DurableRSpaceTransactionError,
+    DurableStateRootV1, IncrementalPublicationErrorV1, arm_catalog_sync_loss,
+    take_catalog_sync_loss,
 };
 use crate::rspace::persistence::{SemanticValidationLimits, StateVersionV1};
 
@@ -46,7 +47,9 @@ fn a_recovery_rewrites_the_selected_catalog_slot_before_adopting_it() {
                         .seal(SemanticValidationLimits::unbounded()),
                 );
                 arm_catalog_sync_loss();
-                owner.adopt_import(import, view_limits()).map(|_| ())
+                owner
+                    .adopt_import(import, AdoptionModeV1::PreserveCurrent, view_limits())
+                    .map(|_| ())
             }
         };
         let refusal = match failed {

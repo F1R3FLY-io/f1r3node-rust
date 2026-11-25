@@ -44,6 +44,16 @@ pub(crate) use closure::{
 pub(crate) use difference::StateDifferenceLimits;
 #[cfg(test)]
 pub(crate) use durable::journal_owner_hooks;
+pub(crate) use durable::{
+    AdoptionModeV1, DurableAdmissionErrorV1, DurableAdmissionLimitsV1, DurableDirectoryV1,
+    DurableExportSessionV1, DurableImportSessionV1, DurableIoError, DurablePublishedCoreV1,
+    DurableRSpaceAuthorityV1, DurableRSpacePublicationLimitsV1, DurableRSpaceTransactionError,
+    DurableSealedImportV1, DurableStateReadHandleErrorV1, DurableStateRootV1,
+    DurableStoreGenesisErrorV1, DurableViewReaderV1, OwnerIncarnationV1, TransferBindingV1,
+    TransferExportErrorV1, TransferImportErrorV1, TransferPageLimitsV1, TransferPageViewV1,
+    TransferStagingOutcomeV1, TransferTokenV1, TrustedSuccessorPolicyV1, ViewBaseV1,
+    ViewCheckpointLimitsV1, abort_import, create_empty_store_v1, recover_read_authority,
+};
 pub use durable::{
     CATALOG_IMAGE_LEN, CatalogAuthorityTokenV1, CatalogSlotV1, DurableLimits, ObjectIndexRecordV1,
     PackTerminalIdentityV1,
@@ -54,16 +64,6 @@ pub(crate) use durable::{
     DurableLimitConfig, DurableLimitError, DurableLimitKind, INDEX_HEADER_LEN_V1,
     INDEX_RECORD_LEN_V1, IndexFormatError, IndexGenerationV1, ObjectIndexFileViewV1,
     ObjectIndexHeaderV1, ObjectLocationV1, PACK_HEADER_LEN_V1, PackFormatError, PackHeaderV1,
-};
-pub(crate) use durable::{
-    DurableAdmissionErrorV1, DurableAdmissionLimitsV1, DurableDirectoryV1, DurableExportSessionV1,
-    DurableImportSessionV1, DurableIoError, DurablePublishedCoreV1, DurableRSpaceAuthorityV1,
-    DurableRSpacePublicationLimitsV1, DurableRSpaceTransactionError, DurableSealedImportV1,
-    DurableStateReadHandleErrorV1, DurableStateRootV1, DurableStoreGenesisErrorV1,
-    DurableViewReaderV1, OwnerIncarnationV1, TransferBindingV1, TransferExportErrorV1,
-    TransferImportErrorV1, TransferPageLimitsV1, TransferPageViewV1, TransferStagingOutcomeV1,
-    TransferTokenV1, TrustedSuccessorPolicyV1, ViewBaseV1, ViewCheckpointLimitsV1, abort_import,
-    create_empty_store_v1, recover_read_authority,
 };
 #[cfg(test)]
 pub(crate) use durable::{DurableAuthorityViewV1, DurableObjectReadErrorV1};

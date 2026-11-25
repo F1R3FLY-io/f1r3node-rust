@@ -122,8 +122,9 @@ pub(crate) use recovery::{
 #[cfg(test)]
 pub(crate) use rspace_authority::hooks as journal_owner_hooks;
 pub(crate) use rspace_authority::{
-    DurablePublishedCoreV1, DurableRSpaceAuthorityV1, DurableRSpacePublicationLimitsV1,
-    DurableRSpaceTransactionError, OwnerIncarnationV1, ViewBaseV1, ViewCheckpointLimitsV1,
+    AdoptionModeV1, DurablePublishedCoreV1, DurableRSpaceAuthorityV1,
+    DurableRSpacePublicationLimitsV1, DurableRSpaceTransactionError, OwnerIncarnationV1,
+    ViewBaseV1, ViewCheckpointLimitsV1,
 };
 #[cfg(test)]
 pub(crate) use rspace_authority::{

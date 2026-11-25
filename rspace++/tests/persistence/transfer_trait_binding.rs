@@ -6,7 +6,8 @@ use std::sync::Arc;
 use super::durable_rspace_authority::Profile;
 use super::durable_rspace_checkpoint::{
     CHANNELS, Contents, DurableStore, GROUPS, Observed, Operation, consume, durable_authority,
-    expected, hard_checkpoint, observe_root, open_view, owner_slot, produce, published_root, run,
+    expected, first_poll, hard_checkpoint, observe_root, open_view, owner_slot, produce,
+    published_root, run,
 };
 use super::support::trial_scratch;
 use crate::rspace::hashing::blake2b256_hash::Blake2b256Hash;
@@ -22,6 +23,7 @@ use crate::rspace::persistence::{
     CATALOG_IMAGE_LEN, CatalogAuthorityTokenV1, SemanticProfile, SemanticProfileId,
 };
 use crate::rspace::rspace::RSpace;
+use crate::rspace::rspace_interface::ISpace;
 use crate::rspace::shared::trie_exporter::{
     NodePath, Value, dag_transfer_cursor, parse_dag_transfer_cursor,
 };
@@ -832,4 +834,191 @@ fn an_abandoned_staging_of_another_root_is_replaced_and_a_live_one_is_not() {
     });
     assert_eq!(observe_root(&target.slot, root_a), expected(contents_a));
     assert!(!staging_path.exists(), "the adoption left its staging behind");
+}
+
+fn catalog_state(store: &Path) -> (Blake2b256Hash, u64) {
+    let image: [u8; CATALOG_IMAGE_LEN] = fs::read(store.join(CATALOG))
+        .expect("read the catalog file")
+        .try_into()
+        .expect("the catalog file holds exactly two slots");
+    let state = CatalogAuthorityTokenV1::select(image)
+        .expect("the catalog image decodes")
+        .expect("the catalog selects a slot")
+        .slot()
+        .state();
+    (Blake2b256Hash::from(DurableStateRootV1::of_manifest(state.manifest())), state.generation())
+}
+
+fn changed_files(store: &Path, before: &BTreeMap<String, Vec<u8>>) -> Vec<String> {
+    let after = tree_image(store);
+    before
+        .keys()
+        .chain(after.keys().filter(|name| !before.contains_key(*name)))
+        .filter(|name| before.get(*name) != after.get(*name))
+        .cloned()
+        .collect()
+}
+
+fn import_state(
+    target: &ImportingStore,
+    root: &Blake2b256Hash,
+    mode: StateImportPublicationMode,
+    pages: &[ExportedPage],
+) -> StateImportPublication {
+    let spec = one_root(root, mode);
+    let mut session = target
+        .importer()
+        .begin_import(spec.clone())
+        .expect("the durable store begins an import");
+    assert_eq!(
+        stage_pages(session.as_mut(), root, pages),
+        expected_receipts(pages),
+        "the receipts do not follow the exported cursors ({:?})",
+        spec.publication_mode()
+    );
+    publish(session, &spec)
+}
+
+fn checkpoint_onto(
+    target: &ImportingStore,
+    (base, contents): &(Blake2b256Hash, Contents),
+    operations: &[Operation],
+) -> (Blake2b256Hash, Contents) {
+    first_poll(target.view.reset(base))
+        .expect("the importing view resets to a state that its store holds");
+    let mut moved = contents.clone();
+    run(&target.view, &mut moved, operations);
+    (hard_checkpoint(&target.view).root, moved)
+}
+
+fn activated(root: &Blake2b256Hash, generation: u64) -> StateImportPublication {
+    StateImportPublication {
+        verified_roots: vec![root.clone()],
+        activation: Some(StateImportActivation {
+            root: root.clone(),
+            generation,
+        }),
+    }
+}
+
+fn preserved(root: &Blake2b256Hash) -> StateImportPublication {
+    StateImportPublication {
+        verified_roots: vec![root.clone()],
+        activation: None,
+    }
+}
+
+#[test]
+fn an_activation_of_a_held_root_publishes_it_as_the_current_state() {
+    let (source, states) = published_states(&[&first_operations(), &second_operations()]);
+    let (root, contents) = &states[0];
+    let (other_root, other_contents) = &states[1];
+    let exporter = source.view.get_history_repository().exporter();
+    let pages = exported_pages(exporter.as_ref(), dag_transfer_cursor(root, 0));
+    let scratch = trial_scratch("transfer-trait-activate-held-");
+    let target = ImportingStore::open(scratch.path());
+    let activate = StateImportPublicationMode::Activate(root.clone());
+    let generation = catalog_state(scratch.path()).1;
+    assert_eq!(
+        import_state(&target, root, activate.clone(), &pages),
+        activated(root, generation + 1),
+        "the first activation of the root did not publish it as the next generation"
+    );
+    assert_eq!(
+        checkpoint_onto(&target, &states[0], &second_operations()),
+        states[1],
+        "the importing store did not publish the source's second state"
+    );
+    assert_eq!(
+        catalog_state(scratch.path()),
+        (other_root.clone(), generation + 2),
+        "the checkpoint did not make the other state current"
+    );
+    let publication = import_state(&target, root, activate, &pages);
+    assert_eq!(
+        (publication, catalog_state(scratch.path()), published_root(&target.slot)),
+        (activated(root, generation + 3), (root.clone(), generation + 3), root.clone()),
+        "an activation of a held root that is not current must publish it as the current state \
+         and report the generation of that publication"
+    );
+    assert_eq!(observe_root(&target.slot, root), expected(contents));
+    assert_eq!(observe_root(&target.slot, other_root), expected(other_contents));
+    assert!(!scratch.path().join(STAGING).exists(), "the adoption left its staging behind");
+}
+
+#[test]
+fn an_activation_of_the_current_root_publishes_nothing() {
+    let (source, states) = published_states(&[&first_operations()]);
+    let (root, contents) = &states[0];
+    let exporter = source.view.get_history_repository().exporter();
+    let pages = exported_pages(exporter.as_ref(), dag_transfer_cursor(root, 0));
+    let scratch = trial_scratch("transfer-trait-activate-current-");
+    let target = ImportingStore::open(scratch.path());
+    let activate = StateImportPublicationMode::Activate(root.clone());
+    let generation = catalog_state(scratch.path()).1 + 1;
+    assert_eq!(
+        import_state(&target, root, activate.clone(), &pages),
+        activated(root, generation),
+        "the first activation of the root did not publish it as the next generation"
+    );
+    let store = tree_image(scratch.path());
+    let publication = import_state(&target, root, activate, &pages);
+    assert_eq!(
+        (publication, catalog_state(scratch.path()), changed_files(scratch.path(), &store)),
+        (activated(root, generation), (root.clone(), generation), Vec::<String>::new()),
+        "an activation of the current root must publish nothing and report its generation"
+    );
+    assert_eq!(published_root(&target.slot), *root);
+    assert_eq!(observe_root(&target.slot, root), expected(contents));
+}
+
+#[test]
+fn a_held_root_imported_under_preserve_current_publishes_nothing() {
+    let (source, states) = published_states(&[&first_operations(), &second_operations()]);
+    let (root, contents) = &states[0];
+    let (other_root, other_contents) = &states[1];
+    let exporter = source.view.get_history_repository().exporter();
+    let pages = exported_pages(exporter.as_ref(), dag_transfer_cursor(root, 0));
+    let scratch = trial_scratch("transfer-trait-preserve-held-");
+    let target = ImportingStore::open(scratch.path());
+    let preserve = StateImportPublicationMode::PreserveCurrent;
+    let generation = catalog_state(scratch.path()).1;
+    let publication = import_state(&target, root, preserve.clone(), &pages);
+    assert_eq!(
+        (publication, catalog_state(scratch.path())),
+        (preserved(root), (root.clone(), generation + 1)),
+        "an import of a root that the store does not hold did not publish it"
+    );
+    let store = tree_image(scratch.path());
+    let publication = import_state(&target, root, preserve.clone(), &pages);
+    assert_eq!(
+        (publication, catalog_state(scratch.path()), changed_files(scratch.path(), &store)),
+        (preserved(root), (root.clone(), generation + 1), Vec::<String>::new()),
+        "a preserving import of the current root must publish nothing"
+    );
+    assert_eq!(
+        checkpoint_onto(&target, &states[0], &second_operations()),
+        states[1],
+        "the importing store did not publish the source's second state"
+    );
+    let store = tree_image(scratch.path());
+    let publication = import_state(&target, root, preserve, &pages);
+    assert_eq!(
+        (
+            publication,
+            catalog_state(scratch.path()),
+            published_root(&target.slot),
+            changed_files(scratch.path(), &store),
+        ),
+        (
+            preserved(root),
+            (other_root.clone(), generation + 2),
+            other_root.clone(),
+            Vec::<String>::new(),
+        ),
+        "a preserving import of a held root that is not current must publish nothing and keep the \
+         current state"
+    );
+    assert_eq!(observe_root(&target.slot, root), expected(contents));
+    assert_eq!(observe_root(&target.slot, other_root), expected(other_contents));
 }

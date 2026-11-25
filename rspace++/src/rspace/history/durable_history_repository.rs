@@ -805,9 +805,12 @@ where RSpaceSemanticProfile<C, P, A, K>:
             owner,
         } = *self;
         let owner = owner.upgrade().ok_or_else(closed_transfer_owner)?;
-        let (adopted, generation) =
-            futures::executor::block_on(owner.adopt_transfer_import(sealed, witness))
-                .map_err(|refusal| StateImportError::DagTransfer(format!("{refusal:?}")))?;
+        let (adopted, generation) = futures::executor::block_on(owner.adopt_transfer_import(
+            sealed,
+            spec.publication_mode(),
+            witness,
+        ))
+        .map_err(|refusal| StateImportError::DagTransfer(format!("{refusal:?}")))?;
         let root = Blake2b256Hash::from(adopted);
         let activation = match spec.publication_mode() {
             StateImportPublicationMode::Activate(_) => Some(StateImportActivation {
