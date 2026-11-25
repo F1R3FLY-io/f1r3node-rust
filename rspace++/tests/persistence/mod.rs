@@ -106,3 +106,4 @@ mod concurrent_views;
 mod kg_trait_v2;
 mod rba1_generators;
 mod rba1_codec_properties;
+mod durable_root_pins;

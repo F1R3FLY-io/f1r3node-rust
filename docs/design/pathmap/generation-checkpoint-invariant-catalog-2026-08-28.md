@@ -23606,6 +23606,224 @@ Cited works:
   2000, [doi:10.1145/351240.351266](https://doi.org/10.1145/351240.351266),
   for the generated traces.
 
+### Durable state roots pinned as golden values (2026-11-25)
+
+Task 14433 (`rspace-durable-root-pins`) adds the family GR, which pins three
+durable state roots as golden values: literal roots, recorded once, that the
+tests recompute and compare on every run. A root of the durable backend is
+the BLAKE2b-256 digest (Saarinen and Aumasson, 2015) of the canonical
+semantic manifest of a state, and it is a function of the state's contents
+(DI-01). Most tests compare two roots that the same code computes, so they
+still pass when the encoding of a datum, a continuation, a join, a namespace
+root or the manifest changes. A pinned value does not: such a change moves
+a pin, and a node with the change would compute other roots for the same
+contents than a node without it. No production source changes. The tests
+are in the new module
+[`durable_root_pins.rs`](../../../rspace++/tests/persistence/durable_root_pins.rs).
+
+**Terms.**
+
+| Term | Meaning |
+|---|---|
+| Durable state root | The 32-byte root that a hard checkpoint or a merge of a durable store returns: the digest of the state's semantic manifest, which names the schema epoch, the profile, the namespace roots of data, continuations and joins, and an optional legacy history root (`DurableStateRootV1`). A pin is written as the 64 lowercase hexadecimal digits of these bytes. |
+| Profile | `RSpace.Rust.V1`, the semantic profile of every `RSpace` type family (`RSpaceSemanticProfile`). A store of this profile keys channels with the V1 channel-key grammar (RhoPathV1). The pins are values of this profile. |
+| Store genesis | The state of a newly created store: the manifest of three empty namespace roots under the profile (`DurableStateRootV1::store_genesis`). SG-02 states that every new store has the same one. |
+| Store | A durable store that a store manager opens over a directory after `select_rspace_backend("rspace", Durable)` and `r_space_stores()`, as a node does, with one `RSpace` on it. Each test uses its own directories under the temporary directory. |
+| Reopen | Dropping the space and the owner slot of a store, `shutdown` of its manager, and opening a new manager and space over the same directory. |
+| Step | One item of the fixture: a send such as `a!v0` (a produce of `v0` on `a`) or a receive such as `(a,b)[v1,v0]k0` (a consume on the list `(a,b)` with the patterns `v1` and `v0` and the body `k0`). |
+| Enabled set $`E(S)`$ | What `RSpace::enabled_rendezvous()` returns for the state $`S`$ of the space: one member per waiting continuation and selection of stored data that its patterns match. |
+| Staging | Storing a step's item in the hot store of the space exactly as an operation that finds no match stores it (`put_datum` of `Datum::create`, or `put_continuation_with_joins` of `WaitingContinuation::create`), without searching for a match. |
+| Choice-free construction | Building a state by staging its steps one by one and reading $`E(S)`$ after each. An empty set is left as it is, the one member of a singleton set is fired with `process_match_found`, and a set of two or more members is a choice, at which the builder stops with a failure. |
+
+**Why the steps are staged.** An ordinary `produce` or `consume` fires a
+COMM as soon as one is enabled, so $`E(S)`$ is empty after every ordinary
+operation (OJ-02). Read after an ordinary operation, the check would see no
+member even where the operation had chosen between two. The builder
+therefore reads $`E(S)`$ after a step's item has arrived and before anything
+fires, as RC-02 does on staged states. `enabled_rendezvous()` enumerates only
+the continuation groups that the hot store has loaded. The builder stages
+every continuation of the fixture into the hot store of a new store, so
+every group of the fixture is loaded when the set is read. A COMM that the
+builder fires is the rendezvous of the rho calculus (Meredith and
+Radestock, 2005); in a choice-free construction each step has one
+successor, so the contents, and with them the root, are fixed by the
+semantics and not by a selector.
+
+```text
+ for each position p of the order
+   ┌──────────────────────────────────────┐
+   │ stage the item of step p             │  put_datum or put_continuation_with_joins
+   └───────────────────┬──────────────────┘
+                       ▼
+   ┌──────────────────────────────────────┐
+   │ n := number of members of E(S)       │  enabled_rendezvous()
+   └───────────────────┬──────────────────┘
+          n = 0        │ n = 1                       n ≥ 2
+   ┌───────────────────┼─────────────────────────────┐
+   ▼                   ▼                             ▼
+ next step      process_match_found(member),     failure: a choice
+                then E(S) must be empty
+ after the last step: hard checkpoint ──▶ root; contents under the root = the model's
+```
+
+Legend: the loop runs once for each position of the order. A box is an
+action of the builder, and the text to its right names the call that
+performs it. The three branches under the second box are the cases of the
+number $`n`$ of members of $`E(S)`$; only $`n \ge 2`$ stops the builder. The
+last line follows the loop: the hard checkpoint returns the root (──▶), and
+the contents under that root are compared with the model's.
+
+**The fixture.** The steps come from the universe of OG-30: the channels
+`a`, `b` and `c`, the values `v0` and `v1`, the bodies `k0` and `k1`, and a
+matcher under which a pattern matches the equal datum. No datum or
+continuation is persistent and no receive peeks.
+
+| Position | Step | Role |
+|---|---|---|
+| 0 | `a!v0` | rests: data on `a` |
+| 1 | `b!v1` | rests: data on `b` |
+| 2 | `(c)[v0]k0` | rests: the single-channel continuation |
+| 3 | `(a,b)[v1,v0]k0` | rests: a joined continuation |
+| 4 | `(b,a)[v0,v1]k1` | rests: a joined continuation in the other order |
+| 5 | `(c)[v1]k1` | fires with position 6 |
+| 6 | `c!v1` | fires with position 5 |
+
+The fixture holds `v0` on `a`, `v1` on `b`, the continuations of positions 2,
+3 and 4, the joins of `a` and of `b` to `(a,b)` and `(b,a)`, and the join of
+`c` to `(c)`. No datum `b!v0` or `a!v1` ever exists, so neither joined
+continuation is ever enabled, and `(c)[v0]k0` would need `c!v0`, which never
+exists. The only rendezvous is that of positions 5 and 6, which the later of
+the two enables as the one member of $`E(S)`$. Three orders of the positions
+are built:
+
+| Order | Positions | The COMM is completed by |
+|---|---|---|
+| 1 | 0, 1, 2, 3, 4, 5, 6 | the send `c!v1`, while `(c)[v0]k0` also waits on `c` |
+| 2 | 6, 5, 4, 3, 2, 1, 0 | the receive `(c)[v1]k1`, on the stored `c!v1` |
+| 3 | 5, 3, 0, 6, 4, 1, 2 | the send `c!v1`, before `(c)[v0]k0` exists |
+
+After the last step the builder takes a hard checkpoint. The contents that
+the store resolves under the returned root must equal the contents of the
+model of OG-30 after the same operations, which admits all seven of them,
+and the builder must have fired its COMM at the step at which the model
+fires one.
+
+**The merge.** A fixed list of four merge actions is applied to the fixture
+with `reset` to the fixture's root and `do_checkpoint` of the durable history
+repository, as the merge-checkpoint tests of task 14428 (family MG) apply
+theirs:
+
+| # | Action | Key | Effect |
+|---|---|---|---|
+| 1 | `TrieInsertBinaryProduce` | the channel hash of `a` | the data of `a` become the one datum `a!v1` |
+| 2 | `TrieDeleteProduce` | the channel hash of `b` | the data of `b` are deleted |
+| 3 | `TrieInsertBinaryConsume` | the bucket key of `a` and `b` | the continuations of the bucket become `(a,b)[v0,v0]k1` and `(b,a)[v0,v1]k1`; each record is the member count, the member channel hashes in the list's order and the encoded continuation |
+| 4 | `TrieDeleteConsume` | the bucket key of `c` | the continuations of `(c)` are deleted |
+
+The merged state holds `v1` on `a`, the two continuations of action 3, the
+joins of `a` and of `b` to `(a,b)` and `(b,a)`, and nothing on `c`, and the
+contents under the merged root must equal that. The list inserts and
+deletes data, inserts a bucket that names both orders of one pair, and
+deletes the bucket of a group that it empties; every key has a preimage in
+the fixture.
+
+**Pins.** The values were computed in the checkout at commit `7d95a1467` by
+running the test of GR-01 in its child mode (environment variable
+`RSPACE_DURABLE_ROOT_PINS_CHILD=1`), which prints the three roots.
+
+| Pin | Root of | Value |
+|---|---|---|
+| store genesis | `DurableStateRootV1::store_genesis` of profile `RSpace.Rust.V1`, which a newly opened store also publishes | `601048fa7ffb1cfe0816525ea80b419850e0c4a0b60796d936bbf32345a2e643` |
+| fixture | the fixture | `89cfcbb3dde62cca912893dd93bb611edbbe88b88270c510413a6a212b376d62` |
+| merged | the fixture after the merge | `26c3645a28e2b5ed76376c2a3443df4273e593cf57988c765cc088abb56148cf` |
+
+**Changing a pin.** A pin moves when the bytes of a manifest, a namespace
+root or an encoded item move, and when the fixture or the merge list
+changes. An intended change of a pin is a consensus-visible format change
+and is recorded, with the new values, in the
+[consensus change register](../../consensus/consensus-change-register.md).
+The pins are values of profile `RSpace.Rust.V1` with the V1 channel-key
+grammar; if the cutover selects another grammar, they are pinned again
+(ruling Q2 of 2026-11-12). No pin is compared with an LMDB value (ruling
+D1), and no test opens an LMDB store.
+
+**Properties.**
+
+| ID | Required property | Test |
+|---|---|---|
+| GR-01 | Every pin is recomputed in this process, in a child process and after a reopen. In this process a new store publishes the store-genesis root, the fixture is built in order 1 and checkpointed, and the merge is applied; the three roots must equal their pins. The test binary then runs this test again in a child process (`std::env::current_exe()` with `--exact`, `--nocapture` and the environment variable), which computes the three roots on a store of its own and prints them, and the parent compares the printed roots with the pins. Last, one store is reopened after it was created, after the fixture's checkpoint and after the merge; after each reopen the root that the store publishes, at which the new space stands, must equal the pin, and the contents under it must equal the model's. The profile ID must be `RSpace.Rust.V1`. | `every_pin_matches_in_process_in_a_child_process_and_after_reopen` |
+| GR-02 | The three orders of the fixture's steps, each built on a store of its own, reach the fixture's pin. The orders are permutations of the seven positions and differ pairwise. Order 1 performed with ordinary `produce` and `consume` calls, each of whose effects must be the model's, reaches the same pin. | `three_operation_orders_reach_the_same_pin` |
+| GR-03 | No fixture step has a choice. In each of the three orders, on the space that builds the fixture, $`E(S)`$ is read after every step and has at most one member; exactly one step of each order enables a member, the COMM of `(c)[v1]k1` with `c!v1`, after which $`E(S)`$ is empty; two orders complete it with the send and one with the receive. A control stages `(c)[v1]k0`, `(c)[v1]k1` and `c!v1` on a new store, where $`E(S)`$ must have two members, so the check can see a choice. | `no_fixture_step_has_a_choice` |
+
+```text
+ this process            child process                        one store, reopened three times
+                         (the same test binary, --exact,
+                          RSPACE_DURABLE_ROOT_PINS_CHILD=1)
+ new store               new store                            new store ── reopen ──▶ store-genesis pin
+ fixture, order 1        fixture, order 1                     fixture   ── reopen ──▶ fixture pin
+ merge                   merge                                merge     ── reopen ──▶ merged pin
+     │                       │ prints three lines
+     ▼                       ▼
+ compare with the pins   the parent compares them with the pins
+```
+
+Legend: each column is one of the three ways in which GR-01 computes the
+roots, and time runs downwards in it. In the first two columns a store of
+the column's own reaches the three states in turn, and ▼ leads to the
+comparison of their roots with the pins; the child process prints its roots
+and the parent compares them. In the third column one store is closed and
+opened again after each state (── reopen ──▶), and the root that the
+reopened store publishes is compared with the named pin.
+
+**Not covered.**
+
+- Other profiles and the V2 channel-key grammar, which the source does not
+  select (ruling Q2 of 2026-11-12).
+- LMDB, which is not a reference (ruling D1).
+- Persistent data and continuations, peeks, installed continuations, replay
+  spaces and soft checkpoints.
+- The enabled set of the merged state. The merge is made of actions, not
+  steps, and a space opened at a root has loaded no group, so its
+  $`E(S)`$ would be empty without saying anything; the merged contents are
+  compared with the model instead.
+- States that only a choice reaches.
+- Casper's durable empty-state hash, which is the state after the registry
+  bootstrap and not the store genesis (see the section on the
+  backend-specific empty-state hash in Casper).
+- No time or memory measurement.
+
+**Red control.** A red control puts one fault into the tested code; the
+tests that state the faulted property must then fail. One fault was applied
+to the new module's fixture in the candidate tree, run once in debug with
+the filter `rspace::persistence::tests::durable_root_pins::`, and removed;
+the file was then compared byte for byte with its content before the fault.
+The failing set and the failure texts were predicted before the run and
+held.
+
+| # | Fault | Tests that failed | Failure text |
+|---|---|---|---|
+| 1 | One payload byte of one datum of the fixture: the step `a!v0` becomes `a!v1` (`FixtureStep::Produce("a", "v0")` in `FIXTURE_STEPS`). Both joined continuations still need `b!v0`, so the fixture stays choice-free, every check of the builder passes, and only the contents differ. | GR-01, GR-02 | GR-01: `the fixture root differs from its pin in this process`; GR-02: `the fixture root differs from its pin for the operation order [0, 1, 2, 3, 4, 5, 6]`; in both the root was `2cd95b36fc8eaa39336ff29761f24e4d0a0ab02d9aef5cf10162e6487cfd735a` and the pin `89cfcbb3dde62cca912893dd93bb611edbbe88b88270c510413a6a212b376d62`. |
+
+GR-03 passed under the fault, as predicted: its records and its control do
+not depend on a payload. GR-01 stopped at its first comparison of the
+fixture root, so its child process and its reopens did not run.
+
+**Formal statements.** No model that this catalog's derivation matrix checks
+fixes the bytes of a manifest or a namespace root, so the three rows are
+executable-only (class E). That a root is a function of the state is DI-01
+and, for the published root and the namespace roots, the theorem
+`RSpaceDirectManifestIdentity.direct_root_is_function_of_semantic_roots`
+(LC-03); a pin adds the value itself.
+
+Cited works:
+
+- M.-J. Saarinen (ed.) and J.-P. Aumasson, "The BLAKE2 Cryptographic Hash and
+  Message Authentication Code (MAC)", RFC 7693, 2015,
+  [doi:10.17487/RFC7693](https://doi.org/10.17487/RFC7693).
+- L. G. Meredith and M. Radestock, "A reflective higher-order calculus",
+  *Electronic Notes in Theoretical Computer Science* 141(5), 49–67, 2005,
+  [doi:10.1016/j.entcs.2005.05.016](https://doi.org/10.1016/j.entcs.2005.05.016).
+
 ## Formal-to-executable derivation matrix
 
 Classification is explicit: **D** is directly entailed at the model's abstraction level, **P** is partially entailed with concrete executable refinement obligations, and **E** is executable-only. `EXEC_ONLY` is deliberate rather than a missing citation. A campaign-complete report may contain D, P, and E rows, but no unresolved mismatch class.
@@ -23997,6 +24215,9 @@ Classification is explicit: **D** is directly entailed at the model's abstractio
 | OJ-03 | `EXEC_ONLY` | `EXEC_ONLY` | E | Executable-only (task 14310, its JO-03): ruling D1 and label C3 through `RSpace`, as VR-07 states them for a durable read and DF-03 for an endpoint. Refined statement: obligation O2 for reads under literal keys, and obligation O4 (`obligation_o4`: a reset to a recorded root yields the contents recorded there; a reopen presents the contents of the last hard checkpoint in the same way), of `RSpaceEagerReference.v`. The model's negative control M4 (`sorting_reader_is_not_bisimilar_to_its_abstraction`, `RSpaceEagerReferenceMutants.v`) is the counterpart of this row's red control. No model has RhoPathV1 group prefixes. |
 | OJ-04 | `EXEC_ONLY` | `EXEC_ONLY` | E | Executable-only (task 14310, its JO-04): a COMM performed where both orders of one channel pair are enabled is a member of the enabled set (`ref_step_fires_any_member_and_rests_only_when_none_is_enabled`, with obligation O2), and replay follows whichever enabled COMM its log names (`replay_follows_any_enabled_choice`, label K2), in `RSpaceEagerReference.v`. |
 | OJ-05 | `EXEC_ONLY` | `EXEC_ONLY` | E | Executable-only (task 14310, its JO-05): label K3, whose model evidence is `play_replay_same_ticket_same_result` (`RSpaceCommit.v`) and `PlayReplayTraceEquivalent` (`RSpaceBagCommit.tla`) for one accepted transition; here results are compared as multisets per operation, because the log fixes no order among the instances of one event. Refined statement: `obligations_give_branching_bisimulation` with obligation O5 (`obligation_o5`: equal contents have equal roots) of `RSpaceEagerReference.v`. |
+| GR-01 | `EXEC_ONLY` | `EXEC_ONLY` | E | Executable-only (task 14433): the store-genesis root, the root of a choice-free fixture and the root of a fixed merge of it equal literal pins in this process, in a child process and after a reopen. DI-01 and `RSpaceDirectManifestIdentity.direct_root_is_function_of_semantic_roots` (LC-03) make a root a function of the state; no model of this matrix fixes the bytes of a manifest or a namespace root, so the pinned values are checked by the test alone. |
+| GR-02 | `EXEC_ONLY` | `EXEC_ONLY` | E | Executable-only (task 14433): three orders of one choice-free fixture, and the first order performed by ordinary operations, reach the fixture's pin. Refined statement: obligation O5 (`obligation_o5`: equal contents have equal roots) of `RSpaceEagerReference.v`, which the Rocq sources that this matrix checks do not include. |
+| GR-03 | `EXEC_ONLY` | `EXEC_ONLY` | E | Executable-only (task 14433): after every staged step of every order of the fixture, `enabled_rendezvous()` has at most one member, so the fixture's contents do not depend on a selector. Refined statement: `ref_step_fires_any_member_and_rests_only_when_none_is_enabled` of `RSpaceEagerReference.v` with an enabled set of at most one member; no model of this matrix has the fixture. |
 
 ## Generator discipline
 
@@ -26121,6 +26342,30 @@ catalog and the consensus change register changes, and no other test
 changes. No persisted byte, record kind, file name, root, identity or wire
 message changed, and no crate has a new dependency. See the section on DAG
 transfer pages through the RSpace importer trait.
+
+The 2026-11-25 slice of task 14433 adds GR-01 to GR-03, the IDs of the new
+family GR, so the catalog/derivation/binding registry now contains **388**
+IDs. The new test module `durable_root_pins.rs` pins the store-genesis root,
+the root of a choice-free fixture and the root of a fixed merge of that
+fixture, as computed at commit `7d95a1467`. No production source changes. No
+file other than the new module, its line in `tests/persistence/mod.rs`, the
+manifest test, the list of property bindings and this catalog changes. On the
+author's tree the three tests and the manifest test passed in debug and in
+release (4 passed, none ignored), and the library test target passed in both
+profiles with 1203 passed and 15 ignored. The red control of the section on
+durable state roots pinned as golden values was applied once in debug and
+failed exactly GR-01 and GR-02, as predicted. Clippy of `rspace_plus_plus`
+with every target lists 120 findings and none in a file of the slice, and
+`rustfmt --check` passes on its Rust files. Two obligation registries record
+the SHA-256 digests of `generation_checkpoint_properties.rs` and of the
+module list `tests/persistence/mod.rs` and are regenerated when the slice
+lands: `formal/workspace_regression_obligations.generated.json` and
+`formal/pathmap_obligations.generated.json`. No Rocq or TLA+ file changed,
+and no proof or model was run for the slice. No persisted byte, record kind,
+root, identity, wire message, event log, COMM order or cost charge changed,
+and no crate has a new dependency; the pins record roots that the parent
+commit already computes. See the section on durable state roots pinned as
+golden values.
 
 ## Caller-authority contract (2026-09-06)
 

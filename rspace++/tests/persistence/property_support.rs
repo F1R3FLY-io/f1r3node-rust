@@ -605,6 +605,9 @@ pub(super) const PROPERTY_BINDINGS: &[(&str, &str)] = &[
         "a_datum_enabling_both_orders_fires_an_enabled_member_and_replay_follows_its_log",
     ),
     ("OJ-05", "play_and_replay_of_its_own_log_agree_on_results_contents_and_roots"),
+    ("GR-01", "every_pin_matches_in_process_in_a_child_process_and_after_reopen"),
+    ("GR-02", "three_operation_orders_reach_the_same_pin"),
+    ("GR-03", "no_fixture_step_has_a_choice"),
 ];
 
 pub(super) fn binding_map() -> BTreeMap<&'static str, &'static str> {
