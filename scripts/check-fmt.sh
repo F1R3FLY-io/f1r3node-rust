@@ -50,7 +50,8 @@
 # ─────────────────────────────────────────────────────────────────────────────
 #
 #   scripts/check-fmt.sh                  # the whole workspace (cargo fmt --all)
-#   scripts/check-fmt.sh FILE [FILE...]   # named files, via rustfmt
+#   scripts/check-fmt.sh FILE [FILE...]   # named files, via rustfmt, each against
+#                                         # the configuration `cargo fmt` gives it
 #   scripts/check-fmt.sh --self-test      # prove the check separates all three states
 #
 # EXIT CODES — distinct, so a caller can distinguish them too:
@@ -122,19 +123,52 @@ classify() {
     esac
 }
 
-# Is this repo-relative path one rustfmt.toml declines to examine?
+# The configuration file that governs a file: the first `.rustfmt.toml` or
+# `rustfmt.toml`, in that order, in the file's directory or the nearest directory
+# above it, up to the repository root. That is the file rustfmt resolves for a
+# file it is given without `--config-path`. `cargo fmt --all` gives rustfmt each
+# target's root file, whose configuration then formats the target's modules too;
+# the two agree because no configuration sits between a target's root file and
+# its modules in this workspace (the configurations are rustfmt.toml and
+# rspace++/.rustfmt.toml).
 #
-# The `ignore` entries are plain repository-relative paths — see rustfmt.toml,
-# where the criterion for earning one is stated and is narrow ("a file is listed
-# here only while its own text asserts provenance against an external source").
-# This reads them rather than restating them, so the two cannot drift.
+# ★ File mode must check each file against it. Forcing the root configuration on
+# every file checks rspace++'s files against the wrong style: rspace++/.rustfmt.toml
+# sets `style_edition = "2024"` and options the root one lacks, so files that
+# `cargo fmt --all` leaves alone were reported as DIFFS.
+#
+# usage: config_of <absolute path under $REPO_ROOT>   (prints the config file)
+config_of() {
+    local dir name
+    dir="$(dirname -- "$1")"
+    while :; do
+        for name in .rustfmt.toml rustfmt.toml; do
+            if [[ -f "$dir/$name" ]]; then
+                printf '%s\n' "$dir/$name"
+                return 0
+            fi
+        done
+        [[ "$dir" == "$REPO_ROOT" || "$dir" == / ]] && return 1
+        dir="$(dirname -- "$dir")"
+    done
+}
+
+# Is this path one its configuration declines to examine?
+#
+# usage: is_exempt <config file> <path relative to the config file's directory>
+#
+# The `ignore` entries are plain paths relative to the configuration's directory
+# — see rustfmt.toml, where the criterion for earning one is stated and is narrow
+# ("a file is listed here only while its own text asserts provenance against an
+# external source"). This reads them rather than restating them, so the two
+# cannot drift.
 is_exempt() {
-    local rel="$1" line entry
-    [[ -f "$REPO_ROOT/rustfmt.toml" ]] || return 1
+    local config="$1" rel="$2" line entry
+    [[ -f "$config" ]] || return 1
     while IFS= read -r line; do
         entry="$(printf '%s' "$line" | sed -e 's/^[[:space:]]*"//' -e 's/",\{0,1\}[[:space:]]*$//')"
         [[ -n "$entry" && "$entry" == "$rel" ]] && return 0
-    done < <(sed -n '/^ignore[[:space:]]*=[[:space:]]*\[/,/\]/p' "$REPO_ROOT/rustfmt.toml" \
+    done < <(sed -n '/^ignore[[:space:]]*=[[:space:]]*\[/,/\]/p' "$config" \
                  | grep '"')
     return 1
 }
@@ -314,6 +348,32 @@ self_test() {
         failed=1
     fi
 
+    # (5) ★ A file is checked against the configuration that governs it, as
+    #     `cargo fmt` does: a file formatted under its own nested .rustfmt.toml is
+    #     CLEAN in file mode. The control run shows the root configuration would
+    #     reformat that same file, so the case cannot pass vacuously.
+    local nested="$in_root/nested" root_state
+    mkdir -p "$nested"
+    printf 'edition = "2021"\nmax_width = 40\n' > "$nested/.rustfmt.toml"
+    printf 'fn main() {\n    let total = add_numbers(first_value, second_value, third_value);\n}\n' \
+        > "$nested/governed.rs"
+    ( cd "$REPO_ROOT" && rustfmt --edition 2021 --config-path "$nested" "$nested/governed.rs" ) \
+        > /dev/null 2>&1
+    classify sh -c "cd '$REPO_ROOT' && rustfmt --edition 2021 --check --config-path '$REPO_ROOT' '$nested/governed.rs'"
+    root_state="$CLASSIFY_STATE"
+    ( "${BASH_SOURCE[0]}" "$nested/governed.rs" ) > /dev/null 2>&1
+    status=$?
+    if [[ "$root_state" != "DIFFS" ]]; then
+        echo -e "${RED}  nested configuration: the root configuration classified the control $root_state,"
+        echo -e "  expected DIFFS, so the case would pass without the nested configuration${NC}"
+        failed=1
+    elif [[ "$status" -ne $EXIT_CLEAN ]]; then
+        echo -e "${RED}  nested configuration: file mode exited $status, expected $EXIT_CLEAN${NC}"
+        failed=1
+    else
+        echo -e "  ${GREEN}nested configuration${NC}: a file formatted under its own .rustfmt.toml exits $EXIT_CLEAN"
+    fi
+
     echo "================================================================"
     if [[ $failed -eq 0 ]]; then
         echo -e "${GREEN}The check separates CLEAN / DIFFS / TOOL ERROR.${NC}"
@@ -336,10 +396,12 @@ main() {
     fi
 
     if [[ $# -eq 0 ]]; then
-        # Workspace mode. `cargo fmt` honours `rustfmt.toml` from the workspace
-        # root for every member, so no path can be out of root and the ICE is
-        # unreachable here — which is exactly why this is the DEFAULT mode and
-        # file mode is the exception.
+        # Workspace mode. `cargo fmt` gives rustfmt each target's root file
+        # without `--config-path`, and rustfmt applies the configuration nearest
+        # to that file: rspace++/.rustfmt.toml for rspace++, rustfmt.toml for
+        # every other crate. No file is outside the root of its configuration,
+        # so the ICE is unreachable here — which is exactly why this is the
+        # DEFAULT mode and file mode is the exception.
         cd "$REPO_ROOT" || exit $EXIT_TOOL
         classify cargo fmt --all -- --check
         report_and_exit
@@ -349,8 +411,9 @@ main() {
     # because handing it to rustfmt with `--config-path` is the crash. Refusing
     # is strictly better than classifying the crash afterwards — no panic, no
     # rustc-ice-*.txt, and an error that says what to do.
-    local -a targets=()
-    local f abs rel
+    local -a config_dirs=()
+    local -A targets_of=()
+    local f abs rel config config_dir
     for f in "$@"; do
         abs="$(readlink -f -- "$f")" || abs=""
         if [[ -z "$abs" || ! -e "$abs" ]]; then
@@ -366,30 +429,54 @@ main() {
             echo -e "  this file CLEAN. Nothing is concluded about it.${NC}"
             exit $EXIT_TOOL
         fi
+        if ! config="$(config_of "$abs")"; then
+            echo -e "  ${CYAN}[fmt]${NC} ${RED}TOOL ERROR${NC}: no rustfmt configuration governs $abs"
+            exit $EXIT_TOOL
+        fi
+        config_dir="$(dirname -- "$config")"
         # ⚠ A FOURTH state, and the same defect wearing a different hat: a file
-        # in rustfmt.toml's `ignore` list is never examined, so rustfmt exits 0
-        # for it and a caller reads "clean". It is not clean, it is UNCHECKED —
+        # in its configuration's `ignore` list is never examined, so rustfmt exits
+        # 0 for it and a caller reads "clean". It is not clean, it is UNCHECKED —
         # deliberately, because its text is a citation re-derived from git. Say
         # so instead of letting silence mean approval.
-        rel="${abs#"$REPO_ROOT"/}"
-        if is_exempt "$rel"; then
-            echo -e "  ${CYAN}[fmt]${NC} ${YELLOW}EXEMPT${NC}: $rel is in rustfmt.toml's \`ignore\` list"
+        rel="${abs#"$config_dir"/}"
+        if is_exempt "$config" "$rel"; then
+            echo -e "  ${CYAN}[fmt]${NC} ${YELLOW}EXEMPT${NC}: $rel is in ${config#"$REPO_ROOT"/}'s \`ignore\` list"
             echo -e "  ${YELLOW}It was NOT checked and must not be formatted: its bytes are a"
             echo -e "  provenance claim re-derived from git by"
             echo -e "  rholang/tests/normalize_oracle_provenance.rs. rustfmt would exit 0 for"
             echo -e "  it either way, which is why this is reported rather than inferred.${NC}"
             continue
         fi
-        targets+=("$abs")
+        [[ -n "${targets_of[$config_dir]+set}" ]] || config_dirs+=("$config_dir")
+        targets_of[$config_dir]+="$abs"$'\n'
     done
 
-    if [[ ${#targets[@]} -eq 0 ]]; then
+    if [[ ${#config_dirs[@]} -eq 0 ]]; then
         echo -e "  ${CYAN}[fmt]${NC} ${GREEN}CLEAN${NC} (nothing to check: every named file is exempt)"
         exit $EXIT_CLEAN
     fi
 
+    # One rustfmt run per governing configuration. The worst state wins (TOOL
+    # ERROR over DIFFS over CLEAN), the diff counts add up and the outputs are
+    # kept in order, so the report reads as one run's would.
     cd "$REPO_ROOT" || exit $EXIT_TOOL
-    classify rustfmt --edition 2021 --check --config-path "$REPO_ROOT" "${targets[@]}"
+    local state="CLEAN" rc=0 diffs=0 output=""
+    local -a files
+    for config_dir in "${config_dirs[@]}"; do
+        mapfile -t files < <(printf '%s' "${targets_of[$config_dir]}")
+        classify rustfmt --edition 2021 --check --config-path "$config_dir" "${files[@]}"
+        diffs=$((diffs + CLASSIFY_DIFFS))
+        output+="${output:+$'\n'}$CLASSIFY_OUTPUT"
+        case "$CLASSIFY_STATE:$state" in
+            TOOL_ERROR:CLEAN | TOOL_ERROR:DIFFS) state="TOOL_ERROR"; rc=$CLASSIFY_RC ;;
+            DIFFS:CLEAN) state="DIFFS"; rc=$CLASSIFY_RC ;;
+        esac
+    done
+    CLASSIFY_STATE="$state"
+    CLASSIFY_RC=$rc
+    CLASSIFY_DIFFS=$diffs
+    CLASSIFY_OUTPUT="$output"
     report_and_exit
 }
 
