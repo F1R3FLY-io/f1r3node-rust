@@ -1,0 +1,75 @@
+@startuml rba1-role-placement
+' ============================================================================
+' Where RBA1 sits beside the DAG backend (design leaf 14613, 2026-11-25).
+'
+' Diagram type: a COMPONENT DIAGRAM. The role is a statement about which
+' component owns which responsibility and which dependencies are allowed, so
+' the components and the edges between them are the whole story. Solid
+' arrows are allowed dependencies; red dashed arrows are dependencies that
+' the role forbids and that a model or a test refutes.
+'
+' Colour convention:
+'   GREEN  #2E7D32 / #C8E6C9  the DAG backend, the only persistence authority
+'   AMBER  #EF6C00 / #FFE0B2  RBA1, the optional derived image
+'   BLUE   #1565C0 / #BBDEFB  RSpace: views and the adoption check
+'   PURPLE #6A1B9A / #E1BEE7  consensus: replay and the durable state root
+'   SLATE  #455A64 / #CFD8DC  files on disk
+'   RED    #C62828            dependencies the role forbids
+' ============================================================================
+skinparam backgroundColor #FAFAFA
+skinparam defaultFontName "DejaVu Sans"
+skinparam shadowing false
+skinparam ArrowThickness 1.4
+skinparam componentStyle rectangle
+skinparam PackageBorderColor #455A64
+skinparam PackageFontColor #263238
+skinparam RectangleBorderColor #455A64
+skinparam DatabaseBorderColor #455A64
+skinparam NoteBorderColor #455A64
+skinparam NoteBackgroundColor #FFFDE7
+
+title <b>RBA1 beside the DAG backend</b>\none optional image of the data domain of the state that a generation keeps; the DAG owns everything else
+
+package "Consensus" #F3E5F5 {
+  rectangle "<b>Block replay</b>\nresets a view to the pre-state\nof each block" as Replay #E1BEE7
+  rectangle "<b>Durable state root</b>\nDirectManifestV1: the digest of\nthe SemanticStateManifestV1" as Root #E1BEE7
+}
+
+package "RSpace" #E3F2FD {
+  rectangle "<b>View at root r</b>\nlazy hot store: a channel is loaded\non its first read" as View #BBDEFB
+  rectangle "<b>Adoption check</b>\nstate of the current generation = r,\nacknowledged, validated as read" as Adopt #BBDEFB
+}
+
+package "DAG backend: the only persistence authority" #E8F5E9 {
+  rectangle "<b>Semantic manifest and closure</b>\ndata, continuations and joins\nof every retained state" as Manifest #C8E6C9
+  rectangle "<b>Generation checkpoint</b>\ndescriptor, ordered inventory,\nWAL receipt" as Generation #C8E6C9
+  rectangle "<b>catalog.v1</b>\nselects and acknowledges\nthe current generation" as Catalog #C8E6C9
+  rectangle "<b>reclaim.v1 and generation leases</b>\ndelete superseded generations\nwhen no reader holds them" as Reclaim #C8E6C9
+  rectangle "<b>State transfer</b>\nexports the retained closure\nof a root" as Transfer #C8E6C9
+  database "<b>Packs and WAL</b>\ncontent-addressed objects" as Packs #CFD8DC
+}
+
+rectangle "<b>RBA1 object</b>\noptional; at most one per generation\nRBA 0x01, frame(outer ACT), count, frames(inner ACTs)" as Rba1 #FFE0B2
+
+Catalog -[#2E7D32]-> Generation : selects
+Generation -[#2E7D32]-> Manifest : keeps one state
+Generation -[#EF6C00]-> Rba1 : one more inventory singleton
+Rba1 .[#EF6C00].> Manifest : images the data domain of
+Generation -[#2E7D32]-> Packs : stored in
+Rba1 -[#EF6C00]-> Packs : stored in
+Reclaim -[#2E7D32]-> Rba1 : deleted with its generation
+Replay -[#6A1B9A]-> View : reset(pre-state)
+View -[#1565C0]-> Packs : lazy reads
+View -[#1565C0]-> Adopt : at creation
+Adopt -[#1565C0]-> Rba1 : reads and validates under the lease
+Root -[#6A1B9A]-> Manifest : reads only
+Transfer -[#2E7D32]-> Manifest : exports its closure
+Root -[#C62828,dashed]-> Rba1 : <color:#C62828>never (R7)</color>
+Transfer -[#C62828,dashed]-> Rba1 : <color:#C62828>never (R7)</color>
+
+note bottom of Rba1
+  RBA1 holds no continuation and no join, so it can never
+  stand in for a state: it is not a backend, a backup,
+  an export or a transfer format (fact F2).
+end note
+@enduml

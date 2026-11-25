@@ -1,0 +1,85 @@
+@startuml rba1-generation-lifecycle
+' ============================================================================
+' The life of one generation's RBA1 object (design leaf 14613, 2026-11-25):
+' written inside the generation checkpoint publication, bound by the WAL
+' receipt, validated at readmission, adopted by a view at the generation's
+' state, never touched by a block, and reclaimed with its generation.
+'
+' Diagram type: a SEQUENCE DIAGRAM. The rules of the role are orderings
+' (the object is bound before the catalog commit, validated before it is
+' adopted, deleted only after the last reader releases its lease), so the
+' interleaving across the participants is the whole story.
+'
+' Colour convention:
+'   GREEN  #2E7D32 / #C8E6C9  the DAG owner and its publication steps
+'   AMBER  #EF6C00 / #FFE0B2  the RBA1 writer and reader
+'   SLATE  #455A64 / #CFD8DC  packs, WAL and catalog.v1 on disk
+'   TEAL   #00695C / #B2DFDB  readmission and acknowledgement
+'   BLUE   #1565C0 / #BBDEFB  views and blocks
+'   RED    #C62828 / #FFCDD2  refusal (fail closed)
+'   PURPLE #6A1B9A / #E1BEE7  reclamation
+' ============================================================================
+skinparam backgroundColor #FAFAFA
+skinparam defaultFontName "DejaVu Sans"
+skinparam shadowing false
+skinparam ArrowThickness 1.4
+skinparam SequenceLifeLineBorderColor #90A4AE
+skinparam SequenceGroupBorderColor #455A64
+skinparam SequenceGroupHeaderFontColor #263238
+skinparam NoteBorderColor #455A64
+
+title <b>One generation's RBA1 object, from its write to its reclamation</b>\nthe generation keeps state <latex>s</latex>; a view at root <latex>r</latex> adopts the image only when <latex>r = s</latex>
+
+participant "<b>DAG owner</b>\ngeneration publication\n(single writer)" as Owner #C8E6C9
+participant "<b>RBA1 writer</b>\nand stream reader" as Writer #FFE0B2
+participant "<b>Packs and WAL</b>" as Packs #CFD8DC
+participant "<b>catalog.v1</b>" as Catalog #CFD8DC
+participant "<b>Readmission</b>\nrestart or self-recovery" as Readmission #B2DFDB
+participant "<b>Views and blocks</b>" as Views #BBDEFB
+participant "<b>reclaim.v1</b>" as Reclaim #E1BEE7
+
+== A maintenance publication of generation <latex>g</latex> that keeps state <latex>s</latex> ==
+Owner -[#2E7D32]> Packs : WAL PREPARE of generation <latex>g</latex>
+Owner -[#2E7D32]> Writer : stream the data domain of <latex>s</latex>\nin the outer map's own cursor order
+loop one chunk at a time: magic and version, frame(outer ACT), count, frame(inner ACT) per channel
+  Writer -[#EF6C00]> Packs : append the chunk; feed the hash of "RBAH" 0x01 followed by the bytes
+end
+alt the image has at least 32 bytes
+  Writer -[#EF6C00]> Owner : ObjectRefV1 (digest, exact length)
+  Owner -[#2E7D32]> Packs : descriptor and ordered inventory:\nretained union, manifest singletons, <b>one RBA1 object</b>
+else shorter than an ObjectRefV1 allows (rule R2)
+  Writer -[#EF6C00]> Owner : no object; the generation carries no image
+  Owner -[#2E7D32]> Packs : descriptor and ordered inventory without an image
+end
+Owner -[#2E7D32]> Packs : WAL COMMIT: the receipt binds the descriptor,\nthe inventory digest and the physical index generation
+Owner -[#2E7D32]> Catalog : publish the slot of <latex>g</latex> (sync, then rename)
+
+== Readmission: after the catalog commit, and at every restart ==
+Readmission -[#00695C]> Packs : read the RBA1 object under the generation's lease
+Readmission -[#00695C]> Readmission : exact validation of the complete bytes,\nexact receipt, exact generations
+alt exact, or no object
+  Readmission -[#00695C]> Catalog : acknowledge <latex>g</latex>
+else damaged object
+  Readmission -[#C62828]> Readmission : <color:#C62828>refuse to open (fail closed, rule R3)</color>
+end
+
+== Blocks between maintenance publications ==
+loop every block
+  Views -[#1565C0]> Packs : incremental publication of the changed objects only;\n<b>no RBA1 byte</b> (rule R1)
+  Views -[#1565C0]> Views : a fresh view with an empty cache at the new root
+end
+
+== A view at root <latex>r</latex>: reset, replay pre-state, or restart ==
+Views -[#1565C0]> Catalog : one atomic read of the current generation snapshot
+alt <latex>r = s</latex>, <latex>g</latex> acknowledged, object present
+  Views -[#1565C0]> Writer : read the object under the lease; validate as it is read
+  Writer -[#EF6C00]> Views : the image becomes the view's read-through data source
+else otherwise
+  Views -[#1565C0]> Views : plain lazy view: every read goes to the DAG
+end
+
+== Generation <latex>g+1</latex> supersedes <latex>g</latex> ==
+Owner -[#2E7D32]> Packs : generation <latex>g+1</latex> writes a <b>fresh</b> image of its own state\n(never carries the image of <latex>g</latex> forward)
+Reclaim -[#6A1B9A]> Reclaim : wait until no reader holds a lease on <latex>g</latex>
+Reclaim -[#6A1B9A]> Packs : delete the packs of <latex>g</latex>, its RBA1 object with them (rule R6)
+@enduml

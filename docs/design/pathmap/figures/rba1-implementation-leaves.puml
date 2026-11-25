@@ -1,0 +1,70 @@
+@startuml rba1-implementation-leaves
+' ============================================================================
+' The implementation leaves of RBA1's role (design leaf 14613, 2026-11-25),
+' each of weight 1, with the order in which they depend on each other, the
+' owner's questions that gate the first change to the DAG backend and the
+' restart rule, and the measurement that gates the DAG change with data.
+'
+' Diagram type: a COMPONENT DIAGRAM used as a dependency graph. The
+' decomposition is a partial order of leaves, so the nodes and the edges are
+' the whole story; the packages group the leaves by the part of the system
+' they change.
+'
+' Colour convention:
+'   BLUE   #1565C0 / #BBDEFB  the RBA1 format: codec and streaming
+'   PURPLE #6A1B9A / #E1BEE7  measurements
+'   GREEN  #2E7D32 / #C8E6C9  changes to the DAG backend
+'   AMBER  #EF6C00 / #FFE0B2  RSpace views
+'   TEAL   #00695C / #B2DFDB  verification and traceability
+'   RED    #C62828 / #FFCDD2  the owner's questions that gate a leaf
+' ============================================================================
+skinparam backgroundColor #FAFAFA
+skinparam defaultFontName "DejaVu Sans"
+skinparam shadowing false
+skinparam ArrowThickness 1.4
+skinparam componentStyle rectangle
+skinparam PackageBorderColor #455A64
+skinparam PackageFontColor #263238
+skinparam RectangleBorderColor #455A64
+skinparam ArrowColor #455A64
+
+title <b>Implementation leaves of RBA1's role and their order</b>\nan arrow from <latex>a</latex> to <latex>b</latex> means that <latex>b</latex> starts after <latex>a</latex> has landed
+
+package "The RBA1 format" #E3F2FD {
+  rectangle "<b>1</b> Codec" as L1 #BBDEFB
+  rectangle "<b>2</b> Streaming writer and reader" as L2 #BBDEFB
+}
+package "Data before the DAG changes" #F3E5F5 {
+  rectangle "<b>3</b> Warm-start measurement" as L3 #E1BEE7
+}
+package "The DAG backend" #E8F5E9 {
+  rectangle "<b>4</b> The RBA1 object kind\nin the generation inventory" as L4 #C8E6C9
+  rectangle "<b>5</b> Generation writer and migration" as L5 #C8E6C9
+  rectangle "<b>6</b> Restart recovery, with restart\nand corruption tests" as L6 #C8E6C9
+}
+package "RSpace" #FFF3E0 {
+  rectangle "<b>7</b> View adoption" as L7 #FFE0B2
+}
+package "Verification" #E0F2F1 {
+  rectangle "<b>8</b> Comparison against\nthe DAG backend" as L8 #B2DFDB
+  rectangle "<b>9</b> Resource measurements" as L9 #E1BEE7
+  rectangle "<b>10</b> Ledger registry, catalogs\nand gate" as L10 #B2DFDB
+}
+rectangle "<b>Owner questions Q1 and Q2</b>\nthe role and the gate;\nthe placement in the inventory" as Q12 #FFCDD2
+rectangle "<b>Owner question Q3</b>\na damaged image at restart:\nfail closed or fail open" as Q3 #FFCDD2
+
+L1 --> L2
+L1 --> L3
+L2 --> L3
+L3 --> L4 : enablement criterion met
+Q12 .[#C62828].> L4 : answered
+Q3 .[#C62828].> L6 : answered
+L2 --> L5
+L4 --> L5
+L4 --> L6
+L5 --> L6
+L6 --> L7
+L7 --> L8
+L8 --> L9
+L9 --> L10
+@enduml

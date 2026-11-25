@@ -1,0 +1,70 @@
+@startuml rba1-view-adoption
+' ============================================================================
+' Adoption of an RBA1 image by a view (design leaf 14613, 2026-11-25), and
+' how a read of the adopted view proceeds. Adoption is exact: the image is
+' adopted only for the state it images, from an acknowledged generation, and
+' only when it validates as it is read (rules R4 and R5). The image is a
+' read-through data source, so the view loads exactly the channels it reads,
+' as it does without the image, and its checkpoint change set is unchanged.
+'
+' Diagram type: an ACTIVITY DIAGRAM with two lanes: view creation, a decision
+' procedure, and one read, a second decision procedure that runs for every
+' first read of a channel.
+'
+' Colour convention:
+'   BLUE   #1565C0 / #BBDEFB  the view and its reads
+'   AMBER  #EF6C00 / #FFE0B2  the RBA1 image
+'   GREEN  #2E7D32 / #C8E6C9  the DAG backend
+'   RED    #C62828 / #FFCDD2  a damaged object: reported, never adopted
+' ============================================================================
+skinparam backgroundColor #FAFAFA
+skinparam defaultFontName "DejaVu Sans"
+skinparam shadowing false
+skinparam ArrowThickness 1.4
+skinparam ActivityBorderColor #455A64
+skinparam ActivityDiamondBorderColor #455A64
+skinparam ActivityDiamondBackgroundColor #ECEFF1
+skinparam ArrowColor #455A64
+skinparam SwimlaneBorderColor #455A64
+skinparam SwimlaneTitleFontColor #263238
+
+title <b>Adoption at view creation, and one read of an adopted view</b>\n<latex>\mathrm{adopt}(r, a) \iff \mathrm{state}(a) = r \wedge \mathrm{acknowledged}(a) \wedge \mathrm{validated}(a)</latex>
+
+|#E3F2FD|View creation|
+start
+:A view at root r is created:
+reset to an earlier block, the pre-state
+of a replayed block, or a restart;<<#BBDEFB>>
+:One atomic read of the current
+generation snapshot (no lock);<<#BBDEFB>>
+if (the current generation carries\nan RBA1 object, is acknowledged,\nand keeps state r (ObjectRefV1 equality)?) then (no)
+  :Plain lazy view:
+  every read goes to the DAG;<<#C8E6C9>>
+  stop
+else (yes)
+endif
+:Read the object under the
+generation's lease and validate it
+exactly as it is read;<<#FFE0B2>>
+if (exact?) then (no)
+  :Report the damaged object
+  and open a plain lazy view (the next
+  restart refuses to open: rule R3);<<#FFCDD2>>
+  stop
+else (yes)
+endif
+:Attach the image as the view's
+read-through data source;<<#FFE0B2>>
+|#FFF3E0|First read of channel c|
+:Read the data of channel c;<<#BBDEFB>>
+if (c is an outer endpoint of the image?) then (yes)
+  :Load c from its inner Bag ACT:
+  an empty Bag stays loaded and empty;<<#FFE0B2>>
+else (no)
+  :Load c from the DAG at r;<<#C8E6C9>>
+endif
+:c is loaded exactly as without the image:
+same contents, same loaded set,
+same checkpoint change set;<<#BBDEFB>>
+stop
+@enduml

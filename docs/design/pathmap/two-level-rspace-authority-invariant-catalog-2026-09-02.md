@@ -259,6 +259,8 @@ Current executable evidence: `rba1_checkpoint_recovery_properties.rs` verifies c
 
 Open implementation and executable obligation: exact-subject mutation matrix, inventory substitution, independent generation mutation, crash cutpoints around object/install/catalog acknowledgement, accepted/refused semantic successor checks, invalid-current-format precedence, and loaded-empty restart equivalence. Direct RBA1 recovery remains GAP.
 
+Role beside the DAG backend (2026-11-25): by the owner's answer 54 RBA1 is an optional image inside a DAG generation checkpoint, not a replacement recovery authority; see [RBA1's role beside the DAG backend](rba1-role-beside-the-dag-backend-2026-11-25.md). The role theory `TwoLevelRSpaceCheckpointRole.v` adds the 11 invariants of `rba1_role_invariant_catalog`, outside the ten-module inventory above; each has exactly one executable owner among the `RBA1-ROLE-*` rows of the [RBA1 checkpoint recovery invariant catalog](rba1-checkpoint-recovery-invariant-catalog-2026-09-02.md#role-beside-the-dag-backend-2026-11-25). The 40 witness IDs of `TwoLevelRSpaceCheckpointRoleWitnesses.v` show that the conditional statements of this family and of the role are not vacuous. TLRS-PROP-08, TLRS-PROP-09 and TLRS-PROP-10 keep their IDs, owner sets and GAP status.
+
 ### TLRS-PROP-11 — Ordered receive fields and occurrence identity (2026-09-06)
 
 Status: **PARTIAL — structural proof, existing-code codec witnesses, the

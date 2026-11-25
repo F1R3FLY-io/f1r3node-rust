@@ -1,0 +1,65 @@
+@startuml rba1-restart-selection
+' ============================================================================
+' Restart selection of a DAG generation that may carry an RBA1 object
+' (design leaf 14613, 2026-11-25). The selection is the DAG's
+' select_after_crash; the RBA1 object can only withdraw a complete successor
+' that the DAG would select, never add one and never change the choice of the
+' predecessor (theorem accelerated_selection_refines_the_dag_selection).
+'
+' Diagram type: an ACTIVITY DIAGRAM. Restart selection is a decision procedure
+' over the slot image, the DAG's restart grade and the optional RBA1 object,
+' so the branches and their outcomes are the whole story.
+'
+' Colour convention:
+'   SLATE  #455A64 / #CFD8DC  inputs read from disk
+'   GREEN  #2E7D32 / #C8E6C9  a generation is selected
+'   AMBER  #EF6C00 / #FFE0B2  the RBA1 object is consulted
+'   RED    #C62828 / #FFCDD2  the node refuses to open (fail closed)
+' ============================================================================
+skinparam backgroundColor #FAFAFA
+skinparam defaultFontName "DejaVu Sans"
+skinparam shadowing false
+skinparam ArrowThickness 1.4
+skinparam ActivityBorderColor #455A64
+skinparam ActivityDiamondBorderColor #455A64
+skinparam ActivityDiamondBackgroundColor #ECEFF1
+skinparam ArrowColor #455A64
+
+title <b>Restart selection with an optional RBA1 object</b>\n<latex>\mathrm{accelerated\_grade} = \mathrm{dag\_grade} \wedge (\mathrm{rba1} = \mathrm{None} \vee \mathrm{restart\_grade\_rba1})</latex>
+
+start
+:Read the slot of catalog.v1 and the WAL receipt;<<#CFD8DC>>
+if (slot image?) then (old or torn)
+  :Select the predecessor generation
+  (SelectOld, with or without RBA1:
+  old_or_torn_slot_selects_the_predecessor_with_or_without_rba1);<<#C8E6C9>>
+  stop
+else (complete successor)
+endif
+if (DAG restart grade:\nexact receipt, checksums,\nstructural and semantic admission?) then (fails)
+  :Refuse to open (RejectDamagedNew),
+  as the DAG backend does without RBA1;<<#FFCDD2>>
+  stop
+else (holds)
+endif
+if (RBA1 object in the inventory?) then (absent)
+  :Select the successor (SelectNew):
+  the DAG's own selection
+  (absent_rba1_keeps_the_dag_selection);<<#C8E6C9>>
+  stop
+else (present)
+endif
+:Read the object under the generation's lease;<<#FFE0B2>>
+if (exact validation of the complete bytes\nwith exact receipt and generations?) then (exact)
+  :Select the successor (SelectNew)
+  and expose its exact image for adoption
+  (restart_grade_rba1_keeps_the_dag_selection,
+  selected_accelerated_successor_exposes_its_exact_rba1_image);<<#C8E6C9>>
+  stop
+else (damaged)
+  :Refuse to open (RejectDamagedNew):
+  fail closed, as TwoLevelRSpaceCheckpointRecovery.v specifies
+  (damaged_present_rba1_rejects_a_complete_successor);<<#FFCDD2>>
+  stop
+endif
+@enduml

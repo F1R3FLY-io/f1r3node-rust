@@ -1,0 +1,62 @@
+@startuml rba1-role-model-states
+' ============================================================================
+' The TLA+ model RSpaceRba1Role.tla (design leaf 14613, 2026-11-25): the
+' node's mode and the actions that move it, with the nine faulty actions that
+' the mutant configurations enable, each with the invariant that TLC reports
+' violated.
+'
+' Diagram type: a STATE DIAGRAM. The variable mode (up, down, refused) is the
+' model's control state; every other variable is data that the actions
+' change, so the states of mode and the labelled transitions are the
+' skeleton on which the actions hang.
+'
+' Colour convention:
+'   GREEN  #2E7D32 / #C8E6C9  the node runs
+'   AMBER  #EF6C00 / #FFE0B2  the node is down after a crash
+'   RED    #C62828 / #FFCDD2  the node refuses to open (fail closed);
+'                             red dashed arrows are faulty actions
+'   BLUE   #1565C0 / #BBDEFB  the correct actions
+' ============================================================================
+skinparam backgroundColor #FAFAFA
+skinparam defaultFontName "DejaVu Sans"
+skinparam shadowing false
+skinparam ArrowThickness 1.4
+skinparam StateBorderColor #455A64
+skinparam StateFontColor #263238
+skinparam NoteBorderColor #455A64
+skinparam NoteBackgroundColor #FFFDE7
+
+title <b>RSpaceRba1Role.tla: the modes of the node and the actions between them</b>\nbounds: <latex>\mathrm{MaxStates} = 3</latex>, <latex>\mathrm{MaxGenerations} = 2</latex>, at most one injected corruption
+
+state "up" as Up #C8E6C9 : the node runs views, blocks,\ngeneration publications,\nstream readers and reclamation
+state "down" as Down #FFE0B2 : crashed: the cache and the\nreaders are gone; an uncommitted\ngeneration is discarded
+state "refused" as Refused #FFCDD2 : the current generation carries\na damaged RBA1 object
+
+[*] --> Up : Init: generation 1 keeps state 1\nwith a valid image
+Up -[#1565C0]-> Up : Block, MakeView(r),\nBeginGeneration(g), CommitGeneration,\nAcknowledgeGeneration (image exact),\nStartRead(g), EndRead(g), Reclaim(g)
+Up -[#C62828]-> Refused : AcknowledgeGeneration\n(image damaged)
+Up -[#1565C0]-> Down : Crash
+Down -[#1565C0]-> Up : Restart(r)\n(current image exact or absent)
+Down -[#C62828]-> Refused : Restart(r)\n(current image damaged)
+Refused -[#C62828]-> Refused : Refused (stutter)
+Down -[#C62828,dashed]-> Up : <color:#C62828>faulty: RestartPastDamage(r)</color>
+
+note left of Up #FFCDD2
+  <b>Faulty steps from up, one per mutant</b>
+  MakeViewAdoptingForeign(r)
+  MakeViewAdoptingUnacknowledged(r)
+  MakeViewAdoptingUnvalidated(r)
+  BlockKeepingCache
+  BlockWithImageIdentity
+  BlockWritingImage
+  BeginGenerationCarryingImage(g)
+  ReclaimUnderReader(g)
+end note
+
+note right of Refused
+  Corrupt(g) damages the RBA1 object of one
+  generation in any mode, at most once.
+  The thirteen invariants hold in every
+  reachable state of the correct model.
+end note
+@enduml

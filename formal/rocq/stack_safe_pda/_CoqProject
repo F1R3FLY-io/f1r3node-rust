@@ -105,6 +105,8 @@ theories/TwoLevelRSpaceMatchTransactionMutants.v
 theories/TwoLevelRSpaceCurrentPublication.v
 theories/TwoLevelRSpaceCheckpointRecovery.v
 theories/TwoLevelRSpaceCheckpointRecoveryMutants.v
+theories/TwoLevelRSpaceCheckpointRole.v
+theories/TwoLevelRSpaceCheckpointRoleWitnesses.v
 theories/RPB3BoundedSourceCache.v
 theories/RPB3PageArenaPrefix.v
 theories/RPB3DescriptorProjectionData.v

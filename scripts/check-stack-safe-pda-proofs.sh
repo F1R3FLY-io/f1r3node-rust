@@ -1041,6 +1041,65 @@ if [[ "${1:-}" == "--receive-accelerator" ]]; then
   exit 0
 fi
 
+if [[ "${1:-}" == "--rba1-role" ]]; then
+  export TLC_MEMORY_HIGH=1G TLC_RSS=2G TLC_CPU_QUOTA=200% TLC_TASKS_MAX=128
+  rba1_role_compile_dependencies() {
+    local unit
+    for unit in "$@"; do
+      tlc_bounded "$coqc_bin" -Q theories StackSafePDA "theories/$unit.v"
+    done
+  }
+  pushd "$rocq_root" >/dev/null
+  rocq_reject_placeholders \
+    theories/TwoLevelRSpaceCheckpointCodec.v \
+    theories/TwoLevelRSpaceCheckpointStreaming.v \
+    theories/TwoLevelRSpaceCheckpointCompatibility.v \
+    theories/TwoLevelRSpaceCheckpointMutants.v \
+    theories/TwoLevelRSpaceCheckpointRecovery.v \
+    theories/TwoLevelRSpaceCheckpointRecoveryMutants.v \
+    theories/TwoLevelRSpaceCheckpointRole.v \
+    theories/TwoLevelRSpaceCheckpointRoleWitnesses.v
+  rba1_role_compile_dependencies \
+    PathMapCanonicalStreamPublicationBase TwoLevelRSpaceAuthority RhoPathV1Datum \
+    TwoLevelRSpaceMatchPreparation EncodedRSpaceCandidateCatalog \
+    TwoLevelRSpaceMatchPreparationMutants StackSafePDA EPathMap EPM1 \
+    TwoLevelRSpaceOperations TwoLevelRSpaceRepresentation
+  rocq_compile_with_closed_count theories/TwoLevelRSpaceCheckpointCodec.v 4 \
+    "the exact RBA1 codec authority"
+  rba1_role_compile_dependencies IncrementalPrepareStreaming StreamingCodecPDA
+  rocq_compile_with_closed_count theories/TwoLevelRSpaceCheckpointStreaming.v 4 \
+    "the exact RBA1 streaming authority"
+  rocq_compile_with_closed_count theories/TwoLevelRSpaceCheckpointCompatibility.v 5 \
+    "the exact RBA1 compatibility authority"
+  rocq_compile_with_closed_count theories/TwoLevelRSpaceCheckpointMutants.v 3 \
+    "the RBA1 codec, streaming, and compatibility causal controls"
+  rba1_role_compile_dependencies \
+    PathMapCanonicalStreamPublication GenerationCheckpointPublication \
+    TwoLevelRSpaceDelta PathMapPhysicalOwnership ChannelPrefixReplacement \
+    CandidateProductPathContinuation CandidateCatalogAuthorityIsolation \
+    TwoLevelRSpaceContinuationAuthority SpatialMatcher TwoLevelRSpaceMatchTransaction
+  rocq_compile_with_closed_count theories/TwoLevelRSpaceCheckpointRecovery.v 14 \
+    "the exact separated-generation RBA1 recovery authority"
+  rocq_compile_with_closed_count theories/TwoLevelRSpaceCheckpointRecoveryMutants.v 6 \
+    "the separated-generation RBA1 recovery causal controls"
+  rocq_compile_with_closed_count theories/TwoLevelRSpaceCheckpointRole.v 21 \
+    "RBA1's role beside the DAG backend"
+  rocq_compile_with_closed_count theories/TwoLevelRSpaceCheckpointRoleWitnesses.v 16 \
+    "the non-vacuity witnesses of the RBA1 theories"
+  rocq_check_modules "the RBA1 theories, RBA1's role and its non-vacuity witnesses" \
+    StackSafePDA.TwoLevelRSpaceCheckpointCodec \
+    StackSafePDA.TwoLevelRSpaceCheckpointStreaming \
+    StackSafePDA.TwoLevelRSpaceCheckpointCompatibility \
+    StackSafePDA.TwoLevelRSpaceCheckpointMutants \
+    StackSafePDA.TwoLevelRSpaceCheckpointRecovery \
+    StackSafePDA.TwoLevelRSpaceCheckpointRecoveryMutants \
+    StackSafePDA.TwoLevelRSpaceCheckpointRole \
+    StackSafePDA.TwoLevelRSpaceCheckpointRoleWitnesses
+  popd >/dev/null
+  echo "stack-safe-pda: focused RBA1 role proof gate passed: six RBA1 theories, the role theory and its witnesses"
+  exit 0
+fi
+
 if [[ "${1:-}" == "--free-map-journal" ]]; then
   pushd "$rocq_root" >/dev/null
   tlc_bounded "$coqc_bin" -Q theories StackSafePDA theories/StackSafePDA.v
@@ -1892,6 +1951,12 @@ rocq_compile_with_closed_count \
 rocq_compile_with_closed_count \
   theories/TwoLevelRSpaceCheckpointRecoveryMutants.v 6 \
   "the separated-generation RBA1 recovery causal controls"
+rocq_compile_with_closed_count \
+  theories/TwoLevelRSpaceCheckpointRole.v 21 \
+  "RBA1's role beside the DAG backend"
+rocq_compile_with_closed_count \
+  theories/TwoLevelRSpaceCheckpointRoleWitnesses.v 16 \
+  "the non-vacuity witnesses of the RBA1 theories"
 rocq_reject_placeholders \
   theories/TwoLevelRSpaceAuthority.v \
   theories/TwoLevelRSpaceOperations.v \
@@ -1921,7 +1986,9 @@ rocq_reject_placeholders \
   theories/TwoLevelRSpaceMatchTransaction.v \
   theories/TwoLevelRSpaceMatchTransactionMutants.v \
   theories/TwoLevelRSpaceCheckpointRecovery.v \
-  theories/TwoLevelRSpaceCheckpointRecoveryMutants.v
+  theories/TwoLevelRSpaceCheckpointRecoveryMutants.v \
+  theories/TwoLevelRSpaceCheckpointRole.v \
+  theories/TwoLevelRSpaceCheckpointRoleWitnesses.v
 rocq_check_modules "two-level RSpace authority and RBA1 checkpoint recovery" \
   StackSafePDA.TwoLevelRSpaceAuthority \
   StackSafePDA.TwoLevelRSpaceOperations \
@@ -1951,7 +2018,9 @@ rocq_check_modules "two-level RSpace authority and RBA1 checkpoint recovery" \
   StackSafePDA.TwoLevelRSpaceMatchTransaction \
   StackSafePDA.TwoLevelRSpaceMatchTransactionMutants \
   StackSafePDA.TwoLevelRSpaceCheckpointRecovery \
-  StackSafePDA.TwoLevelRSpaceCheckpointRecoveryMutants
+  StackSafePDA.TwoLevelRSpaceCheckpointRecoveryMutants \
+  StackSafePDA.TwoLevelRSpaceCheckpointRole \
+  StackSafePDA.TwoLevelRSpaceCheckpointRoleWitnesses
 python3 "$repo_root/scripts/check-free-map-journal-obligations.py" --check
 python3 "$repo_root/scripts/check-free-map-journal-obligations.py" --self-test
 free_map_journal_rocq
@@ -2180,6 +2249,7 @@ for pathmap_anchor_mutant in \
   fi
 done
 "$repo_root/scripts/check-pathmap-anchor-loom.sh"
+"$repo_root/scripts/check-rspace-rba1-role-model.sh"
 python3 "$repo_root/scripts/check-spatial-matcher-obligations.py" --check
 python3 "$repo_root/scripts/check-spatial-matcher-obligations.py" --self-test
 python3 "$repo_root/scripts/check-retained-set-automaton-obligations.py" --check

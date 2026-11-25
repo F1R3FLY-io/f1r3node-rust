@@ -120,3 +120,65 @@ RBA1 may become a production recovery authority only after every `RBA1-REC-*` ro
 ## Living-document protocol
 
 Any change to RBA1 bytes, PathMap layout, generation semantics, WAL receipts, restart selection, or semantic admission must update this catalog in the same commit. New obligations receive stable IDs; existing IDs are never silently repurposed. A status may move from GAP to VERIFIED only when its named executable target, causal control, integration evidence, and resource evidence are all present and enforced by the repository gate.
+
+## Role beside the DAG backend (2026-11-25)
+
+Status: formal role verified; every executable target below is GAP; the RBA1 writer is not enabled.
+
+Design: [RBA1's role beside the DAG backend](rba1-role-beside-the-dag-backend-2026-11-25.md), which also holds the invariant ledger that maps every statement of the eight RBA1 theories, every row of this catalog and every invariant of the TLA+ model to a property test, its generator and the implementation leaf that writes it.
+
+By the owner's answer 54 RBA1 is not a second persistence backend, so it never becomes a replacement recovery authority. Its role: RBA1 is an optional image of the data domain (the outer channel map and the inner Bags) of the one state that a DAG generation checkpoint keeps. It is written only inside that generation's maintenance publication, as one object of the generation's ordered inventory bound by the descriptor and the WAL receipt; it is adopted only by a view created at exactly that state; it is reclaimed with its generation; no consensus identity, closure or transfer reads it. Every `RBA1-REC-*` row above keeps its ID and meaning, with "authority" read as "the image that recovery exposes beside the selected DAG generation". The activation rule above is read under this role: the writer may be enabled only when every `RBA1-REC-*` and `RBA1-ROLE-*` row is bound to a non-ignored executable property, every control fails for its intended reason, and the comparison against the DAG backend (RBA1-ROLE-04) holds. An RBA1 object never replaces the DAG's restart selection; it can only withdraw a complete successor that the DAG would select.
+
+Formal evidence:
+
+- Role theory: `formal/rocq/stack_safe_pda/theories/TwoLevelRSpaceCheckpointRole.v` (21 reported capstones; catalog `rba1_role_invariant_catalog`, 11 IDs)
+- Non-vacuity witnesses: `formal/rocq/stack_safe_pda/theories/TwoLevelRSpaceCheckpointRoleWitnesses.v` (16 reported capstones; catalog `rba1_role_witness_catalog`, 40 IDs), one witness for every conditional statement of the six RBA1 theories and of the role theory
+- TLA+ model: `formal/tlaplus/stack_safe_pda/RSpaceRba1Role.tla` with `RSpaceRba1Role.cfg` (13 invariants) and nine mutant configurations
+- Gates: `scripts/check-stack-safe-pda-proofs.sh --rba1-role` (the eight RBA1 theories) and `scripts/check-rspace-rba1-role-model.sh` (TLC on the baseline and every mutant); the main path of `scripts/check-stack-safe-pda-proofs.sh` runs both
+
+### Role property catalog
+
+| ID | Required property | Executable property target | Current status |
+|---|---|---|---|
+| RBA1-ROLE-01 | No RBA1 object and no RBA1 hash preimage begins with any of the 18 sixteen-byte object and record domains of the DAG backend, and the admission path dispatches on the RBA1 magic before any DAG decoder. | `rba1_object_kind_is_domain_separated_from_every_dag_domain` | GAP |
+| RBA1-ROLE-02 | Restart selection with an optional RBA1 object refines the DAG's selection: an absent or exact object keeps it, a damaged object withdraws a complete successor (the node refuses to open), old and torn slots select the predecessor either way, and a selected successor exposes its exact image. | `accelerated_selection_refines_the_dag_selection` | GAP |
+| RBA1-ROLE-03 | A view adopts an image only when the image's generation is acknowledged, the object validates exactly as it is read, and the generation keeps exactly the view's root; every read of an adopted view equals the DAG read at that root; a loaded-empty channel stays loaded and empty. | `adopted_view_reads_equal_dag_reads` | GAP |
+| RBA1-ROLE-04 | An adopted image is a read-through data source below the hot-store cache: a view with an adopted image loads the same channels, reports the same checkpoint change set, and computes the same roots, match results and costs as the plain view. | `adoption_preserves_reads_matches_costs_roots_and_change_sets` | GAP |
+| RBA1-ROLE-05 | No consensus identity, block content, egress encoding or state-transfer stream depends on an RBA1 object or on its presence in an inventory. | `rba1_leaves_consensus_and_egress_bytes_unchanged` | GAP |
+| RBA1-ROLE-06 | No block publication writes an RBA1 byte; the RBA1 bytes of any publication trace are at most the number of maintenance publications times the largest image; live images never exceed live generations. | `block_publications_write_no_rba1_byte` | GAP |
+| RBA1-ROLE-07 | Each RBA1 object images exactly the state its generation keeps, streamed from that state in native cursor order without sorting or flattening; a new generation never carries an earlier generation's image. | `every_image_images_its_own_generation_state` | GAP |
+| RBA1-ROLE-08 | Each RBA1 object belongs to exactly one generation, at most one per generation, and is reclaimed with it; a stream reader holds the generation's lease while it reads. | `rba1_object_is_reclaimed_with_its_generation` | GAP |
+| RBA1-ROLE-09 | No semantic object, closure, retention manifest or state-transfer export references or contains an RBA1 object. | `rba1_object_is_outside_every_closure_and_transfer` | GAP |
+
+### Role derivation matrix
+
+| ID | Rocq statements | TLA+ invariants | Controls |
+|---|---|---|---|
+| RBA1-ROLE-01 | `dag_domains_are_eighteen_distinct_sixteen_byte_strings`, `every_dag_domain_begins_with_rs`, `rba1_bytes_never_begin_with_a_dag_domain`, `rba1_hash_preimages_never_begin_with_a_dag_domain` | none | executable control of the implementation leaf |
+| RBA1-ROLE-02 | `absent_rba1_keeps_the_dag_selection`, `restart_grade_rba1_keeps_the_dag_selection`, `old_or_torn_slot_selects_the_predecessor_with_or_without_rba1`, `damaged_present_rba1_rejects_a_complete_successor`, `accelerated_selection_refines_the_dag_selection`, `selected_accelerated_successor_exposes_its_exact_rba1_image` | `NeverAdmitsDamagedGeneration` | RBA1-ROLE-M08 |
+| RBA1-ROLE-03 | `adopted_view_reads_equal_dag_reads`, `adoption_requires_the_exact_state_acknowledgement_and_validation`, `adopted_loaded_empty_channel_stays_loaded_and_empty`, `physical_index_adoption_is_refuted`, `working_set_image_refines_its_state` | `ViewReadsEqualDagReads`, `AdoptedImageIsValid`, `AdoptedFromAcknowledgedGeneration` | RBA1-ROLE-M01, RBA1-ROLE-M02, RBA1-ROLE-M03, RBA1-ROLE-M04, RBA1-ROLE-M10 |
+| RBA1-ROLE-04 | none: the models cover the read function, not the change set | `ViewReadsEqualDagReads` | executable control of the implementation leaf |
+| RBA1-ROLE-05 | `consensus_identity_ignores_the_rba1_object_and_the_inventory` | `IdentityIsManifestOnly` | RBA1-ROLE-M05 |
+| RBA1-ROLE-06 | `block_publications_write_no_rba1_byte`, `trace_rba1_bytes_are_bounded_by_maintenance`, `appended_blocks_write_no_rba1_byte`, `envelope_per_block_cost_grows_with_every_block`, `superseded_image_count_is_bounded`, `live_rba1_images_never_exceed_live_generations`, `block_publications_leave_live_generations_unchanged` | `Rba1WritesWithinGenerationPublications`, `LiveImagesWithinLiveGenerations` | RBA1-ROLE-M06 |
+| RBA1-ROLE-07 | `whole_state_image_refines_its_state` | `ImagesMatchTheirGeneration` | RBA1-ROLE-M09 |
+| RBA1-ROLE-08 | none | `ReadersReadLiveGenerations`, `AtMostOneImagePerGeneration`, `ImagesBelongToUsedGenerations`, `CurrentGenerationExists` | RBA1-ROLE-M07 |
+| RBA1-ROLE-09 | none | none | executable control of the implementation leaf |
+
+The catalog metatheorems `rba1_role_invariant_catalog_is_unique_and_exact` and `rba1_role_witness_catalog_is_unique_and_exact` establish that the 11 role IDs and the 40 witness IDs are distinct and complete. The role IDs are owned as follows: `RoleInvDomainSeparation` by RBA1-ROLE-01; `RoleInvAbsentOrValidRba1KeepsDagSelection`, `RoleInvDamagedRba1FailsClosed` and `RoleInvSelectedSuccessorExposesExactImage` by RBA1-ROLE-02; `RoleInvAdoptedReadsEqualDagReads`, `RoleInvAdoptionIsExact` and `RoleInvLoadedEmptyStaysLoaded` by RBA1-ROLE-03; `RoleInvConsensusIdentityReadsManifestOnly` by RBA1-ROLE-05; `RoleInvNoImagePerBlock` and `RoleInvLiveImagesWithinLiveGenerations` by RBA1-ROLE-06; `RoleInvWriterRefinesState` by RBA1-ROLE-07. Each witness ID is owned by the generator-coverage assertion of the property that its statement maps to in the ledger.
+
+### Role causal-control catalog
+
+| ID | Forbidden mutation | Formal witness | Expected executable observation |
+|---|---|---|---|
+| RBA1-ROLE-M01 | Adopt an image whose generation keeps a state other than the view's root. | TLA+ fault `adopt-foreign`: `ViewReadsEqualDagReads` violated | An adopted read differs from the DAG read at the view's root. |
+| RBA1-ROLE-M02 | Adopt from a generation that is committed but not acknowledged. | TLA+ fault `adopt-unacknowledged`: `AdoptedFromAcknowledgedGeneration` violated | Adoption happens before acknowledgement. |
+| RBA1-ROLE-M03 | Adopt without validating the object as it is read. | TLA+ fault `adopt-unvalidated`: `AdoptedImageIsValid` violated | A damaged image is adopted. |
+| RBA1-ROLE-M04 | Keep the adopted source after a block moves the view to a new root. | TLA+ fault `stale-cache`: `ViewReadsEqualDagReads` violated | A read after the block returns the earlier state's data. |
+| RBA1-ROLE-M05 | Let a consensus identity read the RBA1 object. | TLA+ fault `identity-reads-rba1`: `IdentityIsManifestOnly` violated | A state root differs with and without RBA1. |
+| RBA1-ROLE-M06 | Write an image in a block publication. | TLA+ fault `image-per-block`: `Rba1WritesWithinGenerationPublications` violated | A block publication carries RBA1 bytes. |
+| RBA1-ROLE-M07 | Reclaim a generation while a stream reader reads its image. | TLA+ fault `reclaim-under-reader`: `ReadersReadLiveGenerations` violated | The reader observes reclaimed bytes. |
+| RBA1-ROLE-M08 | Restart past a damaged RBA1 object. | TLA+ fault `damaged-falls-through`: `NeverAdmitsDamagedGeneration` violated | Restart admits a generation whose RBA1 object is damaged. |
+| RBA1-ROLE-M09 | Carry the previous generation's image into a new generation. | TLA+ fault `carry-forward-image`: `ImagesMatchTheirGeneration` violated | A generation's image differs from the image of its kept state. |
+| RBA1-ROLE-M10 | Adopt by physical index generation instead of the kept state. | Rocq `physical_index_adoption_is_refuted` | An adopted read differs from the DAG read at the view's root. |
+
+TLC checks the 13 invariants of the baseline configuration (bounds `MaxStates = 3`, `MaxGenerations = 2`, at most one injected corruption), and each of the nine mutant configurations enables exactly one faulty action and must violate the invariant named above. These rows follow the living-document protocol above: an `RBA1-ROLE-*` status may move from GAP only with its executable target, its control, integration evidence and resource evidence enforced by the repository gate.
