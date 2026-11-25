@@ -880,7 +880,8 @@ where
         K: Clone + Debug + Default + Send + Sync + Serialize + ColdStoreDecode + 'static,
     {
         let slot = durable.owner_slot::<C, P, A, K>()?;
-        let repository = DurableHistoryRepositoryV1::new(slot.published_core())?;
+        let owner = Arc::downgrade(&slot);
+        let repository = DurableHistoryRepositoryV1::new(slot.published_core())?.attached_to(owner);
         let hot_store = slot.view_store(&repository.root())?;
         Ok((Box::new(repository), hot_store))
     }
@@ -911,7 +912,8 @@ where
         K: Clone + Debug + Default + Send + Sync + Serialize + ColdStoreDecode + 'static,
     {
         let slot = durable.owner_slot::<C, P, A, K>()?;
-        let repository = DurableHistoryRepositoryV1::new(slot.published_core())?;
+        let owner = Arc::downgrade(&slot);
+        let repository = DurableHistoryRepositoryV1::new(slot.published_core())?.attached_to(owner);
         let (base, hot_store) = slot.view_at(&repository.root())?;
         Ok((Box::new(repository), hot_store, DurableViewV1::new(slot, base)))
     }

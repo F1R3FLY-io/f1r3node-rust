@@ -159,7 +159,67 @@ struct LmdbState {
     roots: BytesDb,
 }
 
-type DurableOwnerMutexV1<S> = tokio::sync::Mutex<DurableRSpaceAuthorityV1<S>>;
+pub(crate) struct DurableOwnerLockV1<T> {
+    value: tokio::sync::Mutex<T>,
+    released: tokio::sync::Notify,
+}
+
+pub(crate) struct DurableOwnerGuardV1<'a, T> {
+    value: Option<tokio::sync::MutexGuard<'a, T>>,
+    released: &'a tokio::sync::Notify,
+}
+
+impl<T> DurableOwnerLockV1<T> {
+    pub(crate) fn new(value: T) -> Self {
+        Self {
+            value: tokio::sync::Mutex::new(value),
+            released: tokio::sync::Notify::new(),
+        }
+    }
+
+    pub(crate) fn try_lock(&self) -> Result<DurableOwnerGuardV1<'_, T>, tokio::sync::TryLockError> {
+        self.value.try_lock().map(|value| DurableOwnerGuardV1 {
+            value: Some(value),
+            released: &self.released,
+        })
+    }
+
+    pub(crate) async fn lock(&self) -> DurableOwnerGuardV1<'_, T> {
+        loop {
+            let mut released = std::pin::pin!(self.released.notified());
+            released.as_mut().enable();
+            if let Ok(guard) = self.try_lock() {
+                return guard;
+            }
+            released.await;
+        }
+    }
+}
+
+impl<T> std::ops::Deref for DurableOwnerGuardV1<'_, T> {
+    type Target = T;
+
+    fn deref(&self) -> &T {
+        self.value
+            .as_deref()
+            .expect("an owner guard holds the owner until it is dropped")
+    }
+}
+
+impl<T> std::ops::DerefMut for DurableOwnerGuardV1<'_, T> {
+    fn deref_mut(&mut self) -> &mut T {
+        self.value
+            .as_deref_mut()
+            .expect("an owner guard holds the owner until it is dropped")
+    }
+}
+
+impl<T> Drop for DurableOwnerGuardV1<'_, T> {
+    fn drop(&mut self) {
+        drop(self.value.take());
+        self.released.notify_waiters();
+    }
+}
 
 pub(crate) struct DurableBackendV1 {
     directory: PathBuf,
@@ -171,7 +231,7 @@ pub(crate) struct DurableBackendV1 {
 pub(crate) struct DurableOwnerSlotV1<S: SemanticProfile>
 where S::Channel: Clone + Hash + Eq
 {
-    owner: DurableOwnerMutexV1<S>,
+    owner: DurableOwnerLockV1<DurableRSpaceAuthorityV1<S>>,
     published: DurablePublishedCoreV1<S>,
     generation_leases: GenerationLeaseRegistryV1,
     incarnation: OwnerIncarnationV1,
@@ -1152,7 +1212,7 @@ impl DurableBackendV1 {
 impl<S: SemanticProfile> DurableOwnerSlotV1<S>
 where S::Channel: Clone + Hash + Eq
 {
-    pub(crate) fn owner(&self) -> &DurableOwnerMutexV1<S> { &self.owner }
+    pub(crate) fn owner(&self) -> &DurableOwnerLockV1<DurableRSpaceAuthorityV1<S>> { &self.owner }
 
     pub(crate) fn published_core(&self) -> DurablePublishedCoreV1<S> { self.published.clone() }
 }
@@ -1238,7 +1298,7 @@ where
             generation_leases: owner.generation_leases(),
             incarnation,
             checkpoint_limits: backend.limits,
-            owner: DurableOwnerMutexV1::new(owner),
+            owner: DurableOwnerLockV1::new(owner),
         })
     }
 

@@ -543,6 +543,19 @@ pub(super) const PROPERTY_BINDINGS: &[(&str, &str)] = &[
         "KG-02",
         "v2_streaming_matches_the_contiguous_oracle_for_all_namespaces_partitions_and_prefixes",
     ),
+    ("MG-04", "merge_actions_publish_the_base_contents_with_the_actions_applied"),
+    ("MG-05", "the_merged_root_is_a_function_of_the_contents"),
+    ("MG-06", "an_action_without_a_preimage_is_refused_before_any_write"),
+    ("MG-07", "a_merge_on_a_base_that_is_not_current_publishes_the_successor_of_that_base"),
+    (
+        "MG-08",
+        "a_merge_on_a_runtime_thread_returns_while_a_task_of_that_runtime_waits_for_the_owner",
+    ),
+    (
+        "MG-09",
+        "a_second_merge_without_a_pause_returns_while_a_woken_task_waits_for_the_owner",
+    ),
+    ("MG-10", "the_owner_lock_is_free_after_every_release_and_wakes_every_earlier_waiter"),
 ];
 
 pub(super) fn binding_map() -> BTreeMap<&'static str, &'static str> {

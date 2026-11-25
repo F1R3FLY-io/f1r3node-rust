@@ -10963,7 +10963,8 @@ with the operation gate's typed mismatch (OG-12):
 
 | Operation | Refusal |
 |---|---|
-| `checkpoint`, `do_checkpoint` | `HistoryError::BackendMismatch(History)` |
+| `checkpoint` | `HistoryError::BackendMismatch(History)` |
+| `do_checkpoint` with an action, on a repository without an owner | `HistoryError::BackendMismatch(History)` |
 | `checkpoint_at`, `current_authority_root` | `HistoryError::BackendMismatch(Roots)` |
 | the exporter's `get_page` and `get_history_items` | `StateExportError::BackendMismatch(History)` |
 | the exporter's `get_data_items` | `StateExportError::BackendMismatch(Cold)` |
@@ -10972,9 +10973,12 @@ with the operation gate's typed mismatch (OG-12):
 Until task 14427 this table also listed `get_history_reader` and
 `get_history_reader_struct` with `checkpoint`; they now serve the
 [hash-keyed history reads](#hash-keyed-history-reads-of-a-durable-view-2026-11-23)
-of a durable view.
+of a durable view. Until task 14428 it listed `do_checkpoint` for every
+request; the repository of a durable space now publishes
+[Casper's merge actions](#casper-merge-actions-as-a-durable-checkpoint-2026-11-23).
 
-An empty request is refused too. The exporter's `get_root` answers the
+An empty request is refused too, except by `do_checkpoint`, which answers
+an empty list of actions with a repository at the same state. The exporter's `get_root` answers the
 published core's current root, the analogue of the LMDB exporter's authority
 root. There is no `Option` backend, no dummy history and no LMDB fallback. No
 persisted byte, record kind, file, root or wire message changes.
@@ -12601,7 +12605,7 @@ RSpaceStateAuthority
      ├─ opening: std::sync::Mutex<()>     taken by a call that finds the slot empty
      └─ slot: OnceLock<Arc<dyn Any + Send + Sync>>
          └─ DurableOwnerSlotV1<RSpaceSemanticProfile<C, P, A, K>>
-             ├─ owner: tokio::sync::Mutex<DurableRSpaceAuthorityV1<..>>
+             ├─ owner: DurableOwnerLockV1<DurableRSpaceAuthorityV1<..>>
              │      holds the writer lease and the owner's incarnation
              ├─ published: DurablePublishedCoreV1<..>
              │      the cell of the owner's newest admitted core
@@ -12620,7 +12624,7 @@ create_history_repo
 
 | Part of the slot | What it is | Who uses it |
 |---|---|---|
-| `owner` | The durable owner, `DurableRSpaceAuthorityV1`, in a `tokio::sync::Mutex`. It holds the directory's writer lease and its incarnation. | The checkpoint paths of later leaves, through `owner()`. The hard checkpoint of a durable space calls `owner()` since task `rspace-hard-checkpoint-durable-wiring`, so it carries no dead-code expectation. |
+| `owner` | The durable owner, `DurableRSpaceAuthorityV1`, behind `DurableOwnerLockV1` since task 14428, a lock that a release frees instead of handing it to a waiter ([Casper merge actions](#casper-merge-actions-as-a-durable-checkpoint-2026-11-23)). It holds the directory's writer lease and its incarnation. | The checkpoint paths of later leaves, through `owner()`. The hard checkpoint of a durable space calls `owner()` since task `rspace-hard-checkpoint-durable-wiring`, so it carries no dead-code expectation. |
 | `published` | The `DurablePublishedCoreV1` cell that the owner's `published_core()` returns. Every clone of it shares the owner's newest admitted core. | Every repository and hot store that `create_history_repo` builds. |
 | `generation_leases` | The generation-lease registry of the store directory, taken from the owner when the slot is built. | The base of each hot store's detached journal, which must name the directory's registry. Reading it from the owner would take the owner's mutex. |
 | `incarnation` | The owner's incarnation, read once when the slot is built: the first open attaches its probe hot store to the new owner and keeps the attachment's incarnation. | `view_at`, which puts it in every `ViewBaseV1` that it returns. Reading it from the owner would take the owner's mutex. |
@@ -12673,14 +12677,16 @@ registry, so it reads every key lazily. `create_from_durable_reader`
 therefore has a production caller now, and its dead-code expectation in
 [`hot_store.rs`](../../../rspace++/src/rspace/hot_store.rs) is removed.
 
-**Why a tokio mutex.** In this slice only tests lock the owner. The rule for
-the later leaves is that the checkpoint paths lock it with `lock().await` and
-that nothing else locks it inside a runtime: `close` and tests outside a
-runtime use `blocking_lock`. A task that waits for a `tokio::sync::Mutex`
-yields its thread to the runtime. A task that waited for a
-`std::sync::Mutex` with a blocking `lock()` would block its thread instead,
-and on a current-thread runtime the task that holds the lock could then never
-resume to release it. OG-46 pins this.
+**Why an asynchronous lock.** The checkpoint paths lock the owner with
+`lock().await`, and nothing else locks it inside a runtime. A task that
+waits for the owner's lock yields its thread to the runtime. A task that
+waited for a `std::sync::Mutex` with a blocking `lock()` would block its
+thread instead, and on a current-thread runtime the task that holds the lock
+could then never resume to release it. OG-46 pins this. The lock was a
+`tokio::sync::Mutex` until task 14428 replaced it with `DurableOwnerLockV1`,
+which a release frees instead of handing it to the first waiter; the section
+on [Casper merge actions](#casper-merge-actions-as-a-durable-checkpoint-2026-11-23)
+gives the two deadlocks of the handoff and the model of the new lock.
 
 **Typed refusals.** Every refusal of the durable branch is a
 `DurableBackendErrorV1`. `HistoryRepositoryError` is public and the
@@ -15021,7 +15027,7 @@ create_durable_checkpoint(view):
 ```
 
 The locks are taken in the order of `LockOrder`: the view gate, then the
-owner's `tokio::sync::Mutex`, and neither is taken again while the other is
+owner's lock, and neither is taken again while the other is
 held. `checkpoint_view_from_base` decides the route by its decision sequence
 and hands the permit back with its answer. Every exit of the owner that is
 not a refusal returns a state, and the view continues from it: the base
@@ -17517,8 +17523,9 @@ then compared byte for byte with its copy from before the fault:
   genesis block on a durable runtime manager (EH-02 of the
   [backend-specific empty-state hash](#backend-specific-empty-state-hash-in-casper-2026-11-23)).
   Still no test runs a block with parents or the merger on a durable
-  reader; the records that a durable merge writes back belong to task
-  `rspace-durable-merge-checkpoint`.
+  reader; the section on
+  [Casper merge actions](#casper-merge-actions-as-a-durable-checkpoint-2026-11-23)
+  describes what a durable merge writes back.
 - A space without a durable view that now completes its `spawn`, `reset`,
   `clear` or soft-checkpoint revert, as described above; no test of this
   task runs one.
@@ -18418,8 +18425,9 @@ computes the LMDB one over in-memory stores and passes unchanged.
   replays the genesis block and no other block. Casper's runtime and
   genesis suites on the durable backend are task
   `casper-durable-runtime-suite`, and its merge and multi-node suites are
-  task `casper-durable-merge-suite`. The records that a durable merge
-  writes back belong to task `rspace-durable-merge-checkpoint`.
+  task `casper-durable-merge-suite`. What a durable merge writes back is
+  described in the section on
+  [Casper merge actions](#casper-merge-actions-as-a-durable-checkpoint-2026-11-23).
 - A node that runs on the durable store. No test of this slice starts a
   node. The first run of a node on the durable store is task
   `rspace-rc-node-durable-smoke`.
@@ -20520,6 +20528,848 @@ Cited works:
 - fsync(2), *Linux manual page*,
   <https://man7.org/linux/man-pages/man2/fsync.2.html>.
 
+### Casper merge actions as a durable checkpoint (2026-11-23)
+
+Task 14428, leaf `rspace-durable-merge-checkpoint`, makes `do_checkpoint` of
+the [durable history repository](#durable-history-repository-2026-11-11)
+publish. Casper's merger computes, for every key of the legacy history that
+the merged deploys changed, the records that the merged state holds under
+that key (`compute_trie_actions` in `state_change_merger.rs`). It applies the
+resulting list of *trie actions* to the post-state of the last finalized
+block with `reset(base)` followed by `do_checkpoint(actions)`
+(`apply_trie_actions_fn` in `dag_merger.rs`), and takes the root of the
+repository that comes back as the merged state. Until this task the durable
+repository refused `do_checkpoint` with
+`HistoryError::BackendMismatch(History)`. It now decodes the actions through
+the
+[hash-keyed reader](#hash-keyed-history-reads-of-a-durable-view-2026-11-23)
+of the base and has the owner publish the base's contents with the actions
+applied, as the successor of the base, on the path of a
+[view checkpoint from a base](#cross-base-view-checkpoint-through-the-durable-owner-2026-11-12).
+
+A merged state is published by the code that publishes a view's hard
+checkpoint. No persisted byte, record kind, file, root, identity or wire
+message changes, and the crate has no new dependency.
+
+**Terms.** The terms of the section on the hash-keyed reads apply: the
+channel hash $`h(c)`$ of a channel $`c`$, an ordered group
+$`g = (h_1, \ldots, h_k)`$ of channel hashes, its bucket key $`\beta(g)`$,
+the list $`G(\beta)`$ of the ordered groups that the preimage index holds
+under the bucket key $`\beta`$, the typed reads $`D_S(c)`$, $`J_S(c)`$ and
+$`W_S(g)`$ of a state $`S`$, and the record $`\mathrm{rec}(g, w)`$ of a
+continuation $`w`$ in the group $`g`$. A kind-1 entry of the index maps a
+channel hash to its channel, and the kind-2 entries of a bucket key list its
+ordered groups.
+
+- $`\mathrm{dec}_D`$ and $`\mathrm{dec}_W`$ are `decode_datum` and
+  `decode_continuation` of
+  [`serializers.rs`](../../../rspace++/src/rspace/serializers/serializers.rs),
+  the decoders of one datum record and of the body $`\mathrm{enc}_W(w)`$ of
+  one continuation record.
+- The **merge base** $`B`$ is the retained state at which the repository
+  that receives `do_checkpoint` is pinned. Casper pins it with `reset`.
+- A **trie action** names one key of the legacy history. An *insert*
+  carries every record that the key holds afterwards, and a *delete* leaves
+  the key without a record. The merger builds data actions, each keyed by a
+  channel hash, continuation actions, each keyed by a bucket key, and join
+  actions, each keyed by a channel hash.
+- The **contents** of a state $`S`$ are its data $`D_S(c)`$ for every
+  channel $`c`$ and its continuations $`W_S(g)`$ for every ordered group
+  $`g`$, each taken as a multiset.
+- An ordered group $`g`$ is **joined** in $`S`$ when $`J_S(c)`$ holds
+  $`g`$ for every channel $`c`$ of $`g`$. A state is **join-exact** when
+  every ordered group that holds a continuation is joined, an ordered group
+  that holds none is in the join list of none of its channels, and no join
+  list holds a group twice.
+- The **overlay** $`O`$ of an action list assigns a list of data to some
+  channels and a list of continuations to some ordered groups. Where they
+  are assigned, $`O_D(c)`$ and $`O_W(g)`$ are those lists.
+
+**From the actions to an overlay.** `merge_overlay` of
+[`durable_history_reader.rs`](../../../rspace++/src/rspace/history/instances/durable_history_reader.rs)
+takes the reader of $`B`$ and the actions in the order given, and builds
+$`O`$ as a `HotStoreState`, the value that a hot store keeps as its cache:
+
+| Action | Key | Assignment |
+|---|---|---|
+| `TrieInsertBinaryProduce` with the records $`r_1, \ldots, r_n`$ | $`h(c)`$ | $`O_D(c) = (\mathrm{dec}_D(r_1), \ldots, \mathrm{dec}_D(r_n))`$ |
+| `TrieDeleteProduce` | $`h(c)`$ | $`O_D(c)`$ is the empty list. |
+| `TrieInsertBinaryConsume` with the records $`\mathrm{rec}(g_1, w_1), \ldots, \mathrm{rec}(g_n, w_n)`$ | $`\beta`$ | For every group $`g`$ of $`G(\beta)`$ and every group $`g`$ that a record names, $`O_W(g)`$ is the list of the continuations $`w_i`$ with $`g_i = g`$, in the order of the records. A group of $`G(\beta)`$ that no record names is assigned the empty list. |
+| `TrieDeleteConsume` | $`\beta`$ | $`O_W(g)`$ is the empty list for every group $`g`$ of $`G(\beta)`$. |
+| `TrieInsertBinaryJoins`, `TrieDeleteJoins` | $`h(c)`$ | None. The action is read and skipped. |
+
+The channel $`c`$ of a data action is the channel that the kind-1 entry of
+its key names, and the channels of an ordered group are those that the
+entries of its member hashes name; the reader resolves both as it does for a
+read. Every list is allocated once, at the number of its records.
+
+A continuation insert replaces its whole bucket, as the insert of an LMDB
+leaf does. In the legacy history every order of one channel set shares one
+leaf, because the key of the leaf is the hash of the sorted channel hashes,
+whereas the durable state keeps one list for each ordered group. The index
+covers $`B`$ (PI-06), so every ordered group that holds a continuation in
+$`B`$ under $`\beta`$ is in $`G(\beta)`$. Assigning the empty list to every
+group of $`G(\beta)`$ that no record names therefore empties exactly the
+groups that the new leaf no longer holds. The index only grows: a group that
+another publication records under $`\beta`$ after the merger read the bucket
+holds no continuation in $`B`$, so its empty assignment equals what $`B`$
+holds and changes nothing.
+
+**The merged contents.** The actions name the state $`M = B \oplus O`$:
+
+```math
+D_M(c) = \begin{cases} O_D(c) & \text{if } O \text{ assigns data to } c \\ D_B(c) & \text{otherwise} \end{cases}
+\qquad
+W_M(g) = \begin{cases} O_W(g) & \text{if } O \text{ assigns continuations to } g \\ W_B(g) & \text{otherwise} \end{cases}
+```
+
+**Join memberships are derived.** After the last action,
+`derive_join_memberships` visits every ordered group $`g`$ that $`O`$
+assigns, once, and compares the continuations $`W_B(g)`$ that the base holds
+with $`O_W(g)`$:
+
+| $`W_B(g)`$ | $`O_W(g)`$ | Effect on the join list of each channel $`c`$ of $`g`$ |
+|---|---|---|
+| empty | not empty | $`g`$ is added, unless the list holds it. |
+| not empty | empty | $`g`$ is removed, if the list holds it. |
+| empty | empty | None. |
+| not empty | not empty | None. |
+
+A channel that occurs twice in a group is edited once. The join list of a
+channel is read from the base when the first group changes it and is kept in
+the overlay, so the changes of several groups on one channel accumulate.
+
+The merger's join actions are not used, for three reasons.
+
+1. The merger knows one join for each bucket. `StateChange::new` records,
+   under the sorted channel hashes of a consume, the first join whose sorted
+   hashes are those, among the joins that the two states hold on one of the
+   consume's channels. Of (a,b) and (b,a) it records one.
+2. The merger builds a join action only when the leaf of a bucket passes
+   between empty and not empty (`compute_trie_actions`: an empty base leaf
+   adds the join, an empty merged leaf removes it, and any other change
+   carries no join action). When a continuation in (a,b) joins a bucket
+   that holds one in (b,a), the list holds no join action, although the
+   durable state must gain the membership of (a,b) on a and on b.
+3. The durable store admits a publication only if every changed
+   continuation has its membership on each of its channels, and only if no
+   removed membership is still needed (`complete_semantic_delta` in
+   `semantic.rs`).
+
+The continuation records name their ordered groups, so the memberships that
+the merged contents need follow from the overlay and the base alone.
+
+Claim 1: if $`B`$ is join-exact, the state with the contents $`M`$ and the
+derived join lists is join-exact.
+
+Let $`g`$ be an ordered group and $`c`$ one of its channels.
+
+1. $`O`$ does not assign $`g`$. Then $`W_M(g) = W_B(g)`$.
+   `derive_join_memberships` visits assigned groups only, and the visit of
+   another group $`g'`$ adds or removes $`g'`$ and no other element of a
+   list. So the join list of $`c`$ holds $`g`$ afterwards exactly if
+   $`J_B(c)`$ holds it, and $`B`$ is join-exact.
+2. $`O`$ assigns $`g`$. A second assignment to a group is refused, so
+   $`g`$ is visited once, in one of the four cases of the table:
+   - empty, then not empty: no list of $`B`$ holds $`g`$, because $`B`$ is
+     join-exact; $`g`$ is added to the list of every channel, so $`g`$ is
+     joined, and $`W_M(g)`$ is not empty;
+   - not empty, then empty: each list of $`B`$ holds $`g`$ once, because
+     $`B`$ is join-exact; it is removed from each, so no list holds it, and
+     $`W_M(g)`$ is empty;
+   - empty and empty: no list is changed; no list of $`B`$ holds $`g`$, and
+     $`W_M(g)`$ is empty;
+   - not empty and not empty: no list is changed; $`g`$ is joined in $`B`$,
+     and $`W_M(g)`$ is not empty.
+3. No list holds a group twice: the lists of $`B`$ hold none twice, an
+   addition is skipped when the list holds the group, and a removal takes
+   one element away.
+
+The premise is checked, not enforced. The store's admission requires the
+memberships of every continuation and does not refuse a membership that no
+continuation needs, in its incremental check and in its cold walk alike
+(`semantic.rs`), so a state with a superfluous membership is admitted. That
+the states which views publish are join-exact is what OG-30 checks: it
+compares the join lists of every checkpointed state with the model's, in
+which a group is joined exactly while it holds a receive. Controls 2 and 3
+below remove one half of the derivation each.
+
+**From the overlay to a publication.** `do_checkpoint` of
+[`durable_history_repository.rs`](../../../rspace++/src/rspace/history/durable_history_repository.rs)
+runs these steps on the repository pinned at $`B`$:
+
+```text
+do_checkpoint(actions)
+  1  if actions is empty: return a repository pinned at B
+  2  owner  := the attached owner, held until the call returns;
+               refuse if none is attached or the attached one is gone
+  3  O      := merge_overlay(reader of B, actions)
+  4  base   := owner.view_at(B)
+  5  store  := owner.store_on(base, O)
+  6  store.rebase_pending_deltas(five empty journals)
+  7  gate   := a new lock; permit := its exclusive guard
+  8  root   := owner.checkpoint_from_base(permit, base, gate, store)
+  9  return a repository pinned at root
+```
+
+- Step 1 calls no owner and writes nothing. The LMDB repository answers an
+  empty list in the same way, with a repository at its own state.
+- Step 2 turns the repository's weak reference to the owner slot into a
+  strong one for this call (see the owner of a repository, below). The slot
+  therefore lives until the merge returns, and an authority that is dropped
+  while a merge runs does not end the owner under the publication. A
+  repository that no owner is attached to, and one whose owner is gone,
+  refuse here, before an action is decoded.
+- Step 3 is the decoding above. It reads the base and the index and writes
+  nothing.
+- Step 4 resolves $`B`$ among the retained states and returns its view
+  base: the resolved state together with the owner's incarnation.
+- Step 5 builds the
+  [lazy hot store](#lazy-durable-hot-store-bootstrap-2026-11-12) of $`B`$
+  with $`O`$ as its cache. A read of an assigned channel, group or join list
+  is answered from $`O`$, and every other read from $`B`$.
+- Step 6 is the
+  [journal rebase](#hot-store-journal-rebase-onto-the-receiving-history-2026-11-12)
+  with nothing to restore. Its domain is the members of the cache: for every
+  channel, ordered group and join list that $`O`$ holds, it reads the list
+  of $`B`$ once and records the difference from the cached list in the
+  store's pending journal. An assignment that equals what $`B`$ holds leaves
+  no entry.
+- Step 7 gives the checkpoint the permit that the owner demands. The owner
+  accepts a checkpoint only from the holder of the exclusive guard of the
+  gate that is passed with it
+  ([view gates](#view-gates-owner-mutex-and-incarnations-2026-11-01)). A
+  merge has no view whose operations it would have to keep out, so its gate
+  is a lock that only this call can reach, and taking it cannot wait.
+- Step 8 is `checkpoint_view_from_base` of the durable owner. When $`B`$ is
+  the store's current state, the journal is published on the same-base
+  path. Otherwise the cross-base path publishes the successor of $`B`$ over
+  the current state. A base and a journal that equal a transition which the
+  owner has recorded are answered from its
+  [transition memo](#memo-of-view-checkpoint-transitions-in-the-durable-owner-2026-11-13)
+  without a publication (TM-01), and a successor that equals its base or the
+  current state is answered without a write (XB-03). The state that is
+  returned is the same on every path (XB-01, TM-02). `checkpoint_from_base`
+  runs it under the owner's lock, and `do_checkpoint`, which is synchronous,
+  waits for that call in `futures::executor::block_on` on its own thread;
+  the owner's lock, below, keeps that wait from blocking a runtime forever.
+
+```text
+ Casper                      repository pinned at B                         owner slot
+   │  reset(B)                        │                                         │
+   ├─────────────────────────────────▶│                                         │
+   │  do_checkpoint(actions)          │                                         │
+   ├─────────────────────────────────▶│                                         │
+   │                                  │ 3  O := merge_overlay(actions)          │
+   │                                  │    resolve the keys, decode the         │
+   │                                  │    records, derive the memberships      │
+   │                                  │ 4  view_at(B)                           │
+   │                                  ├────────────────────────────────────────▶│
+   │                                  │◀──────────────────── view base of B ────┤
+   │                                  │ 5  store_on(base, O)                    │
+   │                                  ├────────────────────────────────────────▶│
+   │                                  │◀──────── lazy store of B with cache O ──┤
+   │                                  │ 6  rebase: journal := O against B       │
+   │                                  │ 7  gate and permit of this merge        │
+   │                                  │ 8  checkpoint_from_base                 │
+   │                                  ├────────────────────────────────────────▶│ publish the successor
+   │                                  │◀───────────────────────────── root ─────┤ of B under the journal
+   │◀──── repository pinned at root ──┤                                         │
+```
+
+Legend: the three columns are Casper's merger, the durable repository that
+`reset` pinned at the merge base, and the owner slot of the store. An arrow
+to the right is a call and the arrow back is its result. The numbers are the
+steps of the listing above; steps 3, 6 and 7 run inside the repository.
+
+Claim 2: the state at the root that step 8 returns has the contents
+$`B \oplus O`$, and it is join-exact if $`B`$ is.
+
+1. The store of step 5 answers an assigned key from $`O`$ and every other
+   key from $`B`$, so it holds the contents $`M`$ and the join lists that
+   `derive_join_memberships` left in $`O`$.
+2. After step 6 the pending journal is the difference between that store
+   and $`B`$, so $`B`$ with the journal applied is what the store holds.
+3. The owner returns the successor of the base under the journal: the
+   returned state reads the base's contents with the journal applied. XB-01
+   checks this for a publication from the current state and from a
+   superseded base and for a successor that equals its base or the current
+   state, and TM-02 for an answer from the memo.
+4. Join-exactness is Claim 1.
+
+Claim 3: if $`B`$ is join-exact, the returned root does not depend on the
+order of the actions, and it is the root that the store gives every
+join-exact state with the contents $`M`$, however that state was reached.
+
+1. $`O`$ does not depend on the order of the actions. Every action assigns
+   keys, and an assignment to a channel or to an ordered group that is
+   already assigned is refused, so no assignment replaces another and the
+   assignments of a list are the same in every order. Two actions cannot
+   assign one group under different keys either, because a record whose
+   group does not hash to the key of its action is refused. Within one
+   continuation insert the order of the records fixes the order of a
+   group's list, and the order in which groups are visited fixes the order
+   of a join list; the durable state keeps data, continuations and join
+   memberships as bags, so neither order is recorded.
+2. By Claims 1 and 2 the returned state is join-exact and has the contents
+   $`M`$. The join lists of a join-exact state are determined by its
+   continuations, so the state is determined by $`M`$.
+3. Two states of one store that read the same data, continuations and join
+   lists have the same root. OG-30 checks this for the states that views
+   publish, and XB-01 for the successors of a base, which a twin store
+   reaches from the base's contents.
+
+**Refusals.** Steps 1 to 7 write no file of the store: the reader, the view
+base and the merged store take read handles, whose leases are local to the
+process, and the overlay and the journal are built in memory. Every refusal
+of the decoder therefore comes before the first write. The owner's
+publication in step 8 is the only step that writes, and the refusals of its
+entry precede its first write (XB-04).
+
+| Cause | Error |
+|---|---|
+| A data action whose key is not 32 bytes long, or has no kind-1 entry. | `HistoryError::MergeError`: `a merge action names the channel hash <key> without a preimage`. |
+| A continuation action whose key is not 32 bytes long, or whose bucket has no kind-2 entry while the action carries no record. | `HistoryError::MergeError`: `a merge action names the bucket key <key> without a preimage`. |
+| A continuation record that is shorter than its four-byte member count, or than the member hashes that the count announces. | `HistoryError::DecodeError`: `a continuation record of the merge action on <key> does not begin with an ordered group`. |
+| A datum record, or the body of a continuation record, that does not decode. | `HistoryError::DecodeError`: `a datum record of the merge action on <key> does not decode: <cause>`, and the same text with `continuation`. |
+| A continuation record whose ordered group does not hash to the key of its action. | `HistoryError::MergeError`: `a continuation record of the merge action on <key> names an ordered group that does not hash to that bucket key`. |
+| A member hash of an assigned group without a kind-1 entry. | `HistoryError::MergeError`: `a merge action names the member channel hash <hash> without a preimage`. |
+| A second assignment to a channel or to an ordered group. | `HistoryError::ActionError`: `Cannot process duplicate actions on one key.`, the text of the LMDB history for two actions on one key. |
+| `TrieInsertProduce`, `TrieInsertJoins`, `TrieInsertConsume`, `TrieInsertCanonicalProduce`, `TrieInsertCanonicalCollection` or `TrieDeleteCanonicalCollection`. | `HistoryError::BackendMismatch(History)`. These are actions that the LMDB repository builds from the changes of a hot store (`transform` in `history_repository_impl.rs`); a durable view publishes its hard checkpoint through its owner. |
+| The index refuses a lookup, or the identity bytes of a channel do not decode. | The reader's error for the same cause. |
+| A list of actions on a repository that no owner is attached to. | `HistoryError::BackendMismatch(History)`. |
+| A list of actions on a repository whose owner is gone, because the authority and every durable space built from it were dropped. | `HistoryError::ActionError`: `the durable owner refused the view checkpoint: Closed`. The repository raises `DurableRSpaceTransactionError::Closed`, the error of a closed owner, as a refused checkpoint. |
+| The owner refuses step 4, 5 or 8, or the store refuses step 6. | A refusal that names a root, and a lease that cannot be taken, is `HistoryError::RootError`; a refusal of the journal that is a `HistoryError` is returned as it is; every other refusal is `HistoryError::ActionError` with the refusal's text. |
+
+The reader answers a key that the index does not hold with the empty list,
+whereas the decoder refuses it. A data insert on a hash that names no
+channel cannot be stored, because the durable state is keyed by channels and
+no hash is inverted, and dropping the action would publish a state without
+records that the merge computed. Every key that the merger names comes from
+states of this store: the merger computes its changes from readers of this
+store's states, and the index covers every published state (PI-06). A key
+without an entry therefore means an action list that was not computed over
+this store, or an index that does not cover the base, and both are refused
+before a write. A delete is refused under the same rule.
+
+**The owner of a repository.** `DurableHistoryRepositoryV1::new` builds a
+repository without an owner, and `attached_to` gives it one: a
+`Weak<dyn DurableViewOwnerV1>`, a reference that does not keep the owner
+alive. The two functions of
+[`rspace.rs`](../../../rspace++/src/rspace/rspace.rs) that build the
+repository of a durable space, `create_durable_history_repo` and
+`create_durable_view`, attach the owner slot of the store. `reset_view`
+carries the reference, so the repositories that `reset` and `do_checkpoint`
+return have it too. A repository that is built without an owner, as the
+repository's own tests build it, refuses a list of actions and serves
+everything else.
+
+The reference is weak because no repository may hold the owner slot
+(OG-13). The slot owns the durable owner and with it the writer lease of the
+store directory, and that lease has to be released once the authority and
+every durable space built from it are dropped, whatever repositories are
+still alive
+([lifetime of the owner](#durable-hard-checkpoint-through-the-owner-2026-11-13)).
+A merge holds the slot only from step 2 until it returns. A merge that
+finds the slot gone is refused with the error of a closed owner and reads
+and writes nothing.
+
+**The owner's lock.** Every publication of the store holds the lock of the
+owner slot: `checkpoint_from_base` takes it, runs
+`checkpoint_view_from_base` and drops it, and a view's hard checkpoint and a
+merge both publish through it. A merge waits for that call in
+`futures::executor::block_on`, which blocks the merge's thread until the
+lock is free and the owner has answered. While the lock was a fair
+`tokio::sync::Mutex`, which on release hands the lock to the first task of
+its queue, a merge could block forever in two ways:
+
+1. A task of a current-thread runtime waits for the lock while a thread
+   outside the runtime publishes, and the runtime's thread then runs a
+   merge. When the publication releases the lock, the mutex hands it to the
+   waiting task, and the merge queues behind that task. The task can run
+   only on the runtime's thread, which the merge blocks.
+2. On a multi-thread runtime, a task finishes one merge while another task
+   waits for a hard checkpoint, and starts a second merge before it next
+   pauses. The release of the first merge hands the lock to the waiting task
+   and wakes it into the LIFO slot of the merging worker, a slot that no
+   other worker steals from. The second merge queues behind the woken task,
+   which cannot run while its worker is blocked.
+
+The lock is now `DurableOwnerLockV1` in
+[`rspace_state_authority.rs`](../../../rspace++/src/rspace/state/rspace_state_authority.rs):
+a `tokio::sync::Mutex` that is only ever taken by `try_lock`, so that its
+queue stays empty, and beside it a `tokio::sync::Notify` named `released`.
+Its guard, `DurableOwnerGuardV1`, gives access to the owner as the guard of
+the mutex did.
+
+```text
+lock():
+  loop
+    1  wait := released.notified(); enable wait     -- registered before the attempt
+    2  if try_lock() succeeds: return its guard
+    3  await wait                                   -- until the next release
+
+drop of the guard:
+    4  free the mutex
+    5  released.notify_waiters()                    -- wake every registered waiter
+```
+
+- No release hands the lock to a waiter. A release frees it, and the first
+  user that tries takes it. A woken user that finds it taken registers again
+  and waits for the next release. The lock is therefore not fair: a waiter
+  can lose the race after one release and wait for the next.
+- A release between a failed attempt and the wait is not lost: the waiter
+  registered at step 1, before its attempt at step 2, and step 5 wakes every
+  registered waiter.
+- Step 4 comes before step 5, so a woken waiter finds the lock free unless
+  another user took it in between, and the release of that user wakes the
+  waiter again.
+- Step 5 wakes every waiter, not the first only. A waiter that cannot run,
+  because a merge blocks its thread, cannot consume the only wake-up while
+  another waiter could take the lock.
+- A waiting task gives its thread back at step 3. A waiting merge blocks its
+  thread at step 3, and only while another publication holds the lock, as a
+  write transaction of LMDB blocks a second writer.
+- The lock is safe only while no holder gives its thread back while it holds
+  the lock: such a holder could not resume to release the lock while its
+  thread runs a merge that waits for it. `checkpoint_view_from_base`, which
+  is all that runs under the lock outside the tests, contains no `.await`.
+
+In both cases the merge now finds the lock free once the publication before
+it has released it:
+
+```text
+ case 1: one runtime thread
+                   fair tokio::sync::Mutex                   DurableOwnerLockV1
+ publisher thread  │ holds the lock                          │ holds the lock
+ runtime thread    │ task T waits: queued                    │ task T waits: registered, thread given back
+ runtime thread    │ merge M waits: queued behind T,         │ merge M fails try_lock and waits: registered,
+                   │ the thread blocked                      │ the thread blocked
+ publisher thread  │ releases: the lock passes to T,         │ releases: the lock is free, T and M are woken
+                   │ T is woken                              │
+ runtime thread    │ M waits for T, T waits for the thread ✗ │ M takes the lock, publishes, releases ✓
+ runtime thread    │                                         │ T runs, takes the lock, publishes ✓
+
+ case 2: two workers
+                   fair tokio::sync::Mutex                   DurableOwnerLockV1
+ first worker      │ merge 1 holds the lock                  │ merge 1 holds the lock
+ second worker     │ task T waits: queued                    │ task T waits: registered
+ first worker      │ merge 1 releases: the lock passes to T, │ merge 1 releases: the lock is free,
+                   │ T is woken into this worker's LIFO slot │ T is woken into this worker's LIFO slot
+ first worker      │ merge 2 waits for T, T waits for this   │ merge 2 takes the lock, publishes,
+                   │ worker ✗                                │ releases ✓
+ first worker      │                                         │ T runs, takes the lock, publishes ✓
+```
+
+Legend: time runs downwards; each row is a step of the thread named on the
+left, under each of the two locks. ✗ marks the step from which no thread can
+proceed, and ✓ a use that completes.
+
+**The model.**
+[`RSpaceDurableOwnerLock.tla`](../../../formal/tlaplus/stack_safe_pda/RSpaceDurableOwnerLock.tla)
+checks the take, registration, release and wake-up steps of the lock
+together with the threads that run its users. Its constant `Fault` selects
+the lock: `"none"` is `DurableOwnerLockV1`, and every other value changes
+one step.
+
+- *Users and threads.* There are three users: `publisher`, which publishes
+  on a thread of its own; `checkpoint`, a task (`async`); and `merge`, a
+  synchronous call (`blocking`). A user takes a step only when its thread
+  runs nobody else. A waiting task gives its thread back, and a waiting
+  merge keeps it. A task that a release wakes on a worker of a multi-thread
+  runtime moves to that worker, as tokio's LIFO slot moves it.
+- *The two cases.* The initial state chooses `scenario`. In
+  `"current-thread"` the publisher holds the lock on `publisher-thread`, and
+  the task and one merge share `runtime-thread`. In `"multi-thread"` the
+  merge holds the lock on `first-worker` and has a second merge to run, and
+  the task runs on `second-worker`.
+- *The steps of a use.* `Start` begins a use; `Register` enables the wait
+  (step 1); `Try` takes the free lock or waits (steps 2 and 3); `Wake`
+  resumes a woken waiter, which then registers again; `Release` frees the
+  lock (step 4); and `NotifyAll` wakes every registered waiter and ends the
+  use (step 5).
+
+| Variable | Meaning |
+|---|---|
+| `scenario` | `"current-thread"` or `"multi-thread"`, chosen at the initial state. |
+| `holder` | The user that holds the lock, or `"nobody"`. |
+| `phase` | For each user: `idle`, `unregistered`, `registered`, `failed`, `waiting`, `holding`, `suspended`, `releasing` or `done`. |
+| `uses`, `kind` | The uses that a user has still to make, and whether its current use is `async` or `blocking`. |
+| `home`, `occupant` | The thread of each user, and the user that runs on each thread. |
+| `registered`, `notified`, `permit` | The waiters registered on `released`, in order; what woke each user (`all`, `one` or a stored `permit`); and whether a `notify_one` without a registered waiter left a permit. |
+| `queue` | The queue of the fair mutex, which only the fault `fair-handoff` uses. |
+
+| Property | Kind | Statement |
+|---|---|---|
+| `TypeOK` | Invariant | Every variable has its type, and a user in `holding` is the holder. |
+| `HolderTookTheLockItself` | Invariant | The holder is in `holding`, `suspended` or `releasing`: it took the lock itself, and no release handed the lock to it while it waited. |
+| `HolderRuns` | Invariant | The holder runs on its thread. |
+| `NoLostWakeup` | Invariant | When the lock is free and no release is under way, every waiting user has been woken. |
+| `EveryUseCompletes` | Liveness | Every behavior reaches the state in which every use is done, under weak fairness of the steps of each user. |
+
+The configuration of the lock also checks that no state is a deadlock: a
+state that is not the end state and in which no user can take a step.
+
+| Fault | Its steps | The defect that it models | Expected failure |
+|---|---|---|---|
+| `fair-handoff` | `AcquireFairly`, `ResumeHandedOwner`, `HandOffOnRelease` | The fair `tokio::sync::Mutex`: a release hands the lock to the head of the queue. | `HolderTookTheLockItself`; a deadlock |
+| `late-registration` | `TryBeforeRegistering`, `RegisterAfterFailing` | Step 1 after step 2. | `NoLostWakeup`; a deadlock |
+| `early-notification` | `NotifyBeforeRelease`, `ReleaseAfterNotifying` | Step 5 before step 4. | A deadlock |
+| `silent-release` | `FinishWithoutNotifying` | No step 5. | A deadlock |
+| `notify-one` | `NotifyOne` | `notify_one` at step 5, which wakes the first registered waiter only, and stores a permit when none is registered. | A deadlock |
+| `suspend-while-holding` | `SuspendWhileHolding`, `ResumeHolding` | A task that gives its thread back while it holds the lock. | `HolderRuns`; a deadlock |
+
+Under `notify-one` the model also follows what tokio does with a
+`notify_one` wake-up that a dropped wait did not consume: `Take` passes it
+on to the next registered waiter, or stores it as the permit when none is
+registered, and a registration that finds the permit consumes it.
+
+**The runner.**
+[`check-rspace-durable-owner-lock-model.sh`](../../../scripts/check-rspace-durable-owner-lock-model.sh)
+hashes the model, its ten configurations and itself; checks that the
+configuration of the lock names `Spec`, `Fault = "none"`, the four
+invariants and no other, `EveryUseCompletes` and the deadlock check; and
+runs TLC through `scripts/lib/tlc-run.sh`. The configuration of the lock
+must pass after TLC has checked the temporal property over the complete
+state space. Each of the three invariant mutants must report its invariant
+violated, and each of the six deadlock mutants `Deadlock reached`, with a
+trace that takes a step of its fault. The logs stay in
+`target/verification/durable-owner-lock`. The runner is not a step of the
+aggregate proof gate.
+
+On the candidate tree the runner passed. The configuration of the lock
+found no error in 223 generated and 144 distinct states at depth 16, with no
+state left on the queue, and TLC checked `EveryUseCompletes` over those 144
+states. Each mutant failed with a short trace:
+
+| Fault | Configuration | Case of the trace | States | Failure | Last step |
+|---|---|---|---|---|---|
+| `fair-handoff` | invariant | current thread | 4 | `HolderTookTheLockItself` violated | `HandOffOnRelease` |
+| `late-registration` | invariant | multi-thread | 6 | `NoLostWakeup` violated | `RegisterAfterFailing` |
+| `suspend-while-holding` | invariant | current thread | 6 | `HolderRuns` violated | `SuspendWhileHolding` |
+| `fair-handoff` | deadlock | multi-thread | 6 | deadlock | `AcquireFairly` |
+| `late-registration` | deadlock | current thread | 6 | deadlock | `RegisterAfterFailing` |
+| `early-notification` | deadlock | current thread | 6 | deadlock | `ReleaseAfterNotifying` |
+| `silent-release` | deadlock | current thread | 6 | deadlock | `FinishWithoutNotifying` |
+| `notify-one` | deadlock | current thread | 9 | deadlock | `NotifyOne` |
+| `suspend-while-holding` | deadlock | current thread | 10 | deadlock | `Try` |
+
+The trace of `early-notification` shows why step 4 comes before step 5: the
+publisher notifies while nobody is registered, the merge registers, finds
+the lock still taken and blocks the runtime's thread, and the publisher then
+frees the lock without waking anyone.
+
+**Identical continuations.** The overlay hands two equal continuations of
+one group to the store as a view does that holds two identical receives, so
+the defect that bug `rspace-durable-identical-continuations-multiplicity`
+records applies to a merge as it applies to a view, and its resolution has
+to cover the overlay. The tests of this section store no receive twice.
+
+**Cost.** No step scans the state or the index.
+
+- Decoding costs one index lookup for each data action. For each
+  continuation action it costs one lookup of the bucket's groups and one
+  channel lookup for each member of each of its groups. Every record is
+  decoded once.
+- The derivation costs one typed read of the base for each assigned group,
+  and one typed read of the join list of each channel whose memberships
+  change.
+- The merge takes three read handles of the base, one after another: the
+  reader's in step 3, the one of `view_at` in step 4 and the one of
+  `store_on` in step 5. `view_at` builds a lazy store besides the view base;
+  the merge uses the view base only and drops that store at once. The store
+  of step 5 keeps its handle until the call returns.
+- The rebase costs one typed read of the base for each channel, each group
+  and each join list that the overlay holds.
+- The publication costs what a view checkpoint with the same base and
+  journal costs.
+
+**Tests.** The module
+[`durable_merge_checkpoint.rs`](../../../rspace++/tests/persistence/durable_merge_checkpoint.rs)
+holds seven tests. Tests 1 to 4 run over the universe of the
+hard-checkpoint tests (OG-30): the
+channels a, b and c, the values v0 and v1, the bodies k0 and k1, the ordered
+groups (a), (c), (a,b), (b,a) and (b,c), and the model, the admission of
+choice-free operations, the seeded traces and the trace generator of
+`durable_rspace_checkpoint.rs`. A *played* store runs a trace on a durable
+space, takes a hard checkpoint after each segment, and records the root and
+the modelled contents of every state, the genesis state included. An action
+list is built as Casper builds it: `StateChange::new` over the concrete
+readers of two states of a played store, with an event index that names
+every channel and every ordered group of the universe, and then
+`compute_trie_actions` with the boxed reader of the first state and no
+mergeable channel. A *merge* is `reset(base)` followed by
+`do_checkpoint(actions)` on the repository of the store's space. The state
+at a root is read through a read handle of the published core and compared
+with the model: the data of each channel, the continuations of each ordered
+group and the join list of each channel, in which the model joins a group
+exactly while it holds a receive.
+
+1. `merge_actions_publish_the_base_contents_with_the_actions_applied`.
+   First the two orders of one pair. A source store plays a receive on
+   (b,a), which gives the base, and then a receive on (a,b), which gives the
+   target; a twin store plays the first segment only. The actions from the
+   base to the target, built on the source, are one continuation insert
+   whose records name both orders, and no join action. The twin applies
+   them at the base. At the returned root the typed read of (a,b) is the
+   added continuation and that of (b,a) the held one, the state equals the
+   model of the target, the root is the target's root in the source and the
+   twin's published root, and the files of the twin's store changed. The
+   twin then applies its own actions from that state back to the base: the
+   join lists of a and of b no longer hold (a,b), (a,b) is empty and (b,a)
+   holds its continuation, the state equals the model of the base, and the
+   root is the base's root and the published root. Then, for the three
+   seeded traces of OG-30 and for 12 generated ones, every ordered pair of
+   played states is merged on one store, a state with itself included: the
+   action list is empty exactly if the two modelled contents are equal, no
+   merge is refused, the state at the returned root equals the model of the
+   target, and a merge without an action returns the base and leaves the
+   published root as it was. The seeded traces must show every counted case:
+   a merge without an action, one on the published state, one on an earlier
+   state and one that moved the published root; a data insert and a data
+   delete; a continuation insert, one whose records name two ordered groups,
+   and a continuation delete; and a join action.
+2. `the_merged_root_is_a_function_of_the_contents`. Two stores play one
+   trace and reach equal roots. For every ordered pair of played states the
+   first store applies its actions in the merger's order and the second
+   applies its own actions in the reverse order, and both returned roots
+   equal the played root of the target. The three seeded traces and 12
+   generated ones run, and the seeded ones must hold a merge of two or more
+   actions.
+3. `an_action_without_a_preimage_is_refused_before_any_write`. A store
+   plays four segments: the datum v0 on a and a receive on (b,c), which give
+   the base; the datum v1 on a; a datum on c and a receive on (a) that
+   consumes v1, which give the target; and the datum v1 on a again, which
+   gives the current state. The valid list from the base to the target is
+   one data insert on c, and the store never took a checkpoint from the base
+   to the target. Eighteen lists are then merged at the base, each the valid
+   insert followed by one fault: a data insert and a data delete on a
+   channel hash that the index does not hold; a data key of 31 bytes; the
+   delete of a bucket without a listed group; a bucket key of 33 bytes; a
+   record whose group names a channel hash without an entry; a record of
+   (a,b) under the bucket key of (b,c); a record shorter than the member
+   hashes that it announces; a continuation record without a body; a datum
+   record of one byte; each of the six typed and canonical actions; a second
+   action on the data key of the valid insert; and two deletes of one
+   bucket. Each list is refused with the error of the table above, compared
+   in full, or by its beginning for the two records that do not decode; the
+   image of every file of the store and the published root are the same
+   after each refusal. The valid insert alone is then merged: it returns the
+   target's root, the target's state is read at it, the published root is
+   that root and the files changed. Last, the space, the test's handle of
+   the owner slot and the authority are dropped, which ends the owner, and a
+   data delete is merged on the repository that the space had handed out:
+   it is refused with the error of a closed owner, and the image of the
+   store's files is the same before and after that merge.
+4. `a_merge_on_a_base_that_is_not_current_publishes_the_successor_of_that_base`.
+   A store plays the base (a datum on a and a receive on (b,c)), then a
+   datum on c, then a receive on (a,b) and a receive on (a) that consumes
+   the datum on a, which give the target, and then a datum on b, which gives
+   its current state; it never took a checkpoint from the base to the
+   target. A second store plays the base only. The actions from the base to
+   the target, built on the first store, are one data delete, one data
+   insert, one continuation insert and its join actions. Both stores apply
+   them at the base: both return the target's root, each store's published
+   root is the root that its merge returned, both read the target's modelled
+   state at it, and the first store still reads its former current state at
+   that state's root. The second store then applies its own actions from the
+   merged state back to the base, which returns the base's root, reads the
+   base's state and becomes the published root.
+5. `a_merge_on_a_runtime_thread_returns_while_a_task_of_that_runtime_waits_for_the_owner`,
+   the first case of the owner's lock. A store plays the datum v0 on a and
+   then the datum v1 on b, and the actions from the genesis state to the
+   second played state are built as above. Two more spaces of the store are
+   opened, a waiting one and a publishing one, and the publishing one holds an
+   unpublished datum v0 on c. The publishing space's hard checkpoint runs on
+   a thread of its own, with an `AfterCapture` hook that stops it with the
+   owner's lock held until the test lets it go. On a current-thread runtime
+   a task runs the waiting space's hard checkpoint outside tokio's
+   cooperative budget and reports its first poll that does not complete; the
+   space's gate is free, so that poll is the wait for the owner's lock. The
+   runtime's future then lets the publication go and at once runs the merge
+   on the runtime's thread, so the task can run only after the merge has
+   returned. A watchdog on the test's thread fails the test with
+   `a merge did not return within 30 seconds after the owner was released`
+   when the merge has not returned within 30 seconds, and with
+   `the waiting checkpoint did not complete within 30 seconds after the merges returned`
+   when the task's checkpoint has not completed within 30 seconds after
+   that. The merge returns the second state's root, the publication returns
+   another root, and the published root and the root of the task's
+   checkpoint are both the merged root.
+6. `a_second_merge_without_a_pause_returns_while_a_woken_task_waits_for_the_owner`,
+   the second case. The store and its two played states are those of test
+   5. On a multi-thread runtime with two workers, a task merges from the
+   second state back to the first with an `AfterCapture` hook that holds the
+   owner's lock until the waiting space's hard checkpoint, spawned as in
+   test 5, has reported its wait. The task then merges from the genesis
+   state to the second, with no await between the two merges. The watchdog of
+   test 5 applies. The first merge returns the first state's root, the
+   second returns the second state's root, the waiting checkpoint completes,
+   and the published root and the root of that checkpoint are both the
+   second merge's.
+7. `the_owner_lock_is_free_after_every_release_and_wakes_every_earlier_waiter`.
+   A `DurableOwnerLockV1` over a number serves three users without a
+   runtime. A schedule is a list of users; at its turn a user releases the
+   lock if it holds it, and otherwise polls its acquisition once, with a
+   waker that records its wake-up. After every step the test asserts that a
+   poll between a release and the next take takes the lock, that a release
+   has woken every user that waited when it happened, and that no two users
+   hold the lock. After the last step the holder, if there is one,
+   releases, and every remaining waiter must have been woken and must take
+   the lock when it is polled, one after another. Two seeded schedules run
+   first. In 0, 1, 0, 2 a new user polls right after a release while the one
+   earlier waiter has not polled yet, so a lock that a release handed to
+   that waiter fails there with a poll that finds the lock taken. The
+   schedule 0, 1, 2, 0, 2, 1, 2, 1, 1 releases while two users wait and then
+   polls the later waiter first. Then 512 schedules of 1 to 48 steps come
+   from a generator with a fixed ChaCha seed. The second seeded schedule and
+   the generated ones must each hold both of its events.
+
+Tests 3 to 6 assert a publication only where the store has recorded no
+transition from that base under that journal: a merge that repeats a
+checkpoint of the same store is answered from the owner's memo and moves
+neither the published root nor a file. Tests 5 and 6 therefore merge to the
+second state from the genesis state, from which the store never published
+it: from the first state the merge would repeat the play's second
+checkpoint and be answered from the memo. The generated traces of tests 1
+and 2 come from a runner without a persisted seed, so their number of merges
+differs from run to run; the assertions on counted cases rest on the seeded
+traces.
+
+**Controls.** The first five faults below were applied while the module held
+tests 1 to 4; none of them changes the owner's lock. Four faults were
+applied, one at a time, to
+`durable_history_reader.rs` in the candidate tree, each run against the
+`durable_merge_checkpoint` module in debug and removed, and the file was
+then compared byte for byte with its copy from before the fault:
+
+- with the member hashes of every continuation record sorted before the
+  record is filed, tests 1, 2 and 4 failed and test 3 passed. The hash of b
+  sorts before the hash of a, so the record of (a,b) was filed under (b,a):
+  test 1 failed at its first assertion on the merged state, with the message
+  `the continuation added in (a,b) was published in another group`, and
+  tests 2 and 4 because the returned root was not the target's;
+- with a group that gains its first continuation left without its
+  memberships, tests 1, 2 and 4 failed and test 3 passed. Each failed with a
+  merge that the store's admission refused. The message of test 1 begins
+  `the merge that adds (a,b) beside (b,a) was refused` and holds the
+  admission's detail
+  `changed continuation has no target JoinBag membership for one of its distinct channels`;
+  test 4, whose merge runs on a base that is not current, was refused with
+  `removed JoinBag membership is still required by a target continuation`;
+- with a group that loses its last continuation left with its memberships,
+  tests 1, 2 and 4 failed and test 3 passed. The store admitted and
+  published the state: test 1 failed with
+  `the join membership of (a,b) outlived its last continuation`, and tests 2
+  and 4 because the returned root was not the root of the same contents;
+- with a data action on a channel hash without an entry skipped, only test 3
+  failed, at its first list, with a message that begins
+  `data inserted on a channel hash without a preimage is not refused as designed`:
+  the merge had published the valid insert and dropped the other.
+
+A fifth fault was applied to `durable_history_repository.rs` in the same
+way and run against this module, the tests of the durable repository, the
+three tests of the durable authority that watch the holders of the owner
+slot, and the manifest test. With every attached repository keeping one
+strong reference to the owner slot, four tests failed and the thirteen
+others passed:
+
+- `create_history_repo_calls_share_one_durable_owner_slot` (OG-13) counted
+  five holders of the slot where the backend and the two handles make
+  three;
+- `a_second_authority_over_a_held_store_is_refused_by_the_writer_lease` and
+  `shutdown_releases_the_writer_lease_of_a_durable_prefix` met
+  `WriterLockContended`, because a repository that outlived its authority
+  still held the writer lease;
+- test 3 failed at its last merge with
+  `a merge on a repository whose owner is gone is not refused as designed`:
+  the merge reached an owner that should have ended, and returned a root.
+
+Three faults of the owner's lock were then applied in the same way, one at
+a time, to `rspace_state_authority.rs` and run against this module:
+
+- with `lock` awaiting the mutex itself, so that a release hands the lock
+  to the head of the mutex's queue, tests 5, 6 and 7 failed and tests 1 to
+  4 passed. Tests 5 and 6 failed with
+  `a merge did not return within 30 seconds after the owner was released`,
+  and test 7 failed in its first seeded schedule, at the new user's poll,
+  with
+  `a user found the owner lock taken although nobody took it after its release`;
+- with a release that frees the mutex and wakes nobody, tests 5, 6 and 7
+  failed and tests 1 to 4 passed. Test 5 failed with the merge's message.
+  Test 6 failed with
+  `the waiting checkpoint did not complete within 30 seconds after the merges returned`:
+  its merges took the free lock, and nothing woke the waiting checkpoint.
+  Test 7 failed in its first seeded schedule, at the release, with
+  `a release left a waiter that registered before it asleep`;
+- with `notify_one` in place of `notify_waiters`, tests 5 and 7 failed and
+  tests 1 to 4 and 6 passed. Test 7 passed its first seeded schedule, which
+  has one waiter, and failed in the second, at the release that finds two
+  waiters, with the message of a waiter left asleep. Test 5 failed with the
+  merge's message. Test 6 passed: the one wake-up of the first release
+  reaches the waiting checkpoint, which then finds the lock free.
+
+Under the last two faults test 5 fails with the merge's message only when
+its merge registers before the publisher's release, as it did in both runs.
+A merge that finds the lock already free takes it: under the second fault
+the test then fails on the waiting checkpoint, and under the third it
+passes. The landing gate's control of the third fault therefore runs test 7
+alone, the test that detects that fault in every run, as the deadlock of
+`NotifyOne` does in the model.
+
+**The MG rows of this task.**
+
+| ID | Required property | Test |
+|---|---|---|
+| MG-04 | For every ordered pair of the states of a played trace, the actions that `compute_trie_actions` builds over the durable readers of the two states, merged at the first, are published as a state whose data, continuations and join lists are the model's for the second; the list is empty exactly if the contents are equal, and a merge without an action returns its base and publishes nothing. A continuation added in (a,b) to a bucket that holds one in (b,a) is published in (a,b) with its memberships, and removing it removes them. | `merge_actions_publish_the_base_contents_with_the_actions_applied` |
+| MG-05 | The root that a merge returns is the root that produces and consumes reached for the same contents, in the merger's order of the actions and in the reverse order. | `the_merged_root_is_a_function_of_the_contents` |
+| MG-06 | A list that holds, after a valid action, an action whose key has no preimage, a record that does not decode or whose group does not hash to its bucket key, a typed or canonical action, or a second action on one key is refused with its error, and the files of the store and the published root are unchanged; the valid action alone is then published. Once the authority and the space of the store are dropped, a list on the space's former repository is refused with the error of a closed owner and changes no file. | `an_action_without_a_preimage_is_refused_before_any_write` |
+| MG-07 | The same actions on the same base return the same root in a store whose current state is that base and in a store that has published since, each store publishes that root, and the state that the merge superseded stays readable. | `a_merge_on_a_base_that_is_not_current_publishes_the_successor_of_that_base` |
+| MG-08 | On a current-thread runtime, a task of the runtime waits for the owner while a thread outside the runtime publishes, and the runtime's thread runs a merge as soon as it has let that publication finish. The merge returns the successor of its base within 30 seconds, the publication completes, and the task's hard checkpoint then completes; the published root is the merged root, and so is the root that the task's checkpoint returns. | `a_merge_on_a_runtime_thread_returns_while_a_task_of_that_runtime_waits_for_the_owner` |
+| MG-09 | On a multi-thread runtime with two workers, a task holds the owner in a merge until a hard checkpoint of another task waits for it, and then runs a second merge without pausing. Both merges return the successors of their bases within 30 seconds, and the waiting checkpoint then completes; the published root is the second merge's root, and so is the root that the checkpoint returns. | `a_second_merge_without_a_pause_returns_while_a_woken_task_waits_for_the_owner` |
+| MG-10 | Three users take and release one owner lock under two seeded schedules and 512 generated ones, each poll made with a waker that records its wake-up. No poll finds the lock taken between a release and the next take, also when it comes from a later waiter than one that has not polled yet; a release wakes every user that was waiting when it happened; no two users hold the lock at once; and once the last holder has released, every remaining waiter has been woken and takes the lock when it is polled. | `the_owner_lock_is_free_after_every_release_and_wakes_every_earlier_waiter` |
+
+**Not covered.**
+
+- A base that the index does not cover, the first item of the reader's
+  list. The decoder refuses a key without an entry, but it cannot notice a
+  bucket whose entries lack one of the ordered groups that the base holds:
+  the reader does not report that group to the merger, and a continuation
+  insert on the bucket leaves it as the base holds it.
+- An action of a mergeable channel. The merger's caller may replace the
+  action of such a channel with its own `TrieInsertBinaryProduce`
+  (`rholang_merging_logic.rs`), which the decoder treats as any data insert;
+  the tests pass no mergeable channel.
+- Casper's use of the merge. No crate outside `rspace_plus_plus` selects the
+  durable backend, so `DagMerger` does not run on a durable repository in
+  this task; the tests call the repository as `apply_trie_actions_fn` does.
+- A crash inside step 8. It is a crash of a view checkpoint from a base,
+  which XB-05 covers at every hook point of the owner; the merge adds no
+  write of its own.
+- Identical continuations in one group, as described above.
+- A holder of the owner's lock that gives its thread back. The lock is safe
+  because `checkpoint_view_from_base` contains no `.await`, and the model
+  assumes it (`HolderRuns`); no test detects an await added there.
+
+**Verification record.** Each command ran once on the candidate tree:
+
+- the focused list, `cargo test --locked --offline -j 8 -p rspace_plus_plus
+  --lib` with the filters `durable_merge_checkpoint::`,
+  `durable_history_repository::`, the three tests of the durable authority
+  that watch the holders of the owner slot and the manifest test: 20
+  passed, 0 failed, 0 ignored, in debug;
+- the whole library target of `rspace_plus_plus`: 1164 tests, 1149 passed,
+  0 failed, 15 ignored, in debug and in release; the seven tests of this
+  module are the tests that this task adds;
+- `cargo clippy --locked --offline -j 8 -p rspace_plus_plus --all-targets`:
+  exit status 0 and no diagnostic in a file that this task changes;
+- `cargo clippy --locked --offline -j 8 -p rspace_plus_plus -- -D warnings`,
+  the form of the pre-commit hook: exit status 0;
+- `rustfmt --check` on the ten Rust files of this task: exit status 0;
+- the runner of the owner's lock, with the results under *The runner*;
+- the property registry: 351 bindings in 39 families, each ID bound once,
+  each with a row of this catalog and a row of the derivation matrix.
+
 ## Formal-to-executable derivation matrix
 
 Classification is explicit: **D** is directly entailed at the model's abstraction level, **P** is partially entailed with concrete executable refinement obligations, and **E** is executable-only. `EXEC_ONLY` is deliberate rather than a missing citation. A campaign-complete report may contain D, P, and E rows, but no unresolved mismatch class.
@@ -20821,7 +21671,7 @@ Classification is explicit: **D** is directly entailed at the model's abstractio
 | OG-14 | `EXEC_ONLY` | `EXEC_ONLY` | E | Executable-only (task 12420): the owner slot refuses a second Rust instantiation of the semantic profile. Every instantiation has the same profile ID, and no model represents Rust types. |
 | OG-15 | `EXEC_ONLY` | `EXEC_ONLY` | E | Executable-only (task 12420): the typed refusals of the legacy-only authority methods by the durable backend. No model states a property of Rust method results or error types. |
 | OG-41 | `EXEC_ONLY` | `EXEC_ONLY` | E | Executable-only (task 12420): the backend runs genesis only over a directory without a store file, and refuses a partial store left by a crash in its own genesis. As for SG-01 and SG-03, no model creates the first generation. |
-| OG-46 | `EXEC_ONLY` | `EXEC_ONLY` | E | Executable-only (task 12420): a task that waits for the owner's mutex yields its runtime thread. No model represents a runtime thread or the poll of a task. |
+| OG-46 | `EXEC_ONLY` | `EXEC_ONLY` | E | Executable-only (task 12420): a task that waits for the owner's mutex yields its runtime thread to the holder, which awaits with the guard held. `RSpaceDurableOwnerLock` (task 14428) represents runtime threads, a waiting task that gives its thread back and the wake-up by a release, but its holders never give their thread back while they hold the lock (`HolderRuns`), as no holder in the code does; a holder that awaits with the guard, as the holder of this test does, appears there only as its `suspend-while-holding` fault. |
 | OG-16 | `EXEC_ONLY` | `EXEC_ONLY` | E | Executable-only (task 12421): one store manager gives a durable store prefix one state authority, and with it one owner slot, and keeps the store in the prefix's `durable` directory. None of the models that this matrix cites has a store manager or a store prefix. |
 | OG-17 | `EXEC_ONLY` | `EXEC_ONLY` | E | Executable-only (task 12421): the backend of a store prefix is fixed at its first use and stays fixed across a shutdown of the manager. None of the models that this matrix cites has a backend selection. The caller-authority model `RSpaceCallerAuthority.v`, which this matrix does not cite, carries the backend as a field of an owner's domain, and each of its three owner transitions keeps that domain. |
 | OG-18 | `EXEC_ONLY` | `EXEC_ONLY` | E | Executable-only (task 12421): a durable selection is refused for the `eval` prefix and for a prefix that is not one normal path component. None of the models that this matrix cites has a store prefix or a directory name. |
@@ -20864,6 +21714,13 @@ Classification is explicit: **D** is directly entailed at the model's abstractio
 | MG-01 | `EXEC_ONLY` | `EXEC_ONLY` | E | Executable-only (task 14427): the binary records of a durable history reader decode to the typed reads of the view for each channel and each ordered group, every continuation record names its ordered group, and the hash-keyed, generic and base reads equal the typed reads. No model of this matrix has channel hashes, records or the preimage index; that a key resolves to its channel and that a record encodes one element are properties of the Rust reader and of the serializers. |
 | MG-02 | `EXEC_ONLY` | `EXEC_ONLY` | E | Executable-only (task 14427): `StateChange::new` over the durable readers of two retained states equals the typed difference of the states, and a continuation moved between two orders of one channel set is reported as a removal and an addition. No model of this matrix has the merger's state change; that a continuation record names its ordered group is a property of the Rust reader. |
 | MG-03 | `EXEC_ONLY` | `EXEC_ONLY` | E | Executable-only (task 14427): a hash that the preimage index does not hold reads as an empty list, a read that resolves a damaged index entry is an error, and a reader at a root that the store does not retain is refused as a reset to that root is. No model of this matrix has the preimage file, its damage or a reader's root. |
+| MG-04 | `EXEC_ONLY` | `EXEC_ONLY` | E | Executable-only (task 14428): the state that `do_checkpoint` of the durable repository publishes for the merger's actions has the base's contents with the actions applied, and its join memberships are those of its ordered groups that hold a continuation. No model of this matrix has trie actions, bucket keys or the preimage index; that a key resolves to its channels and that the memberships follow from the continuation records are properties of the Rust decoder. |
+| MG-05 | `EXEC_ONLY` | `EXEC_ONLY` | E | Executable-only (task 14428): the root of a merged state is the root that produces and consumes reach for the same contents, in either order of the actions. In the owner model the target `Succ(base, view)` is a function of the record's base and view by definition; that the overlay of an action list does not depend on the order of the list is a property of the Rust decoder, and XB-01 carries the obligation that the returned state is a function of the base and the journal alone. |
+| MG-06 | `EXEC_ONLY` | `EXEC_ONLY` | E | Executable-only (task 14428): an action list with a key without a preimage, an undecodable or misplaced record, a typed action or a repeated key is refused before the store is written, and a list on a repository whose owner is gone is refused without a write. No model of this matrix has action lists, the preimage index or the lifetime of a Rust object; that decoding precedes the publication, and that a repository does not keep its owner alive, are properties of the Rust entry point. |
+| MG-07 | `EXEC_ONLY` | `EXEC_ONLY` | E | Executable-only (task 14428): a merge on a base that is not the store's current state returns the root that the same actions give while the base is current, and publishes it. The merge reaches the owner through `checkpoint_view_from_base`, whose model obligation XB-01 and OG-42 carry; that the repository hands the owner the merge base and the journal of the overlay is a property of the Rust repository. |
+| MG-08 | `EveryUseCompletes`, `NoLostWakeup` | `EXEC_ONLY` | P | Partially entailed (task 14428): in `RSpaceDurableOwnerLock` the current-thread scenario, a publisher on its own thread with a task and a blocking merge on the runtime's one thread, completes in every behavior and has no deadlock (`EveryUseCompletes`), and a free lock with no release under way leaves no waiter unwoken (`NoLostWakeup`). The model assumes that no holder gives its thread back while it holds the lock (`HolderRuns`), which `checkpoint_view_from_base` meets by containing no `.await`. That `DurableOwnerLockV1` takes its mutex only by `try_lock`, registers before each attempt and wakes every waiter after it frees the mutex, and that a merge waits for the owner in `futures::executor::block_on` on the thread that calls it, are the executable refinement obligation. |
+| MG-09 | `EveryUseCompletes`, `HolderTookTheLockItself` | `EXEC_ONLY` | P | Partially entailed (task 14428): in `RSpaceDurableOwnerLock` the multi-thread scenario, a merge that holds the lock on one worker and has a second merge to run, with a task on the other worker, completes in every behavior and has no deadlock (`EveryUseCompletes`), although the release moves the woken task to the merging worker; and the holder is always a user that took the lock itself, never one that a release handed it to while it waited (`HolderTookTheLockItself`). The move of a task that a worker wakes into that worker's LIFO slot, which no other worker steals from, is tokio's scheduler as the model assumes it. That the Rust lock follows the model's steps is the executable refinement obligation. |
+| MG-10 | `HolderTookTheLockItself`, `NoLostWakeup` | `EXEC_ONLY` | P | Partially entailed (task 14428): the schedules of the test interleave the model's take, registration, release and wake-up steps for three users without threads. `HolderTookTheLockItself` excludes a lock that a release handed to a waiter, which the test would observe as a poll that finds the lock taken although no user took it since the release; `NoLostWakeup` is the test's assertion that a release wakes every user that waits at that moment. That the polls of `DurableOwnerLockV1` refine those steps is the executable refinement obligation. |
 | OG-36 | `SpawnSharesOwner` | `EXEC_ONLY` | P | Partially entailed (task 12428): `SpawnSharesOwner` requires every `CallSpawn` step to leave the other view with the spawning view's incarnation, session and base, and the fault "spawn-copies-base", in which a spawn copies only the base, violates it. The Rust spawn builds the new view from a clone of its source's owner handle and from the root of its source's repository, so the new view holds the owner slot that its source holds, records that slot's incarnation, and stands at the state that its source names; Rust carries no session (premise P3). That the two handles are one `Arc`, that the recorded incarnation and base equal the source's right after the spawn of a play and of a replay space, that two spawned views at two bases publish one after the other under the one owner mutex, each the successor of its own base, that a spawned space alone keeps the directory's writer lease, and that a view spawned from a view of a closed owner records the closed incarnation and is refused, by its own owner as closed and by a reopened owner with `StaleIncarnation`, are the executable refinement obligation. The model's spawn needs both callers idle and both gates free; the Rust spawn takes no gate and reads its source once, which the section on the durable spawn argues by reduction and no test checks. The row witnesses on the durable path the caller registry's CA-07, `spawn_attachment_reuses_owner_and_preserves_view_history` of `RSpaceCallerAuthority.v`; this matrix does not cite it, for the reason given at VR-01. The model has no contents, read handles, leases or replay data. |
 | OG-44 | `OwnerRootIsLastPublication` | `EXEC_ONLY` | P | Partially entailed (task 12428): `OwnerRootIsLastPublication` requires the owner's root to be the target of the last publication, and `CallSpawn` changes only the attachment of the other view and the result of its caller, so no spawn of the model moves the owner's root. That the spawn of a play space and of a replay space performs no write and no sync under each of the sixteen directory failpoints, leaves the store directory, the published state, its generation and the spawn's source unchanged, releases its leases when it is refused or its space is dropped, and completes while another task holds the owner mutex, is the executable refinement obligation. The model's spawn needs both callers idle, so no view holds the mutex at it; that the Rust spawn does not wait for the owner mutex is checked by the test, not by the model. The row witnesses on the durable path the caller registry's CA-15, `full_spawn_attaches_without_publication` of `RSpaceCallerAuthority.v`; this matrix does not cite it, for the reason given at VR-01. The model has no store files, syncs, leases or contents. |
 | OG-40 | `EXEC_ONLY` | `EXEC_ONLY` | E | Executable-only (task 12430): the node's configuration key `storage.rspace-backend` is `lmdb` in the embedded defaults and in a document without the key, and it accepts no name but `lmdb` and `durable`. None of the models that this matrix cites has a configuration document or a node startup. |

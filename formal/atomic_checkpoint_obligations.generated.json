@@ -29,7 +29,7 @@
   "config_sha256": "cadaf269a7a99cd2ebdb7864028aceadcf57466925da7ee59adeb7a5ac0585c1",
   "model": "formal/tlaplus/stack_safe_pda/RSpaceAtomicCheckpointAuthority.tla",
   "model_sha256": "414692c6550cb700f6772b05db5f14c67edf26b11300d90a8288460a360bcd98",
-  "module_sha256": "279182cb1e02ab2157b2f4fc8fd5e539d753e46c4f83130372062deb8b008806",
+  "module_sha256": "0c00a9aafbd5978cea9c849a179a311a9f2cdb844579ab0c9ad1db11c9418212",
   "non_vacuity_witnesses": [
     {
       "config": "formal/tlaplus/stack_safe_pda/RSpaceAtomicCheckpointAuthorityUnverifiedBaseRefusalWitness.cfg",

@@ -1,7 +1,8 @@
 use std::cmp::Reverse;
 use std::hash::Hash;
-use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, Weak};
 
+use pathmap::PathMap;
 use shared::rust::store::key_value_store::KvStoreError;
 use shared::rust::{Byte, ByteVector};
 
@@ -11,14 +12,15 @@ use super::history_repository::HistoryRepository;
 use super::instances::durable_history_reader::DurableHistoryReaderV1;
 use super::instances::rspace_history_reader_impl::RSpaceHistoryReaderImpl;
 use super::roots_store::CurrentRoot;
-use crate::rspace::errors::{AuthorityBackendMismatch, HistoryError, RootError};
+use crate::rspace::bag::BagDelta;
+use crate::rspace::errors::{AuthorityBackendMismatch, HistoryError, RSpaceError, RootError};
 use crate::rspace::hashing::blake2b256_hash::Blake2b256Hash;
 use crate::rspace::hot_store_action::HotStoreAction;
 use crate::rspace::hot_store_trie_action::HotStoreTrieAction;
 use crate::rspace::persistence::{
-    DurableExportSessionV1, DurablePublishedCoreV1, DurableStateReadHandleErrorV1,
-    DurableStateRootV1, DurableViewReaderV1, SemanticProfile, TransferExportErrorV1,
-    TransferPageLimitsV1, TransferPageViewV1, TransferTokenV1,
+    DurableExportSessionV1, DurablePublishedCoreV1, DurableRSpaceTransactionError,
+    DurableStateReadHandleErrorV1, DurableStateRootV1, DurableViewReaderV1, SemanticProfile,
+    TransferExportErrorV1, TransferPageLimitsV1, TransferPageViewV1, TransferTokenV1,
 };
 use crate::rspace::shared::trie_exporter::{
     AuthenticatedTraversalPage, KeyHash, NodePath, StateExportError, TrieExporter, Value,
@@ -29,6 +31,16 @@ use crate::rspace::state::rspace_exporter::{
     RSpaceExporter, StateTransferFormat, StateTransferPage,
 };
 use crate::rspace::state::rspace_importer::RSpaceImporter;
+use crate::rspace::state::rspace_state_authority::{DurableBackendErrorV1, DurableViewOwnerV1};
+
+pub(crate) type DurableMergeOwnerV1<P> = Weak<
+    dyn DurableViewOwnerV1<
+            <P as SemanticProfile>::Channel,
+            <P as SemanticProfile>::Pattern,
+            <P as SemanticProfile>::Datum,
+            <P as SemanticProfile>::Continuation,
+        >,
+>;
 
 type DurableHistoryRepositoryObjectV1<P> = Box<
     dyn HistoryRepository<
@@ -50,6 +62,7 @@ where P::Channel: Clone + Hash + Eq
     reader: DurableViewReaderV1<P>,
     exporter: Arc<dyn RSpaceExporter>,
     importer: Arc<dyn RSpaceImporter>,
+    owner: Option<DurableMergeOwnerV1<P>>,
 }
 
 impl<P: SemanticProfile> DurableHistoryRepositoryV1<P>
@@ -64,7 +77,15 @@ where P::Channel: Clone + Hash + Eq
             published,
             root,
             reader,
+            owner: None,
         })
+    }
+
+    pub(crate) fn attached_to(self, owner: DurableMergeOwnerV1<P>) -> Self {
+        Self {
+            owner: Some(owner),
+            ..self
+        }
     }
 
     pub(crate) fn reset_view(&self, root: &Blake2b256Hash) -> Result<Self, HistoryError> {
@@ -77,6 +98,7 @@ where P::Channel: Clone + Hash + Eq
             reader,
             exporter: Arc::clone(&self.exporter),
             importer: Arc::clone(&self.importer),
+            owner: self.owner.clone(),
         })
     }
 
@@ -97,6 +119,17 @@ fn history_error(refusal: DurableStateReadHandleErrorV1) -> HistoryError {
         DurableStateReadHandleErrorV1::Root(error) => HistoryError::RootError(error),
         lease => HistoryError::RootError(RootError::KvStoreError(lease.to_string())),
     }
+}
+
+fn journal_refusal(refusal: RSpaceError) -> HistoryError {
+    match refusal {
+        RSpaceError::HistoryError(error) => error,
+        other => HistoryError::ActionError(other.to_string()),
+    }
+}
+
+fn publication_refusal(refusal: DurableBackendErrorV1) -> HistoryError {
+    journal_refusal(RSpaceError::from(refusal))
 }
 
 fn pinned_state<P: SemanticProfile>(
@@ -132,9 +165,46 @@ where P::Channel: Clone + Hash + Eq
 
     fn do_checkpoint(
         &self,
-        _actions: Vec<HotStoreTrieAction<P::Channel, P::Pattern, P::Datum, P::Continuation>>,
+        actions: Vec<HotStoreTrieAction<P::Channel, P::Pattern, P::Datum, P::Continuation>>,
     ) -> Result<DurableHistoryRepositoryObjectV1<P>, HistoryError> {
-        Err(HistoryError::BackendMismatch(AuthorityBackendMismatch::History))
+        let merge_base = self.root();
+        if actions.is_empty() {
+            return Ok(Box::new(self.reset_view(&merge_base)?));
+        }
+        let Some(owner) = &self.owner else {
+            return Err(HistoryError::BackendMismatch(AuthorityBackendMismatch::History));
+        };
+        let Some(owner) = owner.upgrade() else {
+            return Err(publication_refusal(DurableBackendErrorV1::Checkpoint(Box::new(
+                DurableRSpaceTransactionError::Closed,
+            ))));
+        };
+        let overlay = self
+            .history_reader_at(&merge_base)?
+            .merge_overlay(actions)?;
+        let (base, _) = owner.view_at(&merge_base).map_err(publication_refusal)?;
+        let merged = owner.store_on(base, overlay).map_err(publication_refusal)?;
+        merged
+            .rebase_pending_deltas(
+                &BagDelta::new(),
+                &BagDelta::new(),
+                &PathMap::new(),
+                &PathMap::new(),
+                &BagDelta::new(),
+            )
+            .map_err(journal_refusal)?;
+        let gate = Arc::new(tokio::sync::RwLock::new(()));
+        let permit = Arc::clone(&gate)
+            .try_write_owned()
+            .expect("the gate of one merge has no other holder");
+        let (root, _permit) = futures::executor::block_on(owner.checkpoint_from_base(
+            permit,
+            base,
+            &gate,
+            &Arc::new(merged),
+        ))
+        .map_err(publication_refusal)?;
+        Ok(Box::new(self.reset_view(&root)?))
     }
 
     fn reset(

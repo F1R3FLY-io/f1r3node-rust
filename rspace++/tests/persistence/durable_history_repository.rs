@@ -25,6 +25,9 @@ use crate::rspace::history::durable_history_repository::DurableHistoryRepository
 use crate::rspace::history::history_reader::HistoryReaderBase;
 use crate::rspace::history::history_repository::{HistoryRepository, HistoryRepositoryInstances};
 use crate::rspace::history::instances::radix_history::RadixHistory;
+use crate::rspace::hot_store_trie_action::{
+    HotStoreTrieAction, TrieDeleteAction, TrieDeleteProduce,
+};
 use crate::rspace::internal::{Datum, WaitingContinuation};
 use crate::rspace::persistence::durable::journal_owner_hooks::{
     self, JournalOwnerHookGuard, JournalOwnerHookPoint,
@@ -954,6 +957,9 @@ fn legacy_operations_refuse_with_their_typed_backend_mismatch() {
     let importer = view.importer();
     let spec = StateImportSpec::new([root.clone()], StateImportPublicationMode::PreserveCurrent)
         .expect("a one-root import specification");
+    let merge_action = HotStoreTrieAction::TrieDeleteAction(TrieDeleteAction::TrieDeleteProduce(
+        TrieDeleteProduce::new(root.clone()),
+    ));
 
     assert_eq!(
         [
@@ -961,9 +967,16 @@ fn legacy_operations_refuse_with_their_typed_backend_mismatch() {
             view.checkpoint_at(&CurrentRoot::new(root.clone(), 0), Vec::new())
                 .err(),
             view.current_authority_root().err(),
-            view.do_checkpoint(Vec::new()).err(),
+            view.do_checkpoint(vec![merge_action]).err(),
         ],
         [Some(history.clone()), Some(roots.clone()), Some(roots), Some(history)]
+    );
+    assert_eq!(
+        view.do_checkpoint(Vec::new())
+            .map(|unchanged| unchanged.root())
+            .ok(),
+        Some(root.clone()),
+        "a merge without an action did not return the state of its view"
     );
     assert_eq!(
         (

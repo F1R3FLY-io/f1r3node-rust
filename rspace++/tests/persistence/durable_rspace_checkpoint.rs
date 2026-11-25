@@ -48,10 +48,10 @@ type Slot = Arc<DurableOwnerSlotV1<Profile>>;
 type Patterns = [usize; LONGEST_GROUP];
 type ParkedProduce = Pin<Box<dyn Future<Output = Result<bool, RSpaceError>>>>;
 
-const CHANNELS: [&str; 3] = ["a", "b", "c"];
+pub(super) const CHANNELS: [&str; 3] = ["a", "b", "c"];
 const VALUES: [&str; 2] = ["v0", "v1"];
 const BODIES: [&str; 2] = ["k0", "k1"];
-const GROUPS: [&[usize]; 5] = [&[0], &[2], &[0, 1], &[1, 0], &[1, 2]];
+pub(super) const GROUPS: [&[usize]; 5] = [&[0], &[2], &[0, 1], &[1, 0], &[1, 2]];
 const UNUSED_ORDERS: [&[usize]; 3] = [&[1], &[2, 1], &[0, 2]];
 const LONGEST_GROUP: usize = 2;
 const PAIR_IN_ORDER: usize = 2;

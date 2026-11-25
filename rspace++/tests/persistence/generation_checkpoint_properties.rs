@@ -471,6 +471,7 @@ fn model_property_manifest_is_unique_and_exhaustive() {
         ),
         include_str!("../../../formal/tlaplus/stack_safe_pda/RSpaceTrustedIncrementalHistory.tla"),
         include_str!("../../../formal/tlaplus/stack_safe_pda/RSpaceJournalPublicationOwner.tla"),
+        include_str!("../../../formal/tlaplus/stack_safe_pda/RSpaceDurableOwnerLock.tla"),
         include_str!("../../../formal/tlaplus/stack_safe_pda/RSpaceCompaction.tla"),
         include_str!("../../../formal/tlaplus/stack_safe_pda/RSpaceGcPendingReclaimIntent.tla"),
         include_str!("../../../formal/tlaplus/stack_safe_pda/RSpaceGcProtection.tla"),
@@ -769,6 +770,7 @@ fn model_property_manifest_is_unique_and_exhaustive() {
         include_str!("../../../node/src/rust/configuration/model.rs"),
         include_str!("rho_path_v2_streaming_properties.rs"),
         include_str!("catalog_slot_rewrite.rs"),
+        include_str!("durable_merge_checkpoint.rs"),
     ]
     .concat();
     for (id, target) in PROPERTY_BINDINGS {
