@@ -102,3 +102,4 @@ mod durable_merge_checkpoint;
 mod linearizable_readers;
 #[cfg(unix)]
 mod transfer_trait_binding;
+mod concurrent_views;

@@ -22761,6 +22761,167 @@ Cited works:
   its `SeqCst` load of the state word (line 565), and the `SeqCst` writes of
   `notify_waiters` (lines 466-468 and 759).
 
+### Views at different roots interleaved on one task (2026-11-25)
+
+Bug 14329 found that a space spawned from another could not take a hard
+checkpoint once a second space spawned from the same source had reset to a
+different root, or had merely been spawned. Experiment E-CV1 of the bug ran
+both interleavings as probes on 2026-11-11, at commit `2c751d811` on the
+in-memory store manager, and in both the first view's checkpoint was refused
+with `history root … is stale relative to authority root …`. The project
+owner's ruling on question Q1, option A (2026-11-12), states the behaviour
+that the runtime needs: a reset is local to its view, and a checkpoint
+publishes the successor of its own view's base. Task 14356
+(`rspace-concurrent-views-seam-property`) adds the family CV, which states
+that behaviour at the seam of `RSpace`, the space that the Rholang runtime
+drives, on the durable backend. The task first asked for both backends. Its
+amendment of 2026-11-25 strikes the LMDB half: the owner's answers to refined
+questions 14, 22 and 30 (2026-11-23) exclude witness tests of the legacy path
+that the campaign replaces, and answer 54 (2026-11-25) removes the LMDB
+backend right after the cutover. No production source changes. The tests are
+in the new module
+[`concurrent_views.rs`](../../../rspace++/tests/persistence/concurrent_views.rs).
+
+**Terms.**
+
+| Term | Meaning |
+|---|---|
+| Source | The space that `RSpace::create` opens on the stores that a store manager returns after `select_rspace_backend("rspace", Durable)` and `r_space_stores()`. A node selects the durable backend with the same two calls. |
+| View | A space that `spawn` returns for the source. It holds the source's owner slot and stands at the source's base (OG-36). |
+| Base $`X`$ | The state at which a space stands: the target of its last reset, the root that its last hard checkpoint returned, or, for a view that has done neither, its source's base when it was spawned. |
+| Journal $`J`$ | The operations that a space has performed since its base was set. |
+| Successor $`\mathrm{succ}(X, J)`$ | The state whose contents are those of $`X`$ changed by the operations of $`J`$ in their order. |
+| Current state $`C`$ | The state that the store published last. The test helper `published_root` reads its root. |
+| Cross-base checkpoint | A hard checkpoint of a space whose base is not the current state. `checkpoint_view_from_base` captures the journal against $`X`$, walks the difference from $`C`$ to $`X`$ with `visit_state_difference`, puts that difference before the journal's writes, and publishes the result (XB-01). A checkpoint at the current state takes the same-base path and walks nothing. |
+| Twin store | A second durable store, selected in the same way and new for each checkpoint, on which one space performs the operations that built $`X`$ from the empty state, takes a hard checkpoint, performs $`J`$ and takes another. Each of the twin's checkpoints is at its current state, so the twin never walks a difference. |
+
+**The check of a hard checkpoint.** All three tests check every hard
+checkpoint the same way, whether a view or the source takes it. Let $`X`$ be
+the space's base and $`J`$ its journal.
+
+1. The checkpoint must succeed.
+2. The twin store's first root must be the root of $`X`$.
+3. The pair of the returned root and the contents that the store resolves
+   under it must equal the pair of the twin's second root and the modelled
+   contents of $`\mathrm{succ}(X, J)`$.
+
+A root is a function of contents (DI-01), and the empty state has one root
+in every store (SG-02), so the twin's second root is the root of the
+successor of the space's own base, whatever state is current. The returned
+root then becomes the space's base. A table of the states reached maps each
+root to its contents and to the operations that built them from the empty
+state, and a root must name exactly one content, as in OG-30.
+
+The operations come from the universe of OG-30: the channels `a`, `b` and
+`c`, the values `v0` and `v1`, the bodies `k0` and `k1`, and the receive
+groups `(a)`, `(c)`, `(a,b)`, `(b,a)` and `(b,c)`. The model of
+[`durable_rspace_checkpoint.rs`](../../../rspace++/tests/persistence/durable_rspace_checkpoint.rs)
+admits an operation only when at most one match exists. A produce that would
+fire either of two waiting receives is left out, and so is a receive that is
+already waiting. Each admitted operation is performed and awaited, and what
+it fired must be what the model fired.
+
+**Properties.**
+
+| ID | Required property | Test |
+|---|---|---|
+| CV-01 | Two views at different roots both checkpoint, in either order. The source publishes a state $`A`$ that holds `v0` on `a`, and then a state $`B`$ that also holds `v1` on `b`. Views X and Y are spawned from it; X resets to $`A`$, Y resets to $`B`$, X produces `v0` on `c`, and Y produces `v1` on `c`. Both views then take a hard checkpoint, X first in one run and Y first in another, and every checkpoint passes the check. This is probe 1 of E-CV1. With X first, both checkpoints are cross-base. | `two_views_reset_to_different_roots_both_checkpoint_in_either_order` |
+| CV-02 | A reset and changed view checkpoints after its source spawns another view. On a source prepared as for CV-01, X is spawned, resets to $`A`$ and produces `v0` on `c`. Another view is then spawned from the source and kept. X's hard checkpoint, which is cross-base, passes the check, and the other view still stands at $`B`$. This is probe 2 of E-CV1. | `a_reset_and_changed_view_checkpoints_after_its_source_spawns_another` |
+| CV-03 | Interleaved views on one task return the roots of their own operations. Every hard checkpoint of generated interleavings passes the check. An interleaving spawns two or three views from one source and drives them from one task with spawns, resets, produces, consumes and hard checkpoints. | `interleaved_views_on_one_task_return_the_roots_of_their_own_operations` |
+
+**One task, one operation at a time.** Each run is driven by one task. CV-01
+and CV-02 run on the task of `#[tokio::test]`, and each case of CV-03 runs
+under `block_on` of one current-thread runtime. Every operation is awaited
+before the next one starts. Suppose a reset, a spawn or a checkpoint left a
+store-wide lock held until a later operation of the same space. Another
+view's operation would then wait for a lock that only the waiting task could
+release, so the run would never finish. Each run is therefore bounded by
+`tokio::time::timeout` of 60 seconds, and a run that exceeds it fails with a
+message that begins `blocked:`. The timeout can fire only while the task is
+suspended in an `.await`. The operation gate of `RSpace` is a
+`tokio::sync::RwLock`, so an operation that waits for a guard of it left held
+stays suspended, and the timeout fails the run. A lock that blocked the
+thread instead of suspending the task would block the runtime's only thread,
+the timer could not fire, and the test would hang rather than fail. A
+refusal, the other way in which E-CV1's interleavings went wrong, fails the
+first step of the check. No test sleeps, starts a thread, or orders by wall
+time.
+
+**CV-03's interleavings.** An interleaving has:
+
+- two or three views;
+- one or two prepared segments of up to three operations each, which the
+  source performs and checkpoints before the views are spawned;
+- up to 16 moves.
+
+A move is a spawn, a reset, an operation or a hard checkpoint of one view,
+drawn with the weights 1, 2, 6 and 3. A spawn replaces the view with a new
+view of the source and keeps the replaced view alive until the end of the
+case. A reset targets any state that the case has reached. After the moves,
+every view takes a last hard checkpoint.
+
+Three seeded interleavings run first.
+
+1. Probe 1 of E-CV1 with X first. It gives two cross-base publications and an
+   empty journal at a superseded base.
+2. A view publishes across bases after its source spawned another view
+   beside its journal. A second view's produce then fires a waiting receive,
+   and its successor is the empty state, an earlier root. A same-base
+   publication follows from that state.
+3. Three views. A receive fires on data of the base, a produce changes a
+   second view, and the third view resets to the empty state and adds a
+   waiting receive. The views publish in the order that makes the empty state
+   current again before the third view checkpoints, so the third view takes
+   the same-base path from a base that was superseded and then restored.
+
+Together the seeds must cover every case below, or the test fails:
+
+- a three-view interleaving;
+- a COMM by a produce and a COMM by a consume;
+- a reset and a spawn;
+- a cross-base and a same-base publication;
+- an empty journal at a superseded base and at the current state;
+- a checkpoint after another view was reset to another root;
+- a checkpoint after a spawn beside its journal;
+- a checkpoint while another view holds a journal;
+- a successor that is an earlier root.
+
+No seeded operation is left out. Then 16 generated interleavings run, from
+`TestRunner::new_with_rng` with
+`TestRng::deterministic_rng(RngAlgorithm::ChaCha)`, no failure persistence
+and at most 32 shrink steps, as MG-10 does. Every run therefore draws the
+same cases, and they must include a cross-base publication.
+
+**Not covered.**
+
+- The LMDB backend and the in-memory legacy store, which the amendment
+  strikes.
+- Operations of different tasks or threads. Each run drives every view from
+  one task by design, so an interleaving is an order of moves, not a schedule
+  of parallel operations.
+- Persistent data and continuations, peeks, installed continuations, replay
+  spaces, soft checkpoints and reverts, reopening the store, and garbage
+  collection.
+- A spawn from a view: every spawn is of the source.
+- No time or memory measurement.
+
+**Red control.** One fault was applied to one production file of the
+candidate tree, run once in debug with the filter
+`rspace::persistence::tests::concurrent_views::`, and removed. Its failing
+tests and texts were predicted before the run, and the prediction held.
+After the run the file was compared byte for byte with its content before
+the fault.
+
+| # | Fault | Tests that failed | Failure text |
+|---|---|---|---|
+| 1 | `checkpoint_view_from_base` publishes a cross-base journal on the current state as it is: its `visit_state_difference(…)?;` statement is replaced by `let _ = current;`, so no difference from the current state to the base comes before the journal's writes. | CV-01, CV-02, CV-03 | `a view checkpoint did not return the root of its own operations run alone from its base`, in CV-01 with X first, in CV-02, and in CV-03's first seeded interleaving |
+
+Under the fault X, at base $`A`$, publishes its datum on the current state
+$`B`$. Channel `c` is empty in both states, so no compare-and-swap of the
+batch refuses. The returned root is that of $`B`$ with X's datum, which still
+holds `v1` on `b`, instead of the twin's root of $`A`$ with that datum. Each
+test fails at its first cross-base checkpoint.
+
 ## Formal-to-executable derivation matrix
 
 Classification is explicit: **D** is directly entailed at the model's abstraction level, **P** is partially entailed with concrete executable refinement obligations, and **E** is executable-only. `EXEC_ONLY` is deliberate rather than a missing citation. A campaign-complete report may contain D, P, and E rows, but no unresolved mismatch class.
@@ -23135,6 +23296,9 @@ Classification is explicit: **D** is directly entailed at the model's abstractio
 | LR-11 | `EXEC_ONLY` | `EXEC_ONLY` | E | Executable-only (bug 14517): `rig`, `rig_and_reset` and `check_replay_data` wait for a replay operation that is between its commit and the removal of its bindings, on both routes. No model of this matrix has replay data: the view-gate model's `ResetView` covers the reset of `rig_and_reset`, and loading a log is no step of it, as the section on the durable replay reset states. |
 | LR-12 | `EXEC_ONLY` | `EXEC_ONLY` | E | Executable-only (bug 14517): the channel locks serialize an install and a produce on one channel, so a produce that the installed continuation matches fires it. No model of this matrix has channel locks or installed continuations. |
 | LR-13 | `EXEC_ONLY` | `EXEC_ONLY` | E | Executable-only (bug 14517): the source of both spaces has the shape of the design: the readers observe through the epoch, one window covers each installation, the composite store calls replace the primitive sequences, `install` takes the channel locks, and the replay map changes under the write guard. A check of source text; no model is involved. |
+| CV-01 | `EXEC_ONLY` | `EXEC_ONLY` | E | Executable-only (task 14356): two views spawned from one durable `RSpace` and reset to different roots each take a hard checkpoint after a produce, in either order, and each returns the root that a twin store reaches from the same base with the same operations. The owner model's `ResetView` and `CallSpawn` change only the view that they act on, and `PublishedSuccessorIsOfViewBase` makes the target of a pending record the successor of its own base; the model has no `RSpace`, no store manager and no contents, so that the space keeps these properties at its seam is checked by the test, not by the model. |
+| CV-02 | `EXEC_ONLY` | `EXEC_ONLY` | E | Executable-only (task 14356): a view that has reset and produced checkpoints after its source spawned another view, returns the twin store's root, and leaves the other view at the source's base. As for CV-01, `CallSpawn` and `PublishedSuccessorIsOfViewBase` state the owner's part, and the space's part is checked by the test. |
+| CV-03 | `EXEC_ONLY` | `EXEC_ONLY` | E | Executable-only (task 14356): on seeded and generated interleavings of spawn, reset, produce, consume and hard checkpoint over two or three views driven from one task, every checkpoint succeeds and returns the twin store's root of its own base and journal, and no run waits for a lock that only its own task could release. No model of this matrix has several spaces driven from one task, the contents of their operations, or a time bound. |
 
 ## Generator discipline
 
@@ -25150,6 +25314,33 @@ or TLA+ file changed, and no proof or model was run for the slice. No persisted
 byte, record kind, file name, root, identity or wire message changed, no
 file of Casper or of the node changed, and no crate has a new dependency.
 See the section on DAG transfer pages through the RSpace importer trait.
+
+The 2026-11-25 test slice of task 14356 adds CV-01 to CV-03, the IDs of the
+new family CV, so the catalog/derivation/binding registry now contains
+**371** IDs. Two or three views spawned from one durable space, reset to
+different roots and driven from one task, each take hard checkpoints that
+succeed and return the root of their own operations from their own base, as
+a new second durable store computes it. No production source changes. No
+file other than the new test module `concurrent_views.rs`, the module list
+of the persistence tests, the list of property bindings, the manifest test
+and this catalog changes. On the candidate tree the three tests and the
+manifest test passed in debug and in release (4 passed, none ignored), and
+the library test target passed in both profiles with 1171 passed and 15
+ignored (1168 and 15 before the slice). The red control of the section on
+views at different roots interleaved on one task was applied to the
+candidate tree and run once in debug, and it failed exactly the three tests
+of the family. Clippy of `rspace_plus_plus` with every target lists 120
+findings before and after the slice and none in a file of the slice, and
+`rustfmt --check` passes on its Rust files. Two obligation registries record
+digests of files of the slice and are regenerated when it lands:
+`formal/workspace_regression_obligations.generated.json` records the SHA-256
+digests of `generation_checkpoint_properties.rs` and of the module list
+`tests/persistence/mod.rs`, and `formal/pathmap_obligations.generated.json`
+records the digest of that registry. No Rocq or TLA+ file changed, and no
+proof or model was run for the slice. No persisted byte, record kind, root,
+identity, wire message, event log, COMM order or cost charge changed, and no
+crate has a new dependency. See the section on views at different roots
+interleaved on one task.
 
 ## Caller-authority contract (2026-09-06)
 

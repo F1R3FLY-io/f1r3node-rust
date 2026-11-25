@@ -576,6 +576,9 @@ pub(super) const PROPERTY_BINDINGS: &[(&str, &str)] = &[
         "LR-13",
         "concurrent_rspace_architecture_repro_readers_and_installations_follow_the_install_epoch",
     ),
+    ("CV-01", "two_views_reset_to_different_roots_both_checkpoint_in_either_order"),
+    ("CV-02", "a_reset_and_changed_view_checkpoints_after_its_source_spawns_another"),
+    ("CV-03", "interleaved_views_on_one_task_return_the_roots_of_their_own_operations"),
 ];
 
 pub(super) fn binding_map() -> BTreeMap<&'static str, &'static str> {

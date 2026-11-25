@@ -400,7 +400,7 @@ fn model_property_manifest_is_unique_and_exhaustive() {
     const FAMILIES: &[&str] = &[
         "INV", "DES", "WIR", "WAL", "CAT", "PUB", "SEM", "RES", "NV", "HJ", "JV", "JR", "SI", "IP",
         "IR", "CR", "LT", "DC", "CL", "RV", "TS", "TH", "PX", "RI", "SW", "OG", "VR", "DI", "SG",
-        "GC", "TX", "HR", "DF", "CB", "XB", "KG", "TM", "PI", "MG", "LR",
+        "GC", "TX", "HR", "DF", "CB", "XB", "KG", "TM", "PI", "MG", "LR", "CV",
     ];
     let is_property_id = |token: &str| {
         let Some((family, index)) = token.split_once('-') else {
@@ -776,6 +776,7 @@ fn model_property_manifest_is_unique_and_exhaustive() {
         include_str!("../hot_store/composite_store_mutations.rs"),
         include_str!("../install_epoch/install_epoch_properties.rs"),
         include_str!("../concurrent_rspace_architecture_repro_tests.rs"),
+        include_str!("concurrent_views.rs"),
     ]
     .concat();
     for (id, target) in PROPERTY_BINDINGS {
