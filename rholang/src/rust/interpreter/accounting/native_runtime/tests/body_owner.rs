@@ -32,6 +32,9 @@ use super::*;
 use crate::rust::interpreter::accounting::authority::{
     cost_signature_to_sig, is_unit_cost_signature, sig_to_cost_signature,
 };
+// Added by the dev merge of 2026-11-18 (DR-138 item 22): the 32-byte stored price and the BigInt
+// value of a U256 amount.
+use crate::rust::interpreter::accounting::authority::{stored_price, stored_price_bytes};
 // Added by G3 (DR-135, S4): the refusals of held work and of a stack.
 use crate::rust::interpreter::accounting::native_phlo_rules::{
     NativeAttemptStage, NativeBudgetAttempt,
@@ -41,6 +44,7 @@ use crate::rust::interpreter::accounting::native_phlo_rules::{
 use crate::rust::interpreter::accounting::owner_funding::{
     OwnerFundingBinding, OwnerPurse, OwnerPurseSet, OwnerTable, OwnerTableEntry,
 };
+use crate::rust::interpreter::accounting::test_support::exact;
 // Added by G3 (DR-135, S4).
 use crate::rust::interpreter::accounting::SignatureChannel;
 use crate::rust::interpreter::compiler::normalizer::cost_accounting::sig::canon_ground;
@@ -114,7 +118,10 @@ fn funded_binding(client: &[Sig], budgets: &[(CostSignature, u64)]) -> Arc<Owner
                 .lane_hash();
             (custody, OwnerTableEntry {
                 signature: signature.clone(),
-                budget: *budget,
+                // Changed by the dev merge of 2026-11-18 (DR-138 item 22): a table budget is a U256
+                // token amount (D1); the helper keeps its u64 budgets and widens them. It was:
+                // `budget: *budget,`
+                budget: U256::from_u64(*budget),
             })
         })
         .collect();
@@ -239,7 +246,14 @@ fn openers(regions: &[CostRegion]) -> Vec<(CostSignature, u64)> {
         .map(|region| {
             (
                 region.signature.clone().expect("a region signature"),
-                region.price,
+                // Changed by the dev merge of 2026-11-18 (DR-138 item 22): a region price is stored
+                // as 32 big-endian bytes (D4). The helper decodes it and narrows the small test
+                // price to the u64 of its callers.
+                // region.price,
+                u64::try_from(exact(
+                    stored_price(&region.price).expect("a 32-byte region price"),
+                ))
+                .expect("a small test price"),
             )
         })
         .collect()
@@ -415,7 +429,9 @@ async fn a_held_process_in_a_system_body_runs_for_its_recorded_caller() {
     assert!(outcome.residue.iter().all(|region| region.caller
         == Some(CostCaller {
             signature: Some(caller.0.clone()),
-            price: caller.1,
+            // Changed by the dev merge of 2026-11-18 (DR-138 item 22): a caller price is stored as
+            // 32 big-endian bytes (D4); the u64 test price widens. It was: `price: caller.1,`
+            price: stored_price_bytes(U256::from_u64(caller.1)),
         })));
     // assert_eq!(outcome.held_later, vec![caller]);
     assert_eq!(outcome.held_later, vec![(
@@ -450,7 +466,9 @@ async fn a_client_lane_owner_runs_for_the_running_deployment() {
     assert!(outcome.residue.iter().all(|region| region.caller
         == Some(CostCaller {
             signature: Some(named("client")),
-            price: FIRE_PRICE,
+            // Changed by the dev merge of 2026-11-18 (DR-138 item 22): a caller price is stored as
+            // 32 big-endian bytes (D4); the u64 test price widens. It was: `price: FIRE_PRICE,`
+            price: stored_price_bytes(U256::from_u64(FIRE_PRICE)),
         })));
     assert_eq!(outcome.held_later, vec![(
         signature_of(&later_firer()),
@@ -609,7 +627,10 @@ fn signer_at(signer: &Sig, price: u64) -> Vec<(CostSignature, u64)> {
 fn caller_named(name: &str, price: u64) -> Option<CostCaller> {
     Some(CostCaller {
         signature: Some(named(name)),
-        price,
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): a caller price is stored as 32
+        // big-endian bytes (D4); the helper keeps its u64 price and stores it.
+        // price,
+        price: stored_price_bytes(U256::from_u64(price)),
     })
 }
 
@@ -617,7 +638,9 @@ fn caller_named(name: &str, price: u64) -> Option<CostCaller> {
 fn sentinel() -> Option<CostCaller> {
     Some(CostCaller {
         signature: Some(sig_to_cost_signature(&Sig::Unit).expect("the Unit signature")),
-        price: 0,
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): token amounts are U256 (D1), so
+        // the literal amounts widen. It was: `price: 0,`
+        price: stored_price_bytes(U256::ZERO),
     })
 }
 
@@ -685,7 +708,13 @@ async fn a_held_process_that_substitution_stores_keeps_its_sender_and_price() {
     .await;
     let stored = continuation_body(&runtime, "r2-tick").await;
     assert_eq!(stored.cost_signed_terms.len(), 1, "{stored:?}");
-    assert_eq!(stored.cost_signed_terms[0].held_price, Some(FIRE_PRICE));
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): a held price is stored as 32
+    // big-endian bytes (D4); the u64 test price widens. It was:
+    // `assert_eq!(stored.cost_signed_terms[0].held_price, Some(FIRE_PRICE));`
+    assert_eq!(
+        stored.cost_signed_terms[0].held_price,
+        Some(stored_price_bytes(U256::from_u64(FIRE_PRICE)))
+    );
     assert_eq!(stored.cost_signed_terms[0].signature, Some(named("sender")));
     run_as(
         &mut runtime,
@@ -1548,7 +1577,13 @@ async fn every_native_region_has_a_price_of_at_least_the_policy_minimum() {
     // 0, so a region at or above it is above 0 too.
     const { assert!(STORE_PRICE > 0) };
     assert!(
-        priced.iter().all(|region| region.price >= STORE_PRICE),
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): a region price is stored as 32
+        // big-endian bytes (D4); the test decodes it and widens the u64 store price. It was:
+        // `priced.iter().all(|region| region.price >= STORE_PRICE),`
+        priced.iter().all(|region| {
+            stored_price(&region.price).expect("a 32-byte region price")
+                >= U256::from_u64(STORE_PRICE)
+        }),
         "{priced:?}"
     );
 }
@@ -1847,7 +1882,11 @@ fn fold_debits(
         .native_operation_recording
         .clone()
         .expect("a native run journals");
-    with_priced_contract(1_000_000, [1; 4], price, |contract| {
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the owner debits are a TokenMultiset
+    // of U256 token amounts (D1). The helper narrows the small test debits to the u64
+    // ResourceMultiset of its callers.
+    // with_priced_contract(1_000_000, [1; 4], price, |contract| {
+    let debits = with_priced_contract(1_000_000, [1; 4], price, |contract| {
         contract
             .check_operation_journal_with_owners(
                 recording.session,
@@ -1861,9 +1900,27 @@ fn fold_debits(
             .owner()
             .expect("an owner fold")
             .ledger()
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the helper narrows the small U256
+    // test debits to the u64 ResourceMultiset of its callers.
+    //         .debits()
+    //         .clone()
+    // })
+    // }
             .debits()
             .clone()
-    })
+    });
+    ResourceMultiset(
+        debits
+            .0
+            .into_iter()
+            .map(|(custody, debit)| {
+                (
+                    custody,
+                    u64::try_from(exact(debit)).expect("a small test debit"),
+                )
+            })
+            .collect(),
+    )
 }
 
 fn integers(
@@ -2112,7 +2169,12 @@ async fn a_peek_records_its_restoration_and_the_journal_folds() {
             .expect("the sender is listed");
         assert_eq!(
             fold.ledger().debits().get(&sender),
-            FUNDED - remaining,
+            // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the remaining budget and the
+            // debits are U256 token amounts (D1); U256 has no `-`, so the bill is a checked
+            // difference. It was: `FUNDED - remaining,`
+            U256::from_u64(FUNDED)
+                .checked_sub(remaining)
+                .expect("the purse covers its draws"),
             "the run bills every draw from the purse of the sender"
         );
     });

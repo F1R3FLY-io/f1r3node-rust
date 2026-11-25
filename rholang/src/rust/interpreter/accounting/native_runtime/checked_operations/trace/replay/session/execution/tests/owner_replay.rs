@@ -15,8 +15,13 @@ use models::rhoapi::CostSignature;
 use rspace_plus_plus::rspace::internal::Datum;
 use rspace_plus_plus::rspace::rspace_interface::RSpaceOperationCompletion;
 use rspace_plus_plus::rspace::trace::event::{Event, Produce};
+// Added by the dev merge of 2026-11-18 (DR-138 item 22): dev's token amount.
+use shared::rust::u256::U256;
 
 use super::*;
+// Added by the dev merge of 2026-11-18 (DR-138 item 22): the 32-byte stored price and the BigInt
+// value of a U256 amount.
+use crate::rust::interpreter::accounting::authority::stored_price_bytes;
 use crate::rust::interpreter::accounting::authority::{
     cost_signature_to_sig, sig_to_cost_signature,
 };
@@ -28,6 +33,7 @@ use crate::rust::interpreter::accounting::native_runtime::{
 use crate::rust::interpreter::accounting::owner_funding::{
     OwnerFundingBinding, OwnerPurse, OwnerPurseSet, OwnerTable, OwnerTableEntry,
 };
+use crate::rust::interpreter::accounting::test_support::exact;
 use crate::rust::interpreter::accounting::Sig;
 use crate::rust::interpreter::compiler::normalizer::cost_accounting::sig::canon_ground;
 
@@ -89,7 +95,10 @@ fn binding(budgets: &[(&str, u64)]) -> Arc<OwnerFundingBinding> {
                 .map_or(FUNDED, |(_, budget)| *budget);
             (custody_of(&signature), OwnerTableEntry {
                 signature,
-                budget,
+                // Changed by the dev merge of 2026-11-18 (DR-138 item 22): a table budget is a U256
+                // token amount (D1); the helper keeps its u64 budgets and widens them. It was:
+                // `budget,`
+                budget: U256::from_u64(budget),
             })
         })
         .collect();
@@ -632,7 +641,9 @@ async fn a_matched_comm_leaves_its_transferee_funded() {
     let mut entries: Vec<OwnerTableEntry> = recording.owner_table.to_vec();
     for entry in &mut entries {
         if entry.signature == named("w") {
-            entry.budget = 0;
+            // Changed by the dev merge of 2026-11-18 (DR-138 item 22): token amounts are U256 (D1),
+            // so the literal amounts widen. It was: `entry.budget = 0;`
+            entry.budget = U256::ZERO;
         }
     }
     recording.owner_table = entries.into();
@@ -688,7 +699,11 @@ async fn an_owner_refused_introduction_replays_as_a_skip() {
         .filter(|attempt| {
             attempt.observation.kind == AuthorityByteEventKind::ProduceIntroduction
                 && attempt.observation.authority.regions.iter().any(|region| {
-                    region.signature == Some(named("owner")) && region.price == STORE_PRICE
+                    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): a region price is
+                    // stored as 32 big-endian bytes (D4); the u64 store price widens. It was:
+                    // `region.signature == Some(named("owner")) && region.price == STORE_PRICE`
+                    region.signature == Some(named("owner"))
+                        && region.price == stored_price_bytes(U256::from_u64(STORE_PRICE))
                 })
         })
         .map(|attempt| {
@@ -701,7 +716,16 @@ async fn an_owner_refused_introduction_replays_as_a_skip() {
         })
         .next()
         .expect("the owner introduces its send");
-    let comm_share = fold(&calibration, funded.as_ref()) - introduction;
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the owner debit is a U256 token
+    // amount (D1). U256 has no `-`, so the share is a checked difference, and the test narrows the
+    // small share to the u64 budget of its helper. It was: `let comm_share = fold(&calibration,
+    // funded.as_ref()) - introduction;`
+    let comm_share = u64::try_from(exact(
+        fold(&calibration, funded.as_ref())
+            .checked_sub(U256::from_u64(introduction))
+            .expect("the owner fold covers the introduction"),
+    ))
+    .expect("a small owner share");
     assert!(comm_share > 0 && introduction > 0);
 
     let calibrated = binding(&[("owner", comm_share)]);

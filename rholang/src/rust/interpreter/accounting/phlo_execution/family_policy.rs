@@ -1,4 +1,5 @@
 use std::cmp::Ordering;
+use std::num::NonZeroU64;
 
 use models::rust::phlo_obligation::PhloObligationKeyLimits;
 
@@ -21,7 +22,8 @@ pub struct PhloFundingRequirement<'a> {
 pub struct PhloFamilyFundingInput<'a> {
     pub sources: &'a [PhloFundingSource<'a>],
     pub outcomes: &'a [PhloFundingRequirement<'a>],
-    pub total_exposure_limit: u128,
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): a U256 (D1). It was a `u128`.
+    pub total_exposure_limit: U256,
     pub canonical_resource_cursor: usize,
     pub canonical_fee_cursor: usize,
 }
@@ -33,19 +35,23 @@ pub struct PhloFamilyFundingLimits {
     pub aggregate_key_bytes: usize,
 }
 
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the assignment cells, the holds
+// and the total held are U256 (D1). They were `u64`, `u64` and `u128`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PhloFamilyFundingSelection {
-    assignments: Vec<Vec<Vec<u64>>>,
-    source_holds: Vec<u64>,
-    total_held: u128,
+    assignments: Vec<Vec<Vec<U256>>>,
+    source_holds: Vec<U256>,
+    total_held: U256,
     canonical_outcome_positions: Vec<usize>,
     cursor_transitions: Vec<FundingOutcomeCursorTransition>,
 }
 
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the assignment cells and the holds
+// are U256 (D1). They were `u64`.
 #[derive(Clone, Copy, Debug)]
 pub struct PhloFamilyFundingProposal<'a> {
-    pub assignments: &'a [Vec<Vec<u64>>],
-    pub source_holds: &'a [u64],
+    pub assignments: &'a [Vec<Vec<U256>>],
+    pub source_holds: &'a [U256],
 }
 
 pub fn verify_phlo_funding_family(
@@ -122,9 +128,11 @@ impl PhloFamilyFundingSelection {
     pub fn cursor_transitions(&self) -> &[FundingOutcomeCursorTransition] {
         &self.cursor_transitions
     }
-    pub fn assignments(&self) -> &[Vec<Vec<u64>>] { &self.assignments }
-    pub fn source_holds(&self) -> &[u64] { &self.source_holds }
-    pub fn total_held(&self) -> u128 { self.total_held }
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): U256 amounts (D1). They were
+    // `u64`, `u64` and `u128`.
+    pub fn assignments(&self) -> &[Vec<Vec<U256>>] { &self.assignments }
+    pub fn source_holds(&self) -> &[U256] { &self.source_holds }
+    pub fn total_held(&self) -> U256 { self.total_held }
     pub fn canonical_outcome_positions(&self) -> &[usize] { &self.canonical_outcome_positions }
 }
 
@@ -146,11 +154,13 @@ fn vector<T: Clone>(count: usize, value: T) -> Result<Vec<T>, FundingSearchError
     filled_vec(count, value)
 }
 
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the unit amounts and the fee are
+// U256 REV amounts (D1); they were `u64`. The quantities stay `u64` counts (D2).
 struct PreparedOutcome<'a> {
     problem: CanonicalFundingProblem<'a>,
     quantities: Vec<u64>,
-    unit_amounts: Vec<u64>,
-    fee: u64,
+    unit_amounts: Vec<U256>,
+    fee: U256,
     fee_eligible: Vec<bool>,
 }
 
@@ -301,7 +311,9 @@ fn validate(
                 .obligations
                 .amounts()
                 .first()
-                .is_none_or(|fee| *fee > 1)
+                // Changed by the dev merge of 2026-11-18 (DR-138 item 22): compared with U256::ONE.
+                // It was compared with the literal 1.
+                .is_none_or(|fee| *fee > U256::ONE)
         {
             return Err(FundingSearchError::InvalidResult.into());
         }
@@ -326,9 +338,11 @@ pub fn select_phlo_funding_family(
         obligation_cap: limits.funding.obligations,
     };
     let mut source_keys = vector(n, &[][..])?;
-    let mut debit_caps = vector(n, 0_u64)?;
-    let mut capacities = vector(n, 0_u64)?;
-    let mut exposures = vector(n, 0_u64)?;
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the caps, capacities and
+    // exposures are U256 (D1). They started at the `u64` 0.
+    let mut debit_caps = vector(n, U256::ZERO)?;
+    let mut capacities = vector(n, U256::ZERO)?;
+    let mut exposures = vector(n, U256::ZERO)?;
     for (i, source) in input.sources.iter().enumerate() {
         source_keys[i] = source.custody;
         debit_caps[i] = source.capacity.min(source.debit_limit);
@@ -371,8 +385,27 @@ pub fn select_phlo_funding_family(
             search,
         )?;
         let mut fee_eligible = vector(n, false)?;
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the unit amount is the exact
+        // U256 quotient of the amount by the `u64` quantity; a zero quantity or a nonzero
+        // remainder still returns InvalidResult (D1). It was:
+        // let mut quantities = vector(m, 0_u64)?;
+        // let mut unit_amounts = vector(m, 0_u64)?;
+        // for (index, original) in problem
+        //     .original_obligation_positions()
+        //     .iter()
+        //     .copied()
+        //     .enumerate()
+        // {
+        //     let quantity = case.obligations.quantities()[original + 1];
+        //     let amount = case.obligations.amounts()[original + 1];
+        //     if quantity == 0 || amount % quantity != 0 {
+        //         return Err(FundingSearchError::InvalidResult.into());
+        //     }
+        //     quantities[index] = quantity;
+        //     unit_amounts[index] = amount / quantity;
+        // }
         let mut quantities = vector(m, 0_u64)?;
-        let mut unit_amounts = vector(m, 0_u64)?;
+        let mut unit_amounts = vector(m, U256::ZERO)?;
         for (index, original) in problem
             .original_obligation_positions()
             .iter()
@@ -381,11 +414,15 @@ pub fn select_phlo_funding_family(
         {
             let quantity = case.obligations.quantities()[original + 1];
             let amount = case.obligations.amounts()[original + 1];
-            if quantity == 0 || amount % quantity != 0 {
+            let Some(units) = NonZeroU64::new(quantity) else {
+                return Err(FundingSearchError::InvalidResult.into());
+            };
+            let (unit_amount, remainder) = amount.div_rem_u64(units);
+            if remainder != 0 {
                 return Err(FundingSearchError::InvalidResult.into());
             }
             quantities[index] = quantity;
-            unit_amounts[index] = amount / quantity;
+            unit_amounts[index] = unit_amount;
         }
         for (i, original) in problem
             .original_source_positions()
@@ -404,7 +441,9 @@ pub fn select_phlo_funding_family(
         });
     }
     let order = outcome_order(&prepared)?;
-    let mut common = vector(n, 0_u64)?;
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): U256 (D1). It started at the
+    // `u64` 0.
+    let mut common = vector(n, U256::ZERO)?;
     for (i, original) in prepared[0]
         .problem
         .original_source_positions()
@@ -422,7 +461,9 @@ pub fn select_phlo_funding_family(
         let case = &prepared[*index];
         outcomes.push(FundingOutcomeProblem {
             resources: case.problem.problem(),
-            unit_fee_eligible: (case.fee == 1).then_some(case.fee_eligible.as_slice()),
+            // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the unit fee is U256::ONE. It
+            // was the literal 1.
+            unit_fee_eligible: (case.fee == U256::ONE).then_some(case.fee_eligible.as_slice()),
         });
     }
     let mut groups = vector(k, 0_usize)?;
@@ -474,7 +515,9 @@ pub fn select_phlo_funding_family(
             .copied()
             .enumerate()
         {
-            assignments[original][source] = vector(m, 0_u64)?;
+            // Changed by the dev merge of 2026-11-18 (DR-138 item 22): U256 cells (D1). They started
+            // at the `u64` 0.
+            assignments[original][source] = vector(m, U256::ZERO)?;
             assignments[original][source][0] = allocation.fee_debits()[canonical];
             assignments[original][source][1..].copy_from_slice(&resources[source]);
         }
@@ -518,7 +561,9 @@ pub fn select_phlo_funding_family(
     {
         return Err(FundingSearchError::InvalidResult.into());
     }
-    let mut source_holds = filled_vec(n, 0_u64)?;
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): U256 holds (D1). They started at
+    // the `u64` 0.
+    let mut source_holds = filled_vec(n, U256::ZERO)?;
     source_holds.copy_from_slice(reservation.source_holds());
     Ok(Some(PhloFamilyFundingSelection {
         assignments,

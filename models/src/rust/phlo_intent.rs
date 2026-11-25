@@ -1,25 +1,41 @@
 use std::collections::BTreeSet;
 
+use shared::rust::u256::U256;
 use thiserror::Error;
 
 use super::phlo_controls::{PhloControlsLimits, PhloControlsV1, PhloControlsWireError};
 use super::phlo_source::{PhloSourceError, PhloSourceLimits, PhloSourcePolicyV1};
 use super::phlo_wire::{PhloWireDecoder, PhloWireEncoder, PhloWireError, PhloWireLimits};
 
-pub const PHLO_FUNDING_INTENT_V1_DOMAIN: &[u8] = b"f1r3node:phlo-funding-intent:v1";
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the total exposure is a dev token
+// amount, a 32-byte word, so the base record takes a new domain. The strings ":v1" (this record
+// before), ":v2" (the retired V2 intent) and ":v3" (the V3 intent that carries this record) are
+// taken, so the base record uses a sub-label of the V3 intent. It was:
+// pub const PHLO_FUNDING_INTENT_V1_DOMAIN: &[u8] = b"f1r3node:phlo-funding-intent:v1";
+pub const PHLO_FUNDING_INTENT_BASE_V3_DOMAIN: &[u8] = b"f1r3node:phlo-funding-intent:base:v3";
 
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the module holds the V3 intent,
+// which replaces V2 in place (decision 2, lead decision L4); the file keeps its name.
+// PhloFundingIntentVersioned is retired. The re-export was:
+// pub use v2::{
+//     quote_evidence_commitment, PhloConversionCompositionV2, PhloFundingGrantUseV2,
+//     PhloFundingIntentV2, PhloFundingIntentV2Error, PhloFundingIntentV2Limits,
+//     PhloFundingIntentVersioned, PHLO_FUNDING_INTENT_V2_DOMAIN, PHLO_QUOTE_EVIDENCE_V2_DOMAIN,
+// };
 mod v2;
 pub use v2::{
-    quote_evidence_commitment, PhloConversionCompositionV2, PhloFundingGrantUseV2,
-    PhloFundingIntentV2, PhloFundingIntentV2Error, PhloFundingIntentV2Limits,
-    PhloFundingIntentVersioned, PHLO_FUNDING_INTENT_V2_DOMAIN, PHLO_QUOTE_EVIDENCE_V2_DOMAIN,
+    quote_evidence_commitment, PhloConversionCompositionV3, PhloFundingGrantUseV3,
+    PhloFundingIntentV3, PhloFundingIntentV3Error, PhloFundingIntentV3Limits,
+    PHLO_FUNDING_INTENT_V3_DOMAIN, PHLO_QUOTE_EVIDENCE_V2_DOMAIN,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PhloFundingIntentV1<'a> {
     pub controls: PhloControlsV1<'a>,
     pub schedule_commitment: [u8; 32],
-    pub total_exposure: u128,
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): was
+    // `pub total_exposure: u128,`.
+    pub total_exposure: U256,
     pub sources: Vec<PhloSourcePolicyV1<'a>>,
 }
 
@@ -102,7 +118,9 @@ impl<'a> PhloFundingIntentV1<'a> {
         let controls = self.controls.encode(limits.controls())?;
         let mut output = PhloWireEncoder::new(limits.wire);
         for field in [
-            PHLO_FUNDING_INTENT_V1_DOMAIN,
+            // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the domain was
+            // PHLO_FUNDING_INTENT_V1_DOMAIN, and the exposure is a 32-byte word (it was 16 bytes).
+            PHLO_FUNDING_INTENT_BASE_V3_DOMAIN,
             controls.as_slice(),
             &self.schedule_commitment,
             &self.total_exposure.to_be_bytes(),
@@ -118,12 +136,16 @@ impl<'a> PhloFundingIntentV1<'a> {
         limits: PhloFundingIntentLimits,
     ) -> Result<Self, PhloFundingIntentError> {
         let mut fields = PhloWireDecoder::new(input, limits.wire)?;
-        if fields.bytes()? != PHLO_FUNDING_INTENT_V1_DOMAIN {
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the domain was
+        // PHLO_FUNDING_INTENT_V1_DOMAIN.
+        if fields.bytes()? != PHLO_FUNDING_INTENT_BASE_V3_DOMAIN {
             return Err(PhloFundingIntentError::FormatDomain);
         }
         let control_bytes = fields.bytes()?;
         let schedule_commitment = fixed_field(&mut fields)?;
-        let total_exposure = u128::from_be_bytes(fixed_field(&mut fields)?);
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): was
+        // `let total_exposure = u128::from_be_bytes(fixed_field(&mut fields)?);`.
+        let total_exposure = U256::from_be_bytes(fixed_field(&mut fields)?);
         let source_bytes = fields.bytes()?;
         fields.finish()?;
         let controls = PhloControlsV1::decode(control_bytes, limits.controls())?;

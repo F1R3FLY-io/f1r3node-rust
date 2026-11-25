@@ -68,6 +68,7 @@ use proptest::prelude::*;
 use rspace_plus_plus::rspace::serializers::cold_store_decode::ColdStoreDecode;
 use serde::de::DeserializeOwned;
 use serde::Serialize;
+use shared::rust::u256::U256;
 
 mod record_corpus;
 use record_corpus as corpus;
@@ -696,7 +697,9 @@ fn cost_schema_fields_match_derived_bincode_decoder() {
             body: Some(Par::default()),
             signature: Some(compound),
             // Added by G3 (DR-135, S3b): the largest held price.
-            held_price: Some(u64::MAX),
+            // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the price is dev's 32-byte
+            // token amount; it was `Some(u64::MAX)`.
+            held_price: Some(U256::MAX.to_be_bytes().to_vec()),
         }],
         cost_stacks: vec![stack.clone()],
         ..Default::default()
@@ -866,28 +869,39 @@ fn record_decoder_decodes_prices_and_callers() {
         Some(corpus::unit_signature()),
         Some(corpus::compound_signature()),
     ];
-    let prices = [0_u64, 1, u64::MAX];
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): a price is a byte sequence, the
+    // 32-byte token amount, and the machine accepts any length as the derived decoder does, so the
+    // prices include an empty, a 31-byte and a 33-byte sequence. The prices were
+    // `[0_u64, 1, u64::MAX]`, and the callers' prices were 0 and 2.
+    let prices = [
+        U256::ZERO.to_be_bytes().to_vec(),
+        U256::ONE.to_be_bytes().to_vec(),
+        U256::MAX.to_be_bytes().to_vec(),
+        Vec::new(),
+        vec![0xA5; 31],
+        vec![0x5A; 33],
+    ];
     let callers = [
         None,
         Some(CostCaller {
             signature: None,
-            price: 0,
+            price: U256::ZERO.to_be_bytes().to_vec(),
         }),
         Some(CostCaller {
             signature: Some(corpus::compound_signature()),
-            price: 2,
+            price: U256::from_u64(2).to_be_bytes().to_vec(),
         }),
         Some(corpus::quoting_caller()),
     ];
     let mut regions = Vec::with_capacity(signatures.len() * prices.len() * callers.len());
     for signature in &signatures {
-        for price in prices {
+        for price in &prices {
             for caller in &callers {
                 let index = u8::try_from(regions.len()).expect("fewer than 256 regions");
                 regions.push(CostRegion {
                     instance_id: vec![index; 32],
                     signature: signature.clone(),
-                    price,
+                    price: price.clone(),
                     caller: caller.clone(),
                 });
             }
@@ -957,8 +971,12 @@ fn record_decoder_decodes_prices_and_callers() {
 /// caller. The caller's signature is `depth` compounds of one element around
 /// `Unit(true)`. It is built by hand, because the derived encoder recurses
 /// once for each level. The region's price is 5 and the caller's price is 9.
+/// (DR-138 item 22: each price is written as a byte sequence, a u64 length and
+/// the 32-byte token amount; it was one u64.)
 fn encoded_row_with_deep_caller(depth: usize) -> Vec<u8> {
-    let mut row = Vec::with_capacity(8 + 8 + 1 + 8 + 8 + 32 + 1 + 8 + 2 + depth * 13 + 6 + 8 + 1);
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): each price takes 8 + 32 bytes; the
+    // capacity was `8 + 8 + 1 + 8 + 8 + 32 + 1 + 8 + 2 + depth * 13 + 6 + 8 + 1`.
+    let mut row = Vec::with_capacity(8 + 8 + 1 + 8 + 8 + 32 + 1 + 40 + 2 + depth * 13 + 6 + 40 + 1);
     row.extend_from_slice(&0u64.to_le_bytes()); // pars: none
     row.extend_from_slice(&0u64.to_le_bytes()); // random_state: empty
     row.push(1); // cost_authority: Some
@@ -966,7 +984,10 @@ fn encoded_row_with_deep_caller(depth: usize) -> Vec<u8> {
     row.extend_from_slice(&32u64.to_le_bytes()); // instance_id: 32 bytes
     row.extend_from_slice(&[7; 32]);
     row.push(0); // signature: None
-    row.extend_from_slice(&5u64.to_le_bytes()); // price
+                 // Changed by the dev merge of 2026-11-18 (DR-138 item 22): was
+                 // `row.extend_from_slice(&5u64.to_le_bytes()); // price`.
+    row.extend_from_slice(&32u64.to_le_bytes()); // price: 32 bytes
+    row.extend_from_slice(&U256::from_u64(5).to_be_bytes());
     row.push(1); // caller: Some
     row.push(1); // caller.signature: Some
     for _ in 0..depth {
@@ -977,7 +998,10 @@ fn encoded_row_with_deep_caller(depth: usize) -> Vec<u8> {
     row.push(1); // Some(value)
     row.extend_from_slice(&CS_UNIT.to_le_bytes());
     row.push(1); // Unit(true)
-    row.extend_from_slice(&9u64.to_le_bytes()); // caller.price
+                 // Changed by the dev merge of 2026-11-18 (DR-138 item 22): was
+                 // `row.extend_from_slice(&9u64.to_le_bytes()); // caller.price`.
+    row.extend_from_slice(&32u64.to_le_bytes()); // caller.price: 32 bytes
+    row.extend_from_slice(&U256::from_u64(9).to_be_bytes());
     row.push(0); // cost_stack: None
     row
 }
@@ -992,9 +1016,19 @@ fn caller_depth_and_release(row: ListParWithRandom) -> usize {
         .regions;
     assert_eq!(regions.len(), 1, "one region");
     let region = regions.pop().expect("one region");
-    assert_eq!(region.price, 5, "the region price");
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the prices are 32-byte token
+    // amounts; they were compared with the integers 5 and 9.
+    assert_eq!(
+        region.price,
+        U256::from_u64(5).to_be_bytes().to_vec(),
+        "the region price"
+    );
     let caller = region.caller.expect("the region keeps its caller");
-    assert_eq!(caller.price, 9, "the caller price");
+    assert_eq!(
+        caller.price,
+        U256::from_u64(9).to_be_bytes().to_vec(),
+        "the caller price"
+    );
     let signature = caller.signature.expect("the caller keeps its signature");
     let mut depth = 0usize;
     let mut current = &signature;

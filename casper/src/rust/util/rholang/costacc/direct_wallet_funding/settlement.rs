@@ -10,6 +10,7 @@ use rholang::rust::interpreter::accounting::phlo_execution::{
 use rholang::rust::interpreter::rho_type::Extractor;
 use rholang::rust::interpreter::util::vault_address::VaultAddress;
 use rspace_plus_plus::rspace::history::Either;
+use shared::rust::u256::U256;
 
 use super::*;
 use crate::rust::errors::CasperError;
@@ -59,10 +60,16 @@ pub enum DirectWalletSettlementError {
 #[derive(Clone, Copy)]
 struct SettlementRow<'a> {
     custody: &'a [u8],
-    hold: i64,
-    acquisition: i64,
-    fee: i64,
-    refund: i64,
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the row holds the U256 amounts of
+    // the native capture. They were:
+    // hold: i64,
+    // acquisition: i64,
+    // fee: i64,
+    // refund: i64,
+    hold: U256,
+    acquisition: U256,
+    fee: U256,
+    refund: U256,
 }
 
 impl<'a> From<NativePhloSourceAmounts<'a>> for SettlementRow<'a> {
@@ -115,19 +122,32 @@ fn project_amounts<'a>(
         if key.as_slice() != *custody || row.custody != *custody || payer.custody_key != *key {
             return Err(DirectWalletSettlementError::CustodyMismatch);
         }
-        if row.hold < 0
-            || row.acquisition < 0
-            || row.fee < 0
-            || row.refund < 0
-            || row
-                .acquisition
-                .checked_add(row.fee)
-                .and_then(|n| n.checked_add(row.refund))
-                != Some(row.hold)
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): U256 amounts are never negative,
+        // so only the checked conservation check stays. It was:
+        // if row.hold < 0
+        //     || row.acquisition < 0
+        //     || row.fee < 0
+        //     || row.refund < 0
+        //     || row
+        //         .acquisition
+        //         .checked_add(row.fee)
+        //         .and_then(|n| n.checked_add(row.refund))
+        //         != Some(row.hold)
+        // {
+        //     return Err(DirectWalletSettlementError::InconsistentAmounts);
+        // }
+        // if row.hold == 0 {
+        //     continue;
+        // }
+        if row
+            .acquisition
+            .checked_add(row.fee)
+            .and_then(|n| n.checked_add(row.refund))
+            != Some(row.hold)
         {
             return Err(DirectWalletSettlementError::InconsistentAmounts);
         }
-        if row.hold == 0 {
+        if row.hold.is_zero() {
             continue;
         }
         let address = payer.address.to_base58();
@@ -137,8 +157,12 @@ fn project_amounts<'a>(
         result
             .settlements
             .push(VaultSettlement::new(address, row.acquisition, row.fee)?);
-        result.has_resource |= row.acquisition > 0;
-        result.has_fee |= row.fee > 0;
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): a positive amount is a nonzero
+        // U256 amount. It was:
+        // result.has_resource |= row.acquisition > 0;
+        // result.has_fee |= row.fee > 0;
+        result.has_resource |= !row.acquisition.is_zero();
+        result.has_fee |= !row.fee.is_zero();
     }
     Ok(result)
 }

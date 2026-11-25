@@ -28,8 +28,12 @@ impl ApplyPhloCostDeploy {
             amounts.fee_address,
             amounts.initial_rand,
         )?;
-        let has_resource = amounts.settlements.iter().any(|row| row.burn > 0);
-        let has_fee = amounts.settlements.iter().any(|row| row.fee > 0);
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): a contribution is positive when
+        // its U256 amount is not zero. It was:
+        // let has_resource = amounts.settlements.iter().any(|row| row.burn > 0);
+        // let has_fee = amounts.settlements.iter().any(|row| row.fee > 0);
+        let has_resource = amounts.settlements.iter().any(|row| !row.burn.is_zero());
+        let has_fee = amounts.settlements.iter().any(|row| !row.fee.is_zero());
         if resource.is_some() != has_resource || fee.is_some() != has_fee {
             return Err(CasperError::RuntimeError(
                 "cursor presence must match positive realized contributions".to_string(),
@@ -141,13 +145,25 @@ mod tests {
 
     use super::*;
 
-    fn amounts(burn: i64, fee: i64) -> ApplyCostDeploy {
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the burn and the fee are u64 seeds
+    // (they were i64) of U256 token amounts. It was:
+    // fn amounts(burn: i64, fee: i64) -> ApplyCostDeploy {
+    //     let address = VaultAddress::from_unforgeable(&models::rhoapi::GPrivate { id: vec![7; 32] })
+    //         .to_base58();
+    //     ApplyCostDeploy::new(
+    //         [7; 32],
+    //         vec![VaultAllocation::new(address.clone(), burn + fee + 1).unwrap()],
+    //         vec![VaultSettlement::new(address.clone(), burn, fee).unwrap()],
+    fn amounts(burn: u64, fee: u64) -> ApplyCostDeploy {
         let address = VaultAddress::from_unforgeable(&models::rhoapi::GPrivate { id: vec![7; 32] })
             .to_base58();
         ApplyCostDeploy::new(
             [7; 32],
-            vec![VaultAllocation::new(address.clone(), burn + fee + 1).unwrap()],
-            vec![VaultSettlement::new(address.clone(), burn, fee).unwrap()],
+            vec![VaultAllocation::new(address.clone(), U256::from_u64(burn + fee + 1)).unwrap()],
+            vec![
+                VaultSettlement::new(address.clone(), U256::from_u64(burn), U256::from_u64(fee))
+                    .unwrap(),
+            ],
             address,
             Blake2b512Random::create_from_bytes(&[7]),
         )
@@ -160,7 +176,9 @@ mod tests {
         fn cursor_transport_and_presence_match_contribution_invariants(
             payers in 1usize..1025, revision in 0i64..i64::MAX,
             position in any::<u16>(), next in any::<u16>(),
-            burn in 0i64..1000, fee in 0i64..1000,
+            // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the seeds are u64. It was:
+            // burn in 0i64..1000, fee in 0i64..1000,
+            burn in 0u64..1000, fee in 0u64..1000,
             resource_present in any::<bool>(), fee_present in any::<bool>(),
         ) {
             let count = NonZeroUsize::new(payers).unwrap();
@@ -213,7 +231,10 @@ mod tests {
         )
         .is_err());
         let mut malformed = amounts(0, 0);
-        malformed.allocations[0].amount = -1;
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the mutated reservation is the
+        // U256 zero, which the rebuilt request refuses; a U256 amount cannot be -1. It was:
+        // malformed.allocations[0].amount = -1;
+        malformed.allocations[0].amount = U256::ZERO;
         assert!(ApplyPhloCostDeploy::new(malformed, None, None, count).is_err());
         let mut malformed = amounts(0, 0);
         malformed.reservation_id.clear();

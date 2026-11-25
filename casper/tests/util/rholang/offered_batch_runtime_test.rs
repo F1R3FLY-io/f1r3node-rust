@@ -905,7 +905,8 @@ async fn h7_a_block_report_leaves_the_live_directory_unchanged() {
         .expect("the shared RSpace stores open");
     let reporter = reporting_casper::rho_reporter(
         &rspace_store,
-        &node.block_dag_storage,
+        // Changed by the dev merge of 2026-11-18 (DR-138): dev's reporter takes no DAG store.
+        // &node.block_dag_storage,
         node.runtime_manager.replay_lock(),
         ExternalServices::noop(),
     );

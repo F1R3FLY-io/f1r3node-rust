@@ -37,6 +37,7 @@ use models::rhoapi::{
 use models::rust::phlo_schedule::PhloScheduleV1;
 use models::rust::rholang::implicits::single_bundle;
 use prost::Message;
+use shared::rust::u256::U256;
 
 use super::{static_authority_plan, static_authority_signatures, SigKey};
 // Changed by G3 (DR-135): the estimate sizes the priced region of the run.
@@ -554,7 +555,31 @@ fn par_parts<'a>(par: &'a Par, children: &mut Vec<(u32, Subterm<'a>)>) -> Metric
             | Some(ConnectiveInstance::ConnOrBody(body)) => push_pars(children, 3, body.ps.iter()),
             Some(ConnectiveInstance::ConnNotBody(body)) => push_pars(children, 2, [body]),
             Some(ConnectiveInstance::VarRefBody(_)) => own.vars = own.vars.saturating_add(1),
-            Some(_) | None => {}
+            // Changed by the dev merge of 2026-11-18 (DR-138, P-EAPP): dev's
+            // fixed-point connective holds its scale as a process, which the
+            // walk must visit. The other new connectives are leaves.
+            // Some(_) | None => {}
+            Some(ConnectiveInstance::ConnFixedPointBody(body)) => {
+                push_pars(children, 3, body.scale.iter())
+            }
+            Some(
+                ConnectiveInstance::ConnBool(_)
+                | ConnectiveInstance::ConnInt(_)
+                | ConnectiveInstance::ConnString(_)
+                | ConnectiveInstance::ConnUri(_)
+                | ConnectiveInstance::ConnByteArray(_)
+                | ConnectiveInstance::ConnInt32(_)
+                | ConnectiveInstance::ConnUint64(_)
+                | ConnectiveInstance::ConnUint32(_)
+                | ConnectiveInstance::ConnUint16(_)
+                | ConnectiveInstance::ConnUint8(_)
+                | ConnectiveInstance::ConnFloat64(_)
+                | ConnectiveInstance::ConnFloat32(_)
+                | ConnectiveInstance::ConnBigInt(_)
+                | ConnectiveInstance::ConnBigRat(_)
+                | ConnectiveInstance::ConnType(_),
+            )
+            | None => {}
         }
     }
     for conditional in &par.conditionals {
@@ -663,6 +688,23 @@ fn expr_operands(expr: &Expr) -> Vec<(u32, Option<&Par>)> {
             .pathmap
             .as_ref()
             .map_or_else(Vec::new, |pathmap| each(4, &pathmap.ps)),
+        // Added by the dev merge of 2026-11-18 (DR-138, P-EAPP): dev's lambda
+        // terms. The body of a lambda and the codomain of a Pi sit under
+        // their binders, so a reader that needs scope uses the form's own
+        // `locally_free`.
+        ExprInstance::ELambdaBody(lambda) => vec![(3, lambda.body.as_ref())],
+        ExprInstance::EAppBody(app) => {
+            let mut slots = Vec::with_capacity(app.args.len().saturating_add(1));
+            slots.push((3, app.fun.as_ref()));
+            slots.extend(app.args.iter().map(|argument| (3, Some(argument))));
+            slots
+        }
+        ExprInstance::EPiBody(pi) => {
+            let mut slots = Vec::with_capacity(pi.param_types.len().saturating_add(1));
+            slots.extend(pi.param_types.iter().map(|param| (3, Some(param))));
+            slots.push((3, pi.codomain.as_ref()));
+            slots
+        }
     }
 }
 
@@ -724,6 +766,18 @@ fn expr_parts<'a>(expr: &'a Expr, own: &mut Metrics, children: &mut Vec<(u32, Su
                 add(own, pathmap.locally_free.len());
                 open(own, pathmap.remainder.is_some());
             }
+        }
+        // Added by the dev merge of 2026-11-18 (DR-138, P-EAPP): dev's lambda
+        // terms. The substitution shifts the environment once for the binders
+        // of a lambda and of a Pi (`substitute.rs`).
+        ExprInstance::ELambdaBody(lambda) => {
+            add(own, lambda.locally_free.len());
+            own.shifts = own.shifts.saturating_add(1);
+        }
+        ExprInstance::EAppBody(app) => add(own, app.locally_free.len()),
+        ExprInstance::EPiBody(pi) => {
+            add(own, pi.locally_free.len());
+            own.shifts = own.shifts.saturating_add(1);
         }
         ExprInstance::GBool(_)
         | ExprInstance::GInt(_)
@@ -1127,7 +1181,10 @@ pub(crate) struct Estimator<'e> {
     deploy_seal: Option<u64>,
     /// Added by G3 (DR-135): the price that every region of the run carries
     /// (R4). It sizes each region.
-    price: u64,
+    ///
+    /// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the price is a U256 (D1).
+    /// It was a `u64`.
+    price: U256,
     binders: Vec<Binder>,
     env: Env<Par>,
     /// Added by the second G1-4a fix (re-review HIGH-1): the peak binder count
@@ -1187,9 +1244,11 @@ impl<'e> Estimator<'e> {
     // Changed by G3 (DR-135): the estimator takes the price of the regions of
     // the run (R4).
     // pub(crate) fn new(funding: &Sig, core: &'e ReducerCore) -> Result<Self, InterpreterError> {
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the price is a U256 (D1).
+    // It was a `u64`.
     pub(crate) fn new(
         funding: &Sig,
-        price: u64,
+        price: U256,
         core: &'e ReducerCore,
     ) -> Result<Self, InterpreterError> {
         let deploy_signature = sig_to_cost_signature(funding)
@@ -1448,6 +1507,12 @@ impl<'e> Estimator<'e> {
             ExprInstance::EMethodBody(method) => self.names_fresh(&method.locally_free, 0),
             ExprInstance::EPathmapBody(pathmap) => self.names_fresh(&pathmap.locally_free, 0),
             ExprInstance::EZipperBody(zipper) => self.names_fresh(&zipper.locally_free, 0),
+            // Added by the dev merge of 2026-11-18 (DR-138, P-EAPP): dev's lambda
+            // terms name what their outer-scope `locally_free` names. Their
+            // operands would put the binders of a body or codomain at shift 0.
+            ExprInstance::ELambdaBody(lambda) => self.names_fresh(&lambda.locally_free, 0),
+            ExprInstance::EAppBody(app) => self.names_fresh(&app.locally_free, 0),
+            ExprInstance::EPiBody(pi) => self.names_fresh(&pi.locally_free, 0),
             ExprInstance::GBool(_)
             | ExprInstance::GInt(_)
             | ExprInstance::GString(_)
@@ -2025,6 +2090,19 @@ impl<'e> Estimator<'e> {
                     self.violate(IncompleteReason::MethodInProcessPosition)
                 }
                 Some(ExprInstance::EVarBody(_)) => {}
+                // Added by the dev merge of 2026-11-18 (DR-138, P-EAPP): the
+                // reducer runs only a variable or a method at the top level
+                // (`util/mod.rs:86-95`). A lambda form there is inert data, so
+                // rule X8 does not apply to it, and rule X3 does.
+                Some(
+                    ExprInstance::ELambdaBody(_)
+                    | ExprInstance::EAppBody(_)
+                    | ExprInstance::EPiBody(_),
+                ) => {
+                    if self.expr_names_fresh(expr) {
+                        self.violate(IncompleteReason::EscapingName);
+                    }
+                }
                 Some(_) | None => {
                     if self.expr_names_fresh(expr) {
                         self.violate(IncompleteReason::EscapingName);
@@ -2693,12 +2771,16 @@ impl SignatureUnitsMeter for EstimateUnits {
 /// Changed by G3 (DR-135): the region carries `price`, the price of every
 /// region of the run, so the length counts its varint (R4). A residue region
 /// has price 0 and is shorter, so the estimate stays an upper bound.
+///
+/// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the price is a U256 that every
+/// region stores as 32 bytes (D4), so the length counts those 32 bytes, and a residue region,
+/// whose zero price is also 32 bytes, has the same length. The estimate stays an upper bound.
 // fn region_field_bytes(signature: &CostSignature, discriminator: u32) -> Option<u64> {
 //     cost_region(signature, &[0; 32], discriminator)
 //         .ok()
 //         .and_then(|region| message_field_bytes(1, byte_count(region.encoded_len())).ok())
 // }
-fn region_field_bytes(signature: &CostSignature, discriminator: u32, price: u64) -> Option<u64> {
+fn region_field_bytes(signature: &CostSignature, discriminator: u32, price: U256) -> Option<u64> {
     priced_cost_region(signature, &[0; 32], discriminator, price)
         .ok()
         .and_then(|region| message_field_bytes(1, byte_count(region.encoded_len())).ok())
@@ -2817,6 +2899,10 @@ fn evaluated_operands(expr: &Expr) -> Option<Vec<&Par>> {
         | ExprInstance::EZipperBody(_)
         | ExprInstance::EMatchesBody(_)
         | ExprInstance::EMinusMinusBody(_) => None,
+        // Added by the dev merge of 2026-11-18 (DR-138, P-EAPP): dev's lambda
+        // terms are not among the forms with a known work limit (rule X4,
+        // DR-122). An application can do unbounded work.
+        ExprInstance::ELambdaBody(_) | ExprInstance::EAppBody(_) | ExprInstance::EPiBody(_) => None,
     }
 }
 
@@ -2928,6 +3014,10 @@ fn classify_expr(expr: &Expr, operands: &[Evaluated], env_weight: u64) -> Option
         | ExprInstance::EZipperBody(_)
         | ExprInstance::EMatchesBody(_)
         | ExprInstance::EMinusMinusBody(_) => None,
+        // Added by the dev merge of 2026-11-18 (DR-138, P-EAPP): dev's lambda
+        // terms are not among the forms with a known work limit (rule X4,
+        // DR-122).
+        ExprInstance::ELambdaBody(_) | ExprInstance::EAppBody(_) | ExprInstance::EPiBody(_) => None,
     }
 }
 

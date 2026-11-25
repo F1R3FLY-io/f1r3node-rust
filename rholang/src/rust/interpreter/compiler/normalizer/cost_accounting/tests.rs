@@ -342,3 +342,29 @@ fn signed_join_rejects_a_lollipop_clause_signature() {
         msg
     );
 }
+
+// Added by the dev merge of 2026-11-18 (DR-138, P-LIMIT): the pinned parser
+// reads a declared per-firing phlo limit `{% P %}[ s ; n ]` (Decision 127).
+// This node does not enforce firing limits yet, so the normalizer refuses
+// every signed term that declares one, at any depth.
+#[test]
+fn a_declared_firing_limit_fails_closed() {
+    for (source, declared) in [
+        (r#"{% Nil %}[ s ; 5000 ]"#, 5000),
+        (r#"{% @"r"!(42) %}[ a (*) b ; 1 ]"#, 1),
+        (r#"{% {% Nil %}[ t ; 7 ] %}[ s ]"#, 7),
+        (r#"new x in { {% x!(0) %}[ x ; 0 ] }"#, 0),
+    ] {
+        let error = Compiler::source_to_adt(source).expect_err("a declared limit is refused");
+        assert!(
+            matches!(
+                error,
+                crate::rust::interpreter::errors::InterpreterError::DeclaredFiringLimitUnsupported {
+                    limit
+                } if limit == declared
+            ),
+            "{source}: {error:?}"
+        );
+    }
+    Compiler::source_to_adt(r#"{% Nil %}[ s ]"#).expect("a signed term without a limit compiles");
+}

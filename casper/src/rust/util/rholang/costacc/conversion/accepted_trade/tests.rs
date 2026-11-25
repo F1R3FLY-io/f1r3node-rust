@@ -1,8 +1,13 @@
 use std::sync::Arc;
 
 use models::rust::phlo_controls::PhloControlsV1;
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the test intent is the V3 intent. It
+// was:
+// use models::rust::phlo_intent::{
+//     PhloConversionCompositionV2, PhloFundingIntentV1, PhloFundingIntentV2,
+// };
 use models::rust::phlo_intent::{
-    PhloConversionCompositionV2, PhloFundingIntentV1, PhloFundingIntentV2,
+    PhloConversionCompositionV3, PhloFundingIntentV1, PhloFundingIntentV3,
 };
 use models::rust::phlo_source::{PhloSourceLimits, PhloSourcePolicyV1};
 use rholang::rust::interpreter::external_services::ExternalServices;
@@ -10,6 +15,7 @@ use rholang::rust::interpreter::rho_runtime::RhoRuntime;
 use rspace_plus_plus::rspace::rspace::RSpaceStore;
 use rspace_plus_plus::rspace::shared::in_mem_key_value_store::InMemoryKeyValueStore;
 use shared::rust::store::key_value_typed_store_impl::KeyValueTypedStoreImpl;
+use shared::rust::u256::U256;
 
 use super::*;
 use crate::rust::rholang::runtime::RuntimeOps;
@@ -24,30 +30,40 @@ fn receipt() -> Receipt<'static> {
     }
 }
 
-fn intent() -> PhloFundingIntentV2<'static> {
-    let source = PhloSourcePolicyV1::new(b"purse-b", 10, 10, true, vec![], PhloSourceLimits {
-        wire: PhloWireLimits {
-            total_bytes: 1024,
-            field_bytes: 1024,
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the intent is the V3 intent (it was V2),
+// and its source caps, price ceiling, owner ceilings and exposure are U256 token amounts of the
+// same literals.
+fn intent() -> PhloFundingIntentV3<'static> {
+    let source = PhloSourcePolicyV1::new(
+        b"purse-b",
+        U256::from_u64(10),
+        U256::from_u64(10),
+        true,
+        vec![],
+        PhloSourceLimits {
+            wire: PhloWireLimits {
+                total_bytes: 1024,
+                field_bytes: 1024,
+            },
+            resource_permissions: 0,
+            authority_nodes: 0,
         },
-        resource_permissions: 0,
-        authority_nodes: 0,
-    })
+    )
     .unwrap();
-    PhloFundingIntentV2 {
+    PhloFundingIntentV3 {
         base: PhloFundingIntentV1 {
             controls: PhloControlsV1 {
                 limit: 10,
-                price_ceiling: 2,
-                required_owner_ceilings: vec![2],
+                price_ceiling: U256::from_u64(2),
+                required_owner_ceilings: vec![U256::from_u64(2)],
                 permitted_schedules: vec![],
             },
             schedule_commitment: [9; 32],
-            total_exposure: 10,
+            total_exposure: U256::from_u64(10),
             sources: vec![source],
         },
         grant_uses: vec![],
-        conversion: PhloConversionCompositionV2::SeparatePrior {
+        conversion: PhloConversionCompositionV3::SeparatePrior {
             accepted_trade: [7; 32],
             output_source_index: 0,
             output_asset: b"REV",

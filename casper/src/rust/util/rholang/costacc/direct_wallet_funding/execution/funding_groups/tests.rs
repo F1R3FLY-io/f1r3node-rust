@@ -17,21 +17,44 @@ fn identity(position: usize) -> [u8; 32] {
 
 /// A candidate that holds `holds` on its purses, with the supply of each purse
 /// from `supply`.
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the candidate holds the U256 of the
+// small test holds and supplies, which the tests keep as u128 amounts. It was:
+// fn candidate(
+//     position: usize,
+//     holds: &[(u8, u128)],
+//     supply: &BTreeMap<[u8; 32], u128>,
+// ) -> BatchCandidate {
+//     let holds: Vec<([u8; 32], u128)> = holds
+//         .iter()
+//         .map(|(byte, hold)| (purse(*byte), *hold))
+//         .collect();
+//     BatchCandidate {
+//         identity: identity(position),
+//         custodies: holds.iter().map(|(custody, _)| *custody).collect(),
+//         supply: holds
+//             .iter()
+//             .map(|(custody, _)| (*custody, supply.get(custody).copied().unwrap_or(0)))
+//             .collect(),
 fn candidate(
     position: usize,
     holds: &[(u8, u128)],
     supply: &BTreeMap<[u8; 32], u128>,
 ) -> BatchCandidate {
-    let holds: Vec<([u8; 32], u128)> = holds
+    let holds: Vec<([u8; 32], U256)> = holds
         .iter()
-        .map(|(byte, hold)| (purse(*byte), *hold))
+        .map(|(byte, hold)| (purse(*byte), U256::from_u128(*hold)))
         .collect();
     BatchCandidate {
         identity: identity(position),
         custodies: holds.iter().map(|(custody, _)| *custody).collect(),
         supply: holds
             .iter()
-            .map(|(custody, _)| (*custody, supply.get(custody).copied().unwrap_or(0)))
+            .map(|(custody, _)| {
+                (
+                    *custody,
+                    U256::from_u128(supply.get(custody).copied().unwrap_or(0)),
+                )
+            })
             .collect(),
         holds,
         grants: Vec::new(),
@@ -132,16 +155,19 @@ proptest! {
         }
     }
 
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the totals and the supplies are U256
+    // amounts, and a total is a checked U256 sum (they were u128).
     // NoOverdraft at R0: the accepted members of each group fit the supply of
     // every purse that they hold.
     #[test]
     fn accepted_groups_fit_their_supply(candidates in batch()) {
         let decision = decide_groups(&candidates).expect("a consistent batch decides");
-        let mut totals: BTreeMap<[u8; 32], u128> = BTreeMap::new();
-        let mut supply: BTreeMap<[u8; 32], u128> = BTreeMap::new();
+        let mut totals: BTreeMap<[u8; 32], U256> = BTreeMap::new();
+        let mut supply: BTreeMap<[u8; 32], U256> = BTreeMap::new();
         for member in &decision.accepted {
             for (custody, hold) in &candidates[*member].holds {
-                *totals.entry(*custody).or_insert(0) += *hold;
+                let total = totals.entry(*custody).or_insert(U256::ZERO);
+                *total = total.checked_add(*hold).expect("small holds never overflow");
             }
             supply.extend(candidates[*member].supply.iter().copied());
         }
@@ -172,6 +198,8 @@ proptest! {
         );
     }
 
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the expected sums are checked U256
+    // sums, and a positive hold is a nonzero U256 (they were u128).
     // The later holds of member i are the suffix sums of the holds of the
     // members after it, with zero sums left out.
     #[test]
@@ -180,11 +208,12 @@ proptest! {
         let later = later_holds(&candidates, &members).expect("small holds never overflow");
         prop_assert_eq!(later.len(), members.len());
         for (index, holds) in later.iter().enumerate() {
-            let mut expected: BTreeMap<[u8; 32], u128> = BTreeMap::new();
+            let mut expected: BTreeMap<[u8; 32], U256> = BTreeMap::new();
             for member in &members[index + 1..] {
                 for (custody, hold) in &candidates[*member].holds {
-                    if *hold > 0 {
-                        *expected.entry(*custody).or_insert(0) += *hold;
+                    if !hold.is_zero() {
+                        let total = expected.entry(*custody).or_insert(U256::ZERO);
+                        *total = total.checked_add(*hold).expect("small holds never overflow");
                     }
                 }
             }
@@ -217,6 +246,8 @@ proptest! {
         prop_assert_eq!(rerun, straddles || rolled_back);
     }
 
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): a positive hold is a nonzero U256
+    // (it was a u128 above 0).
     // Added by G3 (DR-135, S8): TruncationConsistency with owner purses. A
     // shipped prefix also runs again exactly when a dropped member holds a
     // positive hold on a purse that the owner table of a shipped member lists
@@ -249,13 +280,15 @@ proptest! {
         let rolled_back = rollbacks[..shipped].iter().any(|failed| *failed);
         let holds_owner_purse = dropped.iter().any(|member| {
             candidates[*member].holds.iter().any(|(held, hold)| {
-                *hold > 0 && owner_purses.iter().flatten().any(|owner| owner == held)
+                !hold.is_zero() && owner_purses.iter().flatten().any(|owner| owner == held)
             })
         });
         prop_assert_eq!(rerun, straddles || rolled_back || holds_owner_purse);
     }
 }
 
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the rejected holds and supply are the
+// U256 of the same literals.
 /// Over supply: two members hold 6 each on a purse with supply 10. Each fits
 /// alone, and the group does not, so both are rejected.
 #[test]
@@ -271,8 +304,8 @@ fn an_over_supply_group_is_rejected_entirely() {
     assert_eq!(decision.rejected[0].members, vec![0, 1]);
     assert_eq!(decision.rejected[0].cause, GroupRejection::Purse {
         purse: purse(1),
-        holds: 12,
-        supply: 10,
+        holds: U256::from_u64(12),
+        supply: U256::from_u64(10),
     });
     assert!(decision.rejected[0]
         .cause
@@ -280,6 +313,8 @@ fn an_over_supply_group_is_rejected_entirely() {
         .starts_with("insufficient phlogiston"));
 }
 
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the remaining supply is a U256 amount
+// and shrinks by a checked difference (it was a u128).
 /// Negative control (prefix admission): admitting members in order while they
 /// fit would admit the first member of the over-supply group and split it.
 /// The decision rejects the group as a whole.
@@ -290,7 +325,7 @@ fn prefix_admission_would_split_the_group_that_the_decision_keeps_whole() {
         candidate(0, &[(1, 6)], &supply),
         candidate(1, &[(1, 6)], &supply),
     ];
-    let mut remaining = 10u128;
+    let mut remaining = U256::from_u64(10);
     let prefix: Vec<usize> = candidates
         .iter()
         .enumerate()
@@ -298,7 +333,9 @@ fn prefix_admission_would_split_the_group_that_the_decision_keeps_whole() {
             let hold = candidate.holds[0].1;
             match hold <= remaining {
                 true => {
-                    remaining -= hold;
+                    remaining = remaining
+                        .checked_sub(hold)
+                        .expect("a hold that fits leaves the rest");
                     Some(position)
                 }
                 false => None,
@@ -326,6 +363,8 @@ fn an_independent_group_stays_accepted() {
     assert_eq!(decision.rejected[0].members, vec![0, 2]);
 }
 
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the draws, the rejected holds and the
+// remaining ceilings are the U256 of the same literals.
 /// O-8: two members draw one grant. Their holds must fit its remaining
 /// ceiling at R0, and both are rejected when they do not.
 #[test]
@@ -335,28 +374,30 @@ fn two_draws_on_one_grant_must_fit_its_remaining_ceiling() {
     let mut second = candidate(1, &[(2, 5)], &supply);
     first.grants = vec![GrantDraw {
         grant: b"grant".to_vec(),
-        hold: 5,
-        remaining: 9,
+        hold: U256::from_u64(5),
+        remaining: U256::from_u64(9),
     }];
     second.grants = vec![GrantDraw {
         grant: b"grant".to_vec(),
-        hold: 5,
-        remaining: 9,
+        hold: U256::from_u64(5),
+        remaining: U256::from_u64(9),
     }];
     let decision =
         decide_groups(&[first.clone(), second.clone()]).expect("a consistent batch decides");
     assert!(decision.accepted.is_empty());
     assert_eq!(decision.rejected[0].cause, GroupRejection::Grant {
         grant: b"grant".to_vec(),
-        holds: 10,
-        remaining: 9,
+        holds: U256::from_u64(10),
+        remaining: U256::from_u64(9),
     });
-    first.grants[0].remaining = 10;
-    second.grants[0].remaining = 10;
+    first.grants[0].remaining = U256::from_u64(10);
+    second.grants[0].remaining = U256::from_u64(10);
     let decision = decide_groups(&[first, second]).expect("a consistent batch decides");
     assert_eq!(decision.accepted, vec![0, 1]);
 }
 
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the draw is the U256 of the same
+// literals.
 /// O-8: a single draw on a grant is not checked here. The settlement of the
 /// draw checks its own remaining ceiling, as before G2.
 #[test]
@@ -365,8 +406,8 @@ fn a_single_grant_draw_is_not_checked_by_the_group() {
     let mut only = candidate(0, &[(1, 5)], &supply);
     only.grants = vec![GrantDraw {
         grant: b"grant".to_vec(),
-        hold: 50,
-        remaining: 9,
+        hold: U256::from_u64(50),
+        remaining: U256::from_u64(9),
     }];
     let decision = decide_groups(&[only]).expect("a consistent batch decides");
     assert_eq!(decision.accepted, vec![0]);

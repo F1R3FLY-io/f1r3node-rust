@@ -849,20 +849,20 @@ impl<A: std::fmt::Debug + serde::Serialize + ToMessage> Signed<A> {
         pk: PublicKey,
         sig: prost::bytes::Bytes,
         sig_algorithm: Box<dyn SignaturesAlg>,
-    ) -> Result<Option<Self>, String> {
-        let serialized_data = data.to_message().encode_to_vec();
-        let hash = Signed::<A>::signature_hash(&sig_algorithm.name(), serialized_data);
+    ) -> Option<Self> {
+        let signed = Self {
+            data,
+            pk,
+            sig,
+            sig_algorithm,
+        };
+        signed.verify().then_some(signed)
+    }
 
-        if sig_algorithm.verify(&hash, &sig, &pk.bytes) {
-            Ok(Some(Self {
-                data,
-                pk,
-                sig,
-                sig_algorithm,
-            }))
-        } else {
-            Ok(None)
-        }
+    pub fn verify(&self) -> bool {
+        let serialized_data = self.data.to_message().encode_to_vec();
+        let hash = Self::signature_hash(&self.sig_algorithm.name(), serialized_data);
+        self.sig_algorithm.verify(&hash, &self.sig, &self.pk.bytes)
     }
 
     pub fn signature_hash(sig_alg_name: &str, serialized_data: Vec<u8>) -> Vec<u8> {
@@ -1334,6 +1334,40 @@ mod signed_tests {
         }
     }
 
+    #[test]
+    fn verify_borrows_non_clone_data_and_uses_the_algorithm_hash() {
+        #[derive(Debug, serde::Serialize)]
+        struct NonCloneData(Vec<u8>);
+
+        impl ToMessage for NonCloneData {
+            type Type = TestData;
+
+            fn to_message(&self) -> Self::Type { test_data(&self.0) }
+
+            // Added by the dev merge of 2026-11-18 (DR-138): the branch's
+            // `ToMessage` also asks for the v6.1 envelope intent, which the
+            // other test messages give as their encoded bytes.
+            fn envelope_intent_v61(&self) -> Result<Vec<u8>, String> {
+                Ok(self.to_message().encode_to_vec())
+            }
+        }
+
+        let algorithms: Vec<Box<dyn SignaturesAlg>> =
+            vec![Box::new(Secp256k1), Box::new(Secp256k1Eth)];
+        for algorithm in algorithms {
+            let mut signed = Signed::create(
+                NonCloneData(b"payload".to_vec()),
+                algorithm,
+                PrivateKey::from_bytes(&[1; 32]),
+            )
+            .unwrap();
+            assert!(signed.verify());
+            assert!(signed.verify());
+            signed.data.0.push(0);
+            assert!(!signed.verify());
+        }
+    }
+
     fn alg() -> Box<dyn SignaturesAlg> { Box::new(Secp256k1) }
 
     #[test]
@@ -1349,8 +1383,7 @@ mod signed_tests {
             signed.pk.clone(),
             signed.sig.clone(),
             alg(),
-        )
-        .unwrap();
+        );
         assert_eq!(verified, Some(signed));
     }
 
@@ -1366,8 +1399,7 @@ mod signed_tests {
             signed.pk.clone(),
             prost::bytes::Bytes::from(tampered_sig),
             alg(),
-        )
-        .unwrap();
+        );
         assert_eq!(result, None);
 
         let result = Signed::from_signed_data(
@@ -1375,8 +1407,7 @@ mod signed_tests {
             signed.pk.clone(),
             signed.sig.clone(),
             alg(),
-        )
-        .unwrap();
+        );
         assert_eq!(result, None);
     }
 
@@ -1401,8 +1432,7 @@ mod signed_tests {
             unbound.pk.clone(),
             unbound.sig.clone(),
             alg(),
-        )
-        .unwrap();
+        );
         assert_eq!(verified, None);
     }
 

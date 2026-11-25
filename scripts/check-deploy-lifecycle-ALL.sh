@@ -89,7 +89,10 @@ echo "== [2/2] Rust purge unit (fail-soft) =="
 if command -v cargo >/dev/null 2>&1; then
   if cargo test -p casper --lib interpreter_util::backstop_tests >/tmp/dl_rust_admission.log 2>&1 \
        && grep -qE "test result: ok\. [1-9][0-9]* passed" /tmp/dl_rust_admission.log; then
-    pass "Rust admission-drop unit (canonical-won deploys blocked from re-proposal at admission; visible win blocks / later rejection reopens recovery)"
+    # Changed by the dev merge of 2026-11-18 (DR-138, c72818024): a visible win no
+    # longer suppresses the custody of the owner, so the check only detects it.
+    # pass "Rust admission-drop unit (canonical-won deploys blocked from re-proposal at admission; visible win blocks / later rejection reopens recovery)"
+    pass "Rust admission-drop unit (canonical-won deploys blocked from re-proposal at admission; the visible-win check detects a lower win and a later rejection reopens it)"
   else
     fail "Rust admission-drop unit failed (see /tmp/dl_rust_admission.log)"; tail -20 /tmp/dl_rust_admission.log | sed 's/^/      /'
   fi

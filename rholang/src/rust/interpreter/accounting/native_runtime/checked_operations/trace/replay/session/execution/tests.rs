@@ -51,7 +51,10 @@ fn extra_processes() -> Vec<Definition> {
                 let ctx = ctx.clone();
                 Box::pin(async move {
                     let call = crate::rust::interpreter::contract_call::ContractCall {
-                        space: ctx.space.clone(),
+                        // Changed by the dev merge of 2026-11-18 (DR-138): the reply
+                        // goes through the reducer's produce (dev PR #856), so the
+                        // call holds no space.
+                        // space: ctx.space.clone(),
                         dispatcher: ctx.dispatcher.clone(),
                     };
                     let (produce, _, _, values) = call.unapply(args).ok_or_else(|| {

@@ -14,19 +14,29 @@ fn policy(minimum: u64, version: u64, shard: &str) -> GenesisResourcePolicy {
         settlement_unit: b"atomic-REV",
         decimal_scale: 8,
         classes: vec![NativePhloDimension::Compute.resource_class(b"compute", 1)],
-        actual_price: 10,
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the schedule price is a U256
+        // token amount. It was:
+        // actual_price: 10,
+        actual_price: U256::from_u64(10),
         compatibility_rule: native_resource_compatibility_rule(),
     };
     GenesisResourcePolicy {
         genesis_root: vec![9; 32].into(),
         record: PhloGenesisPolicy::from_schedule(&schedule).unwrap(),
-        minimum_price: minimum,
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the genesis minimum is a U256
+        // token amount. It was:
+        // minimum_price: minimum,
+        minimum_price: U256::from_u64(minimum),
     }
 }
 
-fn shard_conf(minimum: i64, version: i64, shard: &str) -> CasperShardConf {
+// Changed by the dev merge of 2026-11-18 (DR-138, P-PRICE): the minimum price
+// is dev's `TokenAmount`.
+// fn shard_conf(minimum: i64, version: i64, shard: &str) -> CasperShardConf {
+fn shard_conf(minimum: u64, version: i64, shard: &str) -> CasperShardConf {
     CasperShardConf {
-        min_phlo_price: minimum,
+        // min_phlo_price: minimum,
+        min_phlo_price: shared::rust::token_amount::TokenAmount::from(minimum),
         casper_version: version,
         shard_name: shard.into(),
         ..CasperShardConf::new()
@@ -53,7 +63,10 @@ fn adoption_requires_the_authenticated_genesis_context() {
         .unwrap()
         .offered_funded_v6_active());
     for (minimum, version, shard) in [
-        (-1, 6, "root"),
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): a `TokenAmount` cannot be
+        // negative. The checks after this loop compare the first minimum above u64::MAX as a U256
+        // token amount instead. The pre-merge code was:
+        // (-1, 6, "root"),
         (11, 6, "root"),
         (10, -1, "root"),
         (10, 7, "root"),
@@ -63,6 +76,17 @@ fn adoption_requires_the_authenticated_genesis_context() {
             .adopt(&shard_conf(minimum, version, shard))
             .is_err());
     }
+    // Added by the dev merge of 2026-11-18 (DR-138 item 22): a minimum above u64::MAX is compared
+    // as a U256 token amount, not refused (CE-3). The shard minimum 2^64 differs from the genesis
+    // minimum 10, so that adoption fails as a mismatch, and a genesis minimum of 2^64 adopts it.
+    let mut beyond_u64 = shard_conf(10, 6, "root");
+    beyond_u64.min_phlo_price =
+        shared::rust::token_amount::TokenAmount::new(num_bigint::BigInt::from(u64::MAX) + 1)
+            .expect("2^64 is a token amount");
+    assert!(policy(10, 6, "root").adopt(&beyond_u64).is_err());
+    let mut wide = policy(10, 6, "root");
+    wide.minimum_price = U256::from_u128(1 << 64);
+    assert!(wide.adopt(&beyond_u64).is_ok());
 }
 
 #[test]
@@ -110,7 +134,10 @@ fn acquisition_terms_bind_policy_and_reject_changed_components() {
     assert!(adopted.check_acquisition_terms(&changed_bytes).is_err());
 
     changed = original.clone();
-    changed.actual_price = 25;
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the schedule price is a U256 token
+    // amount. It was:
+    // changed.actual_price = 25;
+    changed.actual_price = U256::from_u64(25);
     let repriced = changed.encode(PhloGenesisPolicy::LIMITS).unwrap();
     assert_eq!(
         adopted
@@ -118,7 +145,10 @@ fn acquisition_terms_bind_policy_and_reject_changed_components() {
             .unwrap()
             .schedule()
             .actual_price,
-        25
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the schedule price is a U256
+        // token amount. It was:
+        // 25
+        U256::from_u64(25)
     );
 }
 

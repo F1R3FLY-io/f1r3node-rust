@@ -104,6 +104,8 @@ async fn agreed_receipt(
 }
 
 /// Funds a fresh key with `amount` in one block and returns the key.
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the funded balance is a U256 token
+// amount, compared with the U256 of the u64 amount (it was compared with the u64).
 async fn funded_fresh_key(
     nodes: &mut [TestNode],
     genesis: &crate::util::genesis_builder::GenesisContext,
@@ -124,13 +126,15 @@ async fn funded_fresh_key(
     );
     assert_eq!(
         super::vault_balance(nodes, &block.body.state.post_state_hash, &vault_of(&fresh)).await,
-        amount
+        U256::from_u64(amount)
     );
     fresh
 }
 
 /// Two offers of one signer share its purse, so they form one group. Both
 /// settle in one block, in canonical order, and every node agrees.
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the charges are U256 token amounts,
+// checked with `is_zero` (they were compared with 0).
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_same_signer_pair_settles_in_one_block() {
     let genesis = super::offered_v6_genesis(3).await;
@@ -153,7 +157,7 @@ async fn a_same_signer_pair_settles_in_one_block() {
     assert!(block.body.deploys.iter().all(|deploy| !deploy.is_failed()));
     let first_receipt = agreed_receipt(&nodes, &first.deploy_id).await;
     let second_receipt = agreed_receipt(&nodes, &second.deploy_id).await;
-    assert!(first_receipt.rev_spent > 0 && second_receipt.rev_spent > 0);
+    assert!(!first_receipt.rev_spent.is_zero() && !second_receipt.rev_spent.is_zero());
 }
 
 /// Offers of different signers share no purse. Both settle in one block.
@@ -251,7 +255,10 @@ async fn an_over_supply_group_is_rejected_entirely_with_no_charge() {
 const DRAIN_SUPPLY: u64 = 3_000_000;
 /// The first member moves 1,500,000 out of the purse. Its limit of 700,000
 /// covers the transfer, and it holds 700,000 · 2 + 1 = 1,400,001.
-const DRAIN_AMOUNT: u64 = 1_500_000;
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the transfer amount is a U256 token
+// amount, because the transfer builder takes one. It was:
+// const DRAIN_AMOUNT: u64 = 1_500_000;
+const DRAIN_AMOUNT: U256 = U256::from_u64(1_500_000);
 const DRAIN_LIMIT: u64 = 700_000;
 /// The second member holds 500,000 · 2 + 1 = 1,000,001. The holds fit the
 /// supply together (2,400,002), so the group is accepted.
@@ -264,6 +271,9 @@ const LATER_LIMIT: u64 = 500_000;
 /// the later member the guard would hold (1,500,000 − 898,323 ≥ 0). The first
 /// draft used the amounts of the design example with a limit of 250,000,
 /// which the transfer exceeds, so the drain failed on its own limit.
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the charges and the balance are U256
+// token amounts: the drain's charge is checked with `is_zero` (it was compared with 0), and the
+// purse pays both charges by a checked U256 sum against the U256 of the supply (it was a u128 sum).
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_drain_into_a_later_hold_becomes_a_charged_user_failure() {
     let genesis = super::offered_v6_genesis(3).await;
@@ -313,15 +323,16 @@ async fn a_drain_into_a_later_hold_becomes_a_charged_user_failure() {
     let drain_receipt = agreed_receipt(&nodes, &drain.deploy_id).await;
     let later_receipt = agreed_receipt(&nodes, &later.deploy_id).await;
     assert!(
-        drain_receipt.rev_spent > 0,
+        !drain_receipt.rev_spent.is_zero(),
         "the rolled-back drain is charged"
     );
     let root = block.body.state.post_state_hash.clone();
     assert_eq!(
-        u128::from(super::vault_balance(&nodes, &root, &fresh_vault).await)
-            + drain_receipt.rev_spent
-            + later_receipt.rev_spent,
-        u128::from(DRAIN_SUPPLY),
+        super::vault_balance(&nodes, &root, &fresh_vault)
+            .await
+            .checked_add(drain_receipt.rev_spent)
+            .and_then(|sum| sum.checked_add(later_receipt.rev_spent)),
+        Some(U256::from_u64(DRAIN_SUPPLY)),
         "the drain moved nothing, and the purse paid both charges"
     );
     assert_eq!(

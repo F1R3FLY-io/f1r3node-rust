@@ -7,11 +7,11 @@ use crate::rhoapi::connective::ConnectiveInstance;
 use crate::rhoapi::expr::ExprInstance;
 use crate::rhoapi::var::VarInstance;
 use crate::rhoapi::{
-    Bundle, Connective, CostSignature, CostSignedTerm, CostStack, EAnd, EDiv, EEq, EGt, EGte,
-    EList, ELt, ELte, EMap, EMatches, EMethod, EMinus, EMinusMinus, EMod, EMult, ENeg, ENeq, ENot,
-    EOr, EPathMap, EPercentPercent, EPlus, EPlusPlus, ESet, ETuple, EVar, EZipper, Expr,
-    GBigRational, GFixedPoint, GUnforgeable, If, KeyValuePair, Match, MatchCase, New, Par, Receive,
-    ReceiveBind, Send, Var,
+    Bundle, ConnFixedPointBody, Connective, CostSignature, CostSignedTerm, CostStack, EAnd, EApp,
+    EDiv, EEq, EGt, EGte, ELambda, EList, ELt, ELte, EMap, EMatches, EMethod, EMinus, EMinusMinus,
+    EMod, EMult, ENeg, ENeq, ENot, EOr, EPathMap, EPercentPercent, EPi, EPlus, EPlusPlus, ESet,
+    ETuple, EVar, EZipper, Expr, GBigRational, GFixedPoint, GUnforgeable, If, KeyValuePair, Match,
+    MatchCase, New, Par, Receive, ReceiveBind, Send, Var,
 };
 use crate::rust::rholang::sorter::par_sort_matcher::ParSortMatcher;
 use crate::rust::rholang::sorter::sortable::Sortable;
@@ -187,6 +187,18 @@ pub fn expr_child_pars<'t>(e: &'t Expr, out: &mut Vec<&'t Par>) {
             );
         }
 
+        ExprInstance::ELambdaBody(x) => {
+            out.push(x.body.as_ref().expect("body field on ELambda was None"))
+        }
+        ExprInstance::EAppBody(x) => {
+            out.push(x.fun.as_ref().expect("fun field on EApp was None"));
+            out.extend(x.args.iter());
+        }
+        ExprInstance::EPiBody(x) => {
+            out.extend(x.param_types.iter());
+            out.push(x.codomain.as_ref().expect("codomain field on EPi was None"));
+        }
+
         ExprInstance::EPathmapBody(x) => out.extend(x.ps.iter()),
         ExprInstance::EListBody(x) => out.extend(x.ps.iter()),
         ExprInstance::ETupleBody(x) => out.extend(x.ps.iter()),
@@ -218,12 +230,25 @@ pub fn connective_child_pars<'t>(c: &'t Connective, out: &mut Vec<&'t Par>) {
         Some(ConnectiveInstance::ConnAndBody(cb)) => out.extend(cb.ps.iter()),
         Some(ConnectiveInstance::ConnOrBody(cb)) => out.extend(cb.ps.iter()),
         Some(ConnectiveInstance::ConnNotBody(p)) => out.push(p),
+        Some(ConnectiveInstance::ConnFixedPointBody(body)) => {
+            out.push(body.scale.as_ref().unwrap_or_else(|| empty_par()))
+        }
         Some(ConnectiveInstance::VarRefBody(_))
         | Some(ConnectiveInstance::ConnBool(_))
         | Some(ConnectiveInstance::ConnInt(_))
         | Some(ConnectiveInstance::ConnString(_))
         | Some(ConnectiveInstance::ConnUri(_))
         | Some(ConnectiveInstance::ConnByteArray(_))
+        | Some(ConnectiveInstance::ConnInt32(_))
+        | Some(ConnectiveInstance::ConnUint64(_))
+        | Some(ConnectiveInstance::ConnUint32(_))
+        | Some(ConnectiveInstance::ConnUint16(_))
+        | Some(ConnectiveInstance::ConnUint8(_))
+        | Some(ConnectiveInstance::ConnFloat64(_))
+        | Some(ConnectiveInstance::ConnFloat32(_))
+        | Some(ConnectiveInstance::ConnBigInt(_))
+        | Some(ConnectiveInstance::ConnBigRat(_))
+        | Some(ConnectiveInstance::ConnType(_))
         | None => {}
     }
 }
@@ -708,10 +733,83 @@ pub fn combine_connective(c: &Connective, kids: Vec<ScoredTerm<Par>>) -> ScoredT
             ]),
         },
 
+        Some(ConnectiveInstance::ConnInt32(b)) => {
+            scored_simple(Score::CONNECTIVE_INT32, *b, ConnectiveInstance::ConnInt32)
+        }
+        Some(ConnectiveInstance::ConnUint64(b)) => {
+            scored_simple(Score::CONNECTIVE_UINT64, *b, ConnectiveInstance::ConnUint64)
+        }
+        Some(ConnectiveInstance::ConnUint32(b)) => {
+            scored_simple(Score::CONNECTIVE_UINT32, *b, ConnectiveInstance::ConnUint32)
+        }
+        Some(ConnectiveInstance::ConnUint16(b)) => {
+            scored_simple(Score::CONNECTIVE_UINT16, *b, ConnectiveInstance::ConnUint16)
+        }
+        Some(ConnectiveInstance::ConnUint8(b)) => {
+            scored_simple(Score::CONNECTIVE_UINT8, *b, ConnectiveInstance::ConnUint8)
+        }
+        Some(ConnectiveInstance::ConnFloat64(b)) => scored_simple(
+            Score::CONNECTIVE_FLOAT64,
+            *b,
+            ConnectiveInstance::ConnFloat64,
+        ),
+        Some(ConnectiveInstance::ConnFloat32(b)) => scored_simple(
+            Score::CONNECTIVE_FLOAT32,
+            *b,
+            ConnectiveInstance::ConnFloat32,
+        ),
+        Some(ConnectiveInstance::ConnBigInt(b)) => scored_simple(
+            Score::CONNECTIVE_BIG_INT,
+            *b,
+            ConnectiveInstance::ConnBigInt,
+        ),
+        Some(ConnectiveInstance::ConnBigRat(b)) => scored_simple(
+            Score::CONNECTIVE_BIG_RAT,
+            *b,
+            ConnectiveInstance::ConnBigRat,
+        ),
+
+        Some(ConnectiveInstance::ConnFixedPointBody(_)) => {
+            let mut kids = kids;
+            let scored_scale = kids
+                .pop()
+                .expect("combine_connective: ConnFixedPointBody has exactly one child");
+            ScoredTerm {
+                term: Connective {
+                    connective_instance: Some(ConnectiveInstance::ConnFixedPointBody(
+                        ConnFixedPointBody {
+                            scale: Some(scored_scale.term),
+                        },
+                    )),
+                },
+                score: Tree::<ScoreAtom>::create_node_from_i32(
+                    Score::CONNECTIVE_FIXED_POINT,
+                    vec![scored_scale.score],
+                ),
+            }
+        }
+
+        Some(ConnectiveInstance::ConnType(b)) => {
+            scored_simple(Score::CONNECTIVE_TYPE, *b, ConnectiveInstance::ConnType)
+        }
+
         None => ScoredTerm {
             term: Connective::default(),
             score: Tree::<ScoreAtom>::create_leaf_from_i64(Score::ABSENT as i64),
         },
+    }
+}
+
+fn scored_simple(
+    score: i32,
+    bit: bool,
+    build: fn(bool) -> ConnectiveInstance,
+) -> ScoredTerm<Connective> {
+    ScoredTerm {
+        term: Connective {
+            connective_instance: Some(build(bit)),
+        },
+        score: Tree::<ScoreAtom>::create_node_from_i64s(vec![score as i64, flag_score(bit)]),
     }
 }
 
@@ -821,6 +919,77 @@ fn combine_evar(ev: &EVar) -> ScoredTerm<Expr> {
             v: Some(sorted_var.term),
         }),
         Tree::<ScoreAtom>::create_node_from_i32(Score::EVAR, vec![sorted_var.score]),
+    )
+}
+
+#[inline(never)]
+fn combine_elambda(el: &ELambda, kids: Vec<ScoredTerm<Par>>) -> ScoredTerm<Expr> {
+    let sorted_body = one(kids);
+    construct_expr(
+        ExprInstance::ELambdaBody(ELambda {
+            bind_count: el.bind_count,
+            body: Some(sorted_body.term),
+            locally_free: el.locally_free.clone(),
+            connective_used: el.connective_used,
+        }),
+        Tree::Node(vec![
+            Tree::<ScoreAtom>::create_leaf_from_i64(Score::ELAMBDA as i64),
+            Tree::<ScoreAtom>::create_leaf_from_i64(el.bind_count as i64),
+            sorted_body.score,
+            Tree::<ScoreAtom>::create_leaf_from_i64(flag_score(el.connective_used)),
+        ]),
+    )
+}
+
+#[inline(never)]
+fn combine_eapp(ea: &EApp, kids: Vec<ScoredTerm<Par>>) -> ScoredTerm<Expr> {
+    let mut kids = kids.into_iter();
+    let sorted_fun = kids
+        .next()
+        .expect("combine_eapp: EApp has a function child");
+    let (args, arg_scores) = split_scored_terms(kids.collect());
+    let mut score = Vec::with_capacity(arg_scores.len() + 3);
+    score.push(Tree::<ScoreAtom>::create_leaf_from_i64(Score::EAPP as i64));
+    score.push(sorted_fun.score);
+    score.extend(arg_scores);
+    score.push(Tree::<ScoreAtom>::create_leaf_from_i64(flag_score(
+        ea.connective_used,
+    )));
+    construct_expr(
+        ExprInstance::EAppBody(EApp {
+            fun: Some(sorted_fun.term),
+            args,
+            locally_free: ea.locally_free.clone(),
+            connective_used: ea.connective_used,
+        }),
+        Tree::Node(score),
+    )
+}
+
+#[inline(never)]
+fn combine_epi(ep: &EPi, kids: Vec<ScoredTerm<Par>>) -> ScoredTerm<Expr> {
+    let mut kids = kids;
+    let sorted_codomain = kids.pop().expect("combine_epi: EPi has a codomain child");
+    let (param_types, param_scores) = split_scored_terms(kids);
+    let mut score = Vec::with_capacity(param_scores.len() + 4);
+    score.push(Tree::<ScoreAtom>::create_leaf_from_i64(Score::EPI as i64));
+    score.push(Tree::<ScoreAtom>::create_leaf_from_i64(
+        ep.bind_count as i64,
+    ));
+    score.extend(param_scores);
+    score.push(sorted_codomain.score);
+    score.push(Tree::<ScoreAtom>::create_leaf_from_i64(flag_score(
+        ep.connective_used,
+    )));
+    construct_expr(
+        ExprInstance::EPiBody(EPi {
+            bind_count: ep.bind_count,
+            param_types,
+            codomain: Some(sorted_codomain.term),
+            locally_free: ep.locally_free.clone(),
+            connective_used: ep.connective_used,
+        }),
+        Tree::Node(score),
     )
 }
 
@@ -1090,6 +1259,10 @@ pub fn combine_expr(e: &Expr, kids: Vec<ScoredTerm<Par>>) -> ScoredTerm<Expr> {
             ExprInstance::ETupleBody(tuple) => combine_etuple(tuple, kids),
             ExprInstance::EZipperBody(zipper) => combine_ezipper(zipper, kids),
             ExprInstance::EMethodBody(em) => combine_emethod(em, kids),
+
+            ExprInstance::ELambdaBody(el) => combine_elambda(el, kids),
+            ExprInstance::EAppBody(ea) => combine_eapp(ea, kids),
+            ExprInstance::EPiBody(ep) => combine_epi(ep, kids),
 
             ExprInstance::EMapBody(emap) => combine_emap(emap),
             ExprInstance::ESetBody(eset) => combine_eset(eset),

@@ -58,6 +58,10 @@ new ret, rl(`rho:registry:lookup`), RevVaultCh, vaultCh, balanceCh in {
 const BALANCE_QUERY_PHLO_LIMIT: i64 = 4_000_000;
 
 // Reconstructs the unforgeable id of the first `new`-bound name of a deploy signed by DEFAULT_SEC.
+// Unchanged by the dev merge of 2026-11-18 (DR-138, P-SEED): dev derives a
+// body-only deploy's names with `Tools::deploy_name_rng` (its name seed, PR
+// #1025). An offered deploy seeds its names from its identity, so this
+// derivation stays.
 // Changed by DR-134 (DR-66 item 1): an offered deploy seeds its names from its
 // identity (`Tools::user_envelope_rng`).
 // fn calculate_unforgeable_name(timestamp: i64) -> String {
@@ -114,29 +118,53 @@ async fn rev_vault_balance(node: &mut TestNode, shard_id: &str, rev_address: &st
 async fn vault_issuance_test() {
     // Two known, valid rev addresses issued at genesis with distinct non-zero balances. Distinct
     // values make each per-address assertion load-bearing (a result cannot pass by symmetry).
-    // BALANCE_2 exceeds i64::MAX (10^30 base units): vault balances are BigInt.
     const REV_ADDRESS_1: &str = "1111LAd2PWaHsw84gxarNx99YVK2aZhCThhrPsWTV7cs1BPcvHftP";
-    const BALANCE_1: u128 = 777_000_000;
+    const BALANCE_1: u64 = 777_000_000;
     const REV_ADDRESS_2: &str = "1111La6tHaCtGjRiv4wkffbTAAjGyMsVhzSUNzQxH1jjZH9jtEi3M";
-    const BALANCE_2: u128 = 1_000_000_000_000_000_000_000_000_000_000;
-
-    let issued_vaults = vec![
-        Vault {
-            vault_address: VaultAddress::parse(REV_ADDRESS_1).expect("REV_ADDRESS_1 must be valid"),
-            initial_balance: BALANCE_1,
-        },
-        Vault {
-            vault_address: VaultAddress::parse(REV_ADDRESS_2).expect("REV_ADDRESS_2 must be valid"),
-            initial_balance: BALANCE_2,
-        },
-    ];
 
     // Build genesis whose vault set includes the two issued vaults alongside the default
     // validator/deployer vaults. Passing explicit parameters (rather than `with_vaults`) makes the
     // custom vault set part of the genesis-cache key, so this test never shares a cached genesis
     // with tests that build against the default vault set.
-    let (validator_key_pairs, genesis_vaults, mut genesis_params) =
-        GenesisBuilder::build_genesis_parameters_with_defaults(None, None);
+    // Changed by the dev merge of 2026-11-18 (DR-138): the offered genesis funds
+    // each default vault with OFFERED_TEST_VAULT_BALANCE (`offered_vaults`
+    // below), so the allocation that sets the second balance counts the funded
+    // balances.
+    // let (validator_key_pairs, genesis_vaults, mut genesis_params) =
+    //     GenesisBuilder::build_genesis_parameters_with_defaults(None, None);
+    let mut parameters = GenesisBuilder::build_genesis_parameters_with_defaults(None, None);
+    GenesisBuilder::apply_offered_v6(&mut parameters);
+    let (validator_key_pairs, genesis_vaults, mut genesis_params) = parameters;
+
+    // The second balance takes the whole allocation to exactly 2^256 - 1.
+    let allocated = genesis_params
+        .vaults
+        .iter()
+        .map(|vault| vault.initial_balance.as_bigint())
+        .chain(
+            genesis_params
+                .proof_of_stake
+                .validators
+                .iter()
+                .map(|validator| validator.stake.as_bigint()),
+        )
+        .sum::<num_bigint::BigInt>()
+        + BALANCE_1;
+    let balance_2 = shared::rust::token_amount::TokenAmount::new(
+        shared::rust::token_amount::TokenAmount::max().into_bigint() - allocated,
+    )
+    .unwrap();
+
+    let issued_vaults = vec![
+        Vault {
+            vault_address: VaultAddress::parse(REV_ADDRESS_1).expect("REV_ADDRESS_1 must be valid"),
+            initial_balance: BALANCE_1.into(),
+        },
+        Vault {
+            vault_address: VaultAddress::parse(REV_ADDRESS_2).expect("REV_ADDRESS_2 must be valid"),
+            initial_balance: balance_2,
+        },
+    ];
     genesis_params.vaults.extend(issued_vaults.clone());
 
     // Changed by DR-134 (DR-66 item 1): the offered genesis builder raises every
@@ -153,10 +181,17 @@ async fn vault_issuance_test() {
         .vaults
         .iter()
         .map(
-            |vault| match (issued_vaults.contains(vault), vault.initial_balance) {
-                (false, balance) if balance > 0 => Vault {
+            // Changed by the dev merge of 2026-11-18 (DR-138): a vault balance is
+            // dev's TokenAmount.
+            // |vault| match (issued_vaults.contains(vault), vault.initial_balance) {
+            //     (false, balance) if balance > 0 => Vault {
+            //         vault_address: vault.vault_address.clone(),
+            //         initial_balance: u128::from(OFFERED_TEST_VAULT_BALANCE),
+            //     },
+            |vault| match (issued_vaults.contains(vault), &vault.initial_balance) {
+                (false, balance) if !balance.is_zero() => Vault {
                     vault_address: vault.vault_address.clone(),
-                    initial_balance: u128::from(OFFERED_TEST_VAULT_BALANCE),
+                    initial_balance: OFFERED_TEST_VAULT_BALANCE.into(),
                 },
                 _ => vault.clone(),
             },

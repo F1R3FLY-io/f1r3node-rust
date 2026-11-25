@@ -28,6 +28,7 @@ use models::rhoapi::{CostAuthority, CostSignature, GPrivate, GUnforgeable, Par};
 use models::rust::rholang::implicits::concatenate_pars;
 use models::rust::rholang::sorter::par_sort_matcher::ParSortMatcher;
 use models::rust::rholang::sorter::sortable::Sortable;
+use shared::rust::u256::U256;
 
 use super::errors::InterpreterError;
 
@@ -181,7 +182,10 @@ pub struct RuntimeBudget {
     // Added by G3 (DR-135): the signed price of the running native execution.
     // Every region that the run creates carries it (R4). It is 0 outside
     // native execution. The accessor is in `owner_funding.rs`.
-    region_price: Arc<AtomicU64>,
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the price is a U256 in
+    // an ArcSwap, because an atomic integer cannot hold it (L3). Loads stay lock-free. It was
+    // `region_price: Arc<AtomicU64>`.
+    region_price: Arc<arc_swap::ArcSwap<U256>>,
     // Added by G3 (DR-135): the owner funding of the running native execution
     // (R11). Each fired body loads it without a lock. Without it every G3
     // hook keeps the behavior of dev. The accessor is in `owner_funding.rs`.
@@ -515,7 +519,9 @@ impl RuntimeBudget {
             comm_accounting_scopes: Arc::new(AtomicUsize::new(0)),
             authority_state: Arc::new(Mutex::new(AuthorityRuntimeState::default())),
             // Added by G3 (DR-135).
-            region_price: Arc::new(AtomicU64::new(0)),
+            // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the U256 cell (L3).
+            // It was `Arc::new(AtomicU64::new(0))`.
+            region_price: Arc::new(arc_swap::ArcSwap::from_pointee(U256::ZERO)),
             // Added by G3 (DR-135).
             owner_binding: Arc::new(arc_swap::ArcSwapOption::empty()),
         }
@@ -1963,7 +1969,9 @@ impl RuntimeBudget {
         }
         // Added by G3 (DR-135): a reset budget has no native price. A native
         // configuration sets it again.
-        self.region_price.store(0, Ordering::Release);
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the U256 cell (L3).
+        // self.region_price.store(0, Ordering::Release);
+        self.region_price.store(Arc::new(U256::ZERO));
         // Added by G3 (DR-135): nor an owner binding (R11).
         self.owner_binding.store(None);
         *cache = None;

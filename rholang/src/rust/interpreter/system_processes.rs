@@ -35,7 +35,9 @@ use super::accounting::RuntimeBudget;
 use super::contract_call::ContractCall;
 use super::dispatch::RhoDispatch;
 use super::errors::{illegal_argument_error, InterpreterError};
-use super::execution_space::ExecutionSpace;
+// Changed by the dev merge of 2026-11-18 (DR-138): dev removed the space
+// fields (a0b9aa6b7), so the type is unused here.
+// use super::execution_space::ExecutionSpace;
 use super::grpc_client_service::GrpcClientService;
 use super::ollama_service::{ChatMessage, SharedOllamaService};
 use super::openai_service::SharedOpenAIService;
@@ -461,6 +463,15 @@ impl FixedChannels {
     /// without tripping `eval_new`'s "No value set for URN" check,
     /// even before the real handler landed.
     pub fn fs_remove_dir() -> Par { byte_name(58) }
+
+    /// `rho:io:fs:native:1.0.0/mkdir` — directory creation.
+    /// Signature `(root, rel, mode: Int, parents: Bool, cmode)`.
+    /// `parents = true` mirrors Node.js `fs.mkdir(..., {recursive:
+    /// true})`: EEXIST on a directory is success, intermediate
+    /// parents are created automatically.  `parents = false`:
+    /// EEXIST is `FSERR_EXISTS`, missing parent is
+    /// `FSERR_NOT_FOUND`.  Verifying mutation; constant cost.
+    pub fn fs_mkdir() -> Par { byte_name(41) }
 }
 
 pub struct BodyRefs;
@@ -598,6 +609,10 @@ impl BodyRefs {
     /// 5.142 (URN swap from stub to `FsProcesses::fs_remove_dir`).
     /// See `FixedChannels::fs_remove_dir` above.
     pub const FS_REMOVE_DIR: i64 = 58;
+
+    /// `rho:io:fs:native:1.0.0/mkdir` body-ref.  Uses the free slot
+    /// at 41 (previously a gap between FS_OPEN=40 and FS_READ=42).
+    pub const FS_MKDIR: i64 = 41;
 }
 
 pub fn non_deterministic_ops() -> HashSet<i64> {
@@ -648,6 +663,7 @@ pub fn non_deterministic_ops() -> HashSet<i64> {
         BodyRefs::FS_ENTRIES_STREAM_OPEN,
         BodyRefs::FS_ENTRIES_STREAM_NEXT,
         BodyRefs::FS_ENTRIES_STREAM_CLOSE,
+        BodyRefs::FS_MKDIR,
     ])
 }
 
@@ -770,7 +786,9 @@ pub(crate) fn native_played_reply(name: &str, reply: Vec<Par>, cost: &RuntimeBud
 
 #[derive(Clone)]
 pub struct ProcessContext {
-    pub space: ExecutionSpace,
+    // Changed by the dev merge of 2026-11-18 (DR-138): dev removed the space
+    // (a0b9aa6b7), and system replies go through the reducer.
+    // pub space: ExecutionSpace,
     pub dispatcher: RhoDispatch,
     pub block_data: Arc<tokio::sync::RwLock<BlockData>>,
     pub invalid_blocks: InvalidBlocks,
@@ -786,7 +804,9 @@ pub struct ProcessContext {
 
 impl ProcessContext {
     pub fn create(
-        space: ExecutionSpace,
+        // Changed by the dev merge of 2026-11-18 (DR-138): dev removed the space
+        // (a0b9aa6b7), and system replies go through the reducer.
+        // space: ExecutionSpace,
         dispatcher: RhoDispatch,
         block_data: Arc<tokio::sync::RwLock<BlockData>>,
         invalid_blocks: InvalidBlocks,
@@ -799,7 +819,6 @@ impl ProcessContext {
         cost: RuntimeBudget,
     ) -> Self {
         ProcessContext {
-            space: space.clone(),
             dispatcher: dispatcher.clone(),
             block_data: block_data.clone(),
             invalid_blocks,
@@ -807,7 +826,6 @@ impl ProcessContext {
             urn_map: urn_map.clone(),
             system_processes: SystemProcesses::create(
                 dispatcher,
-                space,
                 block_data,
                 deploy_data,
                 urn_map,
@@ -1086,7 +1104,9 @@ impl DeployData {
 #[derive(Clone)]
 pub struct SystemProcesses {
     pub dispatcher: RhoDispatch,
-    pub space: ExecutionSpace,
+    // Changed by the dev merge of 2026-11-18 (DR-138): dev removed the space
+    // (a0b9aa6b7), and system replies go through the reducer.
+    // pub space: ExecutionSpace,
     pub block_data: Arc<tokio::sync::RwLock<BlockData>>,
     pub deploy_data: Arc<tokio::sync::RwLock<DeployData>>,
     /// Shared with `ProcessContext` and `DebruijnInterpreter`. The
@@ -1104,7 +1124,9 @@ pub struct SystemProcesses {
 impl SystemProcesses {
     fn create(
         dispatcher: RhoDispatch,
-        space: ExecutionSpace,
+        // Changed by the dev merge of 2026-11-18 (DR-138): dev removed the space
+        // (a0b9aa6b7), and system replies go through the reducer.
+        // space: ExecutionSpace,
         block_data: Arc<tokio::sync::RwLock<BlockData>>,
         deploy_data: Arc<tokio::sync::RwLock<DeployData>>,
         urn_map: Arc<HashMap<String, Par>>,
@@ -1115,7 +1137,6 @@ impl SystemProcesses {
     ) -> Self {
         SystemProcesses {
             dispatcher,
-            space,
             block_data,
             deploy_data,
             urn_map,
@@ -1129,7 +1150,6 @@ impl SystemProcesses {
 
     fn is_contract_call(&self) -> ContractCall {
         ContractCall {
-            space: self.space.clone(),
             dispatcher: self.dispatcher.clone(),
         }
     }
@@ -1957,6 +1977,8 @@ impl SystemProcesses {
             ));
         };
 
+        // Changed by the dev merge of 2026-11-18 (DR-138): the guard stays in
+        // this block, so it drops before `produce().await` (H16).
         let output = {
             let data = deploy_data.read().await;
             let authority = match &data.authority {
@@ -1972,9 +1994,25 @@ impl SystemProcesses {
                     unf_instance: Some(GAuthorityIdBody(authority.clone())),
                 },
             };
+            // Changed by the dev merge of 2026-11-18 (DR-138): dev's confinement
+            // fix (5be725254) makes the middle element the deployer's public key
+            // as a plain ByteArray. Observational uses (URN construction,
+            // replay-protection hashes in Registry.rho::insertSigned) want the
+            // raw bytes; the canonical way to obtain the deployer's authority is
+            // the `rho:system:deployerId` URN, which the deployer's own term binds
+            // at normalization time. Design N of the page-confinement plan
+            // (section 7.2) gives the bytes through the extractor of
+            // `rho:system:deployerId:ops` "pubKeyBytes", so a single-signer
+            // principal of key family 1 gives its key too, and a compound
+            // authority or another key family gives Nil.
+            let deployer =
+                RhoSingleCustodyId::unapply(&Par::default().with_unforgeables(vec![authority]))
+                    .map(RhoByteArray::create_par)
+                    .unwrap_or_default();
             vec![
                 Par::default().with_exprs(vec![RhoNumber::create_expr(data.timestamp)]),
-                Par::default().with_unforgeables(vec![authority]),
+                // Par::default().with_unforgeables(vec![authority]),
+                deployer,
                 RhoDeployId::create_par(data.deploy_id.clone()),
             ]
         };
@@ -3218,8 +3256,9 @@ mod body_refs_fs_tests {
             ("FS_WRITE", BodyRefs::FS_WRITE),
             ("FS_WRITE_AT", BodyRefs::FS_WRITE_AT),
             ("FS_REMOVE_DIR", BodyRefs::FS_REMOVE_DIR),
+            ("FS_MKDIR", BodyRefs::FS_MKDIR),
         ];
-        const EXPECTED_FS_BODY_REF_COUNT: usize = 28;
+        const EXPECTED_FS_BODY_REF_COUNT: usize = 29;
         assert_eq!(
             ENUMERATED_FS_BODY_REFS.len(),
             EXPECTED_FS_BODY_REF_COUNT,

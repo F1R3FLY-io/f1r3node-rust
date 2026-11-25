@@ -13,12 +13,18 @@ use crypto::rust::hash::blake2b256::Blake2b256;
 use models::rhoapi::cost_signature::Value;
 use models::rhoapi::{CostAuthority, CostRegion, CostSignature, CostSignatureCompound};
 use models::rust::rholang::sorter::cost_accounting_sorter::sort_signature;
-use num_bigint::BigUint;
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the BigInt oracle of the token-amount
+// tests (`exact`) replaces BigUint, because a U256 converts to a BigInt.
+// use num_bigint::BigUint;
+use num_bigint::BigInt;
 use proptest::prelude::*;
 use prost::Message;
 
 use super::*;
 use crate::rust::interpreter::accounting::authority::canonical_authority;
+// Added by the dev merge of 2026-11-18 (DR-138 item 22): the BigInt oracle and the token-range
+// generator of the U256 tests.
+use crate::rust::interpreter::accounting::test_support::{exact, token_amount};
 
 /// The first ground byte of a forgeable signature.
 const FORGEABLE: u8 = 0xF0;
@@ -104,9 +110,13 @@ fn binding(client: &[CostSignature], table: OwnerTable) -> OwnerFundingBinding {
 
 /// A view that lists `budgets` and records every purse that it answers.
 fn recording_view<'a>(
-    budgets: &'a BTreeMap<[u8; 32], u64>,
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the budgets are U256 token amounts (D1).
+    //     budgets: &'a BTreeMap<[u8; 32], u64>,
+    //     consulted: &'a RefCell<BTreeSet<[u8; 32]>>,
+    // ) -> impl Fn(&OwnerPurse) -> Option<u64> + 'a {
+    budgets: &'a BTreeMap<[u8; 32], U256>,
     consulted: &'a RefCell<BTreeSet<[u8; 32]>>,
-) -> impl Fn(&OwnerPurse) -> Option<u64> + 'a {
+) -> impl Fn(&OwnerPurse) -> Option<U256> + 'a {
     move |purse| {
         consulted.borrow_mut().insert(purse.custody);
         budgets.get(&purse.custody).copied()
@@ -118,7 +128,11 @@ fn single_share(purse: OwnerPurse, amount: u128) -> OwnerRegionShare {
         purses: Some(OwnerPurseSet::Single(purse)),
         units: 1,
         usage: u64::try_from(amount).unwrap_or(u64::MAX),
-        amount,
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): a share amount is an optional
+        // U256 token amount, None above the token maximum (D1); the helper keeps its u128 amount
+        // and widens it.
+        // amount,
+        amount: Some(U256::from_u128(amount)),
     }
 }
 
@@ -130,7 +144,11 @@ fn compound_share(vault: OwnerPurse, atoms: Vec<OwnerPurse>, amount: u128) -> Ow
             atoms: atoms.into(),
         }),
         usage: u64::try_from(amount).unwrap_or(u64::MAX),
-        amount,
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): a share amount is an optional
+        // U256 token amount, None above the token maximum (D1); the helper keeps its u128 amount
+        // and widens it.
+        // amount,
+        amount: Some(U256::from_u128(amount)),
     }
 }
 
@@ -142,12 +160,24 @@ fn charge(shares: Vec<OwnerRegionShare>) -> OwnerCharge {
     }
 }
 
-fn multiset(entries: &[([u8; 32], u64)]) -> ResourceMultiset<[u8; 32]> {
-    ResourceMultiset(
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the allocator draws U256 token amounts
+// into a TokenMultiset (D1); the helper keeps its u64 entries and widens them.
+// fn multiset(entries: &[([u8; 32], u64)]) -> ResourceMultiset<[u8; 32]> {
+//     ResourceMultiset(
+//         entries
+//             .iter()
+//             .copied()
+//             .filter(|(_, amount)| *amount > 0)
+//             .collect(),
+//     )
+// }
+fn multiset(entries: &[([u8; 32], u64)]) -> TokenMultiset<[u8; 32]> {
+    TokenMultiset(
         entries
             .iter()
             .copied()
             .filter(|(_, amount)| *amount > 0)
+            .map(|(custody, amount)| (custody, U256::from_u64(amount)))
             .collect(),
     )
 }
@@ -156,6 +186,8 @@ fn multiset(entries: &[([u8; 32], u64)]) -> ResourceMultiset<[u8; 32]> {
 /// share when it can, else each atom pays half when both can, else nothing.
 /// A repeated atom pays once for each occurrence. The charge of a compound
 /// region carries its leaf units and its atom purses.
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the budgets are U256 token amounts (D1),
+// so the views of the u64 budget tables of this test widen each budget.
 #[test]
 fn compound_owner_pays_by_vault_or_equal_shares() {
     let signature = compound(&[1, 2]);
@@ -170,7 +202,7 @@ fn compound_owner_pays_by_vault_or_equal_shares() {
         let budgets: BTreeMap<_, _> = budgets.iter().copied().collect();
         allocate(
             &share,
-            &|purse: &OwnerPurse| budgets.get(&purse.custody).copied(),
+            &|purse: &OwnerPurse| budgets.get(&purse.custody).copied().map(U256::from_u64),
             UnlistedRule::Strict,
             false,
             None,
@@ -205,7 +237,10 @@ fn compound_owner_pays_by_vault_or_equal_shares() {
     let run_doubled = |budget: u64| {
         allocate(
             &doubled,
-            &|purse: &OwnerPurse| (purse.custody == a.custody).then_some(budget),
+            // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the budget is a U256 token
+            // amount (D1); the closure keeps its u64 budget and widens it.
+            // &|purse: &OwnerPurse| (purse.custody == a.custody).then_some(budget),
+            &|purse: &OwnerPurse| (purse.custody == a.custody).then_some(U256::from_u64(budget)),
             UnlistedRule::Strict,
             false,
             None,
@@ -224,7 +259,7 @@ fn compound_owner_pays_by_vault_or_equal_shares() {
             [(vault.custody, 9), (a.custody, budget_of_a), (b.custody, 5)].into();
         allocate(
             &then_single,
-            &|purse: &OwnerPurse| budgets.get(&purse.custody).copied(),
+            &|purse: &OwnerPurse| budgets.get(&purse.custody).copied().map(U256::from_u64),
             UnlistedRule::Strict,
             false,
             None,
@@ -238,7 +273,11 @@ fn compound_owner_pays_by_vault_or_equal_shares() {
 
     // The charge of a region signed by the compound, at price 3 with usage 4.
     let binding = binding(&[], OwnerTable::empty(8));
-    let region = priced_cost_region(&signature, b"compound owner", 0, 3).expect("a region");
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): token amounts are U256 (D1), so the
+    // literal amounts widen. It was: `let region = priced_cost_region(&signature, b"compound
+    // owner", 0, 3).expect("a region");`
+    let region =
+        priced_cost_region(&signature, b"compound owner", 0, U256::from_u64(3)).expect("a region");
     let authority = canonical_authority(&CostAuthority {
         regions: vec![region],
     })
@@ -249,13 +288,16 @@ fn compound_owner_pays_by_vault_or_equal_shares() {
     assert_eq!(owned.shares.len(), 1);
     assert_eq!(owned.shares[0].units, 2);
     assert_eq!(owned.shares[0].usage, 4);
-    assert_eq!(owned.shares[0].amount, 12);
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the share amount is an optional U256
+    // token amount (D1).
+    // assert_eq!(owned.shares[0].amount, 12);
+    assert_eq!(owned.shares[0].amount, Some(U256::from_u64(12)));
     assert_eq!(owned.shares[0].purses, locate(&signature));
     let budgets: BTreeMap<_, _> = [(vault.custody, 11), (a.custody, 6), (b.custody, 6)].into();
     assert_eq!(
         allocate(
             &owned,
-            &|purse: &OwnerPurse| budgets.get(&purse.custody).copied(),
+            &|purse: &OwnerPurse| budgets.get(&purse.custody).copied().map(U256::from_u64),
             UnlistedRule::Strict,
             false,
             None,
@@ -271,7 +313,10 @@ fn compound_owner_pays_by_vault_or_equal_shares() {
 fn the_owner_table_and_its_notes_keep_their_order() {
     let entry = |budget: u64| OwnerTableEntry {
         signature: ground(1),
-        budget,
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): a table budget is a U256 token
+        // amount (D1); the closure keeps its u64 budget and widens it.
+        // budget,
+        budget: U256::from_u64(budget),
     };
     assert_eq!(
         OwnerTable::new(vec![([2; 32], entry(1)), ([1; 32], entry(1))], 4),
@@ -287,8 +332,12 @@ fn the_owner_table_and_its_notes_keep_their_order() {
     );
     let table = OwnerTable::new(vec![([1; 32], entry(5)), ([3; 32], entry(7))], 3)
         .expect("an ascending table within its room");
-    assert_eq!(table.budget(&[1; 32]), Some(5));
-    assert_eq!(table.budget(&[3; 32]), Some(7));
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): a table budget is a U256 token
+    // amount (D1).
+    // assert_eq!(table.budget(&[1; 32]), Some(5));
+    // assert_eq!(table.budget(&[3; 32]), Some(7));
+    assert_eq!(table.budget(&[1; 32]), Some(U256::from_u64(5)));
+    assert_eq!(table.budget(&[3; 32]), Some(U256::from_u64(7)));
     assert_eq!(table.budget(&[2; 32]), None);
     assert!(table.has_room());
     assert!(!OwnerTable::empty(0).has_room());
@@ -328,8 +377,19 @@ fn arb_signature() -> impl Strategy<Value = CostSignature> {
     ]
 }
 
-fn arb_price() -> impl Strategy<Value = u64> {
-    prop_oneof![Just(0_u64), Just(u64::MAX), 1_u64..1000, any::<u64>()]
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): prices are U256 token amounts (D1), so
+// the generator adds the token range to the old u64 cases.
+// fn arb_price() -> impl Strategy<Value = u64> {
+//     prop_oneof![Just(0_u64), Just(u64::MAX), 1_u64..1000, any::<u64>()]
+// }
+fn arb_price() -> impl Strategy<Value = U256> {
+    prop_oneof![
+        Just(U256::ZERO),
+        Just(U256::from_u64(u64::MAX)),
+        (1_u64..1000).prop_map(U256::from_u64),
+        any::<u64>().prop_map(U256::from_u64),
+        token_amount(),
+    ]
 }
 
 /// The leaf count of a test signature.
@@ -348,6 +408,9 @@ proptest! {
     /// order, and they sum to the owner usage times the region price. Unit
     /// and client regions have no share. A forgeable owner has a share with
     /// no purse.
+    /// (DR-138 item 22 corrected this text: an amount is a U256 token amount, and a share whose
+    /// product exceeds the token maximum has no amount, so the amounts sum to the products only
+    /// when each product fits.)
     #[test]
     fn owner_shares_sum_to_owner_usage_times_price(
         regions in prop::collection::vec((arb_signature(), arb_price()), 1..12),
@@ -370,7 +433,13 @@ proptest! {
         let usages = &usages[..authority.regions.len()];
         let owned = binding.owner_charge(&authority, usages).expect("an owner charge");
 
-        let mut expected_total = BigUint::from(0_u8);
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): an amount is a U256 token
+        // amount, None when the product of the usage and the price exceeds the token maximum (D1).
+        // The BigInt oracle computes each product, and the amounts sum to the products only when
+        // each product fits.
+        // let mut expected_total = BigUint::from(0_u8);
+        let mut expected_total = BigInt::from(0_u8);
+        let mut every_amount_fits = true;
         let mut expected_shares = Vec::new();
         for (region, usage) in authority.regions.iter().zip(usages) {
             let signature = region.signature.as_ref().expect("a signature");
@@ -383,8 +452,17 @@ proptest! {
                 continue;
             }
             prop_assert!(binding.is_owner_region(region).expect("a canonical region"));
-            let amount = u128::from(*usage) * u128::from(region.price);
-            expected_total += BigUint::from(amount);
+            // Changed by the dev merge of 2026-11-18 (DR-138 item 22): an amount is a U256 token
+            // amount, None when the product of the usage and the price exceeds the token maximum
+            // (D1). The BigInt oracle computes each product, and the amounts sum to the products
+            // only when each product fits.
+            // let amount = u128::from(*usage) * u128::from(region.price);
+            // expected_total += BigUint::from(amount);
+            let price = stored_price(&region.price).expect("a canonical region has a stored price");
+            let product = BigInt::from(*usage) * exact(price);
+            let amount = U256::try_from(&product).ok();
+            every_amount_fits &= amount.is_some();
+            expected_total += product;
             expected_shares.push(OwnerRegionShare {
                 purses: locate(signature),
                 units: leaves(signature),
@@ -392,7 +470,15 @@ proptest! {
                 amount,
             });
         }
-        prop_assert_eq!(owned.shares.iter().map(|share| BigUint::from(share.amount)).sum::<BigUint>(), expected_total);
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): an amount is a U256 token
+        // amount, None when the product of the usage and the price exceeds the token maximum (D1).
+        // The BigInt oracle computes each product, and the amounts sum to the products only when
+        // each product fits.
+        // prop_assert_eq!(owned.shares.iter().map(|share| BigUint::from(share.amount)).sum::<BigUint>(), expected_total);
+        prop_assert_eq!(
+            owned.shares.iter().map(|share| share.amount.map(exact)).sum::<Option<BigInt>>(),
+            every_amount_fits.then_some(expected_total)
+        );
         prop_assert_eq!(&owned.shares, &expected_shares);
         prop_assert_eq!(owned.transferee, None);
         prop_assert!(owned.restorations.is_empty());
@@ -407,30 +493,121 @@ proptest! {
     /// the share (Rule 3), else by every atom with one equal part for each
     /// occurrence (Rule 2), else not at all. Rule 2 never draws the vault, and
     /// a refused share draws nothing.
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the parts and the budgets are U256
+    // token amounts (D1), so the generators add the token range. A part times the units above the
+    // token maximum gives a share without an amount, which is refused. The share sets its amount
+    // directly, because the helper widens a u128 amount, and the allocation does not read the
+    // usage. The BigInt oracle checks the atom budgets and the draws. It was:
+    // #[test]
+    // fn compound_split_is_exact_and_all_or_nothing(
+    //     atom_bytes in prop::collection::vec(1_u8..5, 2..6),
+    //     part in prop_oneof![Just(0_u64), 1_u64..1000, Just(u64::MAX / 8)],
+    //     vault_slack in 0_u64..3,
+    //     vault_budget in prop_oneof![Just(0_u64), 0_u64..4000, Just(u64::MAX)],
+    //     atom_budgets in prop::collection::vec(prop_oneof![Just(0_u64), 0_u64..6000, Just(u64::MAX)], 4),
+    // ) {
+    //     let signature = compound(&atom_bytes);
+    //     let Some(OwnerPurseSet::Compound { vault, atoms }) = locate(&signature) else {
+    //         panic!("a compound of owner grounds has compound purses");
+    //     };
+    //     let units = atoms.len() as u128;
+    //     let amount = u128::from(part) * units;
+    //     let mut budgets: BTreeMap<[u8; 32], u64> = BTreeMap::new();
+    //     budgets.insert(vault.custody, if vault_slack == 0 {
+    //         u64::try_from(amount).unwrap_or(u64::MAX)
+    //     } else {
+    //         vault_budget
+    //     });
+    //     for (index, byte) in (1_u8..5).enumerate() {
+    //         budgets.insert([byte; 32], atom_budgets[index]);
+    //     }
+    //     let owned = charge(vec![compound_share(vault.clone(), atoms.to_vec(), amount)]);
+    //     let result = allocate(
+    //         &owned,
+    //         &|purse: &OwnerPurse| budgets.get(&purse.custody).copied(),
+    //         UnlistedRule::Strict,
+    //         false,
+    //         None,
+    //     );
+    //
+    //     let mut multiplicity: BTreeMap<[u8; 32], u128> = BTreeMap::new();
+    //     for atom in atoms.iter() {
+    //         *multiplicity.entry(atom.custody).or_insert(0) += 1;
+    //     }
+    //     let vault_pays = u128::from(budgets[&vault.custody]) >= amount;
+    //     let atoms_pay = multiplicity.iter().all(|(custody, count)| {
+    //         u128::from(budgets[custody]) >= u128::from(part) * count
+    //     });
+    //     let expected = if amount == 0 {
+    //         Ok(ResourceMultiset::default())
+    //     } else if vault_pays {
+    //         Ok(multiset(&[(vault.custody, u64::try_from(amount).expect("covered by a u64 budget"))]))
+    //     } else if atoms_pay {
+    //         Ok(ResourceMultiset(
+    //             multiplicity
+    //                 .iter()
+    //                 .map(|(custody, count)| {
+    //                     (*custody, u64::try_from(u128::from(part) * count).expect("covered by a u64 budget"))
+    //                 })
+    //                 .filter(|(_, amount)| *amount > 0)
+    //                 .collect(),
+    //         ))
+    //     } else {
+    //         Err(OwnerShortfall)
+    //     };
+    //     prop_assert_eq!(&result, &expected);
+    //     if let Ok(draws) = result {
+    //         prop_assert_eq!(draws.0.values().map(|amount| u128::from(*amount)).sum::<u128>(), amount);
+    //         if !vault_pays {
+    //             prop_assert_eq!(draws.get(&vault.custody), 0);
+    //         }
+    //     }
+    // }
     #[test]
     fn compound_split_is_exact_and_all_or_nothing(
         atom_bytes in prop::collection::vec(1_u8..5, 2..6),
-        part in prop_oneof![Just(0_u64), 1_u64..1000, Just(u64::MAX / 8)],
+        part in prop_oneof![
+            Just(U256::ZERO),
+            (1_u64..1000).prop_map(U256::from_u64),
+            Just(U256::from_u64(u64::MAX / 8)),
+            token_amount(),
+        ],
         vault_slack in 0_u64..3,
-        vault_budget in prop_oneof![Just(0_u64), 0_u64..4000, Just(u64::MAX)],
-        atom_budgets in prop::collection::vec(prop_oneof![Just(0_u64), 0_u64..6000, Just(u64::MAX)], 4),
+        vault_budget in prop_oneof![
+            Just(U256::ZERO),
+            (0_u64..4000).prop_map(U256::from_u64),
+            Just(U256::from_u64(u64::MAX)),
+            token_amount(),
+        ],
+        atom_budgets in prop::collection::vec(
+            prop_oneof![
+                Just(U256::ZERO),
+                (0_u64..6000).prop_map(U256::from_u64),
+                Just(U256::from_u64(u64::MAX)),
+                token_amount(),
+            ],
+            4,
+        ),
     ) {
         let signature = compound(&atom_bytes);
         let Some(OwnerPurseSet::Compound { vault, atoms }) = locate(&signature) else {
             panic!("a compound of owner grounds has compound purses");
         };
-        let units = atoms.len() as u128;
-        let amount = u128::from(part) * units;
-        let mut budgets: BTreeMap<[u8; 32], u64> = BTreeMap::new();
+        let units = atoms.len() as u64;
+        let amount = part.mul_u64(units);
+        let mut budgets: BTreeMap<[u8; 32], U256> = BTreeMap::new();
         budgets.insert(vault.custody, if vault_slack == 0 {
-            u64::try_from(amount).unwrap_or(u64::MAX)
+            amount.unwrap_or(U256::MAX)
         } else {
             vault_budget
         });
         for (index, byte) in (1_u8..5).enumerate() {
             budgets.insert([byte; 32], atom_budgets[index]);
         }
-        let owned = charge(vec![compound_share(vault.clone(), atoms.to_vec(), amount)]);
+        let owned = charge(vec![OwnerRegionShare {
+            amount,
+            ..compound_share(vault.clone(), atoms.to_vec(), 0)
+        }]);
         let result = allocate(
             &owned,
             &|purse: &OwnerPurse| budgets.get(&purse.custody).copied(),
@@ -439,36 +616,37 @@ proptest! {
             None,
         );
 
-        let mut multiplicity: BTreeMap<[u8; 32], u128> = BTreeMap::new();
+        let mut multiplicity: BTreeMap<[u8; 32], u64> = BTreeMap::new();
         for atom in atoms.iter() {
             *multiplicity.entry(atom.custody).or_insert(0) += 1;
         }
-        let vault_pays = u128::from(budgets[&vault.custody]) >= amount;
+        let vault_pays = amount.is_some_and(|amount| budgets[&vault.custody] >= amount);
         let atoms_pay = multiplicity.iter().all(|(custody, count)| {
-            u128::from(budgets[custody]) >= u128::from(part) * count
+            exact(budgets[custody]) >= exact(part) * BigInt::from(*count)
         });
-        let expected = if amount == 0 {
-            Ok(ResourceMultiset::default())
-        } else if vault_pays {
-            Ok(multiset(&[(vault.custody, u64::try_from(amount).expect("covered by a u64 budget"))]))
-        } else if atoms_pay {
-            Ok(ResourceMultiset(
+        let expected = match amount {
+            None => Err(OwnerShortfall),
+            Some(amount) if amount.is_zero() => Ok(TokenMultiset::default()),
+            Some(amount) if vault_pays => Ok(TokenMultiset(BTreeMap::from([(vault.custody, amount)]))),
+            Some(_) if atoms_pay => Ok(TokenMultiset(
                 multiplicity
                     .iter()
                     .map(|(custody, count)| {
-                        (*custody, u64::try_from(u128::from(part) * count).expect("covered by a u64 budget"))
+                        (*custody, part.mul_u64(*count).expect("an equal part of a token amount fits"))
                     })
-                    .filter(|(_, amount)| *amount > 0)
+                    .filter(|(_, amount)| !amount.is_zero())
                     .collect(),
-            ))
-        } else {
-            Err(OwnerShortfall)
+            )),
+            Some(_) => Err(OwnerShortfall),
         };
         prop_assert_eq!(&result, &expected);
         if let Ok(draws) = result {
-            prop_assert_eq!(draws.0.values().map(|amount| u128::from(*amount)).sum::<u128>(), amount);
+            prop_assert_eq!(
+                draws.0.values().map(|amount| exact(*amount)).sum::<BigInt>(),
+                exact(amount.expect("a granted share has an amount"))
+            );
             if !vault_pays {
-                prop_assert_eq!(draws.get(&vault.custody), 0);
+                prop_assert_eq!(draws.get(&vault.custody), U256::ZERO);
             }
         }
     }
@@ -487,13 +665,33 @@ fn arb_charge() -> impl Strategy<Value = OwnerCharge> {
             })
         }),
     ];
-    let share = (purse_set.clone(), prop_oneof![
-        Just(0_u64),
-        1_u64..200,
-        Just(u64::MAX / 4),
-        Just(u64::MAX)
-    ])
-        .prop_map(|(purses, part)| {
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): a share amount is an optional U256
+    // token amount (D1). A price of 1 gives the old amounts; token-range prices add amounts above
+    // the u64 maximum and products above the token maximum, which have no amount.
+    // let share = (purse_set.clone(), prop_oneof![
+    //     Just(0_u64),
+    //     1_u64..200,
+    //     Just(u64::MAX / 4),
+    //     Just(u64::MAX)
+    // ])
+    //     .prop_map(|(purses, part)| {
+    //         let units = match purses.as_ref() {
+    //             Some(OwnerPurseSet::Compound { atoms, .. }) => atoms.len() as u64,
+    //             _ => 1,
+    //         };
+    //         OwnerRegionShare {
+    //             purses,
+    //             units,
+    //             usage: part,
+    //             amount: u128::from(part) * u128::from(units),
+    //         }
+    //     });
+    let share = (
+        purse_set.clone(),
+        prop_oneof![Just(0_u64), 1_u64..200, Just(u64::MAX / 4), Just(u64::MAX)],
+        prop_oneof![Just(U256::ONE), token_amount()],
+    )
+        .prop_map(|(purses, part, price)| {
             let units = match purses.as_ref() {
                 Some(OwnerPurseSet::Compound { atoms, .. }) => atoms.len() as u64,
                 _ => 1,
@@ -502,7 +700,7 @@ fn arb_charge() -> impl Strategy<Value = OwnerCharge> {
                 purses,
                 units,
                 usage: part,
-                amount: u128::from(part) * u128::from(units),
+                amount: price.mul_u64(part).and_then(|amount| amount.mul_u64(units)),
             }
         });
     let shares = prop::collection::vec(share, 0..5);
@@ -531,10 +729,24 @@ fn arb_rule() -> impl Strategy<Value = UnlistedRule> {
 }
 
 /// The budgets of a listed subset of the purses `1..8`.
-fn arb_listed() -> impl Strategy<Value = BTreeMap<[u8; 32], u64>> {
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the budgets are U256 token amounts (D1),
+// so the generator adds the token range to the old u64 cases.
+// fn arb_listed() -> impl Strategy<Value = BTreeMap<[u8; 32], u64>> {
+//     prop::collection::btree_map(
+//         (1_u8..8).prop_map(|byte| [byte; 32]),
+//         prop_oneof![Just(0_u64), 0_u64..1000, Just(u64::MAX)],
+//         0..8,
+//     )
+// }
+fn arb_listed() -> impl Strategy<Value = BTreeMap<[u8; 32], U256>> {
     prop::collection::btree_map(
         (1_u8..8).prop_map(|byte| [byte; 32]),
-        prop_oneof![Just(0_u64), 0_u64..1000, Just(u64::MAX)],
+        prop_oneof![
+            Just(U256::ZERO),
+            (0_u64..1000).prop_map(U256::from_u64),
+            Just(U256::from_u64(u64::MAX)),
+            token_amount(),
+        ],
         0..8,
     )
 }
@@ -570,32 +782,69 @@ proptest! {
             room_free,
             Some(&notes),
         );
-        let budget = |custody: &[u8; 32]| -> u128 {
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): budgets and draws are U256 token
+        // amounts (D1). The lenient budget of an unlisted purse is the U256 maximum (it was
+        // u128::MAX), and the BigInt oracle sums the draws and the shares. A granted share has an
+        // amount; this replaces the u64 bound of the old budgets.
+        // let budget = |custody: &[u8; 32]| -> u128 {
+        //     match (listed.get(custody), rule, room_free) {
+        //         (Some(budget), _, _) => u128::from(*budget),
+        //         (None, UnlistedRule::Lenient, true) => u128::MAX,
+        //         (None, _, _) => 0,
+        //     }
+        // };
+        // if let Ok(draws) = result {
+        //     for (custody, amount) in &draws.0 {
+        //         prop_assert!(u128::from(*amount) <= budget(custody), "an overdrawn purse");
+        //     }
+        //     let paid: u128 = draws.0.values().map(|amount| u128::from(*amount)).sum();
+        //     let owed: u128 = every_share(&owned).iter().map(|share| share.amount).sum();
+        //     prop_assert_eq!(paid, owed, "every share is paid exactly");
+        //     prop_assert!(
+        //         every_share(&owned).iter().all(|share| share.amount <= u128::from(u64::MAX)),
+        //         "no share above u64::MAX is granted"
+        //     );
+        //     let remaining =
+        //         |purse: &OwnerPurse| budget(&purse.custody) - u128::from(draws.get(&purse.custody));
+        //     if let Some(transferee) = owned.transferee.as_ref() {
+        //         match transferee {
+        //             None => prop_assert!(false, "a forgeable transferee never passes"),
+        //             Some(OwnerPurseSet::Single(purse)) => prop_assert!(remaining(purse) > 0),
+        //             Some(OwnerPurseSet::Compound { vault, atoms }) => prop_assert!(
+        //                 remaining(vault) > 0 || atoms.iter().all(|atom| remaining(atom) > 0)
+        //             ),
+        //         }
+        //     }
+        // }
+        let budget = |custody: &[u8; 32]| -> U256 {
             match (listed.get(custody), rule, room_free) {
-                (Some(budget), _, _) => u128::from(*budget),
-                (None, UnlistedRule::Lenient, true) => u128::MAX,
-                (None, _, _) => 0,
+                (Some(budget), _, _) => *budget,
+                (None, UnlistedRule::Lenient, true) => U256::MAX,
+                (None, _, _) => U256::ZERO,
             }
         };
         if let Ok(draws) = result {
             for (custody, amount) in &draws.0 {
-                prop_assert!(u128::from(*amount) <= budget(custody), "an overdrawn purse");
+                prop_assert!(*amount <= budget(custody), "an overdrawn purse");
             }
-            let paid: u128 = draws.0.values().map(|amount| u128::from(*amount)).sum();
-            let owed: u128 = every_share(&owned).iter().map(|share| share.amount).sum();
+            let paid: BigInt = draws.0.values().map(|amount| exact(*amount)).sum();
+            let owed: BigInt = every_share(&owned).iter().filter_map(|share| share.amount).map(exact).sum();
             prop_assert_eq!(paid, owed, "every share is paid exactly");
             prop_assert!(
-                every_share(&owned).iter().all(|share| share.amount <= u128::from(u64::MAX)),
-                "no share above u64::MAX is granted"
+                every_share(&owned).iter().all(|share| share.amount.is_some()),
+                "no share above the token maximum is granted"
             );
-            let remaining =
-                |purse: &OwnerPurse| budget(&purse.custody) - u128::from(draws.get(&purse.custody));
+            let remaining = |purse: &OwnerPurse| {
+                budget(&purse.custody)
+                    .checked_sub(draws.get(&purse.custody))
+                    .expect("a granted draw stays within its budget")
+            };
             if let Some(transferee) = owned.transferee.as_ref() {
                 match transferee {
                     None => prop_assert!(false, "a forgeable transferee never passes"),
-                    Some(OwnerPurseSet::Single(purse)) => prop_assert!(remaining(purse) > 0),
+                    Some(OwnerPurseSet::Single(purse)) => prop_assert!(!remaining(purse).is_zero()),
                     Some(OwnerPurseSet::Compound { vault, atoms }) => prop_assert!(
-                        remaining(vault) > 0 || atoms.iter().all(|atom| remaining(atom) > 0)
+                        !remaining(vault).is_zero() || atoms.iter().all(|atom| !remaining(atom).is_zero())
                     ),
                 }
             }
@@ -620,8 +869,13 @@ proptest! {
             room_free,
             None,
         );
-        let zeroed: BTreeMap<[u8; 32], u64> = (1_u8..8)
-            .map(|byte| ([byte; 32], listed.get(&[byte; 32]).copied().unwrap_or(0)))
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the budgets are U256 token
+        // amounts (D1).
+        // let zeroed: BTreeMap<[u8; 32], u64> = (1_u8..8)
+        //     .map(|byte| ([byte; 32], listed.get(&[byte; 32]).copied().unwrap_or(0)))
+        //     .collect();
+        let zeroed: BTreeMap<[u8; 32], U256> = (1_u8..8)
+            .map(|byte| ([byte; 32], listed.get(&[byte; 32]).copied().unwrap_or(U256::ZERO)))
             .collect();
         let listed_at_zero = allocate(
             &owned,
@@ -675,11 +929,24 @@ proptest! {
         prop_assert_eq!(whole.as_ref().ok(), parts.as_ref().ok().map(|draws| &draws.total));
         prop_assert_eq!(whole.is_ok(), parts.is_ok());
         if let Ok(parts) = parts {
-            let paid = |draws: &ResourceMultiset<[u8; 32]>| -> u128 {
-                draws.0.values().map(|amount| u128::from(*amount)).sum()
+            // Changed by the dev merge of 2026-11-18 (DR-138 item 22): draws and share amounts are
+            // U256 token amounts in a TokenMultiset (D1), so the BigInt oracle sums them; a granted
+            // share has an amount.
+            // let paid = |draws: &ResourceMultiset<[u8; 32]>| -> u128 {
+            //     draws.0.values().map(|amount| u128::from(*amount)).sum()
+            // };
+            // let owed = |charge: &OwnerCharge| -> u128 {
+            //     charge.shares.iter().map(|share| share.amount).sum()
+            // };
+            let paid = |draws: &TokenMultiset<[u8; 32]>| -> BigInt {
+                draws.0.values().map(|amount| exact(*amount)).sum()
             };
-            let owed = |charge: &OwnerCharge| -> u128 {
-                charge.shares.iter().map(|share| share.amount).sum()
+            let owed = |charge: &OwnerCharge| -> BigInt {
+                charge
+                    .shares
+                    .iter()
+                    .map(|share| exact(share.amount.expect("a granted share has an amount")))
+                    .sum()
             };
             prop_assert_eq!(parts.restorations.len(), owned.restorations.len());
             prop_assert_eq!(paid(&parts.main), owed(&owned));
@@ -703,7 +970,10 @@ fn the_binding_tells_client_and_owner_regions_apart() {
     let owner = ground(1);
     let binding = binding(std::slice::from_ref(&client), OwnerTable::empty(2));
     let region = |signature: &CostSignature| {
-        priced_cost_region(signature, b"binding", 0, 5).expect("a region")
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): token amounts are U256 (D1), so
+        // the literal amounts widen. It was: `priced_cost_region(signature, b"binding", 0,
+        // 5).expect("a region")`
+        priced_cost_region(signature, b"binding", 0, U256::from_u64(5)).expect("a region")
     };
     assert!(binding
         .is_client_signature(&client)
@@ -730,7 +1000,10 @@ fn the_binding_tells_client_and_owner_regions_apart() {
 
 /// A region of `signature` at `price`, with an identity from `entropy`.
 fn priced(signature: &CostSignature, entropy: &[u8], price: u64) -> CostRegion {
-    priced_cost_region(signature, entropy, 0, price).expect("a region")
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): token amounts are U256 (D1); the
+    // helper keeps its u64 price and widens it.
+    // priced_cost_region(signature, entropy, 0, price).expect("a region")
+    priced_cost_region(signature, entropy, 0, U256::from_u64(price)).expect("a region")
 }
 
 /// A Unit residue region with identity `id` that records `caller`.
@@ -738,10 +1011,15 @@ fn residue(id: &[u8], caller: Option<&RegionOwner>) -> CostRegion {
     CostRegion {
         instance_id: Blake2b256::hash(id.to_vec()),
         signature: Some(unit()),
-        price: 0,
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): token amounts are U256 (D1), so
+        // the literal amounts widen. It was: `price: 0,`
+        price: stored_price_bytes(U256::ZERO),
         caller: caller.map(|owner| CostCaller {
             signature: Some(owner.signature.clone()),
-            price: owner.price,
+            // Changed by the dev merge of 2026-11-18 (DR-138 item 22): a stored price is 32 bytes
+            // (D4): the bytes of the U256 owner price.
+            // price: owner.price,
+            price: stored_price_bytes(owner.price),
         }),
     }
 }
@@ -761,7 +1039,13 @@ fn datum(seal: CostAuthority) -> ListParWithRandom {
 }
 
 fn region_owner(signature: CostSignature, price: u64) -> RegionOwner {
-    RegionOwner { signature, price }
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the owner price is a U256 token
+    // amount (D1); the helper keeps its u64 price and widens it.
+    // RegionOwner { signature, price }
+    RegionOwner {
+        signature,
+        price: U256::from_u64(price),
+    }
 }
 
 fn owner_context(signature: CostSignature, price: u64) -> BodyContext {
@@ -1030,11 +1314,15 @@ fn a_malformed_stored_seal_is_a_run_error() {
     for caller in [
         CostCaller {
             signature: None,
-            price: 1,
+            // Changed by the dev merge of 2026-11-18 (DR-138 item 22): token amounts are U256 (D1),
+            // so the literal amounts widen. It was: `price: 1,`
+            price: stored_price_bytes(U256::ONE),
         },
         CostCaller {
             signature: Some(unsorted_compound()),
-            price: 1,
+            // Changed by the dev merge of 2026-11-18 (DR-138 item 22): token amounts are U256 (D1),
+            // so the literal amounts widen. It was: `price: 1,`
+            price: stored_price_bytes(U256::ONE),
         },
     ] {
         let region = CostRegion {
@@ -1094,7 +1382,10 @@ fn signed_body(signature: CostSignature, held_price: Option<u64>) -> Par {
         cost_signed_terms: vec![CostSignedTerm {
             body: Some(Par::default()),
             signature: Some(signature),
-            held_price,
+            // Changed by the dev merge of 2026-11-18 (DR-138 item 22): a held price is stored as 32
+            // bytes (D4); the helper keeps its u64 price and widens it.
+            // held_price,
+            held_price: held_price.map(|price| stored_price_bytes(U256::from_u64(price))),
         }],
         ..Par::default()
     }
@@ -1185,6 +1476,9 @@ fn the_transferee_of_a_comm_is_the_signer_of_its_body() {
 /// amounts stay far below `u64::MAX`. So no purse ever draws `u64::MAX`, and
 /// a budget of `u64::MAX` stands for an unbounded budget in the oracle of
 /// `the_unlisted_rule_matches_a_brute_force_oracle`.
+/// (DR-138 item 22 corrected this text: budgets are U256 token amounts, so the unbounded budget of
+/// that oracle is `U256::MAX`, which is also the budget of an unlisted purse under the lenient
+/// rule with room.)
 fn arb_small_charge() -> impl Strategy<Value = OwnerCharge> {
     let purse_set = prop_oneof![
         Just(None),
@@ -1205,7 +1499,10 @@ fn arb_small_charge() -> impl Strategy<Value = OwnerCharge> {
             purses,
             units,
             usage: part,
-            amount: u128::from(part) * u128::from(units),
+            // Changed by the dev merge of 2026-11-18 (DR-138 item 22): a share amount is an
+            // optional U256 token amount (D1); the small parts always fit.
+            // amount: u128::from(part) * u128::from(units),
+            amount: U256::from_u64(part).mul_u64(units),
         }
     });
     let shares = prop::collection::vec(share, 0..5);
@@ -1261,18 +1558,26 @@ proptest! {
     /// refusal shows a shortfall when no assignment pays. The item test of a
     /// refused tuple passes when the assignment of 0 pays. A full table gives
     /// every unlisted purse 0.
+    /// (DR-138 item 22 corrected this text: the budgets of the oracle are {0, 1, `U256::MAX`}, because
+    /// budgets are U256 token amounts.)
     #[test]
     fn the_unlisted_rule_matches_a_brute_force_oracle(
         owned in arb_small_charge(),
         listed in arb_listed(),
         room_free in any::<bool>(),
     ) {
-        const BUDGETS: [u64; 3] = [0, 1, u64::MAX];
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the budgets are U256 token
+        // amounts (D1), and `U256::MAX` is the unbounded budget.
+        // const BUDGETS: [u64; 3] = [0, 1, u64::MAX];
+        const BUDGETS: [U256; 3] = [U256::ZERO, U256::ONE, U256::MAX];
         let unlisted: Vec<[u8; 32]> = named_purses(&owned)
             .into_iter()
             .filter(|custody| !listed.contains_key(custody))
             .collect();
-        let pays = |assignment: &[u64]| {
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the budgets are U256 token
+        // amounts (D1).
+        // let pays = |assignment: &[u64]| {
+        let pays = |assignment: &[U256]| {
             let view = |purse: &OwnerPurse| {
                 listed.get(&purse.custody).copied().or_else(|| {
                     unlisted
@@ -1283,7 +1588,10 @@ proptest! {
             };
             allocate(&owned, &view, UnlistedRule::Strict, false, None).is_ok()
         };
-        let mut assignment = vec![0_u64; unlisted.len()];
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the budgets are U256 token
+        // amounts (D1).
+        // let mut assignment = vec![0_u64; unlisted.len()];
+        let mut assignment = vec![U256::ZERO; unlisted.len()];
         let zero_pays = pays(&assignment);
         let mut some_pays = zero_pays;
         let assignments = BUDGETS.len().pow(unlisted.len() as u32);

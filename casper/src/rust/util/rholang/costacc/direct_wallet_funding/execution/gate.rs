@@ -44,6 +44,7 @@ use rholang::rust::interpreter::accounting::phlo_execution::{
 use rholang::rust::interpreter::accounting::{funding_sig, Sig};
 use rholang::rust::interpreter::errors::InterpreterError;
 use rholang::rust::interpreter::reduce::ReducerCore;
+use shared::rust::u256::U256;
 
 // Moved by dedup (task 11415) with the lane conversion to
 // `lane_location_metered` in `producer.rs`.
@@ -80,7 +81,10 @@ pub struct OfferedGate {
     estimate_phlo: u64,
     resource_bound: u64,
     bound_source: NativeBoundSource,
-    holds: Vec<([u8; 32], u128)>,
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the holds are U256 token amounts. It
+    // was:
+    // holds: Vec<([u8; 32], u128)>,
+    holds: Vec<([u8; 32], U256)>,
     /// Added by G3 (DR-135, S7, G-1): the client lanes of the offer at R0.
     /// Every other non-Unit region of the run is an owner region (R11).
     /// Play and replay read the lanes from here, so both bind equal sets.
@@ -101,7 +105,10 @@ impl OfferedGate {
 
     /// The hold of each purse in canonical custody order, the seam of the
     /// group check of DR-65 item 4.
-    pub fn holds(&self) -> &[([u8; 32], u128)] { &self.holds }
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the holds are U256 token amounts. It
+    // was:
+    // pub fn holds(&self) -> &[([u8; 32], u128)] { &self.holds }
+    pub fn holds(&self) -> &[([u8; 32], U256)] { &self.holds }
 
     /// Added by G3 (DR-135, S7, G-1): the client lanes of the offer at R0.
     pub fn client_lanes(&self) -> &BTreeSet<[u8; 32]> { &self.client_lanes }
@@ -123,10 +130,17 @@ impl OfferedGate {
 
     /// H: B·phloPrice + 1 for a complete estimate, phloLimit·phloPrice + 1
     /// otherwise.
-    pub fn total_hold(&self) -> u128 {
-        self.holds
-            .iter()
-            .fold(0u128, |total, (_, hold)| total.saturating_add(*hold))
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the holds are U256 token amounts,
+    // and the sum saturates at 2^256-1 as it saturated at u128::MAX. It was:
+    // pub fn total_hold(&self) -> u128 {
+    //     self.holds
+    //         .iter()
+    //         .fold(0u128, |total, (_, hold)| total.saturating_add(*hold))
+    // }
+    pub fn total_hold(&self) -> U256 {
+        self.holds.iter().fold(U256::ZERO, |total, (_, hold)| {
+            total.checked_add(*hold).unwrap_or(U256::MAX)
+        })
     }
 
     /// Added by G1-6 (DR-124), test only: the binding of every live site
@@ -187,10 +201,16 @@ fn owner_room(snapshot: &DirectWalletPolicySnapshot<'_, OfferedFundedDeploy>) ->
 pub enum InsufficientCause {
     #[error("no placement of the known demand and the fee fits the sources")]
     NoPlacement,
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the remainder, the total hold and
+    // the exposure are U256 token amounts. They were:
+    // #[error("{left} atomic units of the remainder fit no source")]
+    // RemainderLeft { left: u128 },
+    // #[error("the total hold {total} exceeds the total exposure {limit}")]
+    // ExposureExceeded { total: u128, limit: u128 },
     #[error("{left} atomic units of the remainder fit no source")]
-    RemainderLeft { left: u128 },
+    RemainderLeft { left: U256 },
     #[error("the total hold {total} exceeds the total exposure {limit}")]
-    ExposureExceeded { total: u128, limit: u128 },
+    ExposureExceeded { total: U256, limit: U256 },
 }
 
 /// A rejection before any runtime entry: "No state change occurs. No tokens
@@ -222,7 +242,10 @@ pub struct OfferedGateInput<'a> {
     pub prepared: &'a PreparedOfferedCandidate<'a>,
     pub selected_terms: &'a [u8],
     pub schedule: &'a PhloScheduleBinding<'a>,
-    pub minimum_price: u64,
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the adopted minimum price is a U256
+    // token amount (C6). It was:
+    // pub minimum_price: u64,
+    pub minimum_price: U256,
     pub snapshot: &'a DirectWalletPolicySnapshot<'a, OfferedFundedDeploy>,
     /// The reducer of the offered runtime: its URN map and its evaluator.
     pub evaluator: &'a ReducerCore,
@@ -484,7 +507,10 @@ pub(super) struct GateFunding<'f> {
     pub(super) onchain: Vec<bool>,
     /// The record positions of the sources in canonical custody order.
     pub(super) fill_order: Vec<usize>,
-    pub(super) total_exposure: u128,
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the total exposure is a U256 token
+    // amount (M4). It was:
+    // pub(super) total_exposure: u128,
+    pub(super) total_exposure: U256,
     /// The canonical resource and fee cursors, as `family_selection.rs`
     /// computes them.
     pub(super) cursors: (usize, usize),
@@ -585,9 +611,14 @@ fn setup_rejection(error: RootedSetupError) -> OfferedGateRejection {
 #[derive(Clone, Copy)]
 pub(super) struct GateTerms<'t> {
     pub(super) controls: &'t PhloControlsV1<'t>,
-    pub(super) minimum_price: u64,
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the minimum price and the price are
+    // U256 token amounts, and the limit stays in phlo (D2). They were:
+    // pub(super) minimum_price: u64,
+    // pub(super) limit: u64,
+    // pub(super) price: u64,
+    pub(super) minimum_price: U256,
     pub(super) limit: u64,
-    pub(super) price: u64,
+    pub(super) price: U256,
     pub(super) schedule: &'t PhloScheduleBinding<'t>,
     /// The bytes of the selected schedule, the acquisition terms of every
     /// resource (`producer.rs`).
@@ -614,10 +645,25 @@ pub(super) fn decide(
         OfferedEstimateKind::Complete => (estimate_phlo, NativeBoundSource::Certificate),
         OfferedEstimateKind::Incomplete(_) => (terms.limit, NativeBoundSource::SignedLimit),
     };
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the remainder is the U256 product of
+    // the unused phlo and the price. A product above 2^256-1 exceeds every exposure, so it refuses
+    // as an exposure excess, as the hold sum does; the decode bound (D8) makes it unreachable. It
+    // was:
+    // let remainder = match kind {
+    //     OfferedEstimateKind::Complete => 0,
+    //     OfferedEstimateKind::Incomplete(_) => {
+    //         u128::from(terms.limit - estimate_phlo) * u128::from(terms.price)
+    //     }
+    // };
     let remainder = match kind {
-        OfferedEstimateKind::Complete => 0,
+        OfferedEstimateKind::Complete => U256::ZERO,
         OfferedEstimateKind::Incomplete(_) => {
-            u128::from(terms.limit - estimate_phlo) * u128::from(terms.price)
+            terms.price.mul_u64(terms.limit - estimate_phlo).ok_or(
+                OfferedGateRejection::InsufficientPhlogiston(InsufficientCause::ExposureExceeded {
+                    total: U256::MAX,
+                    limit: funding.total_exposure,
+                }),
+            )?
         }
     };
     let placed =
@@ -640,10 +686,22 @@ pub(super) fn decide(
         let custody: [u8; 32] = funding.sources[*position].custody.try_into().map_err(|_| {
             OfferedGateRejection::Invalid("a custody key is not 32 bytes".to_string())
         })?;
-        holds.push((
-            custody,
-            u128::from(placed.known[*position]) + placed.remainder[*position],
-        ));
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the known hold and the remainder
+        // part are U256 token amounts. `place_holds` bounds their sum by the total exposure, and an
+        // overflow refuses as the hold sum does. It was:
+        // holds.push((
+        //     custody,
+        //     u128::from(placed.known[*position]) + placed.remainder[*position],
+        // ));
+        let hold = placed.known[*position]
+            .checked_add(placed.remainder[*position])
+            .ok_or(OfferedGateRejection::InsufficientPhlogiston(
+                InsufficientCause::ExposureExceeded {
+                    total: U256::MAX,
+                    limit: funding.total_exposure,
+                },
+            ))?;
+        holds.push((custody, hold));
     }
     Ok(OfferedGate {
         kind,
@@ -678,18 +736,29 @@ pub(super) fn with_estimated_obligations<R>(
     let view = binding
         .view()
         .map_err(|error| OfferedGateRejection::Invalid(error.to_string()))?;
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the offered price is the signed U256
+    // token amount, so its i64 conversion and refusal are gone (R3). It was:
+    // let offer = PhloOffer {
+    //     limit: i64::try_from(terms.limit).map_err(|_| {
+    //         OfferedGateRejection::Invalid("the signed limit exceeds the native range".to_string())
+    //     })?,
+    //     price: i64::try_from(terms.price).map_err(|_| {
+    //         OfferedGateRejection::Invalid("the signed price exceeds the native range".to_string())
+    //     })?,
+    // };
     let offer = PhloOffer {
         limit: i64::try_from(terms.limit).map_err(|_| {
             OfferedGateRejection::Invalid("the signed limit exceeds the native range".to_string())
         })?,
-        price: i64::try_from(terms.price).map_err(|_| {
-            OfferedGateRejection::Invalid("the signed price exceeds the native range".to_string())
-        })?,
+        price: terms.price,
     };
     let controls = check_offered_phlo_controls(
         terms.schedule.schedule().environment,
         terms.minimum_price,
-        i64::MAX as u64,
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the machine maximum is the U256
+        // maximum (C2, CE-2). It was:
+        // i64::MAX as u64,
+        U256::MAX,
         offer,
         view.terms(),
         terms.schedule.schedule(),
@@ -898,12 +967,22 @@ fn eligibility(
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct PlacedHolds {
     /// The known demand and the fee that the selection places on each source.
-    pub(super) known: Vec<u64>,
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the known holds are the U256 holds
+    // of the selection (R9). It was:
+    // pub(super) known: Vec<u64>,
+    pub(super) known: Vec<U256>,
     /// The selection's amount of each obligation on each source.
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the assignment is the U256
+    // assignment of the selection (R9). It was:
+    // #[cfg(test)]
+    // pub(super) assignment: Vec<Vec<u64>>,
     #[cfg(test)]
-    pub(super) assignment: Vec<Vec<u64>>,
+    pub(super) assignment: Vec<Vec<U256>>,
     /// The remainder of each source.
-    pub(super) remainder: Vec<u128>,
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the remainder parts are U256 token
+    // amounts. It was:
+    // pub(super) remainder: Vec<u128>,
+    pub(super) remainder: Vec<U256>,
 }
 
 /// ⟨place the holds or reject⟩. The selection places the known demand and the
@@ -919,9 +998,14 @@ pub(super) fn place_holds(
     sources: &[PhloFundingSource<'_>],
     eligible: &[Vec<bool>],
     onchain: &[bool],
-    total_exposure: u128,
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the total exposure and the remainder
+    // are U256 token amounts. They were:
+    // total_exposure: u128,
+    // cursors: (usize, usize),
+    // remainder: u128,
+    total_exposure: U256,
     cursors: (usize, usize),
-    remainder: u128,
+    remainder: U256,
     fill_order: &[usize],
     limits: PhloFamilyFundingLimits,
 ) -> Result<PlacedHolds, OfferedGateRejection> {
@@ -965,40 +1049,79 @@ pub(super) fn place_holds(
         selected.assignments().first().cloned().ok_or_else(|| {
             OfferedGateRejection::Invalid("the selection has no case".to_string())
         })?;
-    let mut parts = vec![0u128; count];
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the remainder, the parts, the room
+    // and the total are U256 token amounts. The room uses monus (L1). A take is at most the
+    // remainder left, so its checked subtraction cannot fail; a failure would be an invalid result.
+    // A total above 2^256-1 refuses as it refused above u128::MAX. It was:
+    // let mut parts = vec![0u128; count];
+    // let mut left = remainder;
+    // for position in fill_order {
+    //     if left == 0 {
+    //         break;
+    //     }
+    //     if onchain[*position] {
+    //         continue;
+    //     }
+    //     let source = sources[*position];
+    //     let room = u128::from(
+    //         source
+    //             .capacity
+    //             .min(source.exposure_limit)
+    //             .min(source.debit_limit),
+    //     )
+    //     .saturating_sub(u128::from(known[*position]));
+    //     let take = room.min(left);
+    //     parts[*position] = take;
+    //     left -= take;
+    // }
+    // if left > 0 {
+    //     return Err(OfferedGateRejection::InsufficientPhlogiston(
+    //         InsufficientCause::RemainderLeft { left },
+    //     ));
+    // }
+    // let total = known
+    //     .iter()
+    //     .try_fold(remainder, |total, hold| {
+    //         total.checked_add(u128::from(*hold))
+    //     })
+    //     .ok_or(OfferedGateRejection::InsufficientPhlogiston(
+    //         InsufficientCause::ExposureExceeded {
+    //             total: u128::MAX,
+    //             limit: total_exposure,
+    //         },
+    //     ))?;
+    let mut parts = vec![U256::ZERO; count];
     let mut left = remainder;
     for position in fill_order {
-        if left == 0 {
+        if left.is_zero() {
             break;
         }
         if onchain[*position] {
             continue;
         }
         let source = sources[*position];
-        let room = u128::from(
-            source
-                .capacity
-                .min(source.exposure_limit)
-                .min(source.debit_limit),
-        )
-        .saturating_sub(u128::from(known[*position]));
+        let room = source
+            .capacity
+            .min(source.exposure_limit)
+            .min(source.debit_limit)
+            .monus(known[*position]);
         let take = room.min(left);
         parts[*position] = take;
-        left -= take;
+        left = left.checked_sub(take).ok_or_else(|| {
+            OfferedGateRejection::Invalid("a remainder part exceeds the remainder".to_string())
+        })?;
     }
-    if left > 0 {
+    if !left.is_zero() {
         return Err(OfferedGateRejection::InsufficientPhlogiston(
             InsufficientCause::RemainderLeft { left },
         ));
     }
     let total = known
         .iter()
-        .try_fold(remainder, |total, hold| {
-            total.checked_add(u128::from(*hold))
-        })
+        .try_fold(remainder, |total, hold| total.checked_add(*hold))
         .ok_or(OfferedGateRejection::InsufficientPhlogiston(
             InsufficientCause::ExposureExceeded {
-                total: u128::MAX,
+                total: U256::MAX,
                 limit: total_exposure,
             },
         ))?;
@@ -1033,9 +1156,14 @@ pub(super) fn place_holds(
 /// lists the failing purses in ascending order. The walk merges the two
 /// sorted key sets in one pass, with no recursion.
 pub(crate) fn held_capacity_guard(
-    balance_after: &BTreeMap<[u8; 32], u128>,
-    debits: &BTreeMap<[u8; 32], u128>,
-    later_holds: &BTreeMap<[u8; 32], u128>,
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the balances, the debits and the
+    // later holds are U256 token amounts. They were:
+    // balance_after: &BTreeMap<[u8; 32], u128>,
+    // debits: &BTreeMap<[u8; 32], u128>,
+    // later_holds: &BTreeMap<[u8; 32], u128>,
+    balance_after: &BTreeMap<[u8; 32], U256>,
+    debits: &BTreeMap<[u8; 32], U256>,
+    later_holds: &BTreeMap<[u8; 32], U256>,
 ) -> Result<(), Vec<[u8; 32]>> {
     let mut failing = Vec::new();
     let mut debit_entries = debits.iter().peekable();
@@ -1044,24 +1172,36 @@ pub(crate) fn held_capacity_guard(
         let (purse, debit, later) = match (debit_entries.peek(), later_entries.peek()) {
             (None, None) => break,
             (Some((purse, debit)), None) => {
-                let entry = (**purse, **debit, 0);
+                // Changed by the dev merge of 2026-11-18 (DR-138 item 22): an absent later hold is
+                // the U256 zero. It was:
+                // let entry = (**purse, **debit, 0);
+                let entry = (**purse, **debit, U256::ZERO);
                 debit_entries.next();
                 entry
             }
             (None, Some((purse, later))) => {
-                let entry = (**purse, 0, **later);
+                // Changed by the dev merge of 2026-11-18 (DR-138 item 22): an absent debit is the
+                // U256 zero. It was:
+                // let entry = (**purse, 0, **later);
+                let entry = (**purse, U256::ZERO, **later);
                 later_entries.next();
                 entry
             }
             (Some((debit_purse, debit)), Some((later_purse, later))) => {
                 match debit_purse.cmp(later_purse) {
                     std::cmp::Ordering::Less => {
-                        let entry = (**debit_purse, **debit, 0);
+                        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): an absent later
+                        // hold is the U256 zero. It was:
+                        // let entry = (**debit_purse, **debit, 0);
+                        let entry = (**debit_purse, **debit, U256::ZERO);
                         debit_entries.next();
                         entry
                     }
                     std::cmp::Ordering::Greater => {
-                        let entry = (**later_purse, 0, **later);
+                        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): an absent debit
+                        // is the U256 zero. It was:
+                        // let entry = (**later_purse, 0, **later);
+                        let entry = (**later_purse, U256::ZERO, **later);
                         later_entries.next();
                         entry
                     }
@@ -1074,7 +1214,10 @@ pub(crate) fn held_capacity_guard(
                 }
             }
         };
-        let balance = balance_after.get(&purse).copied().unwrap_or(0);
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): an unlisted purse has the U256
+        // balance zero. It was:
+        // let balance = balance_after.get(&purse).copied().unwrap_or(0);
+        let balance = balance_after.get(&purse).copied().unwrap_or(U256::ZERO);
         match debit.checked_add(later) {
             Some(required) if required <= balance => {}
             _ => failing.push(purse),

@@ -3,11 +3,16 @@ use std::time::Duration;
 use block_storage::rust::deploy::key_value_deploy_storage::PendingDeployCandidate;
 use casper::rust::engine::engine::Engine;
 use casper::rust::protocol::{casper_message_from_proto, to_casper_message_proto};
-use casper::rust::util::proto_util;
+// Changed by the dev merge of 2026-11-18 (DR-138): the blocks are signed, which
+// computes their hash; see `offered_block`.
+// use casper::rust::util::proto_util;
 use casper::rust::util::rholang::costacc::genesis_resource_policy::AdoptedResourcePolicy;
-use models::rust::casper::protocol::casper_message::{
-    ApprovedBlockCandidate, FloorCacheResponse, MergeableEntryResponse,
-};
+// Changed by the dev merge of 2026-11-18 (DR-138): dev removed the
+// mergeable-entry exchange (a6f7fedd8).
+// use models::rust::casper::protocol::casper_message::{
+//     ApprovedBlockCandidate, FloorCacheResponse, MergeableEntryResponse,
+// };
+use models::rust::casper::protocol::casper_message::{ApprovedBlockCandidate, FloorCacheResponse};
 use rholang::rust::interpreter::system_processes::BlockData;
 use rspace_plus_plus::rspace::state::rspace_state_manager::RSpaceStateManager;
 
@@ -16,6 +21,25 @@ use crate::helper::offered_deploy;
 use crate::util::rholang::resources::{
     generate_scope_id, mk_runtime_manager_with_history_at, mk_test_rnode_store_manager_shared,
 };
+
+// Added by the dev merge of 2026-11-18 (DR-138): dev removed
+// `RuntimeManager::put_mergeable_entry_bytes` with the mergeable-entry exchange
+// (a6f7fedd8). These restores still start from a joiner that already holds an
+// entry, so the test writes the producer's entry to the joiner's typed store, as
+// the removed method did.
+pub(super) fn put_transferred_entry(
+    runtime_manager: &casper::rust::util::rholang::runtime_manager::RuntimeManager,
+    key_bytes: Vec<u8>,
+    value_bytes: Vec<u8>,
+) {
+    let value: Vec<
+        rholang::rust::interpreter::merging::rholang_merging_logic::DeployMergeableData,
+    > = bincode::deserialize(&value_bytes).expect("the producer's entry decodes");
+    runtime_manager
+        .mergeable_store
+        .put_one(key_bytes, value)
+        .expect("the joiner holds the transferred entry");
+}
 
 pub(super) async fn offered_block(fixture: &TestFixture) -> BlockMessage {
     let mut conf = fixture.casper_shard_conf.clone();
@@ -59,8 +83,12 @@ pub(super) async fn offered_block(fixture: &TestFixture) -> BlockMessage {
     block.body.state.bonds = bonds;
     block.body.deploys = deploys;
     block.body.system_deploys = system_deploys;
-    block.block_hash = proto_util::hash_block(&block);
-    block
+    // Changed by the dev merge of 2026-11-18 (DR-138): the LFS block requester of
+    // dev checks the signature of a block that is not the genesis (ed522c3c7), so
+    // the producer signs its block.
+    // block.block_hash = proto_util::hash_block(&block);
+    // block
+    fixture.validator_id.sign_block(&block)
 }
 
 async fn restore_offered_block(cached: bool, invalid_post_state: bool) {
@@ -98,20 +126,33 @@ async fn restore_offered_block(cached: bool, invalid_post_state: bool) {
         .expect("the fresh joiner's mergeable store is readable"));
     assert!(expected_entry.1.is_some());
     if cached {
-        joiner
-            .runtime_manager
-            .put_mergeable_entry_bytes(
-                expected_entry.0.clone(),
-                expected_entry.1.clone().expect("the produced entry exists"),
-            )
-            .expect("the joiner holds the transferred entry");
+        // Changed by the dev merge of 2026-11-18 (DR-138): dev removed
+        // `put_mergeable_entry_bytes`; see `put_transferred_entry`.
+        // joiner
+        //     .runtime_manager
+        //     .put_mergeable_entry_bytes(
+        //         expected_entry.0.clone(),
+        //         expected_entry.1.clone().expect("the produced entry exists"),
+        //     )
+        //     .expect("the joiner holds the transferred entry");
+        put_transferred_entry(
+            &joiner.runtime_manager,
+            expected_entry.0.clone(),
+            expected_entry.1.clone().expect("the produced entry exists"),
+        );
     }
     if invalid_post_state {
         anchor.body.state.post_state_hash = genesis.body.state.post_state_hash.clone();
-        anchor.block_hash = proto_util::hash_block(&anchor);
+        // Changed by the dev merge of 2026-11-18 (DR-138): the forged block is
+        // signed, as the LFS block requester of dev requires (ed522c3c7).
+        // anchor.block_hash = proto_util::hash_block(&anchor);
+        anchor = joiner.validator_id.sign_block(&anchor);
     }
     joiner.casper_shard_conf.casper_version = 1;
-    joiner.casper_shard_conf.min_phlo_price = 999;
+    // Changed by the dev merge of 2026-11-18 (DR-138, P-PRICE): the shard's
+    // minimum price is a `TokenAmount`.
+    // joiner.casper_shard_conf.min_phlo_price = 999;
+    joiner.casper_shard_conf.min_phlo_price = shared::rust::token_amount::TokenAmount::from(999u64);
     let engine_cell = Arc::new(EngineCell::init());
     let initializing = create_initializing_engine(
         &joiner,
@@ -167,12 +208,14 @@ async fn restore_offered_block(cached: bool, invalid_post_state: bool) {
                         data_items: data.items.into_iter().map(|(k, v)| (k, v.into())).collect(),
                     })
                 }
-                CasperMessage::MergeableEntryRequest(request) => {
-                    CasperMessage::MergeableEntryResponse(MergeableEntryResponse {
-                        block_hash: request.block_hash,
-                        serialized_entry: Vec::new().into(),
-                    })
-                }
+                // Changed by the dev merge of 2026-11-18 (DR-138): dev removed the
+                // mergeable-entry exchange (a6f7fedd8), so no joiner asks for an entry.
+                // CasperMessage::MergeableEntryRequest(request) => {
+                //     CasperMessage::MergeableEntryResponse(MergeableEntryResponse {
+                //         block_hash: request.block_hash,
+                //         serialized_entry: Vec::new().into(),
+                //     })
+                // }
                 CasperMessage::FloorCacheRequest(_) => {
                     CasperMessage::FloorCacheResponse(FloorCacheResponse {
                         entries: Vec::new(),

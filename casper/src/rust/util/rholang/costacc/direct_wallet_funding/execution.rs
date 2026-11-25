@@ -6,7 +6,10 @@ use models::rhoapi::{CostRegion, CostSignature};
 use models::rust::block_hash::BlockHash;
 use models::rust::deploy_envelope::{DeployEnvelope, DeployEnvelopeRef};
 use models::rust::phlo_grant_creation::VerifiedGrantCreationV1;
-use models::rust::phlo_intent::PhloConversionCompositionV2;
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the offered intent is the V3 intent
+// (decision 2). It was:
+// use models::rust::phlo_intent::PhloConversionCompositionV2;
+use models::rust::phlo_intent::PhloConversionCompositionV3;
 use models::rust::phlo_schedule::PhloGenesisPolicy;
 use models::rust::signed_phlo_deploy::OfferedFundedDeploy;
 use models::rust::validator::Validator;
@@ -26,6 +29,7 @@ use rholang::rust::interpreter::rho_runtime::RhoRuntime;
 use rholang::rust::interpreter::system_processes::BlockData;
 use rspace_plus_plus::rspace::hashing::blake2b256_hash::Blake2b256Hash;
 use rspace_plus_plus::rspace::trace::event::Event;
+use shared::rust::u256::U256;
 
 // Added by G3 (DR-135, S7): the later holds that cap the owner budgets (R3).
 use self::held_capacity::LaterHolds;
@@ -561,9 +565,15 @@ impl RuntimeManager {
             ));
         }
         check_execution_identity(&prepared.envelope_identity, envelope.identity().as_bytes())?;
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the composition is the V3 one.
+        // It was:
+        // if !matches!(
+        //     &prepared.intent.conversion,
+        //     PhloConversionCompositionV2::NoConversion
+        // ) {
         if !matches!(
             &prepared.intent.conversion,
-            PhloConversionCompositionV2::NoConversion
+            PhloConversionCompositionV3::NoConversion
         ) {
             return Err(CasperError::RuntimeError(
                 "conversion quotes require authenticated settlement".into(),
@@ -610,7 +620,10 @@ impl RuntimeManager {
         let checked = check_offered_phlo_controls(
             schedule.schedule().environment,
             selected.adopted().genesis().minimum_price(),
-            i64::MAX as u64,
+            // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the machine maximum is the
+            // U256 maximum (C2, CE-2). It was:
+            // i64::MAX as u64,
+            U256::MAX,
             PhloOffer {
                 limit: signed.data.phlo_limit(),
                 price: signed.data.phlo_price(),
@@ -897,7 +910,10 @@ impl RuntimeManager {
         execution_root: [u8; 32],
         gate: &OfferedGate,
         later: &LaterHolds,
-    ) -> Result<Vec<u64>, CasperError> {
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the budgets are U256 token amounts
+        // (R6). It was:
+        // ) -> Result<Vec<u64>, CasperError> {
+    ) -> Result<Vec<U256>, CasperError> {
         let mut payers: Vec<VaultPayer> = Vec::with_capacity(purses.len());
         for (_, signature) in purses {
             payers.push(
@@ -910,15 +926,25 @@ impl RuntimeManager {
         let balances = self.read_balances_at(execution_root, &located).await?;
         let mut budgets = Vec::with_capacity(purses.len());
         for ((custody, _), balance) in purses.iter().zip(balances) {
-            let balance = u64::try_from(balance.unwrap_or(0)).map_err(|_| {
-                CasperError::RuntimeError("an owner purse has a negative balance".to_string())
-            })?;
-            let later_hold = later.holds().get(custody).copied().unwrap_or(0);
+            // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the balance is the U256
+            // balance of the supply read, which refuses a negative balance (C1), so the conversion
+            // and its refusal are gone; the later and own holds are U256 token amounts. It was:
+            // let balance = u64::try_from(balance.unwrap_or(0)).map_err(|_| {
+            //     CasperError::RuntimeError("an owner purse has a negative balance".to_string())
+            // })?;
+            // let later_hold = later.holds().get(custody).copied().unwrap_or(0);
+            // let own_hold = gate
+            //     .holds()
+            //     .iter()
+            //     .find(|(held, _)| held == custody)
+            //     .map_or(0, |(_, hold)| *hold);
+            let balance = balance.unwrap_or(U256::ZERO);
+            let later_hold = later.holds().get(custody).copied().unwrap_or(U256::ZERO);
             let own_hold = gate
                 .holds()
                 .iter()
                 .find(|(held, _)| held == custody)
-                .map_or(0, |(_, hold)| *hold);
+                .map_or(U256::ZERO, |(_, hold)| *hold);
             budgets.push(owner_budget(balance, later_hold, own_hold));
         }
         Ok(budgets)

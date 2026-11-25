@@ -3,8 +3,14 @@ use std::collections::{BTreeMap, BTreeSet};
 use models::rhoapi::{CostAuthority, CostSignature, CostStack};
 use proptest::prelude::*;
 use rspace_plus_plus::rspace::trace::event::{Consume, COMM};
+// Added by the dev merge of 2026-11-18 (DR-138 item 22): the zero region price is a U256 token
+// amount (D1).
+use shared::rust::u256::U256;
 
 use super::*;
+// Added by the dev merge of 2026-11-18 (DR-138 item 22): the stored form of the zero region price
+// (32 bytes, D4).
+use crate::rust::interpreter::accounting::authority::stored_price_bytes;
 use crate::rust::interpreter::accounting::authority::{
     allocate_authority_events, allocate_quantitative_events, authority_demand,
     compound_cost_signatures, cost_region, sig_to_cost_signature, AuthorityByteEvent,
@@ -389,6 +395,10 @@ proptest! {
             regions: regions.iter().map(|id| models::rhoapi::CostRegion {
                 instance_id: vec![*id; 32],
                 signature: Some(signature(id % 2 == 0)),
+                // Added by the dev merge of 2026-11-18 (DR-138 item 22): the zero price is 32 zero
+                // bytes (D4). The default price is empty, and `stored_price` refuses an empty
+                // price.
+                price: stored_price_bytes(U256::ZERO),
                 // Added by G3 (DR-135): no price and no caller.
                 ..Default::default()
             }).collect(),

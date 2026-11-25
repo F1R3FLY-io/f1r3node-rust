@@ -4,6 +4,10 @@ use proptest::prelude::*;
 
 use super::*;
 use crate::rust::interpreter::accounting::monetary_allocation::check_funding_deficit;
+// Added by the dev merge of 2026-11-18 (DR-138 item 22): the token-amount test helpers.
+use crate::rust::interpreter::accounting::test_support::{
+    amount, amount_rows, amounts, exact, exact_sum, small_amount,
+};
 
 fn limits(problem: FundingMinimaxProblem<'_>) -> FundingSearchLimits {
     FundingSearchLimits {
@@ -45,17 +49,43 @@ fn enumerate(
     matrix[i][j] = 0;
 }
 
-fn oracle(problem: FundingMinimaxProblem<'_>) -> Vec<Vec<Vec<u64>>> {
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the capacities, the obligations and the
+// cells are U256 token amounts (D1). The complete enumeration still counts units in u64, so it
+// narrows the small test amounts on entry and widens the assignments on exit; the row-major order
+// of the widened assignments is the same.
+// fn oracle(problem: FundingMinimaxProblem<'_>) -> Vec<Vec<Vec<u64>>> {
+//     let mut result = Vec::new();
+//     enumerate(
+//         problem,
+//         0,
+//         &mut problem.capacities.to_vec(),
+//         &mut problem.obligations.to_vec(),
+//         &mut vec![vec![0; problem.obligations.len()]; problem.capacities.len()],
+//         &mut result,
+//     );
+//     result
+// }
+fn oracle(problem: FundingMinimaxProblem<'_>) -> Vec<Vec<Vec<U256>>> {
     let mut result = Vec::new();
     enumerate(
         problem,
         0,
-        &mut problem.capacities.to_vec(),
-        &mut problem.obligations.to_vec(),
+        &mut problem
+            .capacities
+            .iter()
+            .copied()
+            .map(small_amount)
+            .collect::<Vec<_>>(),
+        &mut problem
+            .obligations
+            .iter()
+            .copied()
+            .map(small_amount)
+            .collect::<Vec<_>>(),
         &mut vec![vec![0; problem.obligations.len()]; problem.capacities.len()],
         &mut result,
     );
-    result
+    result.iter().map(|matrix| amount_rows(matrix)).collect()
 }
 
 fn assert_matches_oracle(problem: FundingMinimaxProblem<'_>) {
@@ -90,13 +120,22 @@ fn assert_matches_oracle(problem: FundingMinimaxProblem<'_>) {
             for i in 0..assignment.len() {
                 for j in 0..assignment[i].len() {
                     residual.freeze(i, j, assignment[i][j]).unwrap();
-                    remainder[i][j] = 0;
+                    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the cells and the
+                    // totals are U256 token amounts (D1); the obligation total is a BigInt sum.
+                    // remainder[i][j] = 0;
+                    // let totals = residual
+                    //     .problem()
+                    //     .check_assignment(&remainder, limits(problem))
+                    //     .unwrap();
+                    // assert_eq!(totals.source_debits(), residual.contributions);
+                    // assert_eq!(totals.total(), residual.obligations.iter().sum::<u64>());
+                    remainder[i][j] = U256::ZERO;
                     let totals = residual
                         .problem()
                         .check_assignment(&remainder, limits(problem))
                         .unwrap();
                     assert_eq!(totals.source_debits(), residual.contributions);
-                    assert_eq!(totals.total(), residual.obligations.iter().sum::<u64>());
+                    assert_eq!(exact(totals.total()), exact_sum(&residual.obligations));
                     assert!(!residual.eligible[i][j]);
                 }
             }
@@ -118,11 +157,13 @@ fn assert_matches_oracle(problem: FundingMinimaxProblem<'_>) {
     }
 }
 
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the capacities and the obligations [1,
+// 1] and the cells [[0, 1], [1, 0]] are U256 token amounts (D1), so the literal amounts widen.
 #[test]
 fn entry_selection_changes_the_witness_without_changing_wallet_totals() {
     let problem = FundingMinimaxProblem {
-        capacities: &[1, 1],
-        obligations: &[1, 1],
+        capacities: &amounts(&[1, 1]),
+        obligations: &amounts(&[1, 1]),
         eligible: &[vec![true; 2], vec![true; 2]],
     };
     let FundingWitnessResult::Canonical { assignment, .. } =
@@ -130,15 +171,18 @@ fn entry_selection_changes_the_witness_without_changing_wallet_totals() {
     else {
         panic!("the complete graph is feasible");
     };
-    assert_eq!(assignment, vec![vec![0, 1], vec![1, 0]]);
+    assert_eq!(assignment, amount_rows(&[vec![0, 1], vec![1, 0]]));
     assert_matches_oracle(problem);
 }
 
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the capacities and the obligations [1,
+// 1], the bound 0 and the cells [[1, 0], [0, 1]] are U256 token amounts (D1), so the literal
+// amounts widen.
 #[test]
 fn certificate_cannot_freeze_future_entries_to_justify_a_nonminimum_prefix() {
     let problem = FundingMinimaxProblem {
-        capacities: &[1, 1],
-        obligations: &[1, 1],
+        capacities: &amounts(&[1, 1]),
+        obligations: &amounts(&[1, 1]),
         eligible: &[vec![true; 2], vec![true; 2]],
     };
     let false_future = FundingMinimaxProblem {
@@ -149,7 +193,7 @@ fn certificate_cannot_freeze_future_entries_to_justify_a_nonminimum_prefix() {
         exact: false_future,
         source: 0,
         obligation: 0,
-        maximum: 0,
+        maximum: U256::ZERO,
     };
     let FundingFeasibility::Infeasible {
         selected_obligations,
@@ -169,18 +213,20 @@ fn certificate_cannot_freeze_future_entries_to_justify_a_nonminimum_prefix() {
     ];
     assert!(!check_fixed_funding_witness(
         problem,
-        &[vec![1, 0], vec![0, 1]],
+        &amount_rows(&[vec![1, 0], vec![0, 1]]),
         &forged,
         limits(problem)
     )
     .unwrap());
 }
 
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the capacities [2, 1] and the
+// obligations [1, 2] are U256 token amounts (D1), so the literal amounts widen.
 #[test]
 fn missing_extra_and_false_entry_certificates_are_rejected() {
     let problem = FundingMinimaxProblem {
-        capacities: &[2, 1],
-        obligations: &[1, 2],
+        capacities: &amounts(&[2, 1]),
+        obligations: &amounts(&[1, 2]),
         eligible: &[vec![true; 2], vec![true; 2]],
     };
     let FundingWitnessResult::Canonical {
@@ -213,6 +259,8 @@ fn missing_extra_and_false_entry_certificates_are_rejected() {
     assert!(!check_fixed_funding_witness(problem, &assignment, &extra, limits(problem)).unwrap());
 }
 
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the capacities and the obligations are
+// U256 token amounts (D1); the enumerated u64 values widen.
 #[test]
 fn exhaustive_balanced_graphs_select_the_global_row_major_minimum() {
     let mut cases = 0;
@@ -229,8 +277,8 @@ fn exhaustive_balanced_graphs_select_the_global_row_major_minimum() {
                             continue;
                         }
                         assert_matches_oracle(FundingMinimaxProblem {
-                            capacities: &[c0, c1],
-                            obligations: &[q0, q1],
+                            capacities: &amounts(&[c0, c1]),
+                            obligations: &amounts(&[q0, q1]),
                             eligible: &eligible,
                         });
                         cases += 1;
@@ -244,52 +292,99 @@ fn exhaustive_balanced_graphs_select_the_global_row_major_minimum() {
 
 #[test]
 fn empty_obligations_and_large_cohorts_retain_physical_source_positions() {
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the capacities, the obligations and
+    // the cells are U256 token amounts (D1). The wide case runs at the old maximum, 2^64 - 1, and
+    // at the U256 maximum (design section 6.2).
+    // for count in [1, 2, 3, 64, 65, 129] {
+    //     let capacity = vec![0; count];
+    //     let eligible = vec![vec![]; count];
+    //     assert_matches_oracle(FundingMinimaxProblem {
+    //         capacities: &capacity,
+    //         obligations: &[],
+    //         eligible: &eligible,
+    //     });
+    //     let mut capacity = capacity;
+    //     capacity[count - 1] = u64::MAX;
+    //     let eligible = vec![vec![true; 2]; count];
+    //     let problem = FundingMinimaxProblem {
+    //         capacities: &capacity,
+    //         obligations: &[u64::MAX - 1, 1],
+    //         eligible: &eligible,
+    //     };
+    //     let FundingWitnessResult::Canonical {
+    //         assignment,
+    //         totals,
+    //         certificate,
+    //     } = select_fixed_funding_witness(problem, limits(problem)).unwrap()
+    //     else {
+    //         panic!("the final physical source covers both obligations");
+    //     };
+    //     assert_eq!(assignment.len(), count);
+    //     assert_eq!(assignment[count - 1], vec![u64::MAX - 1, 1]);
+    //     assert_eq!(totals.source_debits(), capacity);
+    //     assert!(assignment[..count - 1]
+    //         .iter()
+    //         .flatten()
+    //         .all(|value| *value == 0));
+    //     assert!(check_fixed_funding_witness(
+    //         problem,
+    //         &assignment,
+    //         certificate.entries(),
+    //         limits(problem)
+    //     )
+    //     .unwrap());
+    // }
     for count in [1, 2, 3, 64, 65, 129] {
-        let capacity = vec![0; count];
+        let capacity = vec![U256::ZERO; count];
         let eligible = vec![vec![]; count];
         assert_matches_oracle(FundingMinimaxProblem {
             capacities: &capacity,
             obligations: &[],
             eligible: &eligible,
         });
-        let mut capacity = capacity;
-        capacity[count - 1] = u64::MAX;
-        let eligible = vec![vec![true; 2]; count];
-        let problem = FundingMinimaxProblem {
-            capacities: &capacity,
-            obligations: &[u64::MAX - 1, 1],
-            eligible: &eligible,
-        };
-        let FundingWitnessResult::Canonical {
-            assignment,
-            totals,
-            certificate,
-        } = select_fixed_funding_witness(problem, limits(problem)).unwrap()
-        else {
-            panic!("the final physical source covers both obligations");
-        };
-        assert_eq!(assignment.len(), count);
-        assert_eq!(assignment[count - 1], vec![u64::MAX - 1, 1]);
-        assert_eq!(totals.source_debits(), capacity);
-        assert!(assignment[..count - 1]
-            .iter()
-            .flatten()
-            .all(|value| *value == 0));
-        assert!(check_fixed_funding_witness(
-            problem,
-            &assignment,
-            certificate.entries(),
-            limits(problem)
-        )
-        .unwrap());
+        for top in [amount(u64::MAX), U256::MAX] {
+            let below = top.checked_sub(U256::ONE).expect("the top is positive");
+            let mut capacity = capacity.clone();
+            capacity[count - 1] = top;
+            let eligible = vec![vec![true; 2]; count];
+            let problem = FundingMinimaxProblem {
+                capacities: &capacity,
+                obligations: &[below, U256::ONE],
+                eligible: &eligible,
+            };
+            let FundingWitnessResult::Canonical {
+                assignment,
+                totals,
+                certificate,
+            } = select_fixed_funding_witness(problem, limits(problem)).unwrap()
+            else {
+                panic!("the final physical source covers both obligations");
+            };
+            assert_eq!(assignment.len(), count);
+            assert_eq!(assignment[count - 1], vec![below, U256::ONE]);
+            assert_eq!(totals.source_debits(), capacity);
+            assert!(assignment[..count - 1]
+                .iter()
+                .flatten()
+                .all(|value| value.is_zero()));
+            assert!(check_fixed_funding_witness(
+                problem,
+                &assignment,
+                certificate.entries(),
+                limits(problem)
+            )
+            .unwrap());
+        }
     }
 }
 
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the capacity [2] and the obligation [1]
+// are U256 token amounts (D1), so the literal amounts widen.
 #[test]
 fn exact_contribution_validation_precedes_economic_results() {
     let problem = FundingMinimaxProblem {
-        capacities: &[2],
-        obligations: &[1],
+        capacities: &[amount(2)],
+        obligations: &[U256::ONE],
         eligible: &[vec![false]],
     };
     assert_eq!(
@@ -315,11 +410,13 @@ fn exact_contribution_validation_precedes_economic_results() {
     );
 }
 
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the capacities [2, 1] and the
+// obligations [1, 2] are U256 token amounts (D1), so the literal amounts widen.
 #[test]
 fn parallel_witness_selection_has_no_shared_assignment_state() {
     let problem = FundingMinimaxProblem {
-        capacities: &[2, 1],
-        obligations: &[1, 2],
+        capacities: &amounts(&[2, 1]),
+        obligations: &amounts(&[1, 2]),
         eligible: &[vec![true; 2], vec![true; 2]],
     };
     let expected = select_fixed_funding_witness(problem, limits(problem)).unwrap();
@@ -347,6 +444,11 @@ proptest! {
         let assignment: Vec<Vec<_>> = (0..sources).map(|i| (0..obligations).map(|j| if eligible[i][j] { entries[i * 2 + j] } else { 0 }).collect()).collect();
         let capacities: Vec<u64> = assignment.iter().map(|row| row.iter().sum()).collect();
         let demand: Vec<u64> = (0..obligations).map(|j| assignment.iter().map(|row| row[j]).sum()).collect();
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the capacities and the
+        // obligations are U256 token amounts (D1); the small generated u64 values widen.
+        // assert_matches_oracle(FundingMinimaxProblem { capacities: &capacities, obligations: &demand, eligible: &eligible });
+        let capacities = amounts(&capacities);
+        let demand = amounts(&demand);
         assert_matches_oracle(FundingMinimaxProblem { capacities: &capacities, obligations: &demand, eligible: &eligible });
         let reversed_capacity: Vec<_> = capacities.iter().rev().copied().collect();
         let reversed_demand: Vec<_> = demand.iter().rev().copied().collect();

@@ -528,6 +528,8 @@ mod tests {
         [ground, name]
     }
 
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the schedule price is the U256 two
+    // (it was 2).
     fn schedule() -> PhloScheduleV1<'static> {
         let identities: [&[u8]; 4] = [b"compute", b"introduction", b"transfer", b"trace"];
         PhloScheduleV1 {
@@ -542,7 +544,7 @@ mod tests {
                 .zip(identities)
                 .map(|(dimension, identity)| dimension.resource_class(identity, 1))
                 .collect(),
-            actual_price: 2,
+            actual_price: shared::rust::u256::U256::from_u64(2),
             compatibility_rule: native_resource_compatibility_rule(),
         }
     }

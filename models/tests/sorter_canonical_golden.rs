@@ -25,6 +25,7 @@ use models::rust::rholang::sorter::sortable::Sortable;
 use models::rust::rholang::sorter::unforgeable_sort_matcher::UnforgeableSortMatcher;
 use models::rust::rholang::sorter::var_sort_matcher::VarSortMatcher;
 use prost::Message;
+use shared::rust::u256::U256;
 
 const GOLDEN_PATH: &str = "tests/golden/sorter_canonical_forms.txt";
 
@@ -521,7 +522,9 @@ fn full_par() -> Par {
             models::rhoapi::CostSignedTerm {
                 body: Some(gint(9)),
                 signature: Some(cost_signatures()[3].clone()),
-                held_price: Some(u64::MAX),
+                // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the widest price is dev's
+                // 32-byte token amount U256::MAX; it was `Some(u64::MAX)`.
+                held_price: Some(U256::MAX.to_be_bytes().to_vec()),
             },
             models::rhoapi::CostSignedTerm {
                 body: Some(gint(9)),
@@ -597,13 +600,21 @@ fn actual_lines() -> Vec<String> {
     };
     for (index, sig) in cost_signatures().iter().enumerate() {
         out.push(line(&format!("signature/{index}"), sort_signature(sig)));
-        for price in [None, Some(0), Some(u64::MAX)] {
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): a held price is stored as its
+        // 32-byte token amount, and the widest price is U256::MAX. The label keeps the decimal
+        // value, so the zero rows keep their names. The prices were `[None, Some(0), Some(u64::MAX)]`
+        // with the label `{price:?}`.
+        for price in [None, Some(U256::ZERO), Some(U256::MAX)] {
+            let label = match price {
+                None => "None".to_string(),
+                Some(price) => format!("Some({price})"),
+            };
             out.push(line(
-                &format!("signed/{index}/{price:?}"),
+                &format!("signed/{index}/{label}"),
                 sort_signed_term(&models::rhoapi::CostSignedTerm {
                     body: Some(gint(7)),
                     signature: Some(sig.clone()),
-                    held_price: price,
+                    held_price: price.map(|price| price.to_be_bytes().to_vec()),
                 }),
             ));
         }

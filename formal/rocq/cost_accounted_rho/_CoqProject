@@ -275,15 +275,26 @@ theories/BondIssuanceLifecycle.v
 # theorems are Closed under the global context.
 theories/Exchange.v
 
-# Level 4a9: the i64-bounded ledger (item 2505 re-modeling + item 2494 FV mirror).
+# Level 4a9: the bounded ledger (item 2505 re-modeling + item 2494 FV mirror).
 # Depends on TokenConservation + MintingInjection. Re-models the phlogiston pool
-# balance in Z bounded to the i64 non-negative range so the over/underflow branches
+# balance in Z bounded to [0, ledger_max] so the over/underflow branches
 # the checked_add/checked_sub runtime code guards are REPRESENTABLE and PROVEN
 # (conserved OR deterministically rejected), rather than domain-excluded by nat.
-# The nat conservation is recovered as the in-range restriction (checked_add_i64_
-# matches_nat), so no existing guarantee is weakened. Concrete; Closed under the
-# global context.
+# The nat conservation is recovered as the in-range restriction (checked_add_
+# bounded_matches_nat), so no existing guarantee is weakened. Closed under the
+# global context. Changed by DR-138 item 22 (ruling of 2026-11-23): the bound is
+# the section variable ledger_max, which U256Settlement.v sets to dev's token
+# maximum 2^256 - 1, instead of the i64 maximum; checked_add_i64_* became
+# checked_add_bounded_*.
 theories/BoundedLedger.v
+
+# Added by DR-138 item 22 (ruling of 2026-11-23): dev's uint256 token range
+# for the cost settlement. Counterexamples against the settlement before the
+# widening: CE-1 (the supply read refuses a SystemVault balance of 2^63),
+# CE-2 (the admission at the machine maximum i64::MAX refuses limits and
+# prices that dev's amount check accepts) and CE-3 (the genesis read refuses
+# the minimum price 2^65). Closed under the global context.
+theories/U256Settlement.v
 
 # GSLT/OSLF capstone — discharges spec §6.1 (the calculus is a well-formed
 # GSLT: Types / Equations / Rewrites) and §7.7 (the OSLF-generated linear

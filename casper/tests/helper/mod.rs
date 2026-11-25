@@ -4,7 +4,10 @@ pub mod block_generator;
 pub mod block_util;
 pub mod bonding_util;
 pub mod casper_invalid_blocks_contract;
+// Added by the dev merge of 2026-11-18 (DR-138).
+pub mod cursor_signers;
 pub mod deployer_id_contract;
+pub mod inline_ingest;
 pub mod no_ops_casper_effect;
 pub mod offered_deploy;
 pub mod offered_replay_usage;

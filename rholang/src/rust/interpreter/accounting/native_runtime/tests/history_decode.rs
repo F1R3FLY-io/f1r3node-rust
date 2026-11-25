@@ -27,7 +27,12 @@ use rspace_plus_plus::rspace::serializers::cold_store_decode::ColdStoreDecodeErr
 use rspace_plus_plus::rspace::shared::in_mem_key_value_store::InMemoryKeyValueStore;
 use serde::Serialize;
 
+// Added by the dev merge of 2026-11-18 (DR-138 item 22): a stored price is 32 bytes (D4).
+use crate::rust::interpreter::accounting::authority::stored_price_bytes;
 use crate::rust::interpreter::accounting::random_par_term as term;
+// Added by the dev merge of 2026-11-18 (DR-138 item 22): the stored prices range over the whole
+// token range.
+use crate::rust::interpreter::accounting::test_support::token_amount;
 
 /// Changed by DR-131 S6: decodes the history bytes of `value` with the
 /// cold-store decoder of its record kind and checks that the decoded value
@@ -78,20 +83,35 @@ fn authority() -> impl Strategy<Value = Option<CostAuthority>> {
     //     )
     //     .prop_map(|regions| CostAuthority { regions }),
     // )
-    let caller = (prop::option::of(signature()), any::<u64>())
-        .prop_map(|(signature, price)| models::rhoapi::CostCaller { signature, price });
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): a caller price is stored as 32 bytes
+    // (D4), so the generator stores token amounts over the whole token range (it was any::<u64>()).
+    // let caller = (prop::option::of(signature()), any::<u64>())
+    //     .prop_map(|(signature, price)| models::rhoapi::CostCaller { signature, price });
+    let caller = (prop::option::of(signature()), token_amount()).prop_map(|(signature, price)| {
+        models::rhoapi::CostCaller {
+            signature,
+            price: stored_price_bytes(price),
+        }
+    });
     prop::option::of(
         prop::collection::vec(
             (
                 prop::collection::vec(any::<u8>(), 0..33),
                 signature(),
-                prop_oneof![Just(0_u64), any::<u64>()],
+                // Changed by the dev merge of 2026-11-18 (DR-138 item 22): a region price is stored
+                // as 32 bytes (D4); the generator covers zero and the whole token range (it was
+                // zero or any::<u64>()).
+                // prop_oneof![Just(0_u64), any::<u64>()],
+                token_amount(),
                 prop::option::of(caller),
             )
                 .prop_map(|(instance_id, signature, price, caller)| CostRegion {
                     instance_id,
                     signature: Some(signature),
-                    price,
+                    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the region stores
+                    // the 32 bytes of the price (D4).
+                    // price,
+                    price: stored_price_bytes(price),
                     caller,
                 }),
             0..3,

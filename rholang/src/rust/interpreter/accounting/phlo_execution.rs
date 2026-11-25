@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 
 use models::rust::phlo_resource::{PhloAuthorityNode as AuthorityNode, PhloResourceKeyV1};
+use shared::rust::u256::U256;
 use thiserror::Error;
 
 use super::phlo_controls::CheckedPhloControls;
@@ -186,6 +187,9 @@ pub struct PhloExecutionLimits {
     pub key_bytes: usize,
 }
 
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the acquisition charge and the
+// retained acquisition value are U256 REV amounts (D1); they were `u64`. The usages stay `u64`
+// phlo (D2).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CheckedPhloExecution<'a> {
     controls: CheckedPhloControls<'a>,
@@ -193,10 +197,10 @@ pub struct CheckedPhloExecution<'a> {
     usage: u64,
     prepaid_usage: u64,
     fresh_usage: u64,
-    acquisition_charge: u64,
+    acquisition_charge: U256,
     retained_acquisitions: &'a [PhloResourceAmount<'a>],
     retained_usage: u64,
-    retained_acquisition_value: u64,
+    retained_acquisition_value: U256,
     limits: PhloExecutionLimits,
 }
 
@@ -231,17 +235,36 @@ impl<'a> CheckedPhloExecution<'a> {
         self.retained_acquisitions
     }
 
-    pub fn retained_acquisition_value(self) -> u64 { self.retained_acquisition_value }
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): a U256 (D1). It was a `u64`.
+    pub fn retained_acquisition_value(self) -> U256 { self.retained_acquisition_value }
 
-    pub fn retained_charge(self, outcome: PhloOutcome<'_>) -> u64 {
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the charge is a U256 (D1). U256
+    // has no `+`, so the sum is a `checked_add`; `with_retained_acquisitions` already refused a
+    // sum above TOKEN_MAX, and a failure here returns the guard's ArithmeticOverflow instead of
+    // a panic. It was:
+    // pub fn retained_charge(self, outcome: PhloOutcome<'_>) -> u64 {
+    //     match outcome {
+    //         PhloOutcome::Accepted([]) => self.acquisition_charge + self.retained_acquisition_value,
+    //         PhloOutcome::Accepted(failures)
+    //             if failures.iter().all(|failure| *failure == PhloFailure::User) =>
+    //         {
+    //             self.acquisition_charge
+    //         }
+    //         _ => 0,
+    //     }
+    // }
+    pub fn retained_charge(self, outcome: PhloOutcome<'_>) -> Result<U256, PhloExecutionError> {
         match outcome {
-            PhloOutcome::Accepted([]) => self.acquisition_charge + self.retained_acquisition_value,
+            PhloOutcome::Accepted([]) => self
+                .acquisition_charge
+                .checked_add(self.retained_acquisition_value)
+                .ok_or(PhloExecutionError::ArithmeticOverflow),
             PhloOutcome::Accepted(failures)
                 if failures.iter().all(|failure| *failure == PhloFailure::User) =>
             {
-                self.acquisition_charge
+                Ok(self.acquisition_charge)
             }
-            _ => 0,
+            _ => Ok(U256::ZERO),
         }
     }
 }
@@ -506,9 +529,17 @@ fn check_execution_resources<'a>(
     }
     let prepaid_usage = weighted_usage(&used, controls.schedule().weights)?;
     let fresh_usage = weighted_usage(&fresh, controls.schedule().weights)?;
-    let acquisition_charge = fresh_usage
-        .checked_mul(controls.schedule().actual_price)
-        .and_then(|charge| charge.checked_add(1))
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the charge is the U256 product of
+    // the phlo and the U256 actual price, plus the fee 1 (D1). It was:
+    // let acquisition_charge = fresh_usage
+    //     .checked_mul(controls.schedule().actual_price)
+    //     .and_then(|charge| charge.checked_add(1))
+    //     .ok_or(PhloExecutionError::ArithmeticOverflow)?;
+    let acquisition_charge = controls
+        .schedule()
+        .actual_price
+        .mul_u64(fresh_usage)
+        .and_then(|charge| charge.checked_add(U256::ONE))
         .ok_or(PhloExecutionError::ArithmeticOverflow)?;
     Ok(CheckedPhloExecution {
         controls,
@@ -519,7 +550,8 @@ fn check_execution_resources<'a>(
         acquisition_charge,
         retained_acquisitions: &[],
         retained_usage: 0,
-        retained_acquisition_value: 0,
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the U256 zero (D1).
+        retained_acquisition_value: U256::ZERO,
         limits,
     })
 }

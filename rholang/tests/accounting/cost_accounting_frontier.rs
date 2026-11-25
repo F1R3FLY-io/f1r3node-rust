@@ -5,7 +5,13 @@ use rholang::rust::interpreter::accounting::{
     BillableKind, BillableTokenEvent, CostReservationBatch, RedexId, RuntimeBudget, SourcePath,
 };
 use rholang::rust::interpreter::metering::{ContinuationKey, MeteredFrame, MeteredMachine};
-use serde::Deserialize;
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the settlement amounts are U256 values
+// that a field deserializer parses from canonical decimal strings (decision L5). The import was:
+// use serde::Deserialize;
+use serde::{Deserialize, Deserializer};
+// Added by the dev merge of 2026-11-18 (DR-138 item 22): the settlement amounts are dev's token
+// amounts (D1).
+use shared::rust::u256::U256;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Classification {
@@ -139,22 +145,67 @@ struct GeneratedFixture {
 struct VaultSettlementProjection {
     authority: String,
     kind: String,
-    available_supply: u64,
-    physical_authority_bound: u64,
-    quantitative_byte_bound: u64,
-    fee: u64,
-    realized_physical_authority_cost: u64,
-    realized_quantitative_byte_cost: u64,
-    reserved_max: Option<u64>,
-    expected_debit: u64,
-    expected_refund: u64,
-    expected_post_balance: u64,
-    expected_burned_cost: u64,
-    expected_proposer_credit: u64,
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the generated settlement amounts are
+    // canonical decimal strings (D6, decision L5), so each amount is a U256 that a field
+    // deserializer parses from its string. A null reserve stays None. The fields were:
+    // available_supply: u64,
+    // physical_authority_bound: u64,
+    // quantitative_byte_bound: u64,
+    // fee: u64,
+    // realized_physical_authority_cost: u64,
+    // realized_quantitative_byte_cost: u64,
+    // reserved_max: Option<u64>,
+    // expected_debit: u64,
+    // expected_refund: u64,
+    // expected_post_balance: u64,
+    // expected_burned_cost: u64,
+    // expected_proposer_credit: u64,
+    #[serde(deserialize_with = "decimal_amount")]
+    available_supply: U256,
+    #[serde(deserialize_with = "decimal_amount")]
+    physical_authority_bound: U256,
+    #[serde(deserialize_with = "decimal_amount")]
+    quantitative_byte_bound: U256,
+    #[serde(deserialize_with = "decimal_amount")]
+    fee: U256,
+    #[serde(deserialize_with = "decimal_amount")]
+    realized_physical_authority_cost: U256,
+    #[serde(deserialize_with = "decimal_amount")]
+    realized_quantitative_byte_cost: U256,
+    #[serde(deserialize_with = "optional_decimal_amount")]
+    reserved_max: Option<U256>,
+    #[serde(deserialize_with = "decimal_amount")]
+    expected_debit: U256,
+    #[serde(deserialize_with = "decimal_amount")]
+    expected_refund: U256,
+    #[serde(deserialize_with = "decimal_amount")]
+    expected_post_balance: U256,
+    #[serde(deserialize_with = "decimal_amount")]
+    expected_burned_cost: U256,
+    #[serde(deserialize_with = "decimal_amount")]
+    expected_proposer_credit: U256,
     expected_admitted: bool,
     arithmetic_admissible: bool,
     reservation_overflow: bool,
     debit_overflow: bool,
+}
+
+// Added by the dev merge of 2026-11-18 (DR-138 item 22): a settlement amount, a canonical decimal
+// string of a token amount (TokenAmount::parse through U256::from_str).
+fn decimal_amount<'de, D: Deserializer<'de>>(deserializer: D) -> Result<U256, D::Error> {
+    String::deserialize(deserializer)?
+        .parse::<U256>()
+        .map_err(serde::de::Error::custom)
+}
+
+// Added by the dev merge of 2026-11-18 (DR-138 item 22): an optional settlement amount, null or a
+// canonical decimal string.
+fn optional_decimal_amount<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<U256>, D::Error> {
+    Option::<String>::deserialize(deserializer)?
+        .map(|text| text.parse::<U256>().map_err(serde::de::Error::custom))
+        .transpose()
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -396,18 +447,33 @@ fn embedded_vault_settlement(
     serde_json::json!({
         "authority": "casper",
         "kind": "execution",
-        "available_supply": available_supply,
-        "physical_authority_bound": physical_authority_bound,
-        "quantitative_byte_bound": quantitative_byte_bound,
-        "fee": fee,
-        "realized_physical_authority_cost": realized_physical_authority_cost,
-        "realized_quantitative_byte_cost": realized_quantitative_byte_cost,
-        "reserved_max": reserved_max,
-        "expected_debit": expected_debit,
-        "expected_refund": reserved_max.checked_sub(expected_debit).expect("embedded refund"),
-        "expected_post_balance": available_supply.checked_sub(expected_debit).expect("embedded post balance"),
-        "expected_burned_cost": expected_burned_cost,
-        "expected_proposer_credit": fee,
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the generated settlement amounts
+        // are canonical decimal strings (decision L5), so the embedded settlement writes its small
+        // u64 amounts as strings. These entries were:
+        // "available_supply": available_supply,
+        // "physical_authority_bound": physical_authority_bound,
+        // "quantitative_byte_bound": quantitative_byte_bound,
+        // "fee": fee,
+        // "realized_physical_authority_cost": realized_physical_authority_cost,
+        // "realized_quantitative_byte_cost": realized_quantitative_byte_cost,
+        // "reserved_max": reserved_max,
+        // "expected_debit": expected_debit,
+        // "expected_refund": reserved_max.checked_sub(expected_debit).expect("embedded refund"),
+        // "expected_post_balance": available_supply.checked_sub(expected_debit).expect("embedded post balance"),
+        // "expected_burned_cost": expected_burned_cost,
+        // "expected_proposer_credit": fee,
+        "available_supply": available_supply.to_string(),
+        "physical_authority_bound": physical_authority_bound.to_string(),
+        "quantitative_byte_bound": quantitative_byte_bound.to_string(),
+        "fee": fee.to_string(),
+        "realized_physical_authority_cost": realized_physical_authority_cost.to_string(),
+        "realized_quantitative_byte_cost": realized_quantitative_byte_cost.to_string(),
+        "reserved_max": reserved_max.to_string(),
+        "expected_debit": expected_debit.to_string(),
+        "expected_refund": reserved_max.checked_sub(expected_debit).expect("embedded refund").to_string(),
+        "expected_post_balance": available_supply.checked_sub(expected_debit).expect("embedded post balance").to_string(),
+        "expected_burned_cost": expected_burned_cost.to_string(),
+        "expected_proposer_credit": fee.to_string(),
         "expected_admitted": true,
         "arithmetic_admissible": true,
         "reservation_overflow": false,
@@ -980,6 +1046,10 @@ fn trace_digest_with_budget(
     Some(budget.cost_trace_digest())
 }
 
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the settlement amounts are U256 token
+// amounts, so each checked step fails exactly above 2^256 - 1, the TOKEN_MAX bound of the Sage
+// oracle (scenario_schema.sage), where it failed above 2^64 - 1 (decision L5). A rejected amount
+// compares with U256::ZERO.
 fn assert_settlement_projection(fixture: &GeneratedFixture) {
     if fixture.settlement.is_null()
         || fixture
@@ -1093,22 +1163,36 @@ fn assert_settlement_projection(fixture: &GeneratedFixture) {
         );
     } else {
         assert_eq!(
-            settlement.expected_debit, 0,
+            // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the amount is a U256 token
+            // amount (D1), so it compares with U256::ZERO. It was: `settlement.expected_debit, 0,`
+            settlement.expected_debit,
+            U256::ZERO,
             "fixture {} rejected debit",
             fixture.id
         );
         assert_eq!(
-            settlement.expected_refund, 0,
+            // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the amount is a U256 token
+            // amount (D1), so it compares with U256::ZERO. It was: `settlement.expected_refund, 0,`
+            settlement.expected_refund,
+            U256::ZERO,
             "fixture {} rejected refund",
             fixture.id
         );
         assert_eq!(
-            settlement.expected_burned_cost, 0,
+            // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the amount is a U256 token
+            // amount (D1), so it compares with U256::ZERO. It was:
+            // `settlement.expected_burned_cost, 0,`
+            settlement.expected_burned_cost,
+            U256::ZERO,
             "fixture {} rejected burn",
             fixture.id
         );
         assert_eq!(
-            settlement.expected_proposer_credit, 0,
+            // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the amount is a U256 token
+            // amount (D1), so it compares with U256::ZERO. It was:
+            // `settlement.expected_proposer_credit, 0,`
+            settlement.expected_proposer_credit,
+            U256::ZERO,
             "fixture {} rejected proposer credit",
             fixture.id
         );
@@ -1770,10 +1854,22 @@ fn assert_v12_settlement_oracle(fixture: &GeneratedFixture) {
     match fixture.oracle_kind.as_str() {
         "settlement_refund_projection" => {
             assert!(settlement.expected_admitted);
-            assert!(settlement.quantitative_byte_bound > 0);
-            assert!(settlement.realized_quantitative_byte_cost > 0);
-            assert!(settlement.fee > 0);
-            assert!(settlement.expected_refund > 0);
+            // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the amount is a U256 token
+            // amount (D1), which has no integer comparison, so the nonzero check uses `is_zero`. It
+            // was: `assert!(settlement.quantitative_byte_bound > 0);`
+            assert!(!settlement.quantitative_byte_bound.is_zero());
+            // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the amount is a U256 token
+            // amount (D1), which has no integer comparison, so the nonzero check uses `is_zero`. It
+            // was: `assert!(settlement.realized_quantitative_byte_cost > 0);`
+            assert!(!settlement.realized_quantitative_byte_cost.is_zero());
+            // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the amount is a U256 token
+            // amount (D1), which has no integer comparison, so the nonzero check uses `is_zero`. It
+            // was: `assert!(settlement.fee > 0);`
+            assert!(!settlement.fee.is_zero());
+            // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the amount is a U256 token
+            // amount (D1), which has no integer comparison, so the nonzero check uses `is_zero`. It
+            // was: `assert!(settlement.expected_refund > 0);`
+            assert!(!settlement.expected_refund.is_zero());
         }
         "settlement_overflow_rejected" => {
             assert!(!settlement.expected_admitted);

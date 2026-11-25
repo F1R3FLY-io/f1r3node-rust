@@ -4,17 +4,37 @@
     the v6 merge rule (ordered.rs, fast.rs, compose.rs).
 
     The ordered pass replaces dev's rejection-option search at its single
-    call site (dag_merger.rs:1818). Its steps are:
+    call site (dag_merger.rs:1956-1972). Its steps are:
     - S5 ([walk]): walk the candidates in the order K once. Keep a candidate
       only when it conflicts with no kept candidate, mixes no folded and
       plain change with them, and keeps every sign split in range.
     - S6 ([repair]): repeat until nothing changes: lineage closure, the
-      conflict re-check after a candidate shrinks, the overfill dry run, and
-      the final balances. Each repair round drops a whole candidate.
-    S1 to S4 (late chains, branches, the pre-check and dev's availability
-    walk, and dev's conflict map) are dev's code. The model takes their
-    results as inputs: the candidates, and the chains [rej0] that S1 to S3
-    rejected.
+      conflict re-check after a candidate shrinks, and the final balances.
+      Each repair round drops a whole candidate. DR-138 removed the overfill
+      dry run, because dev deleted the datum-shape guard (1edec8759).
+    Changed by DR-138 (M-SIB): the OfferedV6 arm runs dev's retry
+    ([resolve_conflicts_with_unavailable_retry]) with dev's split closure
+    around one round of the pass. A round runs S1 to S4 without the chains
+    that the retry forced out, then S5 and the final balances (S6.4) as one
+    joint loop. S6.1, S6.2 and the repair loop are gone (Section Retry:
+    [joint], [round], [retry]). [repair] and [ordered_pass] stay, because
+    the negative controls compare the pass before DR-138 with the retry.
+    S1 to S4 (late chains, branches, the pre-check and, before the ruling below,
+    dev's availability walk, and dev's conflict map) are dev's code. The
+    model takes their results as inputs: the candidates, and the chains
+    [rej0] that S1 to S3 rejected.
+    Changed by DR-138 item 19 (ruling of 2026-11-23): a round
+    aligns with dev's round. S3 runs only the pre-check, so each valid
+    branch is one whole candidate, and the joint loop walks with [walk_cl],
+    which has no mixing check. Dev's split runs its availability walk
+    ([unavailable], [walk_closed]) and its untagged rule
+    ([untagged_closed]) on the kept set, as it does for dev's rule. These
+    two rules take no pinned set, so the retry can force out a pinned
+    chain, and L8 for the retry needs the premise [split_spares_pinned].
+    When the premise fails, the merge rejects a settled chain, and the
+    settled-rejection check (interpreter_util.rs
+    [assert_no_settled_rejection]) fails the merge, as it fails dev's merge
+    on the same scope.
 
     The model is generic. Chains are natural numbers. A candidate is a list
     of chains. The relations of the merge are Section variables, and each
@@ -27,10 +47,6 @@
       collection of a valid chain set is valid
       (V6MergeLedger.removal_preserves_sign_split and
       V6MergeLedger.cross_branch_mergetype_agreement).
-    - [overfill] is the dry run of compose's guard (compose.rs
-      [first_overfill]). An overfilled channel has an adder (the base holds at
-      most one value), and the dry run reads the candidates in canonical
-      order, so a permutation of the candidates gives the same result.
     - [balance] is [PurseLedger::first_failure]. A failing channel has a
       contributor of the right sign
       (V6MergeLedger.repair_drop_progresses_or_shrinks_contributors), and the
@@ -43,12 +59,47 @@
     Main results (v4 section 6):
     - [survivors_pairwise_conflict_free], [lineage_recheck_restores_conflict_freedom],
       [survivors_free_of_base_and_pinned_conflicts], [survivors_no_folded_mixing],
-      [overfill_check_matches_guard], [survivors_no_overfill],
+      [survivors_balanced],
       [survivor_ids_exactly_once], [repair_loop_terminates_valid],
       [pinned_kept_unless_forced] (L8), [first_unpinned_in_k_not_lost_to_later]
       (L9), [rejection_has_witness], [chain_level_p5_empties_settled_partition],
       [stamped_walk_matches_slow_path] and [fast_path_equals_ordered_pass] (L5).
-    - The negative controls show what each check prevents. *)
+    - Added by DR-138 (M-SIB), for the retry: [retry_terminates],
+      [retry_valid], [round_conflict_losers_kept],
+      [retry_conflict_losers_kept], [retry_pinned_kept_unless_forced] (L8),
+      [retry_ids_exactly_once] (C2), [retry_rejection_has_witness],
+      [retry_free_of_base_and_settled] and [fast_path_equals_retry] (L5).
+      The results above for [ordered_pass] and [repair] describe the pass
+      before DR-138. [first_unpinned_in_k_not_lost_to_later] (L9) is about
+      the walk alone and still holds.
+    - Changed by DR-138 item 19 (ruling of 2026-11-23): [retry_valid] also
+      gives [untagged_closed] and [walk_closed] for the kept set, and every
+      forced-out chain is one that dev's split removed ([split_removed]).
+      [retry_pinned_kept_unless_forced] (L8) gives unpinned forced-out
+      chains under [split_spares_pinned]. [retry_ids_exactly_once] (C2)
+      takes distinct ids inside a candidate from the walk in dev's split
+      ([walk_closed]). [fast_path_equals_retry] (L5) also takes
+      [walk_closed], which fast.rs F11 checks, because the round runs no
+      walk. With F12, the mixing check between branches, the walk gives
+      that dev's untagged rule finds nothing
+      ([walk_closed_untagged_closed]): dev's walk rejects a plain change on
+      a channel that another chain of its branch folds
+      ([walk_rejects_branch_mixing]).
+    - The negative controls show what each check prevents. Added by DR-138
+      (M-SIB): [nc_no_sibling_closure_keeps_partial_block_effect],
+      [nc_removal_only_repair_strands_conflict_loser] and
+      [nc_balance_after_walk_strands_conflict_loser] show what dev's sibling
+      rule, the retry and the joint loop prevent. Added by DR-138 item 19
+      (ruling of 2026-11-23): [nc_round_mixing_check_strands_bystander] and
+      [nc_branch_level_mixing_check_misses_untagged_writer] show what a
+      mixing check in the round gets wrong, and why L5 needs dev's walk
+      besides the mixing check between branches.
+    - SUPERSEDED (DR-138): the overfill dry run (LOW-3,
+      [overfill_check_matches_guard]) and the guarded cell walk ([cell_walk])
+      model the datum-shape guard that dev deleted (1edec8759). Their results
+      still hold of the model, and they no longer describe shipped code.
+      [nc_shape_guard_rejects_produce_only_write] shows what the guard
+      rejected. *)
 
 From Stdlib Require Import ZArith Lists.List Lia Bool Arith.
 From Stdlib Require Import Sorting.Permutation Sorting.Sorted.
@@ -67,7 +118,9 @@ Inductive witness : Type :=
 | WLedger (kept : list (list nat))
 | WStale (r : nat)
 | WLineageConflict (k : list nat)
-| WOverfill (ch : nat) (kept : list (list nat))
+(* Changed by DR-138 (OVERFILL): dev deleted the datum-shape guard (1edec8759),
+   so no rejection has an overfill witness.
+| WOverfill (ch : nat) (kept : list (list nat)) *)
 | WBalance (ch : nat) (f : failure) (kept : list (list nat)).
 
 (** ** List lemmas *)
@@ -357,8 +410,10 @@ Variable pinned : nat -> bool.
 Variable conflict : list nat -> list nat -> bool.
 Variable folded plain : nat -> list nat.
 Variable ledger_ok : list nat -> bool.
+(* Changed by DR-138 (OVERFILL): the overfill dry run and its adders model the
+   retired datum-shape guard (1edec8759).
 Variable overfill : list (list nat) -> option nat.
-Variable adds : nat -> nat -> bool.
+Variable adds : nat -> nat -> bool. *)
 Variable balance : list nat -> option (nat * failure).
 Variable contrib : nat -> nat -> option Z.
 Variable src : nat -> nat.
@@ -376,9 +431,10 @@ Hypothesis conflict_sym : forall a b, conflict a b = conflict b a.
 Hypothesis ledger_ok_nil : ledger_ok [] = true.
 Hypothesis ledger_ok_incl :
   forall l l', ledger_ok l = true -> incl l' l -> NoDup l' -> ledger_ok l' = true.
+(* Changed by DR-138 (OVERFILL): hypotheses on the retired dry run.
 Hypothesis overfill_has_adder :
   forall K ch, overfill K = Some ch -> exists c x, In c K /\ In x c /\ adds x ch = true.
-Hypothesis overfill_perm : forall K K', Permutation K K' -> overfill K = overfill K'.
+Hypothesis overfill_perm : forall K K', Permutation K K' -> overfill K = overfill K'. *)
 Hypothesis balance_has_contributor :
   forall l ch f, balance l = Some (ch, f) ->
     exists x d, In x l /\ contrib x ch = Some d /\ (f = Overflow -> (0 < d)%Z).
@@ -410,7 +466,23 @@ Fixpoint walk (cands kept : list (list nat)) (log : list (list nat * witness))
       end
   end.
 
-(** S6.1: dev's stale-diff lineage rule (dag_merger.rs:1855-1898), per
+(** Added by DR-138 item 19 (ruling of 2026-11-23): S5 of the retry's
+    round, without the mixing check. Dev resolves conflicts without one, and
+    its split rejects the untagged writers instead (dag_merger.rs:489-549). *)
+Fixpoint walk_cl (cands kept : list (list nat)) (log : list (list nat * witness))
+  : list (list nat) * list (list nat * witness) :=
+  match cands with
+  | [] => (kept, log)
+  | c :: rest =>
+      match find (conflict c) kept with
+      | Some k => walk_cl rest kept (log ++ [(c, WConflict k)])
+      | None =>
+          if try_add kept c then walk_cl rest (kept ++ [c]) log
+          else walk_cl rest kept (log ++ [(c, WLedger kept)])
+      end
+  end.
+
+(** S6.1: dev's stale-diff lineage rule (dag_merger.rs:402-479), per
     chain. A kept chain whose source block strictly descends from the source
     block of a rejected chain, of a base-conflicting chain or of a settled-
     conflicting chain is rejected, unless it is settled. *)
@@ -448,7 +520,8 @@ Definition last_by_k (p : list nat -> bool) (l : list (list nat)) : option (list
   | None => last_sat (fun c => pinned_cand c && p c) l
   end.
 
-Definition adds_on (ch : nat) (c : list nat) : bool := existsb (fun x => adds x ch) c.
+(* Changed by DR-138 (OVERFILL): only the retired S6.3 used it.
+Definition adds_on (ch : nat) (c : list nat) : bool := existsb (fun x => adds x ch) c. *)
 Definition contributes (ch : nat) (sign : Z -> bool) (c : list nat) : bool :=
   existsb (fun x => match contrib x ch with Some d => sign d | None => false end) c.
 Definition is_negative (d : Z) : bool := (d <? 0)%Z.
@@ -468,8 +541,8 @@ Definition balance_victim (ch : nat) (f : failure) (l : list (list nat)) : optio
   | Overflow => last_by_k (contributes ch is_positive) l
   end.
 
-(** S6: the repair loop. [fuel] bounds the recursion; [repair_spec] shows
-    that one more than the number of kept chains always suffices. *)
+(* Changed by DR-138 (OVERFILL): S6.3, the overfill dry run, models the retired
+   datum-shape guard (1edec8759). The loop below drops it.
 Fixpoint repair (fuel : nat) (recheck : bool) (kept : list (list nat)) (rej : list nat)
   (log : list (list nat * witness))
   : option (list (list nat) * list nat * list (list nat * witness)) :=
@@ -504,6 +577,40 @@ Fixpoint repair (fuel : nat) (recheck : bool) (kept : list (list nat)) (rej : li
               end
           end
       end
+  end. *)
+
+(* SUPERSEDED by DR-138 (M-SIB): the OfferedV6 arm runs dev's retry, which
+   Section Retry below models with [joint], [round] and [retry]. [repair]
+   and [ordered_pass] stay, because the negative controls at the end of this
+   file compare the pass before DR-138 with the retry. *)
+
+(** S6: the repair loop. [fuel] bounds the recursion; [repair_spec] shows
+    that one more than the number of kept chains always suffices. *)
+Fixpoint repair (fuel : nat) (recheck : bool) (kept : list (list nat)) (rej : list nat)
+  (log : list (list nat * witness))
+  : option (list (list nat) * list nat * list (list nat * witness)) :=
+  match fuel with
+  | O => None
+  | S fuel' =>
+      let sc := stale_chains kept rej in
+      let kept2 := resort (fresh_kept kept rej) in
+      let rej1 := rej ++ sc in
+      let log1 := log ++ stale_log kept rej in
+      match (if recheck || nonempty sc then first_conflict kept2 else None) with
+      | Some (earlier, v) =>
+          repair fuel' true (drop v kept2) (rej1 ++ v) (log1 ++ [(v, WLineageConflict earlier)])
+      | None =>
+          match balance (concat kept2) with
+          | None => Some (kept2, rej1, log1)
+          | Some (ch, f) =>
+              match balance_victim ch f kept2 with
+              | Some v =>
+                  repair fuel' false (drop v kept2) (rej1 ++ v)
+                    (log1 ++ [(v, WBalance ch f kept2)])
+              | None => None
+              end
+          end
+      end
   end.
 
 (** The ordered pass: S5 over the candidates sorted by K, then S6. *)
@@ -522,6 +629,8 @@ Fixpoint walk_unclaimed (cands kept : list (list nat)) : list (list nat) :=
       else walk_unclaimed rest kept
   end.
 
+(* Changed by DR-138 (OVERFILL): the control drops the retired overfill dry run,
+   as [repair] does.
 Fixpoint repair_norecheck (fuel : nat) (kept : list (list nat)) (rej : list nat)
   : option (list (list nat)) :=
   match fuel with
@@ -543,6 +652,22 @@ Fixpoint repair_norecheck (fuel : nat) (kept : list (list nat)) (rej : list nat)
               | Some v => repair_norecheck fuel' (drop v kept2) (rej1 ++ v)
               | None => None
               end
+          end
+      end
+  end. *)
+Fixpoint repair_norecheck (fuel : nat) (kept : list (list nat)) (rej : list nat)
+  : option (list (list nat)) :=
+  match fuel with
+  | O => None
+  | S fuel' =>
+      let kept2 := resort (fresh_kept kept rej) in
+      let rej1 := rej ++ stale_chains kept rej in
+      match balance (concat kept2) with
+      | None => Some kept2
+      | Some (ch, f) =>
+          match balance_victim ch f kept2 with
+          | Some v => repair_norecheck fuel' (drop v kept2) (rej1 ++ v)
+          | None => None
           end
       end
   end.
@@ -583,8 +708,9 @@ Definition repair_ok (rejf : list nat) (c : list nat) (w : witness) : Prop :=
   | WStale r =>
       exists x, c = [x] /\ pinned x = false /\ anc r (src x) = true /\ In r (rejected_blocks rejf)
   | WLineageConflict e => conflict e c = true /\ pfirst e c
+  (* Changed by DR-138 (OVERFILL): no rejection has an overfill witness.
   | WOverfill ch K => In c K /\ adds_on ch c = true /\ overfill K = Some ch /\
-                      last_by_k (adds_on ch) K = Some c
+                      last_by_k (adds_on ch) K = Some c *)
   | WBalance ch f K => In c K /\ balance (concat K) = Some (ch, f) /\ balance_victim ch f K = Some c
   | _ => False
   end.
@@ -599,7 +725,8 @@ Definition holds (rejf : list nat) (c : list nat) (w : witness) : Prop :=
   | WStale r =>
       exists x, c = [x] /\ pinned x = false /\ anc r (src x) = true /\ In r (rejected_blocks rejf)
   | WLineageConflict e => conflict e c = true
-  | WOverfill ch K => In c K /\ adds_on ch c = true /\ overfill K = Some ch
+  (* Changed by DR-138 (OVERFILL): no rejection has an overfill witness.
+  | WOverfill ch K => In c K /\ adds_on ch c = true /\ overfill K = Some ch *)
   | WBalance ch f K => In c K /\ balance (concat K) = Some (ch, f) /\ balance_victim ch f K = Some c
   end.
 
@@ -611,7 +738,8 @@ Definition pinned_loss_allowed (w : witness) : Prop :=
   | WLedger K => Forall (fun k => pinned_cand k = true) K
   | WStale _ => False
   | WLineageConflict k => pinned_cand k = true
-  | WOverfill ch K => forced (adds_on ch) K
+  (* Changed by DR-138 (OVERFILL): no rejection has an overfill witness.
+  | WOverfill ch K => forced (adds_on ch) K *)
   | WBalance ch f K => balance_forced ch f K
   end.
 
@@ -714,7 +842,7 @@ Qed.
 
 (** One pass of lineage closure is closed: ancestry is transitive, so a
     chain that descends from a chain removed in this pass also descends from
-    the block that removed it (dag_merger.rs:1863-1865). *)
+    the block that removed it (dag_merger.rs:411-412). *)
 Lemma lineage_after_close : forall kept rej x,
   In x (concat kept) -> stale (rejected_blocks rej) x = false ->
   stale (rejected_blocks (rej ++ stale_chains kept rej)) x = false.
@@ -1001,7 +1129,9 @@ Qed.
 (** Everything the repair loop guarantees about its result. *)
 Definition repair_post (kept : list (list nat)) (rej : list nat) (log : list (list nat * witness))
   (kept' : list (list nat)) (rej' : list nat) (log' : list (list nat * witness)) : Prop :=
-  pairwise_cf kept' /\ overfill kept' = None /\ balance (concat kept') = None /\
+  (* Changed by DR-138 (OVERFILL): the retired dry run gave [overfill kept' = None].
+  pairwise_cf kept' /\ overfill kept' = None /\ balance (concat kept') = None /\ *)
+  pairwise_cf kept' /\ balance (concat kept') = None /\
   lineage_closed kept' rej' /\ all_nonempty kept' /\ NoDup (concat kept') /\
   incl (concat kept') (concat kept) /\
   (forall R, antitone R -> pairwise R kept -> pairwise R kept') /\
@@ -1093,10 +1223,14 @@ Proof.
     destruct (IH recheck' (drop v kept2) ((rej ++ sc) ++ v) (log1 ++ [(v, w)]) Hlen' Hne' Hnd' Hcf')
       as [kept' [rej' [log' [Hrun Hpost]]]].
     + exists kept', rej', log'. split; [exact Hrun |].
-      destruct Hpost as [Pcf [Pov [Pbal [Pcl [Pne [Pnd [Pincl [Pant [Puna Prest]]]]]]]]].
+      (* Changed by DR-138 (OVERFILL): [repair_post] has no overfill clause.
+      destruct Hpost as [Pcf [Pov [Pbal [Pcl [Pne [Pnd [Pincl [Pant [Puna Prest]]]]]]]]]. *)
+      destruct Hpost as [Pcf [Pbal [Pcl [Pne [Pnd [Pincl [Pant [Puna Prest]]]]]]]].
       destruct Prest as [rnew [new [Hrej [Hlog [Hok [Hcov [Hdis Hrn]]]]]]].
       assert (Hdrop2 : incl (concat (drop v kept2)) (concat kept2)) by apply incl_concat_drop.
-      split; [exact Pcf |]. split; [exact Pov |]. split; [exact Pbal |]. split; [exact Pcl |].
+      (* Changed by DR-138 (OVERFILL): [repair_post] has no overfill clause.
+      split; [exact Pcf |]. split; [exact Pov |]. split; [exact Pbal |]. split; [exact Pcl |]. *)
+      split; [exact Pcf |]. split; [exact Pbal |]. split; [exact Pcl |].
       split; [exact Pne |]. split; [exact Pnd |].
       split; [intros x Hx; apply Hincl2, Hdrop2, Pincl, Hx |].
       split.
@@ -1148,6 +1282,7 @@ Proof.
     assert (Hcfd : forall v, pairwise_cf (drop v kept2)).
     { intros v. apply (pairwise_incl _ kept2); [exact Hcf3 |]. intros c Hc.
       apply in_drop in Hc. exact (proj1 Hc). }
+    (* Changed by DR-138 (OVERFILL): the loop has no overfill case.
     destruct (overfill kept2) as [ch |] eqn:Hov.
     + destruct (overfill_has_adder _ _ Hov) as [c [x [Hc [Hx Hadd]]]].
       assert (Hadds : adds_on ch c = true)
@@ -1172,8 +1307,29 @@ Proof.
         split.
         { intros x Hx. destruct (Hcover2 x Hx) as [Hx2 | Hxs]; [left; exact Hx2 |].
           right. exact (Hstale_cover x Hxs). }
-        split; [exact Hstale_disj | exact Hstale_cover].
+        split; [exact Hstale_disj | exact Hstale_cover]. *)
+    destruct (balance (concat kept2)) as [[ch f] |] eqn:Hbal.
+    + destruct (balance_victim_exists ch f kept2 Hbal) as [v Hv]. rewrite Hv.
+      assert (Hvin : In v kept2) by exact (balance_victim_some _ _ _ _ Hv).
+      apply (Hstep v (WBalance ch f kept2) false Hvin).
+      * intros rej'. simpl. split; [exact Hvin | split; [exact Hbal | exact Hv]].
+      * intros _. apply Hcfd.
+    + exists kept2, (rej ++ sc), log1. split; [reflexivity |].
+      split; [exact Hcf3 |]. split; [exact Hbal |]. split; [exact Hclosed2 |].
+      split; [exact Hne2 |]. split; [exact Hnd2 |]. split; [exact Hincl2 |].
+      split; [exact Hant2 |]. split; [exact Huna2 |].
+      exists sc, (stale_log kept rej). split; [reflexivity |]. split; [reflexivity |].
+      split; [intros c w Hin; apply (Hstale_ok c w Hin); apply rejected_blocks_app |].
+      split.
+      { intros x Hx. destruct (Hcover2 x Hx) as [Hx2 | Hxs]; [left; exact Hx2 |].
+        right. exact (Hstale_cover x Hxs). }
+      split; [exact Hstale_disj | exact Hstale_cover].
 Qed.
+
+(* SUPERSEDED by DR-138 (M-SIB): the theorems from here to Section Retry are
+   about [ordered_pass], the pass before DR-138. Section Retry states the
+   same properties of [retry]. [first_unpinned_in_k_not_lost_to_later] and
+   [walk_keeps_all] are about the walk alone and still hold. *)
 
 (** *** The pass *)
 
@@ -1220,7 +1376,9 @@ Lemma ordered_pass_valid : forall cands rej0,
   all_nonempty cands -> NoDup (concat cands) ->
   exists kept' rej' log',
     ordered_pass (S (length (concat cands))) cands rej0 = Some (kept', rej', log') /\
-    pairwise_cf kept' /\ no_cross_mix kept' /\ overfill kept' = None /\
+    (* Changed by DR-138 (OVERFILL): the pass gives no overfill clause.
+    pairwise_cf kept' /\ no_cross_mix kept' /\ overfill kept' = None /\ *)
+    pairwise_cf kept' /\ no_cross_mix kept' /\
     balance (concat kept') = None /\ ledger_ok (concat kept') = true /\
     lineage_closed kept' rej' /\ all_nonempty kept' /\ NoDup (concat kept') /\
     incl (concat kept') (concat cands).
@@ -1228,10 +1386,14 @@ Proof.
   intros cands rej0 Hne Hnd.
   destruct (pass_spec cands rej0 Hne Hnd) as
       [kept0 [log0 [kept' [rej' [log' [Hw [Hrun [Hcf0 [Hmx0 [Hl0 [Hinc0 [Hnd0 [Hpost _]]]]]]]]]]]]].
-  destruct Hpost as [Pcf [Pov [Pbal [Pcl [Pne [Pnd [Pincl [Pant [Puna _]]]]]]]]].
+  (* Changed by DR-138 (OVERFILL): [repair_post] has no overfill clause.
+  destruct Hpost as [Pcf [Pov [Pbal [Pcl [Pne [Pnd [Pincl [Pant [Puna _]]]]]]]]]. *)
+  destruct Hpost as [Pcf [Pbal [Pcl [Pne [Pnd [Pincl [Pant [Puna _]]]]]]]].
   exists kept', rej', log'. split; [exact Hrun |].
   split; [exact Pcf |]. split; [exact (Pant _ cross_mix_antitone Hmx0) |].
-  split; [exact Pov |]. split; [exact Pbal |].
+  (* Changed by DR-138 (OVERFILL): [repair_post] has no overfill clause.
+  split; [exact Pov |]. split; [exact Pbal |]. *)
+  split; [exact Pbal |].
   split; [apply (ledger_ok_incl (concat kept0)); assumption |].
   split; [exact Pcl |]. split; [exact Pne |]. split; [exact Pnd |].
   intros x Hx. apply Pincl in Hx. apply in_concat in Hx as [c [Hc Hxc]].
@@ -1267,22 +1429,28 @@ Proof.
 Qed.
 
 (** The repair loop ends within [fuel] rounds with a valid set: no conflict,
-    no folded mixing, no overfill, every balance in range, every sign split
-    in range, and lineage closed. *)
+    no folded mixing, every balance in range, every sign split in range, and
+    lineage closed. *)
 Theorem repair_loop_terminates_valid : forall fuel kept rej log,
   length (concat kept) < fuel -> all_nonempty kept -> NoDup (concat kept) ->
   pairwise_cf kept -> no_cross_mix kept -> ledger_ok (concat kept) = true ->
   exists kept' rej' log', repair fuel false kept rej log = Some (kept', rej', log') /\
-    pairwise_cf kept' /\ no_cross_mix kept' /\ overfill kept' = None /\
+    (* Changed by DR-138 (OVERFILL): the loop gives no overfill clause.
+    pairwise_cf kept' /\ no_cross_mix kept' /\ overfill kept' = None /\ *)
+    pairwise_cf kept' /\ no_cross_mix kept' /\
     balance (concat kept') = None /\ ledger_ok (concat kept') = true /\ lineage_closed kept' rej'.
 Proof.
   intros fuel kept rej log Hlen Hne Hnd Hcf Hmx Hl.
   destruct (repair_spec fuel false kept rej log Hlen Hne Hnd (fun _ => Hcf)) as
       [kept' [rej' [log' [Hrun Hpost]]]].
-  destruct Hpost as [Pcf [Pov [Pbal [Pcl [Pne [Pnd [Pincl [Pant _]]]]]]]].
+  (* Changed by DR-138 (OVERFILL): [repair_post] has no overfill clause.
+  destruct Hpost as [Pcf [Pov [Pbal [Pcl [Pne [Pnd [Pincl [Pant _]]]]]]]]. *)
+  destruct Hpost as [Pcf [Pbal [Pcl [Pne [Pnd [Pincl [Pant _]]]]]]].
   exists kept', rej', log'. split; [exact Hrun |].
   split; [exact Pcf |]. split; [exact (Pant _ cross_mix_antitone Hmx) |].
-  split; [exact Pov |]. split; [exact Pbal |].
+  (* Changed by DR-138 (OVERFILL): [repair_post] has no overfill clause.
+  split; [exact Pov |]. split; [exact Pbal |]. *)
+  split; [exact Pbal |].
   split; [apply (ledger_ok_incl (concat kept)); assumption | exact Pcl].
 Qed.
 
@@ -1297,8 +1465,11 @@ Theorem survivors_free_of_base_and_pinned_conflicts : forall cands rej0,
     (forall a b, In a kept' -> In b kept' -> a <> b -> pinned_cand a = true -> conflict a b = false).
 Proof.
   intros cands rej0 Hne Hnd Hdisj.
+  (* Changed by DR-138 (OVERFILL): [ordered_pass_valid] has no overfill clause.
   destruct (ordered_pass_valid cands rej0 Hne Hnd) as
-      [kept' [rej' [log' [Hrun [Hcf [_ [_ [_ [_ [Hcl [_ [_ Hincl]]]]]]]]]]]].
+      [kept' [rej' [log' [Hrun [Hcf [_ [_ [_ [_ [Hcl [_ [_ Hincl]]]]]]]]]]]]. *)
+  destruct (ordered_pass_valid cands rej0 Hne Hnd) as
+      [kept' [rej' [log' [Hrun [Hcf [_ [_ [_ [Hcl [_ [_ Hincl]]]]]]]]]]].
   exists kept', rej', log'. split; [exact Hrun |]. split.
   - intros x Hx. apply Hdisj. apply Hincl. exact Hx.
   - split.
@@ -1323,6 +1494,9 @@ Proof.
   exists kept', rej', log'. split; assumption.
 Qed.
 
+(* Changed by DR-138 (OVERFILL): dev keeps several writers of one cell
+   (1edec8759), so the pass gives no overfill clause. [survivors_balanced]
+   keeps the other two clauses.
 Theorem survivors_no_overfill : forall cands rej0,
   all_nonempty cands -> NoDup (concat cands) ->
   exists kept' rej' log',
@@ -1333,6 +1507,19 @@ Proof.
   destruct (ordered_pass_valid cands rej0 Hne Hnd) as
       [kept' [rej' [log' [Hrun [_ [_ [Hov [Hbal [Hl _]]]]]]]]].
   exists kept', rej', log'. split; [exact Hrun | split; [exact Hov | split; assumption]].
+Qed. *)
+
+(** Every balance of the kept set is in range, and every sign split fits. *)
+Theorem survivors_balanced : forall cands rej0,
+  all_nonempty cands -> NoDup (concat cands) ->
+  exists kept' rej' log',
+    ordered_pass (S (length (concat cands))) cands rej0 = Some (kept', rej', log') /\
+    balance (concat kept') = None /\ ledger_ok (concat kept') = true.
+Proof.
+  intros cands rej0 Hne Hnd.
+  destruct (ordered_pass_valid cands rej0 Hne Hnd) as
+      [kept' [rej' [log' [Hrun [_ [_ [Hbal [Hl _]]]]]]]].
+  exists kept', rej', log'. split; [exact Hrun | split; assumption].
 Qed.
 
 Lemma nodup_ids_concat : forall (ids : nat -> list nat) l,
@@ -1362,10 +1549,13 @@ Qed.
 (** C2: every user deploy id survives at most once. Two candidates that
     share a user deploy id conflict: dev's conflict map adds a
     same-user-deploy-id pass to the event-log conflicts
-    (dag_merger.rs:1732-1760). Inside one candidate, the premise that the
+    (dag_merger.rs:1776-1810). Inside one candidate, the premise that the
     chains carry distinct ids is the availability walk's result: two copies
     consume one fee-cursor datum, so the walk rejects the second
-    (CursorLinearity.first_use_copies_collide). *)
+    (CursorLinearity.first_use_copies_collide). Changed by DR-138 item 19
+    (ruling of 2026-11-23): this premise holds of the pass before DR-138,
+    whose S3 ran the walk. For the retry, [retry_ids_exactly_once] takes it
+    from the walk in dev's split ([walk_closed]). *)
 Theorem survivor_ids_exactly_once : forall (ids : nat -> list nat) cands rej0,
   all_nonempty cands -> NoDup (concat cands) ->
   (forall c, In c cands -> NoDup (flat_map ids c)) ->
@@ -1378,7 +1568,9 @@ Proof.
   intros ids cands rej0 Hne Hnd Heach Hshare.
   destruct (pass_spec cands rej0 Hne Hnd) as
       [kept0 [log0 [kept' [rej' [log' [Hw [Hrun [Hcf0 [Hmx0 [Hl0 [Hinc0 [Hnd0 [Hpost _]]]]]]]]]]]]].
-  destruct Hpost as [Pcf [Pov [Pbal [Pcl [Pne [Pnd [Pincl [Pant [Puna _]]]]]]]]].
+  (* Changed by DR-138 (OVERFILL): [repair_post] has no overfill clause.
+  destruct Hpost as [Pcf [Pov [Pbal [Pcl [Pne [Pnd [Pincl [Pant [Puna _]]]]]]]]]. *)
+  destruct Hpost as [Pcf [Pbal [Pcl [Pne [Pnd [Pincl [Pant [Puna _]]]]]]]].
   set (R := fun a b : list nat => forall i, In i (flat_map ids a) -> ~ In i (flat_map ids b)).
   assert (HR : antitone R).
   { intros a b a' b' H Ha Hb i Hi Hi'. apply (H i).
@@ -1411,7 +1603,7 @@ Qed.
     unavailability (S3, outside the model, the chains of [rej0]), by a check
     against earlier candidates that are all pinned (S5), by a conflict re-check
     against an earlier pinned candidate (S6.2), or by the repair loop when no
-    unpinned kept candidate could be dropped instead (S6.3, S6.4). *)
+    unpinned kept candidate could be dropped instead (S6.4). *)
 Theorem pinned_kept_unless_forced : forall cands rej0,
   all_nonempty cands -> NoDup (concat cands) ->
   exists kept' rej' log',
@@ -1421,7 +1613,9 @@ Proof.
   intros cands rej0 Hne Hnd.
   destruct (pass_spec cands rej0 Hne Hnd) as
       [kept0 [log0 [kept' [rej' [log' [Hw [Hrun [_ [_ [_ [_ [_ [Hpost [Hpos _]]]]]]]]]]]]]].
-  destruct Hpost as [_ [_ [_ [_ [_ [_ [_ [_ [_ Prest]]]]]]]]].
+  (* Changed by DR-138 (OVERFILL): [repair_post] has no overfill clause.
+  destruct Hpost as [_ [_ [_ [_ [_ [_ [_ [_ [_ Prest]]]]]]]]]. *)
+  destruct Hpost as [_ [_ [_ [_ [_ [_ [_ [_ Prest]]]]]]]].
   destruct Prest as [rnew [new [_ [Hlog [Hok _]]]]].
   exists kept', rej', log'. split; [exact Hrun |].
   intros c w Hin Hpc. rewrite Hlog in Hin. apply in_app_or in Hin as [Hin | Hin].
@@ -1436,7 +1630,8 @@ Proof.
     + destruct Hr as [x [Hc [Hp _]]]. subst c. unfold pinned_cand in Hpc. simpl in Hpc.
       rewrite Hp in Hpc. discriminate Hpc.
     + destruct Hr as [_ [Hpf | Hpf]]; [exact Hpf | rewrite Hpc in Hpf; discriminate].
-    + destruct Hr as [_ [_ [_ Hv]]]. exact (last_by_k_forced _ _ _ Hv Hpc).
+    (* Changed by DR-138 (OVERFILL): no rejection has an overfill witness.
+    + destruct Hr as [_ [_ [_ Hv]]]. exact (last_by_k_forced _ _ _ Hv Hpc). *)
     + destruct Hr as [_ [_ Hv]]. exact (balance_victim_forced _ _ _ _ Hv Hpc).
 Qed.
 
@@ -1481,7 +1676,9 @@ Proof.
   intros cands rej0 Hne Hnd.
   destruct (pass_spec cands rej0 Hne Hnd) as
       [kept0 [log0 [kept' [rej' [log' [Hw [Hrun [_ [_ [_ [Hinc0 [_ [Hpost [Hpos [Hpart Hdis0]]]]]]]]]]]]]]].
-  destruct Hpost as [_ [_ [_ [_ [_ [_ [Pincl [_ [_ Prest]]]]]]]]].
+  (* Changed by DR-138 (OVERFILL): [repair_post] has no overfill clause.
+  destruct Hpost as [_ [_ [_ [_ [_ [_ [Pincl [_ [_ Prest]]]]]]]]]. *)
+  destruct Hpost as [_ [_ [_ [_ [_ [Pincl [_ [_ Prest]]]]]]]].
   destruct Prest as [rnew [new [Hrej [Hlog [Hok [Hcov [Hdis Hrn]]]]]]].
   exists kept', rej', log'. split; [exact Hrun |]. split.
   - intros c w Hin. rewrite Hlog in Hin. apply in_app_or in Hin as [Hin | Hin].
@@ -1493,7 +1690,8 @@ Proof.
     + pose proof (Hok c w Hin) as Hr. destruct w; simpl in Hr |- *; try contradiction.
       * exact Hr.
       * exact (proj1 Hr).
-      * destruct Hr as [H1 [H2 [H3 _]]]. split; [exact H1 | split; assumption].
+      (* Changed by DR-138 (OVERFILL): no rejection has an overfill witness.
+      * destruct Hr as [H1 [H2 [H3 _]]]. split; [exact H1 | split; assumption]. *)
       * exact Hr.
   - split.
     + intros x Hx. apply in_concat in Hx as [c [Hc Hxc]].
@@ -1558,17 +1756,22 @@ Qed.
     chain, and [chain_level_p5_empties_settled_partition] leaves no
     settled-conflicting chain, so [rej0], [base_conflicting] and
     [settled_conflicting] are empty; F10 and F12 give no conflict and no
-    cross mixing; F12 gives no overfill; F13 gives a valid ledger and valid
-    balances; F11 makes the candidates equal the branches. *)
+    cross mixing; F13 gives a valid ledger and valid balances; F11 makes the
+    candidates equal the branches. *)
 Theorem fast_path_equals_ordered_pass : forall cands,
   all_nonempty cands -> NoDup (concat cands) ->
   pairwise_cf cands -> no_cross_mix cands -> ledger_ok (concat cands) = true ->
-  overfill cands = None -> balance (concat cands) = None ->
+  (* Changed by DR-138 (OVERFILL): the fast path runs no dry run, and the pass
+     has no overfill case.
+  overfill cands = None -> balance (concat cands) = None -> *)
+  balance (concat cands) = None ->
   base_conflicting = [] -> settled_conflicting = [] ->
   exists kept', ordered_pass (S (length (concat cands))) cands [] = Some (kept', [], []) /\
     Permutation kept' cands.
 Proof.
-  intros cands Hne Hnd Hcf Hmx Hl Hov Hbal Hbc Hsc.
+  (* Changed by DR-138 (OVERFILL): no overfill hypothesis.
+  intros cands Hne Hnd Hcf Hmx Hl Hov Hbal Hbc Hsc. *)
+  intros cands Hne Hnd Hcf Hmx Hl Hbal Hbc Hsc.
   assert (Hp : Permutation (resort cands) cands) by apply resort_perm.
   assert (Hcp : Permutation (concat (resort cands)) (concat cands)) by (apply perm_concat; exact Hp).
   assert (Hin : forall c, In c (resort cands) -> In c cands) by (intros c Hc; exact (Permutation_in c Hp Hc)).
@@ -1595,10 +1798,1224 @@ Proof.
   change (repair (S (length (concat cands))) false (resort cands) [] []
           = Some (resort (resort cands), [], [])).
   cbn [repair]. rewrite Hsc0, Hfk. simpl.
-  rewrite (overfill_perm _ _ Hpp), Hov. simpl.
+  (* Changed by DR-138 (OVERFILL): the loop has no overfill case.
+  rewrite (overfill_perm _ _ Hpp), Hov. simpl. *)
   rewrite (balance_perm _ _ (perm_concat _ _ Hpp)), Hbal. simpl.
   unfold stale_log. rewrite Hsc0. reflexivity.
 Qed.
+
+(** ** Dev's retry around the pass (DR-138, M-SIB)
+
+    Added by DR-138 (M-SIB). The OfferedV6 arm runs dev's
+    [resolve_conflicts_with_unavailable_retry] (dag_merger.rs:706-747) with
+    dev's split closure (dag_merger.rs:1892-1918). Each round runs S1 to S4
+    on the scope without the chains that the retry forced out, then S5 and
+    the final balances (S6.4) as one joint loop: when a balance fails, the
+    loop excludes the victim for this round only and walks again, as dev's
+    [fold_rejection] decides balance victims inside its option search
+    (conflict_set_merger.rs:1232). The split then removes the kept chains
+    that dev's availability walk (dag_merger.rs:303-337), untagged split
+    (dag_merger.rs:489-549), sibling rule (dag_merger.rs:354-400) and
+    lineage rule (dag_merger.rs:414-479) reject. The retry forces them out
+    and runs the next round. It ends when the split removes nothing. S6.1,
+    S6.2 and the repair loop are gone, so [repair], [ordered_pass] and their
+    theorems above describe the pass before DR-138. The three negative
+    controls at the end of this file show what the retry changes. TLA+:
+    [JointS5], [Round], [Split] and [Retry] in V6MergeSerialization.tla. *)
+
+Section Retry.
+
+(** [dev_split kept rej]: the kept chains that dev's split closure removes,
+    given the candidates [kept] that a round keeps and the chains [rej] that
+    the round rejects ([resolved.to_merge] and [resolved.rejected]). *)
+Variable dev_split : list (list nat) -> list nat -> list nat.
+
+(** [sib r x]: chain [x] comes from the block of chain [r] and shares with
+    it a channel that the merge cannot separate (dag_merger.rs:339-351). *)
+Variable sib : nat -> nat -> bool.
+
+(** The seed-dropped and dedup-dropped chains (dag_merger.rs:1880-1890). *)
+Variable dropped : list nat.
+
+(** S1 to S4 as functions of the chains that the retry forced out (reviewer
+    amendment A3): the candidates, and the chains that S1 to S3 reject. A
+    forced-out chain re-enters as late, so S1 rejects it with the chains
+    that depend on it (TLA [Round]). *)
+Variable cands_of : list nat -> list (list nat).
+Variable rej0_of : list nat -> list nat.
+
+(** The chains of the merge scope. *)
+Variable actual : list nat.
+
+(** Added by DR-138 item 19 (ruling of 2026-11-23): [unavailable c]
+    holds the chains of the kept candidate [c] that dev's availability walk
+    rejects. Dev's split walks each kept branch on its own
+    (dag_merger.rs:303-337). Under the ruling, S3 runs no walk, so the walk runs
+    only in the split. *)
+Variable unavailable : list nat -> list nat.
+
+Hypothesis cands_nonempty : forall forced_out, all_nonempty (cands_of forced_out).
+Hypothesis cands_disjoint : forall forced_out, NoDup (concat (cands_of forced_out)).
+Hypothesis cands_unforced :
+  forall forced_out x, In x (concat (cands_of forced_out)) -> ~ In x forced_out.
+Hypothesis cands_actual :
+  forall forced_out x, In x (concat (cands_of forced_out)) -> In x actual.
+Hypothesis rej0_forced : forall forced_out x, In x forced_out -> In x (rej0_of forced_out).
+
+(** Dev's sibling rule finds nothing: no unpinned kept chain is a sibling
+    of a rejected, base-conflicting, settled-conflicting or dropped chain. *)
+Definition sibling_closed (kept : list (list nat)) (rej : list nat) : Prop :=
+  forall x r, In x (concat kept) -> pinned x = false ->
+    In r (rej ++ base_conflicting ++ settled_conflicting ++ dropped) -> sib r x = false.
+
+(** Added by DR-138 item 19 (ruling of 2026-11-23): dev's untagged rule
+    finds nothing. No kept chain changes a channel that it does not fold
+    while a kept chain folds that channel (dag_merger.rs:489-549). The
+    channel sets [plain] and [folded] of a chain are those of claims.rs. The
+    rule looks at chains, so it also sees two chains of one candidate. *)
+Definition untagged_closed (kept : list (list nat)) : Prop :=
+  meets (flat_map plain (concat kept)) (flat_map folded (concat kept)) = false.
+
+(** Added by DR-138 item 19 (ruling of 2026-11-23): dev's availability walk finds nothing in
+    any kept candidate. *)
+Definition walk_closed (kept : list (list nat)) : Prop :=
+  forall c, In c kept -> unavailable c = [].
+
+(** Added by DR-138 item 19 (ruling of 2026-11-23): a chain changes plainly
+    no channel that it folds. [plain] holds the datum changes outside the
+    chain's own mergeable map, and [folded] holds that map (claims.rs
+    [plain] and [folded]). *)
+Hypothesis plain_not_folded : forall x, meets (plain x) (folded x) = false.
+
+(** Added by DR-138 item 19 (ruling of 2026-11-23): dev's availability walk
+    rejects a chain with a datum change on a channel that another chain of
+    its branch folds and that the chain does not fold (dag_merger.rs:183-193;
+    the branch's mergeable map is the union over its chains,
+    [branch_mergeable_channels], :93-133). So in a candidate that the walk
+    accepts, no chain changes plainly a channel that another chain of the
+    candidate folds. *)
+Hypothesis walk_rejects_branch_mixing : forall c x y,
+  unavailable c = [] -> In x c -> In y c -> x <> y -> meets (plain x) (folded y) = false.
+
+(** S5 and S6.4 as one joint loop. [xlog] holds the candidates that the loop
+    excluded in this round, each with its balance witness. Each walk starts
+    from an empty kept set and an empty log (reviewer amendment A2). Changed
+    by DR-138 item 19 (ruling of 2026-11-23): the loop walks with [walk_cl]. *)
+(* Changed by DR-138 item 19 (ruling of 2026-11-23): the loop walked with [walk], whose mixing
+   check dev's round does not have.
+Fixpoint joint (fuel : nat) (cands : list (list nat)) (xlog : list (list nat * witness))
+  : option (list (list nat) * list (list nat * witness)) :=
+  match fuel with
+  | O => None
+  | S fuel' =>
+      match walk cands [] [] with
+      | (kept, log) =>
+          match balance (concat kept) with
+          | None => Some (kept, log ++ xlog)
+          | Some (ch, f) =>
+              match balance_victim ch f kept with
+              | Some v => joint fuel' (drop v cands) (xlog ++ [(v, WBalance ch f kept)])
+              | None => None
+              end
+          end
+      end
+  end. *)
+Fixpoint joint (fuel : nat) (cands : list (list nat)) (xlog : list (list nat * witness))
+  : option (list (list nat) * list (list nat * witness)) :=
+  match fuel with
+  | O => None
+  | S fuel' =>
+      match walk_cl cands [] [] with
+      | (kept, log) =>
+          match balance (concat kept) with
+          | None => Some (kept, log ++ xlog)
+          | Some (ch, f) =>
+              match balance_victim ch f kept with
+              | Some v => joint fuel' (drop v cands) (xlog ++ [(v, WBalance ch f kept)])
+              | None => None
+              end
+          end
+      end
+  end.
+
+(** One round: S1 to S4 without the forced-out chains, then the joint loop
+    over the candidates in the order K. *)
+Definition round (forced_out : list nat)
+  : option (list (list nat) * list nat * list (list nat * witness)) :=
+  match joint (S (length (concat (cands_of forced_out)))) (resort (cands_of forced_out)) [] with
+  | Some (kept, log) => Some (kept, rej0_of forced_out ++ concat (map fst log), log)
+  | None => None
+  end.
+
+(** The retry. It returns the forced-out chains of the last round with that
+    round's result. *)
+Fixpoint retry (fuel : nat) (forced_out : list nat)
+  : option (list nat * list (list nat) * list nat * list (list nat * witness)) :=
+  match fuel with
+  | O => None
+  | S fuel' =>
+      match round forced_out with
+      | None => None
+      | Some (kept, rej, log) =>
+          match dev_split kept rej with
+          | [] => Some (forced_out, kept, rej, log)
+          | removed => retry fuel' (forced_out ++ removed)
+          end
+      end
+  end.
+
+(** Each step of the split moves chains out of the kept candidates. *)
+Hypothesis split_kept : forall kept rej x, In x (dev_split kept rej) -> In x (concat kept).
+
+(** When the split removes nothing, its lineage rule and its sibling rule
+    found nothing. Both rules start from the round's rejections and the
+    base-conflicting and settled-conflicting chains; the sibling rule also
+    starts from the dropped chains (dag_merger.rs:1880-1890, 1911-1913).
+    Changed by DR-138 item 19 (ruling of 2026-11-23): its availability walk and its untagged
+    rule also found nothing (dag_merger.rs:1895-1910), so the kept set is
+    [walk_closed] and [untagged_closed]. *)
+(* Changed by DR-138 item 19 (ruling of 2026-11-23): the round runs no walk and no mixing
+   check, so the split's walk and untagged rule can remove kept chains, and
+   an empty split also states that these two rules found nothing.
+Hypothesis split_closed : forall kept rej, dev_split kept rej = [] ->
+  lineage_closed kept rej /\ sibling_closed kept rej. *)
+Hypothesis split_closed : forall kept rej, dev_split kept rej = [] ->
+  lineage_closed kept rej /\ sibling_closed kept rej /\
+  untagged_closed kept /\ walk_closed kept.
+
+(* Changed by DR-138 item 19 (ruling of 2026-11-23): dev's availability walk and untagged rule
+   take no pinned set (dag_merger.rs:303-337, 489-549), and under the ruling they act
+   on the round's kept set, so the split can remove a pinned chain.
+   [split_spares_pinned] below states this hypothesis as a premise.
+(** Reviewer amendment A3: the split removes no pinned chain of a round. The
+    sibling and lineage rules skip pinned chains (dag_merger.rs:370, 456).
+    The availability walk and the untagged split remove nothing after S3 and
+    S5 (the red-team's claims 1 and 2; TLA [SplitWalkUntaggedIdle]). *)
+Hypothesis split_unpinned : forall forced_out kept rej log x,
+  round forced_out = Some (kept, rej, log) -> In x (dev_split kept rej) -> pinned x = false. *)
+
+(** Added by DR-138 item 19 (ruling of 2026-11-23): chain [x] is one that dev's split removed
+    after some round. *)
+Definition split_removed (x : nat) : Prop :=
+  exists forced_out kept rej log,
+    round forced_out = Some (kept, rej, log) /\ In x (dev_split kept rej).
+
+(** Added by DR-138 item 19 (ruling of 2026-11-23): reviewer amendment A3 as a premise: the
+    split removes no pinned chain. Dev's sibling and lineage rules skip
+    pinned chains (dag_merger.rs:370, 456); its walk and its untagged rule do
+    not. When the premise fails, the merge rejects a settled chain, and the
+    settled-rejection check fails the merge, as it does for dev's rule. *)
+Definition split_spares_pinned : Prop := forall x, split_removed x -> pinned x = false.
+
+(** A round with no rejection, in a scope with no base-conflicting,
+    settled-conflicting or dropped chain, gives the split no start chain.
+    Changed by DR-138 item 19 (ruling of 2026-11-23): when the availability walk and the
+    untagged rule also find nothing in the kept set, the sibling and lineage
+    rules start from no chain, so the split removes nothing. *)
+(* Changed by DR-138 item 19 (ruling of 2026-11-23): claims 1 and 2 no longer hold, because
+   the round runs no walk and no mixing check.
+Hypothesis split_quiet : forall forced_out kept log,
+  round forced_out = Some (kept, [], log) ->
+  base_conflicting = [] -> settled_conflicting = [] -> dropped = [] -> dev_split kept [] = []. *)
+Hypothesis split_quiet : forall forced_out kept log,
+  round forced_out = Some (kept, [], log) ->
+  base_conflicting = [] -> settled_conflicting = [] -> dropped = [] ->
+  walk_closed kept -> untagged_closed kept -> dev_split kept [] = [].
+
+(** What the joint loop records for a candidate that it excludes: the
+    candidate is the S6.4 victim of a kept set that fails a balance. *)
+Definition excluded_ok (v : list nat) (w : witness) : Prop :=
+  match w with
+  | WBalance ch f K => In v K /\ balance (concat K) = Some (ch, f) /\ balance_victim ch f K = Some v
+  | _ => False
+  end.
+
+(** TLA ConflictLossesJustified: a candidate that S5 rejects lost to
+    candidates that the round keeps, and a candidate that the joint loop
+    excludes is the balance victim of a kept set that held it. *)
+Definition loss_justified (kept : list (list nat)) (c : list nat) (w : witness) : Prop :=
+  match w with
+  | WConflict k => In k kept /\ conflict c k = true
+  | WMixing K => incl K kept /\ mixes K c = true
+  | WLedger K => incl K kept /\ try_add K c = false
+  | WBalance ch f K => In c K /\ balance (concat K) = Some (ch, f) /\ balance_victim ch f K = Some c
+  | _ => False
+  end.
+
+(** *** Helper lemmas *)
+
+Lemma sorted_drop : forall (R : list nat -> list nat -> Prop) v l,
+  StronglySorted R l -> StronglySorted R (drop v l).
+Proof.
+  intros R v l H. unfold drop. induction H as [| a l H IH Ha]; simpl; [constructor |].
+  destruct (list_eq_dec Nat.eq_dec v a) as [Heq | Hneq]; [exact IH |].
+  constructor; [exact IH |]. apply Forall_forall. intros b Hb.
+  apply in_remove in Hb as [Hb _]. rewrite Forall_forall in Ha. exact (Ha b Hb).
+Qed.
+
+Lemma filter_len_mono : forall (A : Type) (p q : A -> bool) l,
+  (forall y, q y = true -> p y = true) -> length (filter q l) <= length (filter p l).
+Proof.
+  intros A p q l H. induction l as [| a l IH]; simpl; [lia |].
+  destruct (q a) eqn:Hq.
+  - rewrite (H a Hq). simpl. lia.
+  - destruct (p a); simpl; lia.
+Qed.
+
+Lemma filter_len_lt : forall (A : Type) (p q : A -> bool) l x,
+  (forall y, q y = true -> p y = true) -> In x l -> p x = true -> q x = false ->
+  length (filter q l) < length (filter p l).
+Proof.
+  intros A p q l x H. induction l as [| a l IH]; intros Hx Hp Hq; [contradiction |].
+  simpl. destruct Hx as [Heq | Hx].
+  - subst a. rewrite Hp, Hq. simpl. pose proof (filter_len_mono A p q l H). lia.
+  - specialize (IH Hx Hp Hq). destruct (q a) eqn:Hqa.
+    + rewrite (H a Hqa). simpl. lia.
+    + destruct (p a); simpl; lia.
+Qed.
+
+(** The measure of the retry: the chains of the scope that it has not
+    forced out. *)
+Definition free_chains (forced_out : list nat) : nat :=
+  length (filter (fun x => negb (existsb (Nat.eqb x) forced_out)) actual).
+
+Lemma free_chains_le : forall forced_out, free_chains forced_out <= length actual.
+Proof. intros forced_out. unfold free_chains. apply filter_length_le. Qed.
+
+Lemma free_chains_lt : forall forced_out removed x,
+  In x removed -> In x actual -> ~ In x forced_out ->
+  free_chains (forced_out ++ removed) < free_chains forced_out.
+Proof.
+  intros forced_out removed x Hrm Hact Hnf. unfold free_chains.
+  apply (filter_len_lt nat (fun y => negb (existsb (Nat.eqb y) forced_out))
+                           (fun y => negb (existsb (Nat.eqb y) (forced_out ++ removed))) actual x).
+  - intros y Hy. cbv beta in Hy |- *. apply negb_true_iff in Hy. apply negb_true_iff.
+    rewrite existsb_app in Hy. apply orb_false_iff in Hy. exact (proj1 Hy).
+  - exact Hact.
+  - cbv beta. apply negb_true_iff. apply existsb_false_intro. intros y Hy. apply Nat.eqb_neq.
+    intros Heq. subst y. exact (Hnf Hy).
+  - cbv beta. apply negb_false_iff. apply existsb_exists. exists x.
+    split; [apply in_or_app; right; exact Hrm | apply Nat.eqb_refl].
+Qed.
+
+(** Every S5 rejection names candidates that the walk keeps: the kept set
+    only grows. *)
+Lemma walk_justified : forall cands kept log kept' log', walk cands kept log = (kept', log') ->
+  exists new, log' = log ++ new /\ forall c w, In (c, w) new -> loss_justified kept' c w.
+Proof.
+  induction cands as [| c rest IH]; intros kept log kept' log' Hw; simpl in Hw.
+  - injection Hw as Hk Hl. subst kept' log'. exists []. split; [rewrite app_nil_r; reflexivity |].
+    intros c w H. contradiction.
+  - assert (Hreject : forall w0, loss_justified kept' c w0 ->
+      walk rest kept (log ++ [(c, w0)]) = (kept', log') ->
+      exists new, log' = log ++ new /\ forall c' w, In (c', w) new -> loss_justified kept' c' w).
+    { intros w0 Hok Hw'. destruct (IH _ _ _ _ Hw') as [new' [Hlog Hnew]].
+      exists ((c, w0) :: new'). split; [rewrite Hlog, <- app_assoc; reflexivity |].
+      intros c' w [Heq | Hin]; [injection Heq as <- <-; exact Hok | exact (Hnew c' w Hin)]. }
+    destruct (find (conflict c) kept) as [k |] eqn:Hf.
+    + apply (Hreject (WConflict k)); [| exact Hw].
+      destruct (walk_prefix _ _ _ _ _ Hw) as [added [Hk _]].
+      apply find_some in Hf as [Hkin Hc].
+      split; [rewrite Hk; apply in_or_app; left; exact Hkin | exact Hc].
+    + destruct (mixes kept c) eqn:Hm.
+      * apply (Hreject (WMixing kept)); [| exact Hw].
+        destruct (walk_prefix _ _ _ _ _ Hw) as [added [Hk _]].
+        split; [intros y Hy; rewrite Hk; apply in_or_app; left; exact Hy | exact Hm].
+      * destruct (try_add kept c) eqn:Ht.
+        -- exact (IH _ _ _ _ Hw).
+        -- apply (Hreject (WLedger kept)); [| exact Hw].
+           destruct (walk_prefix _ _ _ _ _ Hw) as [added [Hk _]].
+           split; [intros y Hy; rewrite Hk; apply in_or_app; left; exact Hy | exact Ht].
+Qed.
+
+(** *** The walk without the mixing check
+
+    Added by DR-138 item 19 (ruling of 2026-11-23). The lemmas about
+    [walk_cl] are the lemmas about [walk] without the mixing case; the walk
+    keeps no [no_cross_mix] invariant. *)
+
+Lemma walk_cl_prefix : forall cands kept log kept' log', walk_cl cands kept log = (kept', log') ->
+  exists added, kept' = kept ++ added /\ incl added cands.
+Proof.
+  induction cands as [| c rest IH]; intros kept log kept' log' Hw; simpl in Hw.
+  - injection Hw as Hk Hl. subst kept'. exists []. split; [rewrite app_nil_r; reflexivity |].
+    intros x Hx. contradiction.
+  - destruct (find (conflict c) kept) as [k |] eqn:Hf.
+    + destruct (IH _ _ _ _ Hw) as [added [Heq Hi]]. exists added. split; [exact Heq |].
+      intros x Hx. right. apply Hi. exact Hx.
+    + destruct (try_add kept c) eqn:Ht.
+        -- destruct (IH _ _ _ _ Hw) as [added [Heq Hi]]. exists (c :: added).
+           split; [rewrite Heq, <- app_assoc; reflexivity |].
+           intros x [Hx | Hx]; [left; exact Hx | right; apply Hi; exact Hx].
+        -- destruct (IH _ _ _ _ Hw) as [added [Heq Hi]]. exists added. split; [exact Heq |].
+           intros x Hx. right. apply Hi. exact Hx.
+Qed.
+
+Lemma walk_cl_inv : forall cands kept log kept' log', walk_cl cands kept log = (kept', log') ->
+  pairwise_cf kept -> ledger_ok (concat kept) = true ->
+  pairwise_cf kept' /\ ledger_ok (concat kept') = true.
+Proof.
+  induction cands as [| c rest IH]; intros kept log kept' log' Hw Hcf Hl; simpl in Hw.
+  - injection Hw as Hk _. subst kept'. split; [exact Hcf | exact Hl].
+  - destruct (find (conflict c) kept) as [k |] eqn:Hf; [exact (IH _ _ _ _ Hw Hcf Hl) |].
+    destruct (try_add kept c) eqn:Ht; [| exact (IH _ _ _ _ Hw Hcf Hl)].
+    apply (IH _ _ _ _ Hw).
+    + intros a b Ha Hb Hab. apply in_app_or in Ha. apply in_app_or in Hb.
+      destruct Ha as [Ha | [Ha | []]]; destruct Hb as [Hb | [Hb | []]].
+      * exact (Hcf a b Ha Hb Hab).
+      * subst b. rewrite conflict_sym. exact (find_none _ _ Hf a Ha).
+      * subst a. exact (find_none _ _ Hf b Hb).
+      * subst a b. exfalso. apply Hab. reflexivity.
+    + rewrite concat_app. simpl. rewrite app_nil_r. exact Ht.
+Qed.
+
+Lemma walk_cl_nodup : forall cands kept log kept' log', walk_cl cands kept log = (kept', log') ->
+  NoDup (concat (kept ++ cands)) ->
+  NoDup (concat kept') /\ length (concat kept') <= length (concat (kept ++ cands)).
+Proof.
+  induction cands as [| c rest IH]; intros kept log kept' log' Hw Hnd; simpl in Hw.
+  - injection Hw as Hk _. subst kept'. rewrite app_nil_r in Hnd |- *. split; [exact Hnd | lia].
+  - assert (Hdrop : NoDup (concat (kept ++ rest)) /\
+                    length (concat (kept ++ rest)) <= length (concat (kept ++ c :: rest))).
+    { rewrite !concat_app in Hnd. simpl in Hnd. split.
+      - rewrite concat_app. exact (nodup_remove_middle _ _ _ _ Hnd).
+      - rewrite !concat_app. simpl. rewrite !length_app. lia. }
+    destruct Hdrop as [Hnd' Hle].
+    destruct (find (conflict c) kept) as [k |] eqn:Hf.
+    + destruct (IH _ _ _ _ Hw Hnd') as [H1 H2]. split; [exact H1 | lia].
+    + destruct (try_add kept c) eqn:Ht.
+        -- assert (Heq : (kept ++ [c]) ++ rest = kept ++ c :: rest) by (rewrite <- app_assoc; reflexivity).
+           rewrite <- Heq in Hnd |- *. exact (IH _ _ _ _ Hw Hnd).
+        -- destruct (IH _ _ _ _ Hw Hnd') as [H1 H2]. split; [exact H1 | lia].
+Qed.
+
+Lemma walk_cl_log : forall cands kept log kept' log', walk_cl cands kept log = (kept', log') ->
+  exists new, log' = log ++ new /\
+    (forall c w, In (c, w) new -> exists pre post, cands = pre ++ c :: post /\ walk_ok (kept ++ pre) c w) /\
+    (forall c, In c cands -> In c kept' \/ exists w, In (c, w) new) /\
+    (NoDup (concat (kept ++ cands)) -> forall c w x, In (c, w) new -> In x c -> ~ In x (concat kept')).
+Proof.
+  induction cands as [| c rest IH]; intros kept log kept' log' Hw; simpl in Hw.
+  - injection Hw as Hk Hl. subst kept' log'. exists []. split; [rewrite app_nil_r; reflexivity |].
+    split; [intros c w H; contradiction |]. split; [intros c H; contradiction |].
+    intros _ c w x H. contradiction.
+  - (* the shared shape of the two rejection cases *)
+    assert (Hreject : forall w0, walk_ok kept c w0 ->
+      walk_cl rest kept (log ++ [(c, w0)]) = (kept', log') ->
+      exists new, log' = log ++ new /\
+        (forall c' w, In (c', w) new -> exists pre post, c :: rest = pre ++ c' :: post /\
+                                                   walk_ok (kept ++ pre) c' w) /\
+        (forall c', In c' (c :: rest) -> In c' kept' \/ exists w, In (c', w) new) /\
+        (NoDup (concat (kept ++ c :: rest)) ->
+         forall c' w x, In (c', w) new -> In x c' -> ~ In x (concat kept'))).
+    { intros w0 Hok Hw'.
+      destruct (IH _ _ _ _ Hw') as [new' [Hlog [Hpos [Hpart Hdis]]]].
+      destruct (walk_cl_prefix _ _ _ _ _ Hw') as [added [Hk Hadded]].
+      exists ((c, w0) :: new'). split; [rewrite Hlog, <- app_assoc; reflexivity |].
+      split.
+      - intros c' w [Heq | Hin].
+        + injection Heq as Hc Hw0. subst c' w. exists [], rest. split; [reflexivity |].
+          rewrite app_nil_r. exact Hok.
+        + destruct (Hpos c' w Hin) as [pre [post [Hrest Hok']]].
+          exists (c :: pre), post. split; [rewrite Hrest; reflexivity |].
+          apply (walk_ok_mono (kept ++ pre)); [| exact Hok'].
+          intros y Hy. apply in_app_or in Hy as [Hy | Hy]; apply in_or_app; [left; exact Hy |].
+          right. right. exact Hy.
+      - split.
+        + intros c' [Heq | Hin].
+          * subst c'. right. exists w0. left. reflexivity.
+          * destruct (Hpart c' Hin) as [Hk' | [w Hw'']]; [left; exact Hk' |].
+            right. exists w. right. exact Hw''.
+        + intros Hnd c' w x [Heq | Hin] Hx.
+          * injection Heq as Hc _. subst c'.
+            destruct (nodup_concat_split kept rest c x Hnd Hx) as [HA HB].
+            rewrite Hk, concat_app. intros Hx'. apply in_app_or in Hx' as [Hx' | Hx'];
+              [exact (HA Hx') |].
+            apply HB. apply in_concat in Hx' as [d [Hd Hxd]]. apply in_concat.
+            exists d. split; [apply Hadded; exact Hd | exact Hxd].
+          * assert (Hnd' : NoDup (concat (kept ++ rest))).
+            { rewrite concat_app in Hnd |- *. simpl in Hnd. exact (nodup_remove_middle _ _ _ _ Hnd). }
+            exact (Hdis Hnd' c' w x Hin Hx). }
+    destruct (find (conflict c) kept) as [k |] eqn:Hf.
+    + apply (Hreject (WConflict k)); [| exact Hw].
+      apply find_some in Hf as [Hk Hc]. split; [exact Hk | exact Hc].
+    + destruct (try_add kept c) eqn:Ht.
+        -- destruct (IH _ _ _ _ Hw) as [new [Hlog [Hpos [Hpart Hdis]]]].
+           destruct (walk_cl_prefix _ _ _ _ _ Hw) as [added [Hk _]].
+           exists new. split; [exact Hlog |]. split.
+           ++ intros c' w Hin. destruct (Hpos c' w Hin) as [pre [post [Hrest Hok]]].
+              exists (c :: pre), post. split; [rewrite Hrest; reflexivity |].
+              rewrite <- app_assoc in Hok. exact Hok.
+           ++ split.
+              ** intros c' [Heq | Hin]; [| exact (Hpart c' Hin)].
+                 subst c'. left. rewrite Hk. apply in_or_app. left. apply in_or_app. right.
+                 left. reflexivity.
+              ** intros Hnd. apply Hdis. rewrite <- app_assoc. exact Hnd.
+        -- apply (Hreject (WLedger kept)); [| exact Hw]. split; [intros y Hy; exact Hy | exact Ht].
+Qed.
+
+Lemma walk_cl_justified : forall cands kept log kept' log', walk_cl cands kept log = (kept', log') ->
+  exists new, log' = log ++ new /\ forall c w, In (c, w) new -> loss_justified kept' c w.
+Proof.
+  induction cands as [| c rest IH]; intros kept log kept' log' Hw; simpl in Hw.
+  - injection Hw as Hk Hl. subst kept' log'. exists []. split; [rewrite app_nil_r; reflexivity |].
+    intros c w H. contradiction.
+  - assert (Hreject : forall w0, loss_justified kept' c w0 ->
+      walk_cl rest kept (log ++ [(c, w0)]) = (kept', log') ->
+      exists new, log' = log ++ new /\ forall c' w, In (c', w) new -> loss_justified kept' c' w).
+    { intros w0 Hok Hw'. destruct (IH _ _ _ _ Hw') as [new' [Hlog Hnew]].
+      exists ((c, w0) :: new'). split; [rewrite Hlog, <- app_assoc; reflexivity |].
+      intros c' w [Heq | Hin]; [injection Heq as <- <-; exact Hok | exact (Hnew c' w Hin)]. }
+    destruct (find (conflict c) kept) as [k |] eqn:Hf.
+    + apply (Hreject (WConflict k)); [| exact Hw].
+      destruct (walk_cl_prefix _ _ _ _ _ Hw) as [added [Hk _]].
+      apply find_some in Hf as [Hkin Hc].
+      split; [rewrite Hk; apply in_or_app; left; exact Hkin | exact Hc].
+    + destruct (try_add kept c) eqn:Ht.
+        -- exact (IH _ _ _ _ Hw).
+        -- apply (Hreject (WLedger kept)); [| exact Hw].
+           destruct (walk_cl_prefix _ _ _ _ _ Hw) as [added [Hk _]].
+           split; [intros y Hy; rewrite Hk; apply in_or_app; left; exact Hy | exact Ht].
+Qed.
+
+Lemma walk_cl_keeps_all : forall cands kept log,
+  NoDup (concat (kept ++ cands)) -> all_nonempty (kept ++ cands) ->
+  pairwise_cf (kept ++ cands) -> ledger_ok (concat (kept ++ cands)) = true ->
+  walk_cl cands kept log = (kept ++ cands, log).
+Proof.
+  induction cands as [| c rest IH]; intros kept log Hnd Hne Hcf Hl; simpl.
+  - rewrite app_nil_r. reflexivity.
+  - assert (Hc : In c (kept ++ c :: rest)) by (apply in_or_app; right; left; reflexivity).
+    assert (Hdist : forall k, In k kept -> k <> c).
+    { intros k Hk Heq. subst k.
+      destruct c as [| z c']; [exact (Hne [] Hc eq_refl) |].
+      rewrite concat_app in Hnd. simpl in Hnd.
+      apply (nodup_app_disjoint _ (concat kept) ((z :: c') ++ concat rest) Hnd z).
+      - apply in_concat. exists (z :: c'). split; [exact Hk | left; reflexivity].
+      - left. reflexivity. }
+    assert (Hf : find (conflict c) kept = None).
+    { apply find_none_intro. intros k Hk. apply Hcf; [exact Hc | apply in_or_app; left; exact Hk |].
+      intros Heq. exact (Hdist k Hk (eq_sym Heq)). }
+    assert (Ht : try_add kept c = true).
+    { unfold try_add. apply (ledger_ok_incl (concat (kept ++ c :: rest))); [exact Hl | |].
+      - intros x Hx. rewrite concat_app. simpl. apply in_app_or in Hx as [Hx | Hx];
+          apply in_or_app; [left; exact Hx | right; apply in_or_app; left; exact Hx].
+      - rewrite concat_app in Hnd. simpl in Hnd. rewrite app_assoc in Hnd.
+        exact (NoDup_app_remove_r _ _ Hnd). }
+    rewrite Hf, Ht.
+    assert (Heq : (kept ++ [c]) ++ rest = kept ++ c :: rest) by (rewrite <- app_assoc; reflexivity).
+    rewrite <- Heq. apply IH; rewrite Heq; assumption.
+Qed.
+
+(** Added by DR-138 item 19 (ruling of 2026-11-23): [untagged_closed] holds for the chains of
+    every candidate list whose chains a closed list holds. *)
+Lemma untagged_closed_incl : forall K K',
+  untagged_closed K -> incl (concat K') (concat K) -> untagged_closed K'.
+Proof.
+  intros K K' H Hi. unfold untagged_closed in *.
+  apply (meets_incl _ _ _ _ H); apply flat_map_incl; exact Hi.
+Qed.
+
+(** Added by DR-138 item 19 (ruling of 2026-11-23): dev's untagged rule is at least as strict
+    as the mixing check between candidates. *)
+Lemma untagged_closed_no_cross_mix : forall K, untagged_closed K -> no_cross_mix K.
+Proof.
+  intros K H a b Ha Hb _. unfold untagged_closed in H. unfold cross_mix.
+  assert (Hia : incl a (concat K)) by (intros x Hx; apply in_concat; exists a; split; assumption).
+  assert (Hib : incl b (concat K)) by (intros x Hx; apply in_concat; exists b; split; assumption).
+  apply orb_false_iff. split.
+  - rewrite meets_sym. apply (meets_incl _ _ _ _ H); apply flat_map_incl; assumption.
+  - apply (meets_incl _ _ _ _ H); apply flat_map_incl; assumption.
+Qed.
+
+(** Added by DR-138 item 19 (ruling of 2026-11-23): when dev's walk accepts
+    every candidate and no two candidates mix, dev's untagged rule finds
+    nothing. Inside one candidate, the walk rejects a mixing chain; between
+    two candidates, the mixing check between branches does (fast.rs F12). *)
+Lemma walk_closed_untagged_closed : forall K,
+  walk_closed K -> no_cross_mix K -> untagged_closed K.
+Proof.
+  intros K Hwc Hmx. unfold untagged_closed.
+  destruct (meets (flat_map plain (concat K)) (flat_map folded (concat K))) eqn:Hm;
+    [| reflexivity].
+  exfalso. apply meets_true in Hm as [ch [Hp Hf]].
+  apply in_flat_map in Hp as [x [Hx Hpx]]. apply in_flat_map in Hf as [y [Hy Hfy]].
+  apply in_concat in Hx as [a [Ha Hxa]]. apply in_concat in Hy as [b [Hb Hyb]].
+  assert (Hxy : meets (plain x) (folded y) = true)
+    by (apply meets_true; exists ch; split; assumption).
+  destruct (list_eq_dec Nat.eq_dec a b) as [Hab | Hab].
+  - subst b. destruct (Nat.eq_dec x y) as [Heq | Hne].
+    + subst y. rewrite plain_not_folded in Hxy. discriminate Hxy.
+    + rewrite (walk_rejects_branch_mixing a x y (Hwc a Ha) Hxa Hyb Hne) in Hxy.
+      discriminate Hxy.
+  - pose proof (Hmx a b Ha Hb Hab) as Hc. cbv beta in Hc. unfold cross_mix in Hc.
+    apply orb_false_iff in Hc as [_ Hc].
+    assert (Hm' : meets (flat_map plain a) (flat_map folded b) = true).
+    { apply meets_true. exists ch. split.
+      - apply in_flat_map. exists x. split; assumption.
+      - apply in_flat_map. exists y. split; assumption. }
+    rewrite Hm' in Hc. discriminate Hc.
+Qed.
+
+(** *** One step of the joint loop and of the retry *)
+
+Lemma joint_balanced : forall fuel cands xlog kept log,
+  (* Changed by DR-138 item 19 (ruling of 2026-11-23): the loop walks with [walk_cl].
+  walk cands [] [] = (kept, log) -> balance (concat kept) = None -> *)
+  walk_cl cands [] [] = (kept, log) -> balance (concat kept) = None ->
+  joint (S fuel) cands xlog = Some (kept, log ++ xlog).
+Proof.
+  intros fuel cands xlog kept log Hw Hb. cbn [joint]. rewrite Hw. simpl. rewrite Hb. reflexivity.
+Qed.
+
+Lemma joint_exclude : forall fuel cands xlog kept log ch f v,
+  (* Changed by DR-138 item 19 (ruling of 2026-11-23): the loop walks with [walk_cl].
+  walk cands [] [] = (kept, log) -> balance (concat kept) = Some (ch, f) -> *)
+  walk_cl cands [] [] = (kept, log) -> balance (concat kept) = Some (ch, f) ->
+  balance_victim ch f kept = Some v ->
+  joint (S fuel) cands xlog = joint fuel (drop v cands) (xlog ++ [(v, WBalance ch f kept)]).
+Proof.
+  intros fuel cands xlog kept log ch f v Hw Hb Hv. cbn [joint]. rewrite Hw. simpl. rewrite Hb.
+  simpl. rewrite Hv. reflexivity.
+Qed.
+
+Lemma retry_done : forall fuel forced_out kept rej log,
+  round forced_out = Some (kept, rej, log) -> dev_split kept rej = [] ->
+  retry (S fuel) forced_out = Some (forced_out, kept, rej, log).
+Proof.
+  intros fuel forced_out kept rej log Hr Hs. cbn [retry]. rewrite Hr. simpl. rewrite Hs.
+  reflexivity.
+Qed.
+
+Lemma retry_next : forall fuel forced_out kept rej log y removed,
+  round forced_out = Some (kept, rej, log) -> dev_split kept rej = y :: removed ->
+  retry (S fuel) forced_out = retry fuel (forced_out ++ y :: removed).
+Proof.
+  intros fuel forced_out kept rej log y removed Hr Hs. cbn [retry]. rewrite Hr. simpl.
+  rewrite Hs. reflexivity.
+Qed.
+
+(** *** The joint loop and the round *)
+
+(** The joint loop ends with balanced kept candidates. The last walk runs
+    over the candidates without the excluded ones. Each exclusion drops a
+    whole candidate, so one more than the number of chains suffices. *)
+Lemma joint_spec : forall fuel cands xlog,
+  length (concat cands) < fuel -> all_nonempty cands -> NoDup (concat cands) ->
+  StronglySorted pfirst cands ->
+  exists cands' kept wlog xnew,
+    joint fuel cands xlog = Some (kept, wlog ++ xlog ++ xnew) /\
+    (* Changed by DR-138 item 19 (ruling of 2026-11-23): the loop walks with [walk_cl].
+    walk cands' [] [] = (kept, wlog) /\ balance (concat kept) = None /\ *)
+    walk_cl cands' [] [] = (kept, wlog) /\ balance (concat kept) = None /\
+    incl cands' cands /\ StronglySorted pfirst cands' /\
+    NoDup (concat cands') /\ all_nonempty cands' /\
+    (forall c, In c cands -> In c cands' \/ In c (map fst xnew)) /\
+    (forall v w, In (v, w) xnew -> In v cands /\ ~ In v cands' /\ excluded_ok v w).
+Proof.
+  induction fuel as [| fuel IH]; intros cands xlog Hlen Hne Hnd Hs; [lia |].
+  (* Changed by DR-138 item 19 (ruling of 2026-11-23): the loop walks with [walk_cl].
+  destruct (walk cands [] []) as [kept0 log0] eqn:Hw.
+  destruct (walk_prefix _ _ _ _ _ Hw) as [added [Hk Hadded]]. simpl in Hk. subst kept0. *)
+  destruct (walk_cl cands [] []) as [kept0 log0] eqn:Hw.
+  destruct (walk_cl_prefix _ _ _ _ _ Hw) as [added [Hk Hadded]]. simpl in Hk. subst kept0.
+  destruct (balance (concat added)) as [[ch f] |] eqn:Hb.
+  - destruct (balance_victim_exists ch f added Hb) as [v Hv].
+    pose proof (balance_victim_some _ _ _ _ Hv) as Hvk.
+    assert (Hvc : In v cands) by (apply Hadded; exact Hvk).
+    assert (Hvne : v <> []) by (apply Hne; exact Hvc).
+    assert (Hlen' : length (concat (drop v cands)) < fuel)
+      by (pose proof (length_concat_drop v cands Hvc Hvne); lia).
+    assert (Hne' : all_nonempty (drop v cands))
+      by (intros c Hc; apply in_drop in Hc as [Hc _]; exact (Hne c Hc)).
+    assert (Hnd' : NoDup (concat (drop v cands))) by (apply nodup_concat_drop; exact Hnd).
+    assert (Hs' : StronglySorted pfirst (drop v cands)) by (apply sorted_drop; exact Hs).
+    destruct (IH (drop v cands) (xlog ++ [(v, WBalance ch f added)]) Hlen' Hne' Hnd' Hs') as
+        [cands' [kept [wlog [xnew [Hj [Hw' [Hb' [Hi [Hs'' [Hnd'' [Hne'' [Hcov Hx]]]]]]]]]]]].
+    exists cands', kept, wlog, ((v, WBalance ch f added) :: xnew).
+    split.
+    { rewrite (joint_exclude fuel cands xlog added log0 ch f v Hw Hb Hv), Hj, <- !app_assoc.
+      reflexivity. }
+    split; [exact Hw' |]. split; [exact Hb' |].
+    split; [intros c Hc; apply Hi in Hc; apply in_drop in Hc as [Hc _]; exact Hc |].
+    split; [exact Hs'' |]. split; [exact Hnd'' |]. split; [exact Hne'' |]. split.
+    + intros c Hc. destruct (list_eq_dec Nat.eq_dec c v) as [Heq | Hneq].
+      * subst c. right. left. reflexivity.
+      * assert (Hcd : In c (drop v cands)) by (apply in_drop; split; assumption).
+        destruct (Hcov c Hcd) as [Hc' | Hc']; [left; exact Hc' | right; right; exact Hc'].
+    + intros v' w [Heq | Hin].
+      * injection Heq as <- <-. split; [exact Hvc |]. split.
+        -- intros Hc. apply Hi in Hc. apply in_drop in Hc as [_ Hc]. apply Hc. reflexivity.
+        -- split; [exact Hvk | split; [exact Hb | exact Hv]].
+      * destruct (Hx v' w Hin) as [Hv' [Hn Hok]].
+        split; [apply in_drop in Hv' as [Hv' _]; exact Hv' | split; [exact Hn | exact Hok]].
+  - exists cands, added, log0, [].
+    split; [rewrite (joint_balanced fuel cands xlog added log0 Hw Hb), app_nil_r; reflexivity |].
+    split; [exact Hw |]. split; [exact Hb |]. split; [intros c Hc; exact Hc |].
+    split; [exact Hs |]. split; [exact Hnd |]. split; [exact Hne |].
+    split; [intros c Hc; left; exact Hc |]. intros v w Hin. contradiction.
+Qed.
+
+Lemma round_spec : forall forced_out,
+  exists cands' kept wlog xlog,
+    round forced_out =
+      Some (kept, rej0_of forced_out ++ concat (map fst (wlog ++ xlog)), wlog ++ xlog) /\
+    (* Changed by DR-138 item 19 (ruling of 2026-11-23): the loop walks with [walk_cl].
+    walk cands' [] [] = (kept, wlog) /\ balance (concat kept) = None /\ *)
+    walk_cl cands' [] [] = (kept, wlog) /\ balance (concat kept) = None /\
+    incl cands' (cands_of forced_out) /\ StronglySorted pfirst cands' /\
+    NoDup (concat cands') /\ all_nonempty cands' /\
+    (forall c, In c (cands_of forced_out) -> In c cands' \/ In c (map fst xlog)) /\
+    (forall v w, In (v, w) xlog ->
+       In v (cands_of forced_out) /\ ~ In v cands' /\ excluded_ok v w).
+Proof.
+  intros forced_out.
+  assert (Hp : Permutation (resort (cands_of forced_out)) (cands_of forced_out))
+    by apply resort_perm.
+  assert (Hcp : Permutation (concat (resort (cands_of forced_out))) (concat (cands_of forced_out)))
+    by (apply perm_concat; exact Hp).
+  assert (Hlen : length (concat (resort (cands_of forced_out)))
+                 < S (length (concat (cands_of forced_out))))
+    by (rewrite (Permutation_length Hcp); lia).
+  assert (Hne : all_nonempty (resort (cands_of forced_out)))
+    by (intros c Hc; exact (cands_nonempty forced_out c (Permutation_in c Hp Hc))).
+  assert (Hnd : NoDup (concat (resort (cands_of forced_out))))
+    by (apply (Permutation_NoDup (Permutation_sym Hcp)); apply cands_disjoint).
+  destruct (joint_spec (S (length (concat (cands_of forced_out)))) (resort (cands_of forced_out)) []
+              Hlen Hne Hnd (resort_pinned_first _))
+    as [cands' [kept [wlog [xnew [Hj [Hw [Hb [Hi [Hs [Hnd' [Hne' [Hcov Hx]]]]]]]]]]]].
+  exists cands', kept, wlog, xnew. split; [unfold round; rewrite Hj; reflexivity |].
+  split; [exact Hw |]. split; [exact Hb |].
+  split; [intros c Hc; exact (Permutation_in c Hp (Hi c Hc)) |].
+  split; [exact Hs |]. split; [exact Hnd' |]. split; [exact Hne' |]. split.
+  - intros c Hc. apply Hcov. exact (Permutation_in c (Permutation_sym Hp) Hc).
+  - intros v w Hin. destruct (Hx v w Hin) as [Hv [Hn Hok]].
+    split; [exact (Permutation_in v Hp Hv) | split; [exact Hn | exact Hok]].
+Qed.
+
+(** Everything that a round guarantees about its result. *)
+Lemma round_valid : forall forced_out kept rej log, round forced_out = Some (kept, rej, log) ->
+  (* Changed by DR-138 item 19 (ruling of 2026-11-23): the round runs no mixing check, as dev's round runs none, so its kept set can mix; dev's untagged rule in the split rejects the untagged writers ([untagged_closed]).
+  pairwise_cf kept /\ no_cross_mix kept /\ balance (concat kept) = None /\ *)
+  pairwise_cf kept /\ balance (concat kept) = None /\
+  ledger_ok (concat kept) = true /\ all_nonempty kept /\ NoDup (concat kept) /\
+  incl kept (cands_of forced_out) /\ rej = rej0_of forced_out ++ concat (map fst log) /\
+  (forall c w, In (c, w) log -> loss_justified kept c w) /\
+  (forall c w, In (c, w) log -> holds rej c w) /\
+  (forall x, In x (concat (cands_of forced_out)) ->
+     In x (concat kept) \/ exists c w, In (c, w) log /\ In x c) /\
+  (forall x c w, In (c, w) log -> In x c -> ~ In x (concat kept)) /\
+  (forall c w, In (c, w) log -> pinned_cand c = true -> pinned_loss_allowed w).
+Proof.
+  intros forced_out kept rej log Hr.
+  destruct (round_spec forced_out) as
+      [cands' [kept' [wlog [xlog [Hr' [Hw [Hb [Hi [Hs [Hnd [Hne [Hcov Hx]]]]]]]]]]]].
+  rewrite Hr' in Hr. injection Hr as Hk Hrej Hlog. subst kept' rej log.
+  (* Changed by DR-138 item 19 (ruling of 2026-11-23): the round walks with [walk_cl] and gives no [no_cross_mix] clause.
+  destruct (walk_prefix _ _ _ _ _ Hw) as [added [Hk0 Hadded]]. simpl in Hk0. subst kept.
+  assert (Hcf_nil : pairwise_cf []) by (intros a b Ha; contradiction).
+  assert (Hmx_nil : no_cross_mix []) by (intros a b Ha; contradiction).
+  destruct (walk_inv _ _ _ _ _ Hw Hcf_nil Hmx_nil ledger_ok_nil) as [Hcf [Hmx Hl]].
+  destruct (walk_nodup _ _ _ _ _ Hw Hnd) as [Hndk _].
+  destruct (walk_log _ _ _ _ _ Hw) as [new [Hlog0 [Hpos [Hpart Hdis]]]]. simpl in Hlog0.
+  subst wlog.
+  destruct (walk_justified _ _ _ _ _ Hw) as [new' [Hlog1 Hjust]]. simpl in Hlog1. subst new'.
+  split; [exact Hcf |]. split; [exact Hmx |]. split; [exact Hb |]. split; [exact Hl |]. *)
+  destruct (walk_cl_prefix _ _ _ _ _ Hw) as [added [Hk0 Hadded]]. simpl in Hk0. subst kept.
+  assert (Hcf_nil : pairwise_cf []) by (intros a b Ha; contradiction).
+  destruct (walk_cl_inv _ _ _ _ _ Hw Hcf_nil ledger_ok_nil) as [Hcf Hl].
+  destruct (walk_cl_nodup _ _ _ _ _ Hw Hnd) as [Hndk _].
+  destruct (walk_cl_log _ _ _ _ _ Hw) as [new [Hlog0 [Hpos [Hpart Hdis]]]]. simpl in Hlog0.
+  subst wlog.
+  destruct (walk_cl_justified _ _ _ _ _ Hw) as [new' [Hlog1 Hjust]]. simpl in Hlog1. subst new'.
+  split; [exact Hcf |]. split; [exact Hb |]. split; [exact Hl |].
+  split; [intros c Hc; exact (Hne c (Hadded c Hc)) |]. split; [exact Hndk |].
+  split; [intros c Hc; exact (Hi c (Hadded c Hc)) |]. split; [reflexivity |].
+  split.
+  { intros c w Hin. apply in_app_or in Hin as [Hin | Hin]; [exact (Hjust c w Hin) |].
+    destruct (Hx c w Hin) as [_ [_ Hok]].
+    destruct w; simpl in Hok |- *; try contradiction. exact Hok. }
+  split.
+  { intros c w Hin. apply in_app_or in Hin as [Hin | Hin].
+    - destruct (Hpos c w Hin) as [pre [post [_ Hok]]].
+      destruct w; simpl in Hok |- *; try contradiction; exact (proj2 Hok).
+    - destruct (Hx c w Hin) as [_ [_ Hok]].
+      destruct w; simpl in Hok |- *; try contradiction. exact Hok. }
+  split.
+  { intros x Hx'. apply in_concat in Hx' as [c [Hc Hxc]]. destruct (Hcov c Hc) as [Hc' | Hc'].
+    - destruct (Hpart c Hc') as [Hk | [w Hw']].
+      + left. apply in_concat. exists c. split; assumption.
+      + right. exists c, w. split; [apply in_or_app; left; exact Hw' | exact Hxc].
+    - apply in_map_iff in Hc' as [[c' w] [Heq Hin]]. simpl in Heq. subst c'.
+      right. exists c, w. split; [apply in_or_app; right; exact Hin | exact Hxc]. }
+  split.
+  { intros x c w Hin Hxc Hxk. apply in_app_or in Hin as [Hin | Hin].
+    - exact (Hdis Hnd c w x Hin Hxc Hxk).
+    - destruct (Hx c w Hin) as [Hcc [Hnc _]].
+      apply in_concat in Hxk as [d [Hd Hxd]].
+      assert (Hdc : In d cands') by (apply Hadded; exact Hd).
+      destruct (list_eq_dec Nat.eq_dec d c) as [Heq | Hneq]; [subst d; exact (Hnc Hdc) |].
+      apply (nodup_concat_drop_disjoint c (cands_of forced_out) x (cands_disjoint forced_out) Hcc Hxc).
+      apply in_concat. exists d.
+      split; [apply in_drop; split; [exact (Hi d Hdc) | exact Hneq] | exact Hxd]. }
+  intros c w Hin Hpc. apply in_app_or in Hin as [Hin | Hin].
+  - destruct (Hpos c w Hin) as [pre [post [Hsplit Hok]]]. simpl in Hok.
+    assert (Hss : StronglySorted pfirst (pre ++ c :: post)) by (rewrite <- Hsplit; exact Hs).
+    pose proof (sorted_prefix_pinned pre c post Hss Hpc) as Hpre.
+    destruct w; simpl in Hok |- *; try contradiction.
+    + destruct Hok as [Hk _]. exact (Hpre k Hk).
+    + destruct Hok as [HK _]. apply Forall_forall. intros k Hk. exact (Hpre k (HK k Hk)).
+    + destruct Hok as [HK _]. apply Forall_forall. intros k Hk. exact (Hpre k (HK k Hk)).
+  - destruct (Hx c w Hin) as [_ [_ Hok]]. destruct w; simpl in Hok |- *; try contradiction.
+    destruct Hok as [_ [_ Hv]]. exact (balance_victim_forced _ _ _ _ Hv Hpc).
+Qed.
+
+(** *** The retry *)
+
+(** The retry ends: a round that does not end it forces out at least one
+    more chain of the scope, so one more than the number of chains of the
+    scope suffices. *)
+(* Changed by DR-138 item 19 (ruling of 2026-11-23): dev's availability walk and untagged rule take no pinned set, so the retry can force out a pinned chain; the lemma gives where each forced-out chain comes from instead.
+Lemma retry_spec : forall fuel forced_out,
+  free_chains forced_out < fuel -> (forall x, In x forced_out -> pinned x = false) ->
+  exists forced_out' kept rej log,
+    retry fuel forced_out = Some (forced_out', kept, rej, log) /\
+    round forced_out' = Some (kept, rej, log) /\ dev_split kept rej = [] /\
+    incl forced_out forced_out' /\ (forall x, In x forced_out' -> pinned x = false).
+Proof.
+  induction fuel as [| fuel IH]; intros forced_out Hfree Hpin; [lia |].
+  destruct (round forced_out) as [[[kept rej] log] |] eqn:Hr.
+  2: { exfalso. destruct (round_spec forced_out) as [c' [k' [w' [x' [Hr' _]]]]].
+       rewrite Hr' in Hr. discriminate. }
+  destruct (dev_split kept rej) as [| y removed] eqn:Hsp.
+  - exists forced_out, kept, rej, log.
+    split; [exact (retry_done fuel forced_out kept rej log Hr Hsp) |].
+    split; [exact Hr |]. split; [exact Hsp |]. split; [intros z Hz; exact Hz | exact Hpin].
+  - assert (Hy : In y (dev_split kept rej)) by (rewrite Hsp; left; reflexivity).
+    destruct (round_valid _ _ _ _ Hr) as [_ [_ [_ [_ [_ [_ [Hinc _]]]]]]].
+    assert (Hyc : In y (concat (cands_of forced_out))).
+    { apply split_kept in Hy. apply in_concat in Hy as [c [Hc Hyc]].
+      apply in_concat. exists c. split; [apply Hinc; exact Hc | exact Hyc]. }
+    assert (Hlt : free_chains (forced_out ++ y :: removed) < free_chains forced_out).
+    { apply (free_chains_lt forced_out (y :: removed) y); [left; reflexivity | |].
+      - exact (cands_actual forced_out y Hyc).
+      - exact (cands_unforced forced_out y Hyc). }
+    assert (Hpin' : forall x, In x (forced_out ++ y :: removed) -> pinned x = false).
+    { intros x Hx. apply in_app_or in Hx as [Hx | Hx]; [exact (Hpin x Hx) |].
+      apply (split_unpinned forced_out kept rej log x Hr). rewrite Hsp. exact Hx. }
+    assert (Hfree' : free_chains (forced_out ++ y :: removed) < fuel) by lia.
+    destruct (IH (forced_out ++ y :: removed) Hfree' Hpin') as
+        [forced_out' [kept' [rej' [log' [Hrun [Hr' [Hs' [Hi Hp]]]]]]]].
+    exists forced_out', kept', rej', log'.
+    split; [rewrite (retry_next fuel forced_out kept rej log y removed Hr Hsp); exact Hrun |].
+    split; [exact Hr' |]. split; [exact Hs' |]. split; [| exact Hp].
+    intros z Hz. apply Hi. apply in_or_app. left. exact Hz.
+Qed. *)
+
+(** Changed by DR-138 item 19 (ruling of 2026-11-23): every chain that the retry forces out
+    is one that the start held, or one that dev's split removed after a
+    round ([split_removed]). *)
+Lemma retry_spec : forall fuel forced_out,
+  free_chains forced_out < fuel ->
+  exists forced_out' kept rej log,
+    retry fuel forced_out = Some (forced_out', kept, rej, log) /\
+    round forced_out' = Some (kept, rej, log) /\ dev_split kept rej = [] /\
+    incl forced_out forced_out' /\
+    (forall x, In x forced_out' -> In x forced_out \/ split_removed x).
+Proof.
+  induction fuel as [| fuel IH]; intros forced_out Hfree; [lia |].
+  destruct (round forced_out) as [[[kept rej] log] |] eqn:Hr.
+  2: { exfalso. destruct (round_spec forced_out) as [c' [k' [w' [x' [Hr' _]]]]].
+       rewrite Hr' in Hr. discriminate. }
+  destruct (dev_split kept rej) as [| y removed] eqn:Hsp.
+  - exists forced_out, kept, rej, log.
+    split; [exact (retry_done fuel forced_out kept rej log Hr Hsp) |].
+    split; [exact Hr |]. split; [exact Hsp |]. split; [intros z Hz; exact Hz |].
+    intros x Hx. left. exact Hx.
+  - assert (Hy : In y (dev_split kept rej)) by (rewrite Hsp; left; reflexivity).
+    destruct (round_valid _ _ _ _ Hr) as [_ [_ [_ [_ [_ [Hinc _]]]]]].
+    assert (Hyc : In y (concat (cands_of forced_out))).
+    { apply split_kept in Hy. apply in_concat in Hy as [c [Hc Hyc]].
+      apply in_concat. exists c. split; [apply Hinc; exact Hc | exact Hyc]. }
+    assert (Hlt : free_chains (forced_out ++ y :: removed) < free_chains forced_out).
+    { apply (free_chains_lt forced_out (y :: removed) y); [left; reflexivity | |].
+      - exact (cands_actual forced_out y Hyc).
+      - exact (cands_unforced forced_out y Hyc). }
+    assert (Hfree' : free_chains (forced_out ++ y :: removed) < fuel) by lia.
+    destruct (IH (forced_out ++ y :: removed) Hfree') as
+        [forced_out' [kept' [rej' [log' [Hrun [Hr' [Hs' [Hi Hp]]]]]]]].
+    exists forced_out', kept', rej', log'.
+    split; [rewrite (retry_next fuel forced_out kept rej log y removed Hr Hsp); exact Hrun |].
+    split; [exact Hr' |]. split; [exact Hs' |]. split.
+    + intros z Hz. apply Hi. apply in_or_app. left. exact Hz.
+    + intros x Hx. destruct (Hp x Hx) as [Hx' | Hx']; [| right; exact Hx'].
+      apply in_app_or in Hx' as [Hx' | Hx']; [left; exact Hx' |].
+      right. exists forced_out, kept, rej, log. split; [exact Hr |].
+      rewrite Hsp. exact Hx'.
+Qed.
+
+(* Changed by DR-138 item 19 (ruling of 2026-11-23): [retry_spec] gives the provenance of the forced-out chains instead of their pinned flag.
+Lemma retry_run : exists forced_out kept rej log,
+  retry (S (length actual)) [] = Some (forced_out, kept, rej, log) /\
+  round forced_out = Some (kept, rej, log) /\ dev_split kept rej = [] /\
+  (forall x, In x forced_out -> pinned x = false).
+Proof.
+  assert (Hfree : free_chains [] < S (length actual)) by (pose proof (free_chains_le []); lia).
+  assert (Hpin : forall x, In x ([] : list nat) -> pinned x = false) by (intros x Hx; contradiction).
+  destruct (retry_spec (S (length actual)) [] Hfree Hpin) as
+      [forced_out [kept [rej [log [H1 [H2 [H3 [_ H4]]]]]]]].
+  exists forced_out, kept, rej, log. split; [exact H1 |]. split; [exact H2 |].
+  split; [exact H3 | exact H4].
+Qed. *)
+
+(** Changed by DR-138 item 19 (ruling of 2026-11-23): every forced-out chain is one that
+    dev's split removed. *)
+Lemma retry_run : exists forced_out kept rej log,
+  retry (S (length actual)) [] = Some (forced_out, kept, rej, log) /\
+  round forced_out = Some (kept, rej, log) /\ dev_split kept rej = [] /\
+  (forall x, In x forced_out -> split_removed x).
+Proof.
+  assert (Hfree : free_chains [] < S (length actual)) by (pose proof (free_chains_le []); lia).
+  destruct (retry_spec (S (length actual)) [] Hfree) as
+      [forced_out [kept [rej [log [H1 [H2 [H3 [_ H4]]]]]]]].
+  exists forced_out, kept, rej, log. split; [exact H1 |]. split; [exact H2 |].
+  split; [exact H3 |].
+  intros x Hx. destruct (H4 x Hx) as [Hx' | Hx']; [contradiction | exact Hx'].
+Qed.
+
+(** *** Main theorems of the retry *)
+
+(** TLA RetryBounded: the retry ends within one more round than the number
+    of chains of the scope. *)
+Theorem retry_terminates : exists r, retry (S (length actual)) [] = Some r.
+Proof.
+  destruct retry_run as [forced_out [kept [rej [log [H _]]]]].
+  exists (forced_out, kept, rej, log). exact H.
+Qed.
+
+(** The retry ends with a valid set: no conflict, no folded mixing, every
+    balance and every sign split in range, closed under dev's lineage and
+    sibling rules, and no forced-out chain kept. The retry forces out no
+    pinned chain. *)
+(* Changed by DR-138 item 19 (ruling of 2026-11-23): the round runs no mixing check, the split gives the untagged and walk clauses, and the forced-out chains come from the split.
+Theorem retry_valid :
+  exists forced_out kept rej log,
+    retry (S (length actual)) [] = Some (forced_out, kept, rej, log) /\
+    pairwise_cf kept /\ no_cross_mix kept /\
+    balance (concat kept) = None /\ ledger_ok (concat kept) = true /\
+    lineage_closed kept rej /\ sibling_closed kept rej /\
+    all_nonempty kept /\ NoDup (concat kept) /\
+    (forall x, In x (concat kept) -> In x actual /\ ~ In x forced_out) /\
+    incl forced_out rej /\ (forall x, In x forced_out -> pinned x = false).
+Proof.
+  destruct retry_run as [forced_out [kept [rej [log [Hrun [Hr [Hs Hpin]]]]]]].
+  destruct (round_valid _ _ _ _ Hr) as [Hcf [Hmx [Hb [Hl [Hne [Hnd [Hinc [Hrej _]]]]]]]].
+  destruct (split_closed _ _ Hs) as [Hlc Hsc].
+  exists forced_out, kept, rej, log.
+  split; [exact Hrun |]. split; [exact Hcf |]. split; [exact Hmx |]. split; [exact Hb |].
+  split; [exact Hl |]. split; [exact Hlc |]. split; [exact Hsc |]. split; [exact Hne |].
+  split; [exact Hnd |]. split.
+  - intros x Hx. assert (Hxc : In x (concat (cands_of forced_out))).
+    { apply in_concat in Hx as [c [Hc Hxc]]. apply in_concat. exists c.
+      split; [apply Hinc; exact Hc | exact Hxc]. }
+    split; [exact (cands_actual forced_out x Hxc) | exact (cands_unforced forced_out x Hxc)].
+  - split; [| exact Hpin]. intros x Hx. rewrite Hrej. apply in_or_app. left.
+    exact (rej0_forced forced_out x Hx).
+Qed. *)
+
+(** The retry ends with a valid set: no conflict, no folded mixing, every
+    balance and every sign split in range, closed under dev's lineage and
+    sibling rules, and no forced-out chain kept. Changed by DR-138 item 19
+    (ruling of 2026-11-23): dev's untagged rule and its availability walk find nothing in the
+    kept set, and no folded mixing follows from the untagged rule
+    ([untagged_closed_no_cross_mix]). Every forced-out chain is one that
+    dev's split removed; [retry_pinned_kept_unless_forced] gives when no
+    forced-out chain is pinned. *)
+Theorem retry_valid :
+  exists forced_out kept rej log,
+    retry (S (length actual)) [] = Some (forced_out, kept, rej, log) /\
+    pairwise_cf kept /\ no_cross_mix kept /\
+    balance (concat kept) = None /\ ledger_ok (concat kept) = true /\
+    lineage_closed kept rej /\ sibling_closed kept rej /\
+    untagged_closed kept /\ walk_closed kept /\
+    all_nonempty kept /\ NoDup (concat kept) /\
+    (forall x, In x (concat kept) -> In x actual /\ ~ In x forced_out) /\
+    incl forced_out rej /\ (forall x, In x forced_out -> split_removed x).
+Proof.
+  destruct retry_run as [forced_out [kept [rej [log [Hrun [Hr [Hs Hfo]]]]]]].
+  destruct (round_valid _ _ _ _ Hr) as [Hcf [Hb [Hl [Hne [Hnd [Hinc [Hrej _]]]]]]].
+  destruct (split_closed _ _ Hs) as [Hlc [Hsc [Hut Hwc]]].
+  exists forced_out, kept, rej, log.
+  split; [exact Hrun |]. split; [exact Hcf |].
+  split; [exact (untagged_closed_no_cross_mix kept Hut) |]. split; [exact Hb |].
+  split; [exact Hl |]. split; [exact Hlc |]. split; [exact Hsc |].
+  split; [exact Hut |]. split; [exact Hwc |]. split; [exact Hne |].
+  split; [exact Hnd |]. split.
+  - intros x Hx. assert (Hxc : In x (concat (cands_of forced_out))).
+    { apply in_concat in Hx as [c [Hc Hxc]]. apply in_concat. exists c.
+      split; [apply Hinc; exact Hc | exact Hxc]. }
+    split; [exact (cands_actual forced_out x Hxc) | exact (cands_unforced forced_out x Hxc)].
+  - split; [| exact Hfo]. intros x Hx. rewrite Hrej. apply in_or_app. left.
+    exact (rej0_forced forced_out x Hx).
+Qed.
+
+(** TLA ConflictLossesJustified, for every round. *)
+Theorem round_conflict_losers_kept : forall forced_out kept rej log,
+  round forced_out = Some (kept, rej, log) ->
+  forall c w, In (c, w) log -> loss_justified kept c w.
+Proof.
+  intros forced_out kept rej log Hr.
+  (* Changed by DR-138 item 19 (ruling of 2026-11-23): [round_valid] has no [no_cross_mix] clause.
+  destruct (round_valid _ _ _ _ Hr) as [_ [_ [_ [_ [_ [_ [_ [_ [Hjust _]]]]]]]]]. exact Hjust. *)
+  destruct (round_valid _ _ _ _ Hr) as [_ [_ [_ [_ [_ [_ [_ [Hjust _]]]]]]]]. exact Hjust.
+Qed.
+
+(** TLA ConflictLossesJustified for the result of the retry: every S5 loser
+    of the last round lost to candidates that the merge keeps. *)
+Theorem retry_conflict_losers_kept :
+  exists forced_out kept rej log,
+    retry (S (length actual)) [] = Some (forced_out, kept, rej, log) /\
+    forall c w, In (c, w) log -> loss_justified kept c w.
+Proof.
+  destruct retry_run as [forced_out [kept [rej [log [Hrun [Hr _]]]]]].
+  exists forced_out, kept, rej, log.
+  split; [exact Hrun | exact (round_conflict_losers_kept _ _ _ _ Hr)].
+Qed.
+
+(** L8: the retry never forces out a pinned chain. In the last round, a
+    pinned candidate loses only to earlier candidates that are all pinned
+    (S5), or as a balance victim when no unpinned candidate could be
+    excluded instead (S6.4). The pre-check and unavailability (S3) stay
+    outside the model, in [rej0_of]. *)
+(* Changed by DR-138 item 19 (ruling of 2026-11-23): dev's availability walk and untagged rule take no pinned set, so L8 for the forced-out chains needs the premise [split_spares_pinned].
+Theorem retry_pinned_kept_unless_forced :
+  exists forced_out kept rej log,
+    retry (S (length actual)) [] = Some (forced_out, kept, rej, log) /\
+    (forall x, In x forced_out -> pinned x = false) /\
+    (forall c w, In (c, w) log -> pinned_cand c = true -> pinned_loss_allowed w).
+Proof.
+  destruct retry_run as [forced_out [kept [rej [log [Hrun [Hr [_ Hpin]]]]]]].
+  destruct (round_valid _ _ _ _ Hr) as [_ [_ [_ [_ [_ [_ [_ [_ [_ [_ [_ [_ HL8]]]]]]]]]]]].
+  exists forced_out, kept, rej, log. split; [exact Hrun |]. split; [exact Hpin | exact HL8].
+Qed. *)
+
+(** L8: in the last round, a pinned candidate loses only to earlier
+    candidates that are all pinned (S5), or as a balance victim when no
+    unpinned candidate could be excluded instead (S6.4). The pre-check (S3)
+    stays outside the model, in [rej0_of]. Changed by DR-138 item 19 (ruling of 2026-11-23):
+    the retry forces out no pinned chain when dev's split removes none
+    ([split_spares_pinned]). Dev's sibling and lineage rules skip pinned
+    chains, but its availability walk and its untagged rule do not. When
+    they remove a pinned chain, the settled-rejection check fails the
+    merge, as it fails dev's merge on the same scope. *)
+Theorem retry_pinned_kept_unless_forced :
+  exists forced_out kept rej log,
+    retry (S (length actual)) [] = Some (forced_out, kept, rej, log) /\
+    (split_spares_pinned -> forall x, In x forced_out -> pinned x = false) /\
+    (forall c w, In (c, w) log -> pinned_cand c = true -> pinned_loss_allowed w).
+Proof.
+  destruct retry_run as [forced_out [kept [rej [log [Hrun [Hr [_ Hfo]]]]]]].
+  destruct (round_valid _ _ _ _ Hr) as [_ [_ [_ [_ [_ [_ [_ [_ [_ [_ [_ HL8]]]]]]]]]]].
+  exists forced_out, kept, rej, log. split; [exact Hrun |]. split; [| exact HL8].
+  intros Hspare x Hx. exact (Hspare x (Hfo x Hx)).
+Qed.
+
+(** C2 for the retry: every user deploy id survives at most once. Changed
+    by DR-138 item 19 (ruling of 2026-11-23): inside one kept candidate, the
+    chains carry distinct ids because dev's availability walk, which now
+    runs only in dev's split, accepts the whole candidate ([walk_closed]).
+    Two copies of a deploy consume one fee-cursor datum, so the walk
+    rejects the second (CursorLinearity.first_use_copies_collide). Before
+    the ruling, S3 ran the walk, and the premise held of every candidate. *)
+Theorem retry_ids_exactly_once : forall (ids : nat -> list nat),
+  (* Changed by DR-138 item 19 (ruling of 2026-11-23): S3 runs no walk, so
+     distinct ids inside a candidate come from the walk in dev's split.
+  (forall forced_out c, In c (cands_of forced_out) -> NoDup (flat_map ids c)) -> *)
+  (forall c, unavailable c = [] -> NoDup (flat_map ids c)) ->
+  (forall forced_out a b, In a (cands_of forced_out) -> In b (cands_of forced_out) -> a <> b ->
+     (exists i, In i (flat_map ids a) /\ In i (flat_map ids b)) -> conflict a b = true) ->
+  exists forced_out kept rej log,
+    retry (S (length actual)) [] = Some (forced_out, kept, rej, log) /\
+    NoDup (flat_map ids (concat kept)).
+Proof.
+  intros ids Heach Hshare.
+  (* Changed by DR-138 item 19 (ruling of 2026-11-23): the proof uses the
+     empty split, which gives [walk_closed].
+  destruct retry_run as [forced_out [kept [rej [log [Hrun [Hr _]]]]]]. *)
+  destruct retry_run as [forced_out [kept [rej [log [Hrun [Hr [Hs _]]]]]]].
+  (* Changed by DR-138 item 19 (ruling of 2026-11-23): [round_valid] has no [no_cross_mix] clause.
+  destruct (round_valid _ _ _ _ Hr) as [Hcf [_ [_ [_ [Hne [Hnd [Hinc _]]]]]]]. *)
+  destruct (round_valid _ _ _ _ Hr) as [Hcf [_ [_ [Hne [Hnd [Hinc _]]]]]].
+  destruct (split_closed _ _ Hs) as [_ [_ [_ Hwc]]].
+  exists forced_out, kept, rej, log. split; [exact Hrun |].
+  (* Changed by DR-138 item 19 (ruling of 2026-11-23): distinct ids inside a
+     kept candidate come from [walk_closed].
+  apply nodup_ids_concat;
+    [exact Hnd | exact Hne | | intros c Hc; exact (Heach forced_out c (Hinc c Hc))]. *)
+  apply nodup_ids_concat;
+    [exact Hnd | exact Hne | | intros c Hc; exact (Heach c (Hwc c Hc))].
+  intros a b Ha Hb Hab i Hi Hi'.
+  assert (Hc : conflict a b = true).
+  { apply (Hshare forced_out); [exact (Hinc a Ha) | exact (Hinc b Hb) | exact Hab |].
+    exists i. split; assumption. }
+  rewrite (Hcf a b Ha Hb Hab) in Hc. discriminate.
+Qed.
+
+(** Every rejection of the last round carries a witness that held when the
+    round recorded it. Every chain of the round's candidates is kept or
+    rejected, no kept chain is rejected (reviewer amendment A2), and every
+    rejected chain is an S1 to S3 rejection or a logged one. *)
+Theorem retry_rejection_has_witness :
+  exists forced_out kept rej log,
+    retry (S (length actual)) [] = Some (forced_out, kept, rej, log) /\
+    (forall c w, In (c, w) log -> holds rej c w) /\
+    (forall x, In x (concat (cands_of forced_out)) ->
+       In x (concat kept) \/ exists c w, In (c, w) log /\ In x c) /\
+    (forall x c w, In (c, w) log -> In x c -> ~ In x (concat kept)) /\
+    (forall x, In x rej -> In x (rej0_of forced_out) \/ exists c w, In (c, w) log /\ In x c).
+Proof.
+  destruct retry_run as [forced_out [kept [rej [log [Hrun [Hr _]]]]]].
+  (* Changed by DR-138 item 19 (ruling of 2026-11-23): [round_valid] has no [no_cross_mix] clause.
+  destruct (round_valid _ _ _ _ Hr) as
+      [_ [_ [_ [_ [_ [_ [_ [Hrej [_ [Hholds [Hpart [Hdis _]]]]]]]]]]]]. *)
+  destruct (round_valid _ _ _ _ Hr) as
+      [_ [_ [_ [_ [_ [_ [Hrej [_ [Hholds [Hpart [Hdis _]]]]]]]]]]].
+  exists forced_out, kept, rej, log. split; [exact Hrun |]. split; [exact Hholds |].
+  split; [exact Hpart |]. split; [exact Hdis |].
+  intros x Hx. rewrite Hrej in Hx. apply in_app_or in Hx as [Hx | Hx]; [left; exact Hx |].
+  right. apply in_concat in Hx as [c [Hc Hxc]]. apply in_map_iff in Hc as [[c' w] [Hc' Hin]].
+  simpl in Hc'. subst c'. exists c, w. split; assumption.
+Qed.
+
+(** TLA NoPartialBlockEffect: no kept chain is base-conflicting or
+    settled-conflicting, no unpinned kept chain descends from the block of
+    one, and no unpinned kept chain is a sibling of a forced-out,
+    base-conflicting, settled-conflicting or dropped chain. *)
+Theorem retry_free_of_base_and_settled :
+  (forall forced_out x, In x (concat (cands_of forced_out)) ->
+     ~ In x base_conflicting /\ ~ In x settled_conflicting) ->
+  exists forced_out kept rej log,
+    retry (S (length actual)) [] = Some (forced_out, kept, rej, log) /\
+    (forall x, In x (concat kept) -> ~ In x base_conflicting /\ ~ In x settled_conflicting) /\
+    (forall x y, In x (concat kept) -> pinned x = false ->
+       In y (base_conflicting ++ settled_conflicting) -> anc (src y) (src x) = false) /\
+    (forall x y, In x (concat kept) -> pinned x = false ->
+       In y (forced_out ++ base_conflicting ++ settled_conflicting ++ dropped) -> sib y x = false).
+Proof.
+  intros Hdisj.
+  destruct retry_run as [forced_out [kept [rej [log [Hrun [Hr [Hs _]]]]]]].
+  (* Changed by DR-138 item 19 (ruling of 2026-11-23): [round_valid] has no [no_cross_mix] clause, and [split_closed] also gives the untagged and walk clauses.
+  destruct (round_valid _ _ _ _ Hr) as [_ [_ [_ [_ [_ [_ [Hinc [Hrej _]]]]]]]].
+  destruct (split_closed _ _ Hs) as [Hlc Hsc]. *)
+  destruct (round_valid _ _ _ _ Hr) as [_ [_ [_ [_ [_ [Hinc [Hrej _]]]]]]].
+  destruct (split_closed _ _ Hs) as [Hlc [Hsc _]].
+  assert (Hin : forall x, In x (concat kept) -> In x (concat (cands_of forced_out))).
+  { intros x Hx. apply in_concat in Hx as [c [Hc Hxc]]. apply in_concat. exists c.
+    split; [apply Hinc; exact Hc | exact Hxc]. }
+  exists forced_out, kept, rej, log. split; [exact Hrun |]. split.
+  - intros x Hx. exact (Hdisj forced_out x (Hin x Hx)).
+  - split.
+    + intros x y Hx Hp Hy. pose proof (Hlc x Hx) as Hst. unfold stale in Hst.
+      rewrite Hp in Hst.
+      change (existsb (fun r => anc r (src x)) (rejected_blocks rej) = false) in Hst.
+      destruct (anc (src y) (src x)) eqn:Hanc; [| reflexivity].
+      assert (Hex : existsb (fun r => anc r (src x)) (rejected_blocks rej) = true).
+      { apply existsb_exists. exists (src y). split; [| exact Hanc].
+        unfold rejected_blocks. apply in_map. apply in_or_app. right. exact Hy. }
+      congruence.
+    + intros x y Hx Hp Hy. apply (Hsc x y Hx Hp). rewrite Hrej.
+      apply in_app_or in Hy as [Hy | Hy].
+      * apply in_or_app. left. apply in_or_app. left. exact (rej0_forced forced_out y Hy).
+      * apply in_or_app. right. exact Hy.
+Qed.
+
+(** L5: when the fast-path predicate P holds, the retry keeps every
+    candidate and rejects nothing, in its first round. Under P, S1 to S3
+    reject nothing, no chain is base-conflicting, settled-conflicting or
+    dropped (the reviewer's Q4), and F10, F12 and F13 give no conflict, no
+    cross mixing, a valid ledger and valid balances. *)
+(* Changed by DR-138 item 19 (ruling of 2026-11-23): the round runs no walk and no mixing check, so L5 also takes dev's availability walk (fast.rs F11) as a premise, and gets dev's untagged rule from the walk and F12.
+Theorem fast_path_equals_retry :
+  pairwise_cf (cands_of []) -> no_cross_mix (cands_of []) ->
+  ledger_ok (concat (cands_of [])) = true -> balance (concat (cands_of [])) = None ->
+  rej0_of [] = [] -> base_conflicting = [] -> settled_conflicting = [] -> dropped = [] ->
+  exists kept, retry (S (length actual)) [] = Some ([], kept, [], []) /\
+    Permutation kept (cands_of []).
+Proof.
+  intros Hcf Hmx Hl Hbal Hr0 Hbc Hsc Hdr.
+  assert (Hp : Permutation (resort (cands_of [])) (cands_of [])) by apply resort_perm.
+  assert (Hcp : Permutation (concat (resort (cands_of []))) (concat (cands_of [])))
+    by (apply perm_concat; exact Hp).
+  assert (Hin : forall c, In c (resort (cands_of [])) -> In c (cands_of []))
+    by (intros c Hc; exact (Permutation_in c Hp Hc)).
+  assert (Hw : walk (resort (cands_of [])) [] [] = ([] ++ resort (cands_of []), [])).
+  { apply walk_keeps_all; simpl.
+    - apply (Permutation_NoDup (Permutation_sym Hcp)). apply cands_disjoint.
+    - intros c Hc. apply (cands_nonempty []). apply Hin. exact Hc.
+    - apply (pairwise_incl _ (cands_of [])); [exact Hcf | exact Hin].
+    - apply (pairwise_incl _ (cands_of [])); [exact Hmx | exact Hin].
+    - apply (ledger_ok_incl (concat (cands_of []))); [exact Hl | |].
+      + intros x Hx. exact (Permutation_in x Hcp Hx).
+      + apply (Permutation_NoDup (Permutation_sym Hcp)). apply cands_disjoint. }
+  assert (Hb : balance (concat ([] ++ resort (cands_of []))) = None).
+  { simpl. rewrite (balance_perm _ _ Hcp). exact Hbal. }
+  assert (Hround : round [] = Some ([] ++ resort (cands_of []), [], [])).
+  { unfold round.
+    rewrite (joint_balanced (length (concat (cands_of []))) (resort (cands_of [])) [] _ _ Hw Hb).
+    rewrite Hr0. reflexivity. }
+  exists ([] ++ resort (cands_of [])). split; [| exact Hp].
+  exact (retry_done (length actual) [] _ _ _ Hround (split_quiet [] _ [] Hround Hbc Hsc Hdr)).
+Qed. *)
+
+(** L5: when the fast-path predicate P holds, the retry keeps every
+    candidate and rejects nothing, in its first round. Under P, S1 to S3
+    reject nothing, no chain is base-conflicting, settled-conflicting or
+    dropped (the reviewer's Q4), and F10, F12 and F13 give no conflict, no
+    cross mixing, a valid ledger and valid balances. Changed by DR-138 item
+    19 (ruling of 2026-11-23): the round runs no walk and no mixing check,
+    so L5 also takes F11: dev's availability walk rejects nothing in any
+    branch ([walk_closed]). With F12, the walk gives that dev's untagged
+    rule finds nothing ([walk_closed_untagged_closed]), so the split after
+    the first round removes nothing. *)
+Theorem fast_path_equals_retry :
+  pairwise_cf (cands_of []) -> no_cross_mix (cands_of []) -> walk_closed (cands_of []) ->
+  ledger_ok (concat (cands_of [])) = true -> balance (concat (cands_of [])) = None ->
+  rej0_of [] = [] -> base_conflicting = [] -> settled_conflicting = [] -> dropped = [] ->
+  exists kept, retry (S (length actual)) [] = Some ([], kept, [], []) /\
+    Permutation kept (cands_of []).
+Proof.
+  intros Hcf Hmx Hwc Hl Hbal Hr0 Hbc Hsc Hdr.
+  assert (Hut : untagged_closed (cands_of [])) by exact (walk_closed_untagged_closed _ Hwc Hmx).
+  assert (Hp : Permutation (resort (cands_of [])) (cands_of [])) by apply resort_perm.
+  assert (Hcp : Permutation (concat (resort (cands_of []))) (concat (cands_of [])))
+    by (apply perm_concat; exact Hp).
+  assert (Hin : forall c, In c (resort (cands_of [])) -> In c (cands_of []))
+    by (intros c Hc; exact (Permutation_in c Hp Hc)).
+  assert (Hw : walk_cl (resort (cands_of [])) [] [] = ([] ++ resort (cands_of []), [])).
+  { apply walk_cl_keeps_all; simpl.
+    - apply (Permutation_NoDup (Permutation_sym Hcp)). apply cands_disjoint.
+    - intros c Hc. apply (cands_nonempty []). apply Hin. exact Hc.
+    - apply (pairwise_incl _ (cands_of [])); [exact Hcf | exact Hin].
+    - apply (ledger_ok_incl (concat (cands_of []))); [exact Hl | |].
+      + intros x Hx. exact (Permutation_in x Hcp Hx).
+      + apply (Permutation_NoDup (Permutation_sym Hcp)). apply cands_disjoint. }
+  assert (Hb : balance (concat ([] ++ resort (cands_of []))) = None).
+  { simpl. rewrite (balance_perm _ _ Hcp). exact Hbal. }
+  assert (Hround : round [] = Some ([] ++ resort (cands_of []), [], [])).
+  { unfold round.
+    rewrite (joint_balanced (length (concat (cands_of []))) (resort (cands_of [])) [] _ _ Hw Hb).
+    rewrite Hr0. reflexivity. }
+  assert (Hut' : untagged_closed ([] ++ resort (cands_of []))).
+  { apply (untagged_closed_incl (cands_of [])); [exact Hut |].
+    simpl. intros x Hx. exact (Permutation_in x Hcp Hx). }
+  assert (Hwc' : walk_closed ([] ++ resort (cands_of [])))
+    by (intros c Hc; apply Hwc; apply Hin; exact Hc).
+  exists ([] ++ resort (cands_of [])). split; [| exact Hp].
+  exact (retry_done (length actual) [] _ _ _ Hround
+           (split_quiet [] _ [] Hround Hbc Hsc Hdr Hwc' Hut')).
+Qed.
+
+End Retry.
 
 End Pass.
 
@@ -1632,6 +3049,11 @@ Proof.
 Qed.
 
 (** ** The overfill dry run (LOW-3) *)
+
+(** SUPERSEDED (DR-138, OVERFILL). Dev deleted the datum-shape guard and the
+    multi-writer set (1edec8759), and DR-138 removed the dry run from the
+    ordered pass and the fast path. The results below still hold of the
+    model. They no longer describe shipped code. *)
 
 (** A datum is a natural number. A channel change is a pair (added,
     removed) of datum lists (channel_change.rs:3-7). *)
@@ -1808,7 +3230,7 @@ Definition branch_conflict (A B : list nat) : bool := rlogs A B || existsb touch
 
 (** LOW-5: when no two chains of the scope conflict (F10, P5') and no chain
     conflicts with the base's own content (F7), the settled partition
-    (dag_merger.rs:1236-1283) is empty and so is the branch-level map. F7
+    (dag_merger.rs:1355-1376) is empty and so is the branch-level map. F7
     covers a chain's own touching produces when the settled log is empty. *)
 Theorem chain_level_p5_empties_settled_partition : forall chains base_log settled,
   (forall a b, In a chains -> In b chains -> a <> b -> chain_conflict a b = false) ->
@@ -1878,7 +3300,7 @@ Section WalkOrder.
 Variable dep : nat -> nat -> bool.
 Variable prio_loss : nat -> Z.
 
-(** [priority_cmp] of dag_merger.rs:94-98: more losses first, then the
+(** [priority_cmp] of dag_merger.rs:65-69: more losses first, then the
     chain order. *)
 Definition prio_cmp (a b : nat) : comparison :=
   then_cmp (Z.compare (prio_loss b) (prio_loss a)) (Nat.compare a b).
@@ -1898,7 +3320,7 @@ Fixpoint min_by (l : list nat) : option nat :=
 Definition available (pending : list nat) : list nat :=
   filter (fun c => negb (existsb (fun s => negb (Nat.eqb s c) && dep c s) pending)) pending.
 
-(** [dependency_ordered_branch_items] (dag_merger.rs:83-120). *)
+(** [dependency_ordered_branch_items] (dag_merger.rs:53-91). *)
 Fixpoint dep_order (fuel : nat) (pending : list nat) : list nat :=
   match fuel with
   | O => []
@@ -2016,7 +3438,7 @@ Qed.
 
 (** MEDIUM-2: the walk order depends only on the set of chains and their
     stamps. The fast path stamps its raw chains with the counts that the
-    slow path uses (dag_merger.rs:965, fast.rs F4), so both paths walk in one
+    slow path uses (dag_merger.rs:1082, fast.rs F4), so both paths walk in one
     order, and the order-dependent availability walk returns one result. *)
 Theorem stamped_walk_matches_slow_path : forall fuel l1 l2,
   Permutation l1 l2 -> dep_order fuel l1 = dep_order fuel l2.
@@ -2034,8 +3456,11 @@ Qed.
 
 End WalkOrder.
 
-(** The numeric part of dev's availability walk on one base-single-number
-    cell (dag_merger.rs:62-80,230-310): [cur] values are available; a chain
+(** SUPERSEDED (DR-138, OVERFILL): the guarded walk before 1edec8759. Dev's
+    walk is now [avail_walk] below.
+
+    The numeric part of dev's availability walk on one base-single-number
+    cell (dag_merger.rs:62-80,230-310 at d94cec67f): [cur] values are available; a chain
     removes [rm] of them and then adds [ad]. A removal beyond [cur] is
     unavailable, and an add that leaves more than one value overfills. The
     result is the list of rejected chains. *)
@@ -2048,6 +3473,29 @@ Fixpoint cell_walk (cur : nat) (order : list nat) (rm ad : nat -> nat) : list na
       else x :: cell_walk cur rest rm ad
   end.
 
+(** Added by DR-138 (OVERFILL): dev's availability walk after 1edec8759
+    (dag_merger.rs:136-301) on the same cell. It has no shape check. A chain
+    is unavailable only when it removes more values than the cell holds. *)
+Fixpoint avail_walk (cur : nat) (order : list nat) (rm ad : nat -> nat) : list nat :=
+  match order with
+  | [] => []
+  | x :: rest =>
+      if rm x <=? cur
+      then avail_walk (cur - rm x + ad x) rest rm ad
+      else x :: avail_walk cur rest rm ad
+  end.
+
+(** Negative control (DR-138, OVERFILL): one chain adds a value to a cell
+    whose base holds one value, and it removes nothing. The retired shape
+    guard rejects this produce-only write. Dev's walk keeps it. *)
+Theorem nc_shape_guard_rejects_produce_only_write :
+  cell_walk 1 [0] (fun _ => 0) (fun _ => 1) = [0] /\
+  avail_walk 1 [0] (fun _ => 0) (fun _ => 1) = [].
+Proof. vm_compute. split; reflexivity. Qed.
+
+(* Changed by DR-138 (OVERFILL): without the shape guard, this scenario rejects
+   nothing in either order (avail_walk 1 [0; 1] = avail_walk 1 [1; 0] = []).
+   The control below restates it on dev's walk.
 (** Negative control (MEDIUM-2, the arbiter's A/B example): chain 0 only
     removes, and chain 1 only adds, on one base-single-number cell, with no
     dependency between them. Unstamped, the walk takes 0 first and rejects
@@ -2063,6 +3511,23 @@ Theorem nc_unstamped_walk_breaks_fast_equals_slow :
   dep_order nodep stamped 2 [0; 1] = [1; 0] /\
   cell_walk 1 [0; 1] rm ad = [] /\
   cell_walk 1 [1; 0] rm ad = [1].
+Proof. vm_compute. repeat split. Qed. *)
+
+(** Negative control (MEDIUM-2, restated by DR-138 on dev's walk): chain 0
+    only adds, and chain 1 only removes, on one empty cell, with no
+    dependency between them. Unstamped, the walk takes 0 first and rejects
+    nothing, so the fast path composes both. Stamped with one prior loss for
+    chain 1, the slow path takes 1 first, and its removal is unavailable. *)
+Theorem nc_unstamped_walk_breaks_fast_equals_slow :
+  let nodep := fun _ _ : nat => false in
+  let unstamped := fun _ : nat => 0%Z in
+  let stamped := fun c : nat => if Nat.eqb c 1 then 1%Z else 0%Z in
+  let rm := fun c : nat => if Nat.eqb c 1 then 1 else 0 in
+  let ad := fun c : nat => if Nat.eqb c 0 then 1 else 0 in
+  dep_order nodep unstamped 2 [0; 1] = [0; 1] /\
+  dep_order nodep stamped 2 [0; 1] = [1; 0] /\
+  avail_walk 0 [0; 1] rm ad = [] /\
+  avail_walk 0 [1; 0] rm ad = [1].
 Proof. vm_compute. repeat split. Qed.
 
 (** ** Negative controls of the ordered pass *)
@@ -2097,17 +3562,22 @@ Definition pc_conflict (a b : list nat) : bool :=
     repair loop drops [3]. *)
 Theorem nc_partial_lineage_creates_conflict :
   let pin := fun _ : nat => false in
+  (* Changed by DR-138 (OVERFILL): the pass takes no overfill dry run.
   let no_overfill := fun _ : list (list nat) => @None nat in
-  let no_adds := fun _ _ : nat => false in
+  let no_adds := fun _ _ : nat => false in *)
   let no_balance := fun _ : list nat => @None (nat * failure) in
   let no_contrib := fun _ _ : nat => @None Z in
   let src := fun x : nat => x in
   let anc := fun a b : nat => (Nat.eqb a 9 && Nat.eqb b 2)%bool in
   let id_sort := fun l : list (list nat) => l in
   pc_conflict [1; 2] [3] = false /\ pc_conflict [1] [3] = true /\
-  repair_norecheck pin no_overfill no_adds no_balance no_contrib src anc [9] [] id_sort
+  (* Changed by DR-138 (OVERFILL): the pass takes no overfill dry run.
+  repair_norecheck pin no_overfill no_adds no_balance no_contrib src anc [9] [] id_sort *)
+  repair_norecheck pin no_balance no_contrib src anc [9] [] id_sort
     3 [[1; 2]; [3]] [] = Some [[1]; [3]] /\
-  repair pin pc_conflict no_overfill no_adds no_balance no_contrib src anc [9] [] id_sort
+  (* Changed by DR-138 (OVERFILL): the pass takes no overfill dry run.
+  repair pin pc_conflict no_overfill no_adds no_balance no_contrib src anc [9] [] id_sort *)
+  repair pin pc_conflict no_balance no_contrib src anc [9] [] id_sort
     3 false [[1; 2]; [3]] [] [] =
     Some ([[1]], [2; 3], [([2], WStale 9); ([3], WLineageConflict [1])]).
 Proof. vm_compute. repeat split. Qed.
@@ -2179,6 +3649,8 @@ Proof.
   - vm_compute. reflexivity.
 Qed.
 
+(* Changed by DR-138 (OVERFILL): S6.3 is gone. Dev keeps the remaining
+   writer of the cell (1edec8759), so the pass has nothing to repair here.
 (** Negative control (S6.3): the candidate [1; 2] consumes the base value
     of cell 5 (chain 1) and writes a new one (chain 2). Lineage closure
     removes chain 1, and the rest overfills the cell. A pass that stops after
@@ -2197,7 +3669,7 @@ Theorem nc_no_repair_after_lineage_overfills :
   ov [[2]] = Some 5 /\
   repair pin (fun _ _ => false) ov adds (fun _ => None) (fun _ _ => None) src anc [9] [] id_sort
     3 false [[1; 2]] [] [] = Some ([], [1; 2], [([1], WStale 9); ([2], WOverfill 5 [[2]])]).
-Proof. vm_compute. repeat split. Qed.
+Proof. vm_compute. repeat split. Qed. *)
 
 (** K without its pinned key, and K without its loss keys. *)
 Definition k_without_pinned (loss height : nat -> Z) (a b : list nat) : comparison :=
@@ -2253,4 +3725,132 @@ Proof.
   split; [vm_compute; reflexivity |]. split.
   - intros [Hpos _]. vm_compute in Hpos. apply Hpos. reflexivity.
   - vm_compute. reflexivity.
+Qed.
+
+(** ** Negative controls of dev's retry and split (DR-138, M-SIB)
+
+    Added by DR-138 (M-SIB). Each control runs the pass of DR-120, S5 and
+    then the removal-only repair loop S6, on a witness that TLC found for
+    the matching control of MCV6MergeSerialization. Dev's merge runs its
+    rejection search inside [resolve_conflicts_with_unavailable_retry]
+    (dag_merger.rs:706-747), whose split (:1892-1918) forces the chains it
+    removes and runs the search again. *)
+
+(** Negative control (dev's sibling rule, NoSiblingClosureUnsafe): chains
+    1, 2 and 4 sit in block 1, and chain 3 sits in block 3. Chains 2 and 4
+    both change channel 5, which no chain folds. Chains 2 and 3 conflict,
+    and K puts [3] first. The pass rejects [2] and keeps [4], so the merge
+    applies block 1's diff on channel 5, which holds chain 2's change,
+    without chain 2. Dev's sibling rule (dag_merger.rs:353-412) rejects [4]
+    too. *)
+Theorem nc_no_sibling_closure_keeps_partial_block_effect :
+  let pin := fun _ : nat => false in
+  let race := fun a b : list nat =>
+    (existsb (Nat.eqb 2) a && existsb (Nat.eqb 3) b || existsb (Nat.eqb 3) a && existsb (Nat.eqb 2) b)%bool in
+  let no_claims := fun _ : nat => @nil nat in
+  let ok := fun _ : list nat => true in
+  let no_balance := fun _ : list nat => @None (nat * failure) in
+  let no_contrib := fun _ _ : nat => @None Z in
+  let src := fun x : nat => x in
+  let no_anc := fun _ _ : nat => false in
+  let id_sort := fun l : list (list nat) => l in
+  let blk := fun x : nat => if Nat.eqb x 3 then 3 else 1 in
+  let sh := fun x : nat => if (Nat.eqb x 2 || Nat.eqb x 4)%bool then [5] else [] in
+  ordered_pass pin race no_claims no_claims ok no_balance no_contrib src no_anc [] [] id_sort
+    5 [[3]; [1]; [2]; [4]] [] = Some ([[3]; [1]; [4]], [2], [([2], WConflict [3])]) /\
+  blk 2 = blk 4 /\ meets (sh 2) (sh 4) = true /\ pin 4 = false.
+Proof. vm_compute. repeat split. Qed.
+
+(** Negative control (re-admission, scenario S-A, NoRetryUnsafe): the
+    candidates [1; 2] and [3] conflict, and K puts [3] first. Chain 3's
+    block descends from chain 2's block. The walk rejects [1; 2], and the
+    lineage closure then removes chain 3, because its block descends from
+    the block of a rejected chain. The removal-only loop keeps nothing,
+    although [1; 2] lost only to a chain that the merge removes. With chain
+    3 forced, the pass keeps [1; 2]: dev's retry forces chain 3 and runs
+    the search again, so dev keeps [1; 2]
+    (rejected_sibling_chain_spec.rs:696-702). *)
+Theorem nc_removal_only_repair_strands_conflict_loser :
+  let pin := fun _ : nat => false in
+  let race := fun a b : list nat =>
+    (existsb (Nat.eqb 2) a && existsb (Nat.eqb 3) b || existsb (Nat.eqb 3) a && existsb (Nat.eqb 2) b)%bool in
+  let no_claims := fun _ : nat => @nil nat in
+  let ok := fun _ : list nat => true in
+  let no_balance := fun _ : list nat => @None (nat * failure) in
+  let no_contrib := fun _ _ : nat => @None Z in
+  let src := fun x : nat => x in
+  let anc := fun a b : nat => (Nat.eqb a 2 && Nat.eqb b 3)%bool in
+  let id_sort := fun l : list (list nat) => l in
+  ordered_pass pin race no_claims no_claims ok no_balance no_contrib src anc [] [] id_sort
+    4 [[3]; [1; 2]] [] = Some ([], [1; 2; 3], [([1; 2], WConflict [3]); ([3], WStale 2)]) /\
+  ordered_pass pin race no_claims no_claims ok no_balance no_contrib src anc [] [] id_sort
+    3 [[1; 2]] [3] = Some ([[1; 2]], [3], []).
+Proof. vm_compute. repeat split. Qed.
+
+(** Negative control (joint balances, scenario S-B, NoJointBalanceUnsafe):
+    purse 4 has base 5. Chains 1 and 2 each take 3 from it, and chain 3
+    takes nothing. K orders [1], [2], [3], and [2] and [3] conflict. The
+    walk keeps [1] and [2] and rejects [3]. The final balance then fails,
+    and the loop drops [2], the last negative contributor. [3] stays
+    rejected, although it lost only to [2], which the merge does not keep.
+    Dev checks the balances inside its option search
+    (conflict_set_merger.rs:878-888, 1279-1340), so dev keeps [1] and [3]:
+    a walk without [2] keeps both, and their balance is in range. *)
+Theorem nc_balance_after_walk_strands_conflict_loser :
+  let pin := fun _ : nat => false in
+  let race := fun a b : list nat =>
+    (existsb (Nat.eqb 2) a && existsb (Nat.eqb 3) b || existsb (Nat.eqb 3) a && existsb (Nat.eqb 2) b)%bool in
+  let no_claims := fun _ : nat => @nil nat in
+  let ok := fun _ : list nat => true in
+  let contrib := fun x ch : nat =>
+    if (Nat.eqb ch 4 && (Nat.eqb x 1 || Nat.eqb x 2))%bool then Some (-3)%Z else None in
+  let spend := fun l : list nat =>
+    fold_left (fun acc x => match contrib x 4 with Some d => (acc + d)%Z | None => acc end) l 0%Z in
+  let bal := fun l : list nat => if (5 + spend l <? 0)%Z then Some (4, Negative) else None in
+  let src := fun x : nat => x in
+  let no_anc := fun _ _ : nat => false in
+  let id_sort := fun l : list (list nat) => l in
+  ordered_pass pin race no_claims no_claims ok bal contrib src no_anc [] [] id_sort
+    4 [[1]; [2]; [3]] [] =
+    Some ([[1]], [3; 2], [([3], WConflict [2]); ([2], WBalance 4 Negative [[1]; [2]])]) /\
+  fst (walk race no_claims no_claims ok [[1]; [3]] [] []) = [[1]; [3]] /\
+  bal [1; 3] = None.
+Proof. vm_compute. repeat split. Qed.
+
+(** Added by DR-138 item 19 (ruling of 2026-11-23). Negative control
+    (mixing check in the round, TLA MixingCheckUnsafe): chain 1 folds
+    channel 7, and chain 3 writes channel 7 plain. Chains 2 and 3 form one
+    branch, so one candidate. A round with the mixing check ([walk])
+    rejects the whole candidate [2; 3], so chain 2 is lost with chain 3.
+    Dev's round ([walk_cl]) keeps the candidate, and dev's untagged rule
+    then finds chain 3 in the kept set ([untagged_closed] fails). Without
+    chain 3 the kept set is closed, so dev keeps chain 2. *)
+Theorem nc_round_mixing_check_strands_bystander :
+  let none := fun _ _ : list nat => false in
+  let ok := fun _ : list nat => true in
+  let fold7 := fun x : nat => if Nat.eqb x 1 then [7] else [] in
+  let plain7 := fun x : nat => if Nat.eqb x 3 then [7] else [] in
+  fst (walk none fold7 plain7 ok [[1]; [2; 3]] [] []) = [[1]] /\
+  fst (walk_cl none ok [[1]; [2; 3]] [] []) = [[1]; [2; 3]] /\
+  ~ untagged_closed fold7 plain7 [[1]; [2; 3]] /\
+  untagged_closed fold7 plain7 [[1]; [2]].
+Proof. vm_compute. repeat split; try (intro H; discriminate H). Qed.
+
+(** Added by DR-138 item 19 (ruling of 2026-11-23). Negative control
+    (dev's walk and the fast path, TLA WalkIgnoresBranchFoldUnsafe): chain 1
+    folds channel 7, and chain 3 writes channel 7 plain, in one branch. The
+    mixing check between branches (fast.rs F12) finds nothing, because no
+    other branch exists, and dev's untagged rule rejects chain 3. So
+    [walk_closed_untagged_closed] needs the walk: dev's walk rejects chain 3,
+    because chain 1 folds the channel in the same branch
+    ([walk_rejects_branch_mixing]), and the fast path declines at F11. *)
+Theorem nc_branch_level_mixing_check_misses_untagged_writer :
+  let fold7 := fun x : nat => if Nat.eqb x 1 then [7] else [] in
+  let plain7 := fun x : nat => if Nat.eqb x 3 then [7] else [] in
+  no_cross_mix fold7 plain7 [[1; 3]] /\ ~ untagged_closed fold7 plain7 [[1; 3]].
+Proof.
+  cbv zeta. split.
+  - intros a b Ha Hb Hab. destruct Ha as [Ha | []]. destruct Hb as [Hb | []].
+    subst a b. exfalso. apply Hab. reflexivity.
+  - vm_compute. intro H. discriminate H.
 Qed.

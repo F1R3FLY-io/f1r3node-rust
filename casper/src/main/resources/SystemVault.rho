@@ -266,7 +266,10 @@ in {
             match charges {
               [] => { retCh!(true) }
               [(_, _, _, fee), ...tail] => {
-                if (fee == 0) { validateFeeAbsence!(tail, *retCh) }
+                // Changed by the dev merge of 2026-11-18 (DR-138 item 22): settlement amounts arrive as
+                // BigInt terms (D14), and Int and BigInt do not compare, so the literal is the BigInt 0n. It was:
+                // if (fee == 0) { validateFeeAbsence!(tail, *retCh) }
+                if (fee == 0n) { validateFeeAbsence!(tail, *retCh) }
                 else { retCh!(false) }
               }
               _ => { retCh!(false) }
@@ -314,8 +317,12 @@ in {
             match charges {
               [] => { retCh!((true, resource, fee)) }
               [(_, _, burn, chargedFee), ...tail] => {
-                if (burn >= 0 and chargedFee >= 0) {
-                  costContributions!(tail, resource or burn > 0, fee or chargedFee > 0, *retCh)
+                // Changed by the dev merge of 2026-11-18 (DR-138 item 22): settlement amounts arrive as
+                // BigInt terms (D14), and Int and BigInt do not compare, so the literal is the BigInt 0n. It was:
+                // if (burn >= 0 and chargedFee >= 0) {
+                //   costContributions!(tail, resource or burn > 0, fee or chargedFee > 0, *retCh)
+                if (burn >= 0n and chargedFee >= 0n) {
+                  costContributions!(tail, resource or burn > 0n, fee or chargedFee > 0n, *retCh)
                 } else { retCh!((false, false, false)) }
               }
               _ => { retCh!((false, false, false)) }
@@ -587,7 +594,10 @@ in {
                   for (@authKeyValid <- authKeyValidCh) {
                     if (authKeyValid) {
                       new prepareCh in {
-                        prepareTransferBatch!(transfers, [], Set(), 0, *prepareCh) |
+                        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the batch total is a BigInt,
+                        // as dev's purse balance is, so it starts at 0n. It was:
+                        // prepareTransferBatch!(transfers, [], Set(), 0, *prepareCh) |
+                        prepareTransferBatch!(transfers, [], Set(), 0n, *prepareCh) |
                         for (@prepareResult <- prepareCh) {
                           match prepareResult {
                             (true, prepared, total) => {
@@ -639,9 +649,23 @@ in {
                   }
                 }
               } |
-              // Internal SystemVault method for making deposits between purses.
-              contract @{ownVaultAddress | bundle0{*_systemVault}}(@"_deposit", depositPurse, retCh) = {
-                _depositTemplate!(*purse, *depositPurse, *retCh)
+              // Changed by the dev merge of 2026-11-18 (DR-138, P-VAULT): dev's
+              // `_deposit` takes the amount and the source purse and deposits
+              // directly, without a temporary sprout purse (dev d452df792).
+              // // Internal SystemVault method for making deposits between purses.
+              // contract @{ownVaultAddress | bundle0{*_systemVault}}(@"_deposit", depositPurse, retCh) = {
+              //   _depositTemplate!(*purse, *depositPurse, *retCh)
+              // } |
+              // Internal SystemVault method for depositing directly into this
+              // vault's purse. The source purse and the amount are passed in,
+              // so the transfer does not need a temporary sprout purse.
+              // MakeMint's `deposit` is atomic with rollback, so either the
+              // amount moves from srcPurse into `purse` or neither side changes.
+              contract @{ownVaultAddress | bundle0{*_systemVault}}(@"_deposit", @amount, srcPurse, retCh) = {
+                new depositSuccessCh in {
+                  purse!("deposit", amount, *srcPurse, *depositSuccessCh) |
+                  @Either!("fromBoolean <-", *depositSuccessCh, "Insufficient funds", *retCh)
+                }
               } |
               contract @{ownVaultAddress | bundle0{*_systemVault}}(@"_costSplit", @role, @amount, retCh) = {
                 if (role == "General") {
@@ -661,41 +685,43 @@ in {
           } |
           // Checks all necessary validation and authentication prerequisites. If everything checks out,
           // amount is transferred from purse (ownVaultAddress) to vault at targetAddress.
+          // The source purse and the amount are handed to the target's `_deposit`
+          // listener directly, so the transfer never creates a temporary sprout
+          // purse. If the target vault has not been created yet, the `_deposit`
+          // message waits on its unforgeable channel until a `findOrCreate` for
+          // that address installs the listener; the source balance is not moved
+          // until that listener fires, so no funds sit in an escrow purse.
+          // The source balance is checked upfront so a transfer with
+          // insufficient funds fails immediately, even if the target vault
+          // does not exist yet.
           contract _transferTemplate(@ownVaultAddress, purse, @targetAddress, @amount, authKey, ret) = {
             new vaultAddressValid, vaultAddressValidEither, amountNonNegative,
                 authKeyValidCh, authKeyValidEitherCh,
-                parametersOkCh, parametersAndAuthOkCh,
-                split, eitherPurseCh, doDeposit
+                balanceCh, sufficientFundsCh,
+                parametersOkCh, parametersAndAuthOkCh, allChecksOkCh,
+                doDeposit
             in {
               VaultAddress!("validate", targetAddress, *vaultAddressValid) |
               @Either!("fromNillableError <-", *vaultAddressValid, *vaultAddressValidEither) |
               @Either!("fromBoolean", amount.toBigInt() > 0n, "Amount must be positive value", *amountNonNegative) |
               @AuthKey!("check", *authKey, (*_systemVault, ownVaultAddress), *authKeyValidCh) |
               @Either!("fromBoolean <-", *authKeyValidCh, "Invalid AuthKey", *authKeyValidEitherCh) |
+              purse!("getBalance", *balanceCh) |
+              for (@balance <- balanceCh) {
+                @Either!("fromBoolean", balance >= amount.toBigInt(), "Insufficient funds", *sufficientFundsCh)
+              } |
               @Either!("productR <-", *vaultAddressValidEither, *amountNonNegative, *parametersOkCh) |
               @Either!("productR <-", *parametersOkCh, *authKeyValidEitherCh, *parametersAndAuthOkCh) |
-              @Either!("flatMap <-", *parametersAndAuthOkCh, *split, *eitherPurseCh) |
-              for (_, retCh <- split) {
-                new destPurseCh, depositSuccessCh in {
-                  purse!("sprout", *destPurseCh) |
-                  for (@destPurse <- destPurseCh) {
-                    @destPurse!("deposit", amount, *purse, *depositSuccessCh) |
-                    for (@depositSuccess <- depositSuccessCh) {
-                      if (depositSuccess) {
-                        retCh!((true, destPurse))
-                      } else {
-                        retCh!((false, "Insufficient funds"))
-                      }
-                    }
-                  }
-                }
-              } |
-              @Either!("flatMap <-", *eitherPurseCh, *doDeposit, *ret) |
-              for (@p, retCh <- doDeposit) {
-                @{targetAddress | bundle0{*_systemVault}}!("_deposit", p, *retCh)
+              @Either!("productR <-", *parametersAndAuthOkCh, *sufficientFundsCh, *allChecksOkCh) |
+              @Either!("flatMap <-", *allChecksOkCh, *doDeposit, *ret) |
+              for (_, retCh <- doDeposit) {
+                @{targetAddress | bundle0{*_systemVault}}!("_deposit", amount, *purse, *retCh)
               }
             }
           } |
+          // Changed by the dev merge of 2026-11-18 (DR-138, P-VAULT): dev
+          // deleted this contract with its last dev caller. The branch keeps
+          // it, because `_costDeposit` deposits a split purse through it.
           // Deposits the entire balance in the fromPurse to the toPurse.
           contract _depositTemplate(fromPurse, toPurse, retCh) = {
             new amountCh, depositSuccessCh in {
@@ -710,7 +736,10 @@ in {
           contract reserveAll(@pending, @reserved, retCh) = {
             match pending {
               [(address, role, amount) ...tail] => {
-                if (amount > 0 and role == "General") {
+                // Changed by the dev merge of 2026-11-18 (DR-138 item 22): settlement amounts arrive as
+                // BigInt terms (D14), and Int and BigInt do not compare, so the literal is the BigInt 0n. It was:
+                // if (amount > 0 and role == "General") {
+                if (amount > 0n and role == "General") {
                   new getVaultCh, splitCh in {
                     TreeHashMap!("get", vaultMap, address, *getVaultCh) |
                     for (@vault <- getVaultCh) {
@@ -788,8 +817,12 @@ in {
                     if (
                       reservedAddress == chargeAddress and
                       reservedRole == chargeRole and
-                      burn >= 0 and
-                      fee >= 0 and
+                      // Changed by the dev merge of 2026-11-18 (DR-138 item 22): settlement amounts arrive as
+                      // BigInt terms (D14), and Int and BigInt do not compare, so the literal is the BigInt 0n. It was:
+                      // burn >= 0 and
+                      // fee >= 0 and
+                      burn >= 0n and
+                      fee >= 0n and
                       burn + fee <= reservedAmount and
                       chargeRole == "General"
                     ) {
@@ -857,7 +890,10 @@ in {
             }
           } |
           contract splitAndDeposit(purse, @targetAddress, @targetRole, @amount, retCh) = {
-            if (amount == 0) {
+            // Changed by the dev merge of 2026-11-18 (DR-138 item 22): settlement amounts arrive as
+            // BigInt terms (D14), and Int and BigInt do not compare, so the literal is the BigInt 0n. It was:
+            // if (amount == 0) {
+            if (amount == 0n) {
               retCh!((true, Nil))
             } else {
               new splitCh in {
@@ -885,7 +921,14 @@ in {
               [(targetAddress, amount) ...tail] => {
                 if (seen.contains(targetAddress)) {
                   retCh!((false, "Transfer targets must be distinct", 0))
-                } else if (amount > 0 and total <= 9223372036854775807 - amount) {
+                // Changed by the dev merge of 2026-11-18 (DR-138 item 22): an amount may be an Int or a
+                // BigInt, as in dev's `_transferTemplate`, so it is compared through `toBigInt()`, and the BigInt total
+                // is bounded by 2^256-1, dev's purse bound, instead of 2^63-1. It was:
+                // } else if (amount > 0 and total <= 9223372036854775807 - amount) {
+                } else if (
+                  amount.toBigInt() > 0n and
+                  total + amount.toBigInt() <= 115792089237316195423570985008687907853269984665640564039457584007913129639935n
+                ) {
                   new validCh in {
                     VaultAddress!("validate", targetAddress, *validCh) |
                     for (@valid <- validCh) {
@@ -894,7 +937,10 @@ in {
                           tail,
                           prepared ++ [(targetAddress, amount)],
                           seen.add(targetAddress),
-                          total + amount,
+                          // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the BigInt total adds the
+                          // amount through `toBigInt()`. It was:
+                          // total + amount,
+                          total + amount.toBigInt(),
                           *retCh
                         )
                       } else {
@@ -925,28 +971,48 @@ in {
                   SystemVault!("findOrCreate", targetAddress, *targetVaultCh) |
                   for (@targetVaultResult <- targetVaultCh) {
                     match targetVaultResult {
+                      // Changed by the dev merge of 2026-11-18 (DR-138, P-VAULT):
+                      // dev's `_deposit` takes the amount and the source purse, so
+                      // the batch deposits from the reserved purse directly,
+                      // without a split purse. The old two-argument `_deposit`
+                      // no longer exists, so the old send would never match.
+                      // (true, _) => {
+                      //   new splitCh in {
+                      //     reservedPurse!("split", amount, *splitCh) |
+                      //     for (@splitResult <- splitCh) {
+                      //       match splitResult {
+                      //         [splitPurse] => {
+                      //           new depositCh in {
+                      //             @{targetAddress | bundle0{*_systemVault}}!("_deposit", splitPurse, *depositCh) |
+                      //             for (@depositResult <- depositCh) {
+                      //               match depositResult {
+                      //                 (true, _) => {
+                      //                   depositTransferBatch!(*reservedPurse, tail, *retCh)
+                      //                 }
+                      //                 _ => {
+                      //                   abort!("Transfer batch deposit failed")
+                      //                 }
+                      //               }
+                      //             }
+                      //           }
+                      //         }
+                      //         _ => {
+                      //           abort!("Transfer batch split failed")
+                      //         }
+                      //       }
+                      //     }
+                      //   }
+                      // }
                       (true, _) => {
-                        new splitCh in {
-                          reservedPurse!("split", amount, *splitCh) |
-                          for (@splitResult <- splitCh) {
-                            match splitResult {
-                              [splitPurse] => {
-                                new depositCh in {
-                                  @{targetAddress | bundle0{*_systemVault}}!("_deposit", splitPurse, *depositCh) |
-                                  for (@depositResult <- depositCh) {
-                                    match depositResult {
-                                      (true, _) => {
-                                        depositTransferBatch!(*reservedPurse, tail, *retCh)
-                                      }
-                                      _ => {
-                                        abort!("Transfer batch deposit failed")
-                                      }
-                                    }
-                                  }
-                                }
+                        new depositCh in {
+                          @{targetAddress | bundle0{*_systemVault}}!("_deposit", amount, *reservedPurse, *depositCh) |
+                          for (@depositResult <- depositCh) {
+                            match depositResult {
+                              (true, _) => {
+                                depositTransferBatch!(*reservedPurse, tail, *retCh)
                               }
                               _ => {
-                                abort!("Transfer batch split failed")
+                                abort!("Transfer batch deposit failed")
                               }
                             }
                           }

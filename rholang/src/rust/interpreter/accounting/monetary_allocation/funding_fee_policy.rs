@@ -1,5 +1,8 @@
 use std::cmp::Ordering;
 
+// Added by the dev merge of 2026-11-18 (DR-138 item 22): dev's token amount.
+use shared::rust::u256::U256;
+
 use super::funding_feasibility::filled_vec;
 use super::funding_policy::{
     canonical_assignment, select_restricted_candidate, RestrictedFundingCandidate,
@@ -13,7 +16,9 @@ use super::{
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FundingFeeSelection {
-    resource_assignment: Vec<Vec<u64>>,
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the resource cells are U256 token
+    // amounts (D1). It was: `resource_assignment: Vec<Vec<u64>>,`
+    resource_assignment: Vec<Vec<U256>>,
     resource_totals: FundingAssignmentTotals,
     resource_unrestricted: bool,
     resource_next_cursor: Option<usize>,
@@ -21,14 +26,20 @@ pub struct FundingFeeSelection {
 }
 
 impl FundingFeeSelection {
-    pub(super) fn into_charges(self) -> (Vec<Vec<u64>>, FundingAssignmentTotals, Vec<u64>) {
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the resource cells and the fee
+    // debits are U256 token amounts (D1). It was: `pub(super) fn into_charges(self) ->
+    // (Vec<Vec<u64>>, FundingAssignmentTotals, Vec<u64>) {`
+    pub(super) fn into_charges(self) -> (Vec<Vec<U256>>, FundingAssignmentTotals, Vec<U256>) {
         (
             self.resource_assignment,
             self.resource_totals,
             self.fee.debits,
         )
     }
-    pub fn resource_assignment(&self) -> &[Vec<u64>] { &self.resource_assignment }
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the resource cells are U256 token
+    // amounts (D1). It was: `pub fn resource_assignment(&self) -> &[Vec<u64>] {
+    // &self.resource_assignment }`
+    pub fn resource_assignment(&self) -> &[Vec<U256>] { &self.resource_assignment }
     pub fn resource_totals(&self) -> &FundingAssignmentTotals { &self.resource_totals }
     pub fn resource_unrestricted(&self) -> bool { self.resource_unrestricted }
     pub fn resource_next_cursor(&self) -> Option<usize> { self.resource_next_cursor }
@@ -39,7 +50,9 @@ fn rank(totals: &FundingAssignmentTotals) -> Result<FundingBurdenRank, FundingSe
     Ok(FundingBurdenRank::from_assignment(totals))
 }
 
-fn cyclic_cmp(left: &[u64], right: &[u64], cursor: usize) -> Ordering {
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the compared debits are U256 token
+// amounts (D1). It was: `fn cyclic_cmp(left: &[u64], right: &[u64], cursor: usize) -> Ordering {`
+fn cyclic_cmp(left: &[U256], right: &[U256], cursor: usize) -> Ordering {
     left[cursor..]
         .iter()
         .chain(&left[..cursor])
@@ -77,18 +90,31 @@ pub fn select_funding_with_unit_fee(
         FundingDomainClassification::Unrestricted { totals, .. }
         | FundingDomainClassification::Restricted { totals, .. } => totals.total(),
     };
-    let fee_capacity = problem.capacities.iter().zip(fee_eligible).try_fold(
-        0_u128,
-        |sum, (&capacity, &eligible)| {
-            sum.checked_add(if eligible { u128::from(capacity) } else { 0 })
-                .ok_or(FundingSearchError::Overflow)
-        },
-    )?;
-    if fee_capacity == 0 {
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the fee capacity is an exact U256
+    // sum (D1): None means that it exceeds U256::MAX, so it is not zero and it exceeds the total.
+    // The u128 sum of u64 capacities could not overflow, so its Overflow error could not occur.
+    // let fee_capacity = problem.capacities.iter().zip(fee_eligible).try_fold(
+    //     0_u128,
+    //     |sum, (&capacity, &eligible)| {
+    //         sum.checked_add(if eligible { u128::from(capacity) } else { 0 })
+    //             .ok_or(FundingSearchError::Overflow)
+    //     },
+    // )?;
+    // if fee_capacity == 0 {
+    let fee_capacity = problem
+        .capacities
+        .iter()
+        .zip(fee_eligible)
+        .filter(|(_, eligible)| **eligible)
+        .try_fold(U256::ZERO, |sum, (capacity, _)| sum.checked_add(*capacity));
+    if fee_capacity.is_some_and(|capacity| capacity.is_zero()) {
         return Ok(None);
     }
     let (resource_assignment, resource_totals, resource_unrestricted, resource_next_cursor) =
-        if u128::from(total) < fee_capacity {
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): an exact comparison (D1): a fee
+        // capacity above U256::MAX exceeds the total. It was: `if u128::from(total) < fee_capacity
+        // {`
+        if fee_capacity.is_none_or(|capacity| total < capacity) {
             let FundingPolicyResult::Selected(selected) =
                 select_fixed_funding_policy(problem, resource_cursor, limits)?
             else {
@@ -98,14 +124,23 @@ pub fn select_funding_with_unit_fee(
             let unrestricted = matches!(fragment, FundingPolicyFragment::Unrestricted);
             (assignment, totals, unrestricted, next)
         } else {
-            let mut capacities = filled_vec(count, 0_u64)?;
+            // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the capacities are U256
+            // token amounts (D1). It was: `let mut capacities = filled_vec(count, 0_u64)?;`
+            let mut capacities = filled_vec(count, U256::ZERO)?;
             capacities.copy_from_slice(problem.capacities);
             let mut best: Option<(RestrictedFundingCandidate, FundingBurdenRank)> = None;
             for payer in 0..count {
-                if !fee_eligible[payer] || capacities[payer] == 0 {
+                // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the capacity is a U256
+                // token amount (D1). It was: `if !fee_eligible[payer] || capacities[payer] == 0 {`
+                if !fee_eligible[payer] || capacities[payer].is_zero() {
                     continue;
                 }
-                capacities[payer] -= 1;
+                // Changed by the dev merge of 2026-11-18 (DR-138 item 22): a checked U256 decrement
+                // (D1). Its guard (the capacity is not zero) makes the check unreachable. It was:
+                // `capacities[payer] -= 1;`
+                capacities[payer] = capacities[payer]
+                    .checked_sub(U256::ONE)
+                    .ok_or(FundingSearchError::InvalidResult)?;
                 let candidate = select_restricted_candidate(
                     FundingMinimaxProblem {
                         capacities: &capacities,
@@ -114,7 +149,12 @@ pub fn select_funding_with_unit_fee(
                     resource_cursor,
                     limits,
                 )?;
-                capacities[payer] += 1;
+                // Changed by the dev merge of 2026-11-18 (DR-138 item 22): a checked U256 increment
+                // (D1). It restores the capacity that the decrement above lowered, so the check is
+                // unreachable. It was: `capacities[payer] += 1;`
+                capacities[payer] = capacities[payer]
+                    .checked_add(U256::ONE)
+                    .ok_or(FundingSearchError::InvalidResult)?;
                 let Some(candidate) = candidate else {
                     continue;
                 };
@@ -147,14 +187,19 @@ pub fn select_funding_with_unit_fee(
             };
             let (assignment, totals, _) =
                 canonical_assignment(problem, best.totals.source_debits(), limits)?;
-            let next = (total != 0).then_some(if resource_cursor == count - 1 {
+            // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the total is a U256 token
+            // amount (D1). It was: `let next = (total != 0).then_some(if resource_cursor == count -
+            // 1 {`
+            let next = (!total.is_zero()).then_some(if resource_cursor == count - 1 {
                 0
             } else {
                 resource_cursor + 1
             });
             (assignment, totals, false, next)
         };
-    let mut fee_capacities = filled_vec(count, 0_u64)?;
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the fee capacities are U256 token
+    // amounts (D1). It was: `let mut fee_capacities = filled_vec(count, 0_u64)?;`
+    let mut fee_capacities = filled_vec(count, U256::ZERO)?;
     for (i, capacity) in fee_capacities.iter_mut().enumerate() {
         let remaining = problem.capacities[i]
             .checked_sub(resource_totals.source_debits()[i])
@@ -163,7 +208,10 @@ pub fn select_funding_with_unit_fee(
             *capacity = remaining;
         }
     }
-    let fee = allocate_capped_max_min(&fee_capacities, 1, fee_cursor, limits.source_cap)
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the unit fee is a U256 token amount
+    // (D1). It was: `let fee = allocate_capped_max_min(&fee_capacities, 1, fee_cursor,
+    // limits.source_cap)`
+    let fee = allocate_capped_max_min(&fee_capacities, U256::ONE, fee_cursor, limits.source_cap)
         .map_err(|_| FundingSearchError::InvalidResult)?;
     Ok(Some(FundingFeeSelection {
         resource_assignment,

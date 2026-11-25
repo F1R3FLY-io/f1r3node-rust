@@ -109,7 +109,10 @@ ORACLES = [
         "expected_disposition": "rejected_before_mutation",
         "event": canonical_event("source", 1, descriptor="v12/settlement/overflow", deploy=0, path=[9]),
         "initial_budget": 8,
-        "settlement": vault_settlement(0, U64_MAX, 1, 0, 0, 0, expected_admitted=False),
+        # Changed by DR-138 item 22 (ruling of 2026-11-23): the reservation overflows at dev's token
+        # maximum. This line was:
+        # "settlement": vault_settlement(0, U64_MAX, 1, 0, 0, 0, expected_admitted=False),
+        "settlement": vault_settlement(0, TOKEN_MAX, 1, 0, 0, 0, expected_admitted=False),
     },
     {
         "id": "v12_slashing_fields_replay_authenticated",

@@ -294,9 +294,16 @@ pub fn assemble_offered_processed_deploy(
         .fresh_phlo
         .checked_sub(prepared.owner_phlo)
         .ok_or_else(|| invalid("offered owner phlo exceeds fresh phlo"))?;
-    let client_rev = u128::from(client_fresh)
-        .checked_add(u128::from(prepared.retained_phlo))
-        .and_then(|used| used.checked_mul(u128::from(preflight.phlo_price)))
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the phlo sum stays a checked u64
+    // (D2), which the limit check above already bounds, and the client REV is its checked U256
+    // product with the signed price. It was:
+    // let client_rev = u128::from(client_fresh)
+    //     .checked_add(u128::from(prepared.retained_phlo))
+    //     .and_then(|used| used.checked_mul(u128::from(preflight.phlo_price)))
+    //     .ok_or_else(|| invalid("offered resource REV overflows"))?;
+    let client_rev = client_fresh
+        .checked_add(prepared.retained_phlo)
+        .and_then(|used| preflight.phlo_price.mul_u64(used))
         .ok_or_else(|| invalid("offered resource REV overflows"))?;
     let resource_rev = client_rev
         .checked_add(prepared.owner_rev)

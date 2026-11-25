@@ -1,15 +1,21 @@
+use shared::rust::u256::U256;
 use thiserror::Error;
 
 use super::phlo_resource::{PhloResourceKeyError, PhloResourceKeyV1, PhloResourceLimits};
 use super::phlo_wire::{PhloWireDecoder, PhloWireEncoder, PhloWireError, PhloWireLimits};
 
-pub const PHLO_SOURCE_V1_DOMAIN: &[u8] = b"f1r3node:phlo-source:v1";
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the caps are dev's token amounts,
+// 32-byte words, so the format moves to v2. It was:
+// pub const PHLO_SOURCE_V1_DOMAIN: &[u8] = b"f1r3node:phlo-source:v1";
+pub const PHLO_SOURCE_V2_DOMAIN: &[u8] = b"f1r3node:phlo-source:v2";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PhloSourcePolicyV1<'a> {
     custody: &'a [u8],
-    hold_cap: u64,
-    debit_cap: u64,
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): these fields were
+    // `hold_cap: u64,` and `debit_cap: u64,`.
+    hold_cap: U256,
+    debit_cap: U256,
     fee_permitted: bool,
     resources: Vec<PhloResourceKeyV1<'a>>,
 }
@@ -62,8 +68,10 @@ pub enum PhloSourceError {
 impl<'a> PhloSourcePolicyV1<'a> {
     pub fn new(
         custody: &'a [u8],
-        hold_cap: u64,
-        debit_cap: u64,
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): these parameters were
+        // `hold_cap: u64,` and `debit_cap: u64,`.
+        hold_cap: U256,
+        debit_cap: U256,
         fee_permitted: bool,
         resources: Vec<PhloResourceKeyV1<'a>>,
         limits: PhloSourceLimits,
@@ -105,8 +113,11 @@ impl<'a> PhloSourcePolicyV1<'a> {
     }
 
     pub fn custody(&self) -> &'a [u8] { self.custody }
-    pub fn hold_cap(&self) -> u64 { self.hold_cap }
-    pub fn debit_cap(&self) -> u64 { self.debit_cap }
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): these getters returned u64:
+    // pub fn hold_cap(&self) -> u64 { self.hold_cap }
+    // pub fn debit_cap(&self) -> u64 { self.debit_cap }
+    pub fn hold_cap(&self) -> U256 { self.hold_cap }
+    pub fn debit_cap(&self) -> U256 { self.debit_cap }
     pub fn fee_permitted(&self) -> bool { self.fee_permitted }
     pub fn resources(&self) -> &[PhloResourceKeyV1<'a>] { &self.resources }
 
@@ -123,7 +134,7 @@ impl<'a> PhloSourcePolicyV1<'a> {
         }
         let mut output = PhloWireEncoder::new(limits.wire);
         for field in [
-            PHLO_SOURCE_V1_DOMAIN,
+            PHLO_SOURCE_V2_DOMAIN,
             self.custody,
             &self.hold_cap.to_be_bytes(),
             &self.debit_cap.to_be_bytes(),
@@ -137,12 +148,15 @@ impl<'a> PhloSourcePolicyV1<'a> {
 
     pub fn decode(input: &'a [u8], limits: PhloSourceLimits) -> Result<Self, PhloSourceError> {
         let mut fields = PhloWireDecoder::new(input, limits.wire)?;
-        if fields.bytes()? != PHLO_SOURCE_V1_DOMAIN {
+        if fields.bytes()? != PHLO_SOURCE_V2_DOMAIN {
             return Err(PhloSourceError::FormatDomain);
         }
         let custody = fields.bytes()?;
-        let hold_cap = u64::from_be_bytes(fixed_field(&mut fields)?);
-        let debit_cap = u64::from_be_bytes(fixed_field(&mut fields)?);
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): these lines were
+        // `let hold_cap = u64::from_be_bytes(fixed_field(&mut fields)?);` and
+        // `let debit_cap = u64::from_be_bytes(fixed_field(&mut fields)?);`.
+        let hold_cap = U256::from_be_bytes(fixed_field(&mut fields)?);
+        let debit_cap = U256::from_be_bytes(fixed_field(&mut fields)?);
         let fee_permitted = match fixed_field(&mut fields)? {
             [0] => false,
             [1] => true,

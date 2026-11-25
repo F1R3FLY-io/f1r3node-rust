@@ -123,7 +123,7 @@
 //!   draws := {}
 //!   for each charge C in [charge, its restorations] (pre-order, heap stack):
 //!     for each share s of C with s.amount > 0:
-//!       s.amount > u64::MAX          => shortfall
+//!       s.amount > TOKEN_MAX         => shortfall
 //!       s.purses = none              => shortfall       (a forgeable owner)
 //!       s.purses = single(p)         => take(p, s.amount) or shortfall
 //!       s.purses = compound(v, A)    =>
@@ -137,7 +137,7 @@
 //!     t = compound(v,A) => remaining(v) > 0 or remaining(a) > 0 for all a
 //!   return draws
 //!
-//! take(p, a) := remaining(p) >= a, and draws(p) + a fits in u64
+//! take(p, a) := remaining(p) >= a, and draws(p) + a fits in TOKEN_MAX
 //! remaining(p) := budget(p) - draws(p)
 //! budget(p) := view(p) when T lists p, else by the rule (SA8):
 //!   Play    => 0, and p is noted when T has room
@@ -145,10 +145,16 @@
 //!   Lenient => unbounded when T has room, else 0
 //! ```
 //!
-//! Every budget fits in `u64`, so a share above `u64::MAX` is a shortfall,
-//! and a purse never pays more than `u64::MAX` in one charge. The leaf units
-//! of a canonical compound divide every usage of its region, so Rule 2
-//! splits a share exactly.
+//! Every budget fits in TOKEN_MAX = 2^256 - 1, so a share above TOKEN_MAX is
+//! a shortfall, and a purse never pays more than TOKEN_MAX in one charge. The
+//! leaf units of a canonical compound divide every usage of its region, so
+//! Rule 2 splits a share exactly.
+//!
+//! Changed by the dev merge of 2026-11-18 (DR-138 item 22): every amount is a U256
+//! (D1), so the bound of the shortfall rule and of `take` is TOKEN_MAX. The
+//! pseudocode said `s.amount > u64::MAX` and "draws(p) + a fits in u64", and this
+//! paragraph began: "Every budget fits in `u64`, so a share above `u64::MAX` is a
+//! shortfall, and a purse never pays more than `u64::MAX` in one charge."
 //!
 //! Added by G3 (DR-135, G-4): `allocate_parts` also keeps the draws of each
 //! part: the main charge, and each restoration in its order. The parts sum
@@ -208,6 +214,7 @@
 // Added by G3 (DR-135, S5): the thread-local owner checks of an operation.
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
+use std::num::NonZeroU64;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
@@ -245,6 +252,7 @@ use rspace_plus_plus::rspace::errors::RSpaceError;
 // Added by G3 (DR-135, S5): the participants of a COMM.
 use rspace_plus_plus::rspace::rspace_interface::CommParticipant;
 use rspace_plus_plus::rspace::trace::event::{Produce, COMM};
+use shared::rust::u256::U256;
 use thiserror::Error;
 
 // Changed by G3 (DR-135): S3 canonicalizes stored signatures and records the
@@ -271,11 +279,19 @@ use thiserror::Error;
 //     priced_cost_region, sig_to_cost_signature, system_residue_authority_with_caller,
 //     AuthorityError, CanonicalAuthority, ResourceMultiset,
 // };
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): owner funding reads and stores
+// 32-byte prices and keeps its REV amounts in a token multiset (D1, D4). The import was:
+// use super::authority::{
+//     canonical_cost_signature, cost_signature_to_sig, is_system_seal, is_unit_cost_signature,
+//     priced_cost_region, resolve_system_residue, sig_to_cost_signature,
+//     system_residue_authority_with_caller, AuthorityByteEventKind, AuthorityError,
+//     CanonicalAuthority, ResidueContext, ResourceMultiset,
+// };
 use super::authority::{
     canonical_cost_signature, cost_signature_to_sig, is_system_seal, is_unit_cost_signature,
-    priced_cost_region, resolve_system_residue, sig_to_cost_signature,
-    system_residue_authority_with_caller, AuthorityByteEventKind, AuthorityError,
-    CanonicalAuthority, ResidueContext, ResourceMultiset,
+    priced_cost_region, resolve_system_residue, sig_to_cost_signature, stored_price,
+    stored_price_bytes, system_residue_authority_with_caller, AuthorityByteEventKind,
+    AuthorityError, CanonicalAuthority, ResidueContext, TokenMultiset,
 };
 // Added by G3 (DR-135, S4): the owner ledger reads prepared charges and
 // observations.
@@ -313,10 +329,13 @@ use crate::rust::interpreter::reduce::ReducerCore;
 use crate::rust::interpreter::substitute::Substitute;
 
 /// The owner of a fired body, with its signed price (R1, A1).
+///
+/// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the price is a U256 (D1).
+/// It was a `u64`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RegionOwner {
     pub signature: CostSignature,
-    pub price: u64,
+    pub price: U256,
 }
 
 /// A purse that can fund an owner: its custody key and the canonical
@@ -347,10 +366,13 @@ pub type OwnerPurseLocator = fn(&CostSignature) -> Option<OwnerPurseSet>;
 
 /// One entry of the owner table: the signature that located the purse and
 /// the budget of the purse (R3).
+///
+/// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the budget is a U256 (D1).
+/// It was a `u64`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OwnerTableEntry {
     pub signature: CostSignature,
-    pub budget: u64,
+    pub budget: U256,
 }
 
 /// The owner table T of one batch member: the listed purses in strictly
@@ -406,11 +428,14 @@ pub fn recorded_owner_table(
 /// the owner REV, and the owner table. Settlement charges the debits, and the
 /// cost evidence commits the phlo and the REV. A reservation that no granted
 /// introduction billed is not part of them.
+///
+/// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the debits and the owner REV
+/// are U256 (D1). They were `u64` and `u128`. The owner phlo stays a `u64` (D2).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OwnerTotals {
-    pub debits: BTreeMap<[u8; 32], u64>,
+    pub debits: BTreeMap<[u8; 32], U256>,
     pub usage: u64,
-    pub rev: u128,
+    pub rev: U256,
     pub table: OwnerTable,
 }
 
@@ -470,7 +495,9 @@ impl OwnerTable {
     }
 
     /// The budget of the purse with `custody`, when the table lists it.
-    pub fn budget(&self, custody: &[u8; 32]) -> Option<u64> {
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the budget is a U256 (D1).
+    // It was an `Option<u64>`.
+    pub fn budget(&self, custody: &[u8; 32]) -> Option<U256> {
         self.get(custody).map(|entry| entry.budget)
     }
 }
@@ -596,11 +623,15 @@ impl OwnerFundingBinding {
             if self.is_client_signature(signature)? {
                 continue;
             }
+            // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the amount is the U256
+            // product of the usage and the stored 32-byte price (D1, D4). A product above
+            // TOKEN_MAX is None, which `allocate` treats as a shortfall. It was
+            // `u128::from(usage) * u128::from(region.price)`.
             shares.push(OwnerRegionShare {
                 purses: self.locate(signature),
                 units: signature_leaf_units(signature, &OwnerUnits)?,
                 usage,
-                amount: u128::from(usage) * u128::from(region.price),
+                amount: stored_price(&region.price)?.mul_u64(usage),
             });
         }
         Ok(OwnerCharge {
@@ -633,12 +664,16 @@ impl SignatureUnitsMeter for OwnerUnits {
 
 /// The share of one owner region of an observation (R4): its purses, the
 /// leaf units of its signature, its usage and the amount `usage * price`.
+///
+/// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the amount is a U256, and None
+/// when `usage * price` exceeds TOKEN_MAX (D1). No budget reaches such a share, so it is a
+/// shortfall. The amount was a `u128`, which held every product of two `u64`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct OwnerRegionShare {
     pub(crate) purses: Option<OwnerPurseSet>,
     pub(crate) units: u64,
     pub(crate) usage: u64,
-    pub(crate) amount: u128,
+    pub(crate) amount: Option<U256>,
 }
 
 /// The owner charge of one observation: its shares, the transferee of a
@@ -678,50 +713,84 @@ pub(crate) struct OwnerShortfall;
 /// bills the main part at once. A restoration part is billed only at the
 /// granted introduction of the restoration.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
+///
+/// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the draws are REV, so they are
+/// token multisets of U256 amounts (D1). They were `ResourceMultiset`s of `u64` amounts.
 pub(crate) struct OwnerDraws {
-    pub(crate) total: ResourceMultiset<[u8; 32]>,
-    pub(crate) main: ResourceMultiset<[u8; 32]>,
-    pub(crate) restorations: Vec<ResourceMultiset<[u8; 32]>>,
+    pub(crate) total: TokenMultiset<[u8; 32]>,
+    pub(crate) main: TokenMultiset<[u8; 32]>,
+    pub(crate) restorations: Vec<TokenMultiset<[u8; 32]>>,
 }
 
 /// The budgets of the purses that one allocation consulted, and its draws.
 /// Each purse is consulted once, so a purse is noted once and keeps one
 /// budget for the whole allocation.
+///
+/// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the budgets and the draws are
+/// U256 amounts (D1). The view gave `Option<u64>`, the budgets were `u128` and the draws were a
+/// `ResourceMultiset` of `u64` amounts.
 struct Allocation<'a> {
-    view: &'a dyn Fn(&OwnerPurse) -> Option<u64>,
+    view: &'a dyn Fn(&OwnerPurse) -> Option<U256>,
     rule: UnlistedRule,
     room_free: bool,
     notes: Option<&'a OwnerNotes>,
-    budgets: BTreeMap<[u8; 32], u128>,
-    draws: ResourceMultiset<[u8; 32]>,
+    budgets: BTreeMap<[u8; 32], U256>,
+    draws: TokenMultiset<[u8; 32]>,
     /// Added by G3 (DR-135, G-4): the draws of the part that the allocation
     /// visits now (`OwnerDraws`).
-    part: ResourceMultiset<[u8; 32]>,
+    part: TokenMultiset<[u8; 32]>,
 }
 
 impl Allocation<'_> {
-    fn budget(&mut self, purse: &OwnerPurse) -> u128 {
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the budget is a U256 (D1), and
+    // the unbounded Lenient budget is U256::MAX. It was:
+    // fn budget(&mut self, purse: &OwnerPurse) -> u128 {
+    //     if let Some(budget) = self.budgets.get(&purse.custody) {
+    //         return *budget;
+    //     }
+    //     let budget = match ((self.view)(purse), self.rule, self.room_free) {
+    //         (Some(listed), _, _) => u128::from(listed),
+    //         (None, UnlistedRule::Play, true) => {
+    //             if let Some(notes) = self.notes {
+    //                 notes.note(purse.clone());
+    //             }
+    //             0
+    //         }
+    //         (None, UnlistedRule::Lenient, true) => u128::MAX,
+    //         (None, UnlistedRule::Play | UnlistedRule::Strict | UnlistedRule::Lenient, _) => 0,
+    //     };
+    //     self.budgets.insert(purse.custody, budget);
+    //     budget
+    // }
+    fn budget(&mut self, purse: &OwnerPurse) -> U256 {
         if let Some(budget) = self.budgets.get(&purse.custody) {
             return *budget;
         }
         let budget = match ((self.view)(purse), self.rule, self.room_free) {
-            (Some(listed), _, _) => u128::from(listed),
+            (Some(listed), _, _) => listed,
             (None, UnlistedRule::Play, true) => {
                 if let Some(notes) = self.notes {
                     notes.note(purse.clone());
                 }
-                0
+                U256::ZERO
             }
-            (None, UnlistedRule::Lenient, true) => u128::MAX,
-            (None, UnlistedRule::Play | UnlistedRule::Strict | UnlistedRule::Lenient, _) => 0,
+            (None, UnlistedRule::Lenient, true) => U256::MAX,
+            (None, UnlistedRule::Play | UnlistedRule::Strict | UnlistedRule::Lenient, _) => {
+                U256::ZERO
+            }
         };
         self.budgets.insert(purse.custody, budget);
         budget
     }
 
-    fn remaining(&mut self, purse: &OwnerPurse) -> u128 {
-        self.budget(purse)
-            .saturating_sub(u128::from(self.draws.get(&purse.custody)))
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the remaining budget is the
+    // named monus of U256 (R2), which stops at zero as `saturating_sub` did. It was:
+    // fn remaining(&mut self, purse: &OwnerPurse) -> u128 {
+    //     self.budget(purse)
+    //         .saturating_sub(u128::from(self.draws.get(&purse.custody)))
+    // }
+    fn remaining(&mut self, purse: &OwnerPurse) -> U256 {
+        self.budget(purse).monus(self.draws.get(&purse.custody))
     }
 
     /// Draws `amount` from `purse` when its remaining budget covers it and
@@ -745,20 +814,38 @@ impl Allocation<'_> {
     //         None => false,
     //     }
     // }
-    fn take(&mut self, purse: &OwnerPurse, amount: u128) -> bool {
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the amount and the draws are
+    // U256 (D1), so the draw keeps no `u64` narrowing; the sums stay checked. It was:
+    // fn take(&mut self, purse: &OwnerPurse, amount: u128) -> bool {
+    //     if self.remaining(purse) < amount {
+    //         return false;
+    //     }
+    //     let Ok(amount) = u64::try_from(amount) else {
+    //         return false;
+    //     };
+    //     let (Some(total), Some(part)) = (
+    //         self.draws.get(&purse.custody).checked_add(amount),
+    //         self.part.get(&purse.custody).checked_add(amount),
+    //     ) else {
+    //         return false;
+    //     };
+    //     if amount > 0 {
+    //         self.draws.0.insert(purse.custody, total);
+    //         self.part.0.insert(purse.custody, part);
+    //     }
+    //     true
+    // }
+    fn take(&mut self, purse: &OwnerPurse, amount: U256) -> bool {
         if self.remaining(purse) < amount {
             return false;
         }
-        let Ok(amount) = u64::try_from(amount) else {
-            return false;
-        };
         let (Some(total), Some(part)) = (
             self.draws.get(&purse.custody).checked_add(amount),
             self.part.get(&purse.custody).checked_add(amount),
         ) else {
             return false;
         };
-        if amount > 0 {
+        if !amount.is_zero() {
             self.draws.0.insert(purse.custody, total);
             self.part.0.insert(purse.custody, part);
         }
@@ -767,35 +854,78 @@ impl Allocation<'_> {
 
     /// One share: a single purse pays it all, a compound vault pays it all
     /// (Rule 3), or every atom pays an equal part (Rule 2).
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the amount is a U256 (D1). A
+    // product above TOKEN_MAX (None) is the shortfall that a share above `u64::MAX` was, because
+    // every budget fits in TOKEN_MAX. Rule 2 splits the amount with `div_rem_u64`, and a nonzero
+    // remainder is still a shortfall. It was:
+    // fn share(&mut self, share: &OwnerRegionShare) -> Result<(), OwnerShortfall> {
+    //     if share.amount == 0 {
+    //         return Ok(());
+    //     }
+    //     // Every budget fits in `u64`, so no purse set pays a larger share.
+    //     if share.amount > u128::from(u64::MAX) {
+    //         return Err(OwnerShortfall);
+    //     }
+    //     match share.purses.as_ref() {
+    //         None => Err(OwnerShortfall),
+    //         Some(OwnerPurseSet::Single(purse)) => self
+    //             .take(purse, share.amount)
+    //             .then_some(())
+    //             .ok_or(OwnerShortfall),
+    //         Some(OwnerPurseSet::Compound { vault, atoms }) => {
+    //             if self.take(vault, share.amount) {
+    //                 return Ok(());
+    //             }
+    //             // Rule 2 needs one atom for each leaf unit and an exact split.
+    //             // A failed atom fails the whole allocation, so no partial
+    //             // draw of the atoms reaches the caller.
+    //             let units = u128::from(share.units);
+    //             if units == 0
+    //                 || u128::try_from(atoms.len()).ok() != Some(units)
+    //                 || !share.amount.is_multiple_of(units)
+    //             {
+    //                 return Err(OwnerShortfall);
+    //             }
+    //             let part = share.amount / units;
+    //             for atom in atoms.iter() {
+    //                 if !self.take(atom, part) {
+    //                     return Err(OwnerShortfall);
+    //                 }
+    //             }
+    //             Ok(())
+    //         }
+    //     }
+    // }
     fn share(&mut self, share: &OwnerRegionShare) -> Result<(), OwnerShortfall> {
-        if share.amount == 0 {
-            return Ok(());
-        }
-        // Every budget fits in `u64`, so no purse set pays a larger share.
-        if share.amount > u128::from(u64::MAX) {
+        // Every budget fits in TOKEN_MAX, so no purse set pays a larger share.
+        let Some(amount) = share.amount else {
             return Err(OwnerShortfall);
+        };
+        if amount.is_zero() {
+            return Ok(());
         }
         match share.purses.as_ref() {
             None => Err(OwnerShortfall),
-            Some(OwnerPurseSet::Single(purse)) => self
-                .take(purse, share.amount)
-                .then_some(())
-                .ok_or(OwnerShortfall),
+            Some(OwnerPurseSet::Single(purse)) => {
+                self.take(purse, amount).then_some(()).ok_or(OwnerShortfall)
+            }
             Some(OwnerPurseSet::Compound { vault, atoms }) => {
-                if self.take(vault, share.amount) {
+                if self.take(vault, amount) {
                     return Ok(());
                 }
                 // Rule 2 needs one atom for each leaf unit and an exact split.
                 // A failed atom fails the whole allocation, so no partial
                 // draw of the atoms reaches the caller.
-                let units = u128::from(share.units);
-                if units == 0
-                    || u128::try_from(atoms.len()).ok() != Some(units)
-                    || !share.amount.is_multiple_of(units)
-                {
+                let Some(units) = NonZeroU64::new(share.units) else {
+                    return Err(OwnerShortfall);
+                };
+                if u64::try_from(atoms.len()).ok() != Some(share.units) {
                     return Err(OwnerShortfall);
                 }
-                let part = share.amount / units;
+                let (part, remainder) = amount.div_rem_u64(units);
+                if remainder != 0 {
+                    return Err(OwnerShortfall);
+                }
                 for atom in atoms.iter() {
                     if !self.take(atom, part) {
                         return Err(OwnerShortfall);
@@ -832,16 +962,31 @@ impl Allocation<'_> {
 /// remaining budget, or a compound has a positive vault, or every one of its
 /// atoms is positive. A forgeable transferee (`None`) is never funded.
 /// `remaining` gives the remaining budget of a purse after the draws.
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the remaining budgets are U256
+// (D1). It was:
+// pub(crate) fn transferee_funded(
+//     transferee: &Option<OwnerPurseSet>,
+//     remaining: &mut dyn FnMut(&OwnerPurse) -> u128,
+// ) -> bool {
+//     match transferee {
+//         None => false,
+//         Some(OwnerPurseSet::Single(purse)) => remaining(purse) > 0,
+//         Some(OwnerPurseSet::Compound { vault, atoms }) => {
+//             remaining(vault) > 0
+//                 || (!atoms.is_empty() && atoms.iter().all(|atom| remaining(atom) > 0))
+//         }
+//     }
+// }
 pub(crate) fn transferee_funded(
     transferee: &Option<OwnerPurseSet>,
-    remaining: &mut dyn FnMut(&OwnerPurse) -> u128,
+    remaining: &mut dyn FnMut(&OwnerPurse) -> U256,
 ) -> bool {
     match transferee {
         None => false,
-        Some(OwnerPurseSet::Single(purse)) => remaining(purse) > 0,
+        Some(OwnerPurseSet::Single(purse)) => !remaining(purse).is_zero(),
         Some(OwnerPurseSet::Compound { vault, atoms }) => {
-            remaining(vault) > 0
-                || (!atoms.is_empty() && atoms.iter().all(|atom| remaining(atom) > 0))
+            !remaining(vault).is_zero()
+                || (!atoms.is_empty() && atoms.iter().all(|atom| !remaining(atom).is_zero()))
         }
     }
 }
@@ -892,13 +1037,15 @@ pub(crate) fn transferee_funded(
 //     }
 //     Ok(allocation.draws)
 // }
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the view gives U256 budgets
+// and the draws are a token multiset (D1). They were `Option<u64>` and a `ResourceMultiset`.
 pub(crate) fn allocate(
     charge: &OwnerCharge,
-    view: &dyn Fn(&OwnerPurse) -> Option<u64>,
+    view: &dyn Fn(&OwnerPurse) -> Option<U256>,
     rule: UnlistedRule,
     room_free: bool,
     notes: Option<&OwnerNotes>,
-) -> Result<ResourceMultiset<[u8; 32]>, OwnerShortfall> {
+) -> Result<TokenMultiset<[u8; 32]>, OwnerShortfall> {
     allocate_parts(charge, view, rule, room_free, notes).map(|draws| draws.total)
 }
 
@@ -908,9 +1055,11 @@ pub(crate) fn allocate(
 /// and the transferees after all shares. A restoration has no restorations
 /// of its own, so the main charge and its restorations bound the lists. A
 /// nested restoration would draw in the part of its restoration.
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the view gives U256 budgets
+// and the draws are token multisets (D1). The view gave `Option<u64>`.
 pub(crate) fn allocate_parts(
     charge: &OwnerCharge,
-    view: &dyn Fn(&OwnerPurse) -> Option<u64>,
+    view: &dyn Fn(&OwnerPurse) -> Option<U256>,
     rule: UnlistedRule,
     room_free: bool,
     notes: Option<&OwnerNotes>,
@@ -921,8 +1070,8 @@ pub(crate) fn allocate_parts(
         room_free,
         notes,
         budgets: BTreeMap::new(),
-        draws: ResourceMultiset::default(),
-        part: ResourceMultiset::default(),
+        draws: TokenMultiset::default(),
+        part: TokenMultiset::default(),
     };
     let mut transferees = Vec::with_capacity(1 + charge.restorations.len());
     for share in &charge.shares {
@@ -966,9 +1115,11 @@ pub(crate) fn allocate_parts(
 /// Added by G3 (DR-135, S6, SA8): the item test of the Stored rule in
 /// replay. A Stored claim must hold even when unlisted purses pay, so an
 /// unlisted purse passes when the table has room (`Lenient`).
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the view gives U256 budgets
+// (D1). It gave `Option<u64>`.
 pub(crate) fn stored_item_passes(
     charge: &OwnerCharge,
-    view: &dyn Fn(&OwnerPurse) -> Option<u64>,
+    view: &dyn Fn(&OwnerPurse) -> Option<U256>,
     room_free: bool,
 ) -> bool {
     allocate(charge, view, UnlistedRule::Lenient, room_free, None).is_ok()
@@ -977,9 +1128,11 @@ pub(crate) fn stored_item_passes(
 /// Added by G3 (DR-135, S6, SA4, SA8): the item test of a refused tuple in
 /// replay. Play forms a tuple only from items that pass with unlisted purses
 /// at 0, so the test gives an unlisted purse 0 (`Strict`).
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the view gives U256 budgets
+// (D1). It gave `Option<u64>`.
 pub(crate) fn refused_item_passes(
     charge: &OwnerCharge,
-    view: &dyn Fn(&OwnerPurse) -> Option<u64>,
+    view: &dyn Fn(&OwnerPurse) -> Option<U256>,
     room_free: bool,
 ) -> bool {
     allocate(charge, view, UnlistedRule::Strict, room_free, None).is_ok()
@@ -988,9 +1141,11 @@ pub(crate) fn refused_item_passes(
 /// Added by G3 (DR-135, S6, SA8): the shortfall of a refusal in replay. A
 /// refusal needs a shortfall of listed purses, so an unlisted purse passes
 /// when the table has room (`Lenient`).
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the view gives U256 budgets
+// (D1). It gave `Option<u64>`.
 pub(crate) fn refusal_shortfall(
     charge: &OwnerCharge,
-    view: &dyn Fn(&OwnerPurse) -> Option<u64>,
+    view: &dyn Fn(&OwnerPurse) -> Option<U256>,
     room_free: bool,
 ) -> bool {
     allocate(charge, view, UnlistedRule::Lenient, room_free, None).is_err()
@@ -1036,15 +1191,31 @@ impl OwnerCharge {
     /// is the usage that the owners take over from the client of the run,
     /// and the owner REV is the amount that they pay for it. A share at price
     /// 0 adds phlo and no REV.
-    pub(crate) fn share_totals(&self) -> Result<(u64, u128), AuthorityError> {
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the owner REV is a checked U256
+    // sum (D1), and a share above TOKEN_MAX (None) overflows it. It was:
+    // pub(crate) fn share_totals(&self) -> Result<(u64, u128), AuthorityError> {
+    //     let mut usage = 0_u64;
+    //     let mut rev = 0_u128;
+    //     for share in &self.shares {
+    //         usage = usage
+    //             .checked_add(share.usage)
+    //             .ok_or(AuthorityError::ArithmeticOverflow)?;
+    //         rev = rev
+    //             .checked_add(share.amount)
+    //             .ok_or(AuthorityError::ArithmeticOverflow)?;
+    //     }
+    //     Ok((usage, rev))
+    // }
+    pub(crate) fn share_totals(&self) -> Result<(u64, U256), AuthorityError> {
         let mut usage = 0_u64;
-        let mut rev = 0_u128;
+        let mut rev = U256::ZERO;
         for share in &self.shares {
             usage = usage
                 .checked_add(share.usage)
                 .ok_or(AuthorityError::ArithmeticOverflow)?;
-            rev = rev
-                .checked_add(share.amount)
+            rev = share
+                .amount
+                .and_then(|amount| rev.checked_add(amount))
                 .ok_or(AuthorityError::ArithmeticOverflow)?;
         }
         Ok((usage, rev))
@@ -1054,9 +1225,16 @@ impl OwnerCharge {
     /// price of 1 or more, without its restorations (item 13). This usage
     /// leaves the caller's bound. A share at price 0 has no amount, so its
     /// usage stays in the caller's part (decision 2).
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): a priced share has an amount
+    // other than the U256 zero; a share above TOKEN_MAX (None) is priced (D1). The filter was
+    // `share.amount > 0`.
     pub(crate) fn priced_usage(&self) -> Result<u64, AuthorityError> {
         let mut usage = 0_u64;
-        for share in self.shares.iter().filter(|share| share.amount > 0) {
+        for share in self
+            .shares
+            .iter()
+            .filter(|share| share.amount != Some(U256::ZERO))
+        {
             usage = usage
                 .checked_add(share.usage)
                 .ok_or(AuthorityError::ArithmeticOverflow)?;
@@ -1107,7 +1285,11 @@ pub(crate) fn is_owner_refusal(error: &InterpreterError) -> bool {
 impl RuntimeBudget {
     /// The signed price of the running native execution (R4). Each region
     /// that the run creates records it. It is 0 outside native execution.
-    pub fn region_price(&self) -> u64 { self.region_price.load(Ordering::Acquire) }
+    ///
+    /// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the price is the U256
+    /// of the ArcSwap cell (L3), a lock-free load.
+    // pub fn region_price(&self) -> u64 { self.region_price.load(Ordering::Acquire) }
+    pub fn region_price(&self) -> U256 { **self.region_price.load() }
 
     /// Added by G3 (DR-135): the owner funding of the running native
     /// execution (R11), a lock-free load. Without it every G3 hook keeps the
@@ -1258,9 +1440,11 @@ fn recorded_owner(caller: &CostCaller) -> Result<Option<RegionOwner>, Interprete
     if is_unit_cost_signature(&signature) {
         return Ok(None);
     }
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the caller stores a 32-byte
+    // price (D4). It was `price: caller.price`.
     Ok(Some(RegionOwner {
         signature,
-        price: caller.price,
+        price: stored_price(&caller.price).map_err(malformed)?,
     }))
 }
 
@@ -1286,17 +1470,21 @@ fn distinct_signatures<'a>(
     regions: impl IntoIterator<Item = &'a CostRegion>,
     capacity: usize,
     keep: impl Fn(&CostSignature) -> Result<bool, InterpreterError>,
-) -> Result<(Vec<CostSignature>, Option<u64>), InterpreterError> {
+) -> Result<(Vec<CostSignature>, Option<U256>), InterpreterError> {
     let mut keyed: Vec<(Vec<u8>, CostSignature)> = Vec::with_capacity(capacity);
-    let mut price: Option<u64> = None;
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the prices are the U256
+    // values that the regions store as 32 bytes (D1, D4). They were `u64`, and the minimum read
+    // `region.price` directly.
+    let mut price: Option<U256> = None;
     for region in regions {
         let signature = region_signature(region)?;
         if is_unit_cost_signature(&signature) || !keep(&signature)? {
             continue;
         }
+        let region_price = stored_price(&region.price).map_err(malformed)?;
         price = Some(match price {
-            Some(lowest) => lowest.min(region.price),
-            None => region.price,
+            Some(lowest) => lowest.min(region_price),
+            None => region_price,
         });
         keyed.push((signature.encode_to_vec(), signature));
     }
@@ -1393,7 +1581,9 @@ pub(crate) fn datum_holder(seal: &CostAuthority) -> Result<Option<RegionOwner>, 
         Some(caller) => recorded_owner(caller)?,
         None => seal_signer(seal)?,
     };
-    Ok(holder.filter(|holder| holder.price > 0))
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the U256 zero test (D1).
+    // It was `holder.price > 0`.
+    Ok(holder.filter(|holder| !holder.price.is_zero()))
 }
 
 /// Added by G3 (DR-135, S3b H0): the data spans of a fired body. The values
@@ -1574,7 +1764,9 @@ impl ReducerCore {
     /// Changed by G3 (DR-135, S3): inside a fired owner body it is the
     /// owner's price.
     // pub(crate) fn region_price(&self) -> u64 { self.metering.budget().region_price() }
-    pub(crate) fn region_price(&self) -> u64 {
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the price is a U256 (D1).
+    // pub(crate) fn region_price(&self) -> u64 {
+    pub(crate) fn region_price(&self) -> U256 {
         match self.owner.as_ref() {
             Some(owner) => owner.price,
             None => self.metering.budget().region_price(),
@@ -1701,6 +1893,13 @@ fn shaped_data(par: &Par, shape: DataShape) -> bool {
                         pending.push(value);
                     }
                 }
+                // Added by the dev merge of 2026-11-18 (DR-138, P-EAPP): dev's
+                // lambda forms hold processes, so they are not plain data.
+                Some(
+                    ExprInstance::ELambdaBody(_)
+                    | ExprInstance::EAppBody(_)
+                    | ExprInstance::EPiBody(_),
+                ) => return false,
                 _ => return false,
             }
         }
@@ -1867,7 +2066,24 @@ fn malformed_held(reason: &str) -> InterpreterError {
 pub(crate) fn held_term_holder(
     term: &CostSignedTerm,
 ) -> Result<Option<RegionOwner>, InterpreterError> {
-    let Some(price) = term.held_price else {
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the held price is stored as
+    // 32 bytes (D4). A held price of another length is malformed, after the Unit test, as a
+    // held price of 0 is. It was:
+    // let Some(price) = term.held_price else {
+    //     return Ok(None);
+    // };
+    // let signature = term
+    //     .signature
+    //     .as_ref()
+    //     .ok_or_else(|| malformed_held("it has no signature"))?;
+    // let signature =
+    //     canonical_cost_signature(signature).map_err(|error| malformed_held(&error.to_string()))?;
+    // match (is_unit_cost_signature(&signature), price) {
+    //     (true, _) => Err(malformed_held("its signature is Unit")),
+    //     (false, 0) => Err(malformed_held("its held price is 0")),
+    //     (false, price) => Ok(Some(RegionOwner { signature, price })),
+    // }
+    let Some(stored) = term.held_price.as_deref() else {
         return Ok(None);
     };
     let signature = term
@@ -1876,10 +2092,11 @@ pub(crate) fn held_term_holder(
         .ok_or_else(|| malformed_held("it has no signature"))?;
     let signature =
         canonical_cost_signature(signature).map_err(|error| malformed_held(&error.to_string()))?;
-    match (is_unit_cost_signature(&signature), price) {
+    match (is_unit_cost_signature(&signature), stored_price(stored)) {
         (true, _) => Err(malformed_held("its signature is Unit")),
-        (false, 0) => Err(malformed_held("its held price is 0")),
-        (false, price) => Ok(Some(RegionOwner { signature, price })),
+        (false, Err(_)) => Err(malformed_held("its held price is not 32 bytes")),
+        (false, Ok(price)) if price.is_zero() => Err(malformed_held("its held price is 0")),
+        (false, Ok(price)) => Ok(Some(RegionOwner { signature, price })),
     }
 }
 
@@ -1888,7 +2105,9 @@ fn held_term(body: Par, holder: RegionOwner) -> CostSignedTerm {
     CostSignedTerm {
         body: Some(body),
         signature: Some(holder.signature),
-        held_price: Some(holder.price),
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the held price is
+        // stored as 32 bytes (D4). It was `Some(holder.price)`.
+        held_price: Some(stored_price_bytes(holder.price)),
     }
 }
 
@@ -2075,7 +2294,9 @@ fn unit_sentinel() -> CostCaller {
         signature: Some(CostSignature {
             value: Some(CostSignatureValue::Unit(true)),
         }),
-        price: 0,
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the zero price is 32
+        // zero bytes (D4). It was `price: 0`.
+        price: stored_price_bytes(U256::ZERO),
     }
 }
 
@@ -2793,7 +3014,9 @@ fn send_record(
                 (true, false, Some(holder)) if holder.signature != *context => {
                     SendRecord::Caller(CostCaller {
                         signature: Some(holder.signature),
-                        price: holder.price,
+                        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the
+                        // caller stores the price as 32 bytes (D4). It was `price: holder.price`.
+                        price: stored_price_bytes(holder.price),
                     })
                 }
                 (true, _, _) => SendRecord::Caller(unit_sentinel()),
@@ -2814,7 +3037,9 @@ fn send_record(
 /// region limits of the meter, and the residue context of the deployment.
 pub(crate) struct OwnerOperationHandle {
     pub(crate) binding: Arc<OwnerFundingBinding>,
-    pub(crate) snapshot: Arc<ResourceMultiset<[u8; 32]>>,
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the remaining budgets are a
+    // token multiset (D1). It was `Arc<ResourceMultiset<[u8; 32]>>`.
+    pub(crate) snapshot: Arc<TokenMultiset<[u8; 32]>>,
     pub(crate) preparer: NativePhloChargePreparer,
     pub(crate) limits: NativePhloRegionLimits,
     pub(crate) residue: ResidueContext,
@@ -3095,7 +3320,9 @@ pub(crate) fn comm_transferee(
         .signature
         .as_ref()
         .ok_or_else(|| malformed(AuthorityError::MissingSignature))?;
-    let signature = match (term.held_price, signature_reads_bindings(stored)) {
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the held price is 32 bytes
+    // (D4), so the match borrows it. It was `term.held_price`.
+    let signature = match (term.held_price.as_ref(), signature_reads_bindings(stored)) {
         (Some(_), _) | (None, false) => stored.clone(),
         (None, true) => {
             let mut values = Vec::with_capacity(data.len());

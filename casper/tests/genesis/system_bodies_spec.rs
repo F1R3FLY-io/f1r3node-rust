@@ -402,9 +402,26 @@ const MIXED_DATA_SITES: [(&str, usize); 9] = [
     ("FsGenesis", 56),
     ("MakeMint", 3),
     ("MultiSigSystemVault", 7),
-    ("PoS", 6),
-    ("Registry", 20),
+    // Changed by the dev merge of 2026-11-18 (DR-138): dev's slash also takes
+    // the quarantined stake, and its state update joins two replies that the
+    // slash body makes itself (`@bonds <- bondsCh & @withdrawers <-
+    // withdrawersCh`). The site is one more PoS state update of plain data.
+    // ("PoS", 6),
+    ("PoS", 7),
+    // Changed by the dev merge of 2026-11-18 (DR-138): Mike's page-confinement
+    // fix (5be725254) reads the deployer key from `rho:deploy:data`, so the
+    // signed-insert hash no longer mixes the reply of a second lookup.
+    // ("Registry", 20),
+    ("Registry", 19),
     ("Stack", 1),
-    ("SystemVault", 12),
+    // Changed by the dev merge of 2026-11-18 (DR-138): dev's three-argument
+    // `_deposit` (P-VAULT) asks the vault's own purse to take the amount from
+    // the source purse; the old two-argument `_deposit` sent the vault's purse
+    // and the caller's purse together to `_depositTemplate`. Dev's fix of the
+    // locally-free shift of the normalizer (2a652b6bd) removes the site at the
+    // "map2 <-" call of `_makeVault`, which the old shift invented: the
+    // continuation of that call uses only names that the contract makes.
+    // ("SystemVault", 12),
+    ("SystemVault", 10),
     ("VersionedRegistry", 7),
 ];

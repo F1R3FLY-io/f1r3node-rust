@@ -1,11 +1,15 @@
 use std::collections::BTreeSet;
 
 use crypto::rust::hash::blake2b256::Blake2b256;
+use shared::rust::u256::U256;
 use thiserror::Error;
 
 use super::phlo_wire::{PhloWireDecoder, PhloWireEncoder, PhloWireError, PhloWireLimits};
 
-pub const PHLO_SCHEDULE_V1_DOMAIN: &[u8] = b"f1r3node:phlo-schedule:v1";
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the price and the fixed fee are dev's
+// token amounts, 32-byte words, so the format moves to v2. It was:
+// pub const PHLO_SCHEDULE_V1_DOMAIN: &[u8] = b"f1r3node:phlo-schedule:v1";
+pub const PHLO_SCHEDULE_V2_DOMAIN: &[u8] = b"f1r3node:phlo-schedule:v2";
 
 pub const PHLO_GENESIS_POLICY_V1_DOMAIN: &[u8] = b"f1r3node:genesis-resource-policy:v1";
 pub const PHLO_GENESIS_POLICY_V2_DOMAIN: &[u8] = b"f1r3node:genesis-resource-policy:v2";
@@ -28,7 +32,8 @@ impl PhloGenesisPolicy {
     pub fn from_schedule(schedule: &PhloScheduleV1<'_>) -> Result<Self, PhloScheduleError> {
         schedule.validate(Self::LIMITS)?;
         let mut policy = schedule.clone();
-        policy.actual_price = 0;
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): was `policy.actual_price = 0;`.
+        policy.actual_price = U256::ZERO;
         let record = Self {
             schedule_bytes: policy.encode(Self::LIMITS)?,
             offered_funded_v6_active: false,
@@ -81,7 +86,9 @@ impl PhloGenesisPolicy {
         if offered_funded_v6_active && schedule.protocol_version != 6 {
             return Err(PhloScheduleError::GenesisPolicyActivation);
         }
-        if schedule.actual_price != 0 {
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): was
+        // `if schedule.actual_price != 0 {`.
+        if schedule.actual_price != U256::ZERO {
             return Err(PhloScheduleError::GenesisPolicyPrice);
         }
         let mut schedule_bytes = Vec::new();
@@ -134,7 +141,8 @@ pub struct PhloScheduleV1<'a> {
     pub settlement_unit: &'a [u8],
     pub decimal_scale: u8,
     pub classes: Vec<PhloResourceClassV1<'a>>,
-    pub actual_price: u64,
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): was `pub actual_price: u64,`.
+    pub actual_price: U256,
     pub compatibility_rule: [u8; 32],
 }
 
@@ -198,7 +206,7 @@ impl<'a> PhloScheduleV1<'a> {
         }
         let mut output = PhloWireEncoder::new(limits.wire);
         for field in [
-            PHLO_SCHEDULE_V1_DOMAIN,
+            PHLO_SCHEDULE_V2_DOMAIN,
             &self.protocol_version.to_be_bytes(),
             self.network,
             self.shard,
@@ -207,7 +215,9 @@ impl<'a> PhloScheduleV1<'a> {
             &[self.decimal_scale],
             classes.as_bytes(),
             &self.actual_price.to_be_bytes(),
-            &1u64.to_be_bytes(),
+            // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the fixed fee is a 32-byte
+            // token amount (decision L2). The line was `&1u64.to_be_bytes(),`.
+            &U256::ONE.to_be_bytes(),
             &self.compatibility_rule,
         ] {
             output.bytes(field)?;
@@ -223,7 +233,7 @@ impl<'a> PhloScheduleV1<'a> {
 
     pub fn decode(input: &'a [u8], limits: PhloScheduleLimits) -> Result<Self, PhloScheduleError> {
         let mut fields = PhloWireDecoder::new(input, limits.wire)?;
-        if fields.bytes()? != PHLO_SCHEDULE_V1_DOMAIN {
+        if fields.bytes()? != PHLO_SCHEDULE_V2_DOMAIN {
             return Err(PhloScheduleError::FormatDomain);
         }
         let protocol_version = u64::from_be_bytes(fixed_field(&mut fields)?);
@@ -233,8 +243,11 @@ impl<'a> PhloScheduleV1<'a> {
         let settlement_unit = fields.bytes()?;
         let decimal_scale = u8::from_be_bytes(fixed_field(&mut fields)?);
         let classes = Self::decode_classes(fields.bytes()?, limits)?;
-        let actual_price = u64::from_be_bytes(fixed_field(&mut fields)?);
-        if u64::from_be_bytes(fixed_field(&mut fields)?) != 1 {
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): these lines were
+        // `let actual_price = u64::from_be_bytes(fixed_field(&mut fields)?);` and
+        // `if u64::from_be_bytes(fixed_field(&mut fields)?) != 1 {`.
+        let actual_price = U256::from_be_bytes(fixed_field(&mut fields)?);
+        if U256::from_be_bytes(fixed_field(&mut fields)?) != U256::ONE {
             return Err(PhloScheduleError::FeePolicy);
         }
         let compatibility_rule = fixed_field(&mut fields)?;

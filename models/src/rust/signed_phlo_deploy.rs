@@ -1,18 +1,24 @@
 use crypto::rust::signatures::signed::{Cosigned, ToMessage};
 use prost::Message;
+use shared::rust::u256::U256;
 
 use crate::casper::DeployDataProto;
 use crate::rust::cost_deploy_data::DeployData;
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the offered check decodes the V3
+// intent only (decision 2). The import named PhloFundingIntentV2Limits and
+// PhloFundingIntentVersioned in place of PhloFundingIntentV3 and PhloFundingIntentV3Limits.
 use crate::rust::phlo_intent::{
-    PhloFundingIntentLimits, PhloFundingIntentV1, PhloFundingIntentV2Limits,
-    PhloFundingIntentVersioned,
+    PhloFundingIntentLimits, PhloFundingIntentV1, PhloFundingIntentV3, PhloFundingIntentV3Limits,
 };
 use crate::rust::phlo_wire::{PhloWireEncoder, PhloWireLimits};
 
 mod offered;
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): offered_phlo_price is retired
+// with the i64 price (it led the list), and the retired version is exported for the envelope's
+// explicit refusal (decision 4).
 pub use offered::{
     OfferedFundedDeploy, OFFERED_FUNDED_DEPLOY_AUTHORIZATION_VERSION,
-    OFFERED_FUNDED_DEPLOY_INTENT_DOMAIN,
+    OFFERED_FUNDED_DEPLOY_INTENT_DOMAIN, RETIRED_OFFERED_FUNDED_DEPLOY_AUTHORIZATION_VERSION,
 };
 
 pub const FUNDED_DEPLOY_AUTHORIZATION_VERSION: u32 = 0x0006_0002;
@@ -119,27 +125,53 @@ fn check_canonical_funding(funding: &[u8], limits: PhloFundingIntentLimits) -> R
     Ok(())
 }
 
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the offered path decodes only the
+// V3 intent, so V1 and V2 intents are refused with FormatDomain (decision 2), and the check
+// returns the signed price ceiling for the decode bound in OfferedFundedDeploy::new (R1, D8).
+// It was:
+// fn check_canonical_offered_funding(
+//     funding: &[u8],
+//     limits: PhloFundingIntentLimits,
+// ) -> Result<(), String> {
+//     let versioned_limits = PhloFundingIntentV2Limits {
+//         wire: limits.wire,
+//         base: limits,
+//         grant_uses: limits.wire.total_bytes / 8,
+//         grant_id_bytes: limits.wire.field_bytes,
+//         quote_evidence_bytes: limits.wire.field_bytes,
+//     };
+//     let intent = PhloFundingIntentVersioned::decode(funding, versioned_limits)
+//         .map_err(|error| error.to_string())?;
+//     if intent
+//         .encode(versioned_limits)
+//         .map_err(|error| error.to_string())?
+//         != funding
+//     {
+//         return Err("funding intent is not canonical".to_string());
+//     }
+//     Ok(())
+// }
 fn check_canonical_offered_funding(
     funding: &[u8],
     limits: PhloFundingIntentLimits,
-) -> Result<(), String> {
-    let versioned_limits = PhloFundingIntentV2Limits {
+) -> Result<U256, String> {
+    let intent_limits = PhloFundingIntentV3Limits {
         wire: limits.wire,
         base: limits,
         grant_uses: limits.wire.total_bytes / 8,
         grant_id_bytes: limits.wire.field_bytes,
         quote_evidence_bytes: limits.wire.field_bytes,
     };
-    let intent = PhloFundingIntentVersioned::decode(funding, versioned_limits)
-        .map_err(|error| error.to_string())?;
+    let intent =
+        PhloFundingIntentV3::decode(funding, intent_limits).map_err(|error| error.to_string())?;
     if intent
-        .encode(versioned_limits)
+        .encode(intent_limits)
         .map_err(|error| error.to_string())?
         != funding
     {
         return Err("funding intent is not canonical".to_string());
     }
-    Ok(())
+    Ok(intent.base.controls.price_ceiling)
 }
 
 fn encode_signing_payload(

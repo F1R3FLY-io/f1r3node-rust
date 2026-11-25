@@ -1,7 +1,7 @@
 ---
 doc_type: completed_tasks
 version: "1.0"
-last_updated: 2026-10-27
+last_updated: 2026-11-24
 ---
 
 # Completed Tasks
@@ -22,10 +22,63 @@ This document archives completed epics and tasks for historical reference and pr
 
 ---
 
-### EPIC-030: Integrate Dev Optimizations into Cost Accounting
+### EPIC-033: Merge Dev 0380cbbd4 into Cost Accounting
 
 ```yaml
-epic_id: EPIC-030
+epic_id: EPIC-033
+title: "Merge Dev 0380cbbd4 into Cost Accounting"
+status: complete
+completed_date: 2026-11-24
+priority: p1
+user_story: null
+branch: feature/cost-accounted-rho
+pgmcp_epic: cost-dev-merge-20261118
+decision_record: DR-138
+merged_dev: 0380cbbd494cf8d1194d20830036fa56d8109c3d
+merge_base: 9bdef3226a86d594707f83c8b1ef365108cd8e4c
+branch_parent: d94cec67f
+evidence: "the progress log of pgmcp work item cost-dev-merge-20261118"
+tasks:
+  - id: TASK-033-1
+    title: "Merge dev semantically and keep cost accounting"
+    status: complete
+    claimed_by: claude-session-cost-dev-merge-20261118
+    claimed_at: 2026-11-18T18:08:46Z
+    completed_at: 2026-11-24
+    acceptance:
+      - "The merge includes dev commit 0380cbbd494cf8d1194d20830036fa56d8109c3d, the head of sync pull request #1068."
+      - "Each conflict is resolved at the marker level by merit class. DR-138 records each decision that the class alone does not settle."
+      - "The DeployDataProto field numbers match DR-138 item 1."
+      - "The P-GC counterexamples fail before the fix and pass after it, in Rocq, TLA+ and Rust."
+      - "The v6 merge rule runs the retry and the split closure of dev without the removed overfill guard. DR-138 item 19 records the differences from dev that stay."
+      - "The cost settlement holds each amount in the uint256 range of dev (DR-138 item 22). Its four counterexamples fail before the change and pass after it."
+      - "Every new dev test passes on the merged tree, ported to offered deploys where protocol 6 requires it."
+      - "Gates G0 to G12 of the merge plan pass, or each failure is classified and recorded."
+    verification:
+      - "G0: no unmerged path and no conflict marker remain, and git diff --cached --check passes."
+      - "G1 to G3: cargo metadata --locked, the parser pin checks, the static checks, cargo fmt, Clippy of the workspace and the supply-chain checks pass."
+      - "G4: the release build of node and the build of casper-soak pass. The changes after G4 are test code only."
+      - "G5: the script tests pass. G6: the soak harness tests pass. A local answer to the git config query of the CbC acceptance check supplied the trust file, so .git/config stayed unchanged."
+      - "G7: nextest and the doctests pass for rspace_plus_plus (686), rholang (3896), rho-pure-eval (44), shared (193), models (555), crypto (138), block-storage (284), comm (454), graphz (48), deploy-queue (63), file-read-service (26), fileio-test-fixtures (8), node (531; the 26 soak_observer tests need a TMPDIR of at most 39 characters and pass with /var/tmp/cs) and casper (2401 of 2401 after the test ports of DR-138 item 17)."
+      - "G8: the workspace doctests pass. The casper-soak suites run for 60 hours or more and were not run. Their sources and lock closure equal those of dev."
+      - "G9 and G11: the guards, the source surface, the search horizon (smoke tier) and the gates of merge algebra, slashing, scope-trapped GC, deploy lifecycle, sorter proofs, finalized floor, fork choice, RSpace guards, runtime isolation, the node observation bindings and the canonical node wire pass. check-cost-accounted-rho-ALL passes 18 of 20 gates, after a rerun of one TLA+ configuration that stopped when the disk was full. check-tlc-source-binding, the coverage gate and the Lean gate fail in the same way before the merge (DR-138, Verification)."
+      - "G10: the Rocq line references show the 16 mismatches of HEAD. The source line references show 62 mismatches, against 69 at HEAD: the merge resolves 9, and the 2 new ones come from documents of dev."
+      - "G12: lychee passes on the changed Markdown files."
+      - "After DR-138 item 22, nextest and the doctests pass for models (564), shared (209), crypto (138), rspace_plus_plus (686), rho-pure-eval (44), block-storage (284), comm (454), graphz (48), deploy-queue (68), node (531), rholang (3916), file-read-service (26), fileio-test-fixtures (8) and casper (2417, with the two re-pinned tests passing in the rerun)."
+      - "After DR-138 item 22, the gates of the changed models pass: the Rocq proofs (287 modules), the native-funding and budget-conservation Verus gates, the strict Sage gate, the sorter proofs, the canonical node wire and the node observation bindings."
+      - "After DR-138 item 22, G10 shows the 16 Rocq mismatches of HEAD and 62 source mismatches, all present before item 22."
+      - "After DR-138 item 22, the measured phlo of the offer in rholang_build_test is 207348 (it was 199154), because each price field of a stored seal has 34 bytes (DR-138 item 22, observable change 7). The fixed-term state root of runtime_spec changes from 3ced7553 to 3859b783, because RSpace hashes each stored price as a 32-byte vector."
+      - "After DR-138 item 22, the supply-chain check reports the url advisory for nested blob: origins, which appeared after the check of 2026-11-21 passed. dev 0380cbbd4 has the same url 2.5.8. dev updates it in 41716e0be, which ca-canary carries."
+      - "The uint256 bonding test of dev bonds the magnitudes of dev and passes after DR-138 item 22."
+```
+
+---
+
+### EPIC-032: Integrate Dev Optimizations into Cost Accounting
+
+```yaml
+epic_id: EPIC-032
+renumbered_from: EPIC-030
 title: "Integrate Dev Optimizations into Cost Accounting"
 status: complete
 completed_date: 2026-10-27
@@ -37,7 +90,7 @@ merge_commit: 5e74b75c2f7f19c67beefd89914c4a8a86a46c2e
 merged_dev: 9bdef3226a86d594707f83c8b1ef365108cd8e4c
 evidence_directory: target/scratch/dev-merge-20261026
 tasks:
-  - id: TASK-030-1
+  - id: TASK-032-1
     title: "Merge dev and verify node and ASI:Chain compatibility"
     status: complete
     claimed_by: codex-cost-dev-merge-20261026
@@ -60,13 +113,13 @@ tasks:
       - "Native, wrapped-token, and custom-token bridge checks passed. All six custom-token routes preserved aggregate supply and confirmed relay proofs."
       - "The local custom-token fixture counts primary workers separately from receipt-recovery workers and requires all worker records to be healthy."
       - "The existing Cardano ledger integration test remains outside the Rholang migration scope."
-  - id: TASK-030-2
+  - id: TASK-032-2
     title: "Update ASI remotes and merge their main branches"
     status: complete
     claimed_by: codex-cost-dev-merge-20261026
     claimed_at: 2026-10-27T06:32:00Z
     completed_at: 2026-10-27
-    depends_on: [TASK-030-1]
+    depends_on: [TASK-032-1]
     acceptance:
       - "All ASI repository origin URLs use SSH."
       - "Each active migration branch includes the latest upstream main branch."

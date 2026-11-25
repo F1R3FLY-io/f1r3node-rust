@@ -2,13 +2,19 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
+use num_bigint::BigInt;
 use proptest::prelude::*;
+use shared::rust::token_amount::TokenAmount;
 
 use super::*;
 use crate::rust::util::rholang::costacc::supply::PurseInventory;
 
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the captured minimum is a U256 token
+// amount. It was:
+// fn captured_context_result(
+//     minimum: u64,
 fn captured_context_result(
-    minimum: u64,
+    minimum: U256,
     version: u64,
     shard: &[u8],
     adopted: &CasperShardConf,
@@ -28,17 +34,29 @@ fn captured_context_result(
             decimal_scale: 8,
         },
         weights: &[1],
-        actual_price: u64::MAX,
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the schedule price is the
+        // largest token amount. It was:
+        // actual_price: u64::MAX,
+        actual_price: U256::MAX,
     };
     let schedules = [schedule];
     let controls = check_phlo_controls(
         schedule.environment,
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the machine maximum and the
+        // ceilings are the largest token amount, so every minimum of dev's range passes the numeric
+        // bounds. It was:
+        // minimum,
+        // u64::MAX,
+        // SignedPhloControls {
+        //     limit: 0,
+        //     price_ceiling: u64::MAX,
+        //     required_owner_ceilings: &[u64::MAX],
         minimum,
-        u64::MAX,
+        U256::MAX,
         SignedPhloControls {
             limit: 0,
-            price_ceiling: u64::MAX,
-            required_owner_ceilings: &[u64::MAX],
+            price_ceiling: U256::MAX,
+            required_owner_ceilings: &[U256::MAX],
             permitted_schedules: &schedules,
         },
         schedule,
@@ -48,17 +66,70 @@ fn captured_context_result(
     check_adopted_chain_context(controls, adopted)
 }
 
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the controls carry every minimum of
+// dev's range, so no minimum is invalid, and the test helper for the smallest minimum above
+// u64::MAX is retired. It was:
+// /// Added by the dev merge of 2026-11-18 (DR-138, P-PRICE): the smallest
+// /// minimum price that the u64 controls cannot carry.
+// fn beyond_u64() -> TokenAmount {
+//     TokenAmount::new(BigInt::from(u64::MAX) + 1).expect("2^64 is a token amount")
+// }
+
+// Added by the dev merge of 2026-11-18 (DR-138 item 22): the boundary minimum prices of
+// plan section 5.3, from 0 to 2^256-1.
+fn boundary_minimums() -> [U256; 7] {
+    let two_to_the_128 = U256::from_u128(u128::MAX)
+        .checked_add(U256::ONE)
+        .expect("2^128 is a token amount");
+    [
+        U256::ZERO,
+        U256::ONE,
+        U256::from_u64(i64::MAX as u64),
+        U256::from_u64(1 << 63),
+        U256::from_u128(1 << 64),
+        two_to_the_128,
+        U256::MAX,
+    ]
+}
+
+// Added by the dev merge of 2026-11-18 (DR-138 item 22): a minimum that differs from
+// `minimum`; the successor wraps to zero at 2^256-1.
+fn other_minimum(minimum: U256) -> U256 { minimum.checked_add(U256::ONE).unwrap_or(U256::ZERO) }
+
+// Added by the dev merge of 2026-11-18 (DR-138 item 22): minimum prices across the full
+// width of dev's `TokenAmount` as U256 token amounts.
+fn full_width_price() -> impl Strategy<Value = U256> { full_width_minimum().prop_map(U256::from) }
+
+/// Added by the dev merge of 2026-11-18 (DR-138 item 22): adopted minimum
+/// prices across the full width of dev's `TokenAmount`, half of them in the
+/// u64 range; the controls carry each of them as a U256 token amount.
+fn full_width_minimum() -> impl Strategy<Value = TokenAmount> {
+    prop_oneof![
+        any::<u64>().prop_map(TokenAmount::from),
+        prop::collection::vec(any::<u8>(), 32).prop_map(|bytes| {
+            TokenAmount::from_wire(&bytes).expect("32 bytes encode a token amount")
+        }),
+    ]
+}
+
 #[test]
 fn adopted_chain_context_rejects_each_mismatch_and_invalid_adoption() {
-    for minimum in [0, 1, i64::MAX] {
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the adopted minimum is dev's
+    // `TokenAmount`, the captured minimum is the same U256 token amount, and the minimums are the
+    // boundary values of plan section 5.3, 2^64, 2^128 and 2^256-1 among them, which the controls
+    // now accept. The pre-merge code was:
+    // for minimum in [0, 1, i64::MAX] {
+    for minimum in boundary_minimums() {
         for version in [0, 6, i64::MAX] {
             let adopted = CasperShardConf {
-                min_phlo_price: minimum,
+                // min_phlo_price: minimum,
+                min_phlo_price: TokenAmount::from(minimum),
                 casper_version: version,
                 shard_name: "root/子".into(),
                 ..CasperShardConf::new()
             };
-            let (minimum, version) = (minimum as u64, version as u64);
+            // let (minimum, version) = (minimum as u64, version as u64);
+            let version = version as u64;
             assert!(captured_context_result(
                 minimum,
                 version,
@@ -68,7 +139,7 @@ fn adopted_chain_context_rejects_each_mismatch_and_invalid_adoption() {
             .is_ok());
             assert!(matches!(
                 captured_context_result(
-                    minimum + 1,
+                    other_minimum(minimum),
                     version,
                     adopted.shard_name.as_bytes(),
                     &adopted
@@ -89,10 +160,14 @@ fn adopted_chain_context_rejects_each_mismatch_and_invalid_adoption() {
                 Err(DirectWalletPolicySnapshotError::ChainShardMismatch)
             ));
             for invalid in [
-                CasperShardConf {
-                    min_phlo_price: -1,
-                    ..adopted.clone()
-                },
+                // Changed by the dev merge of 2026-11-18 (DR-138 item 22): a `TokenAmount` cannot
+                // be negative, and the controls carry every `TokenAmount` minimum, so no minimum is
+                // an invalid chain context; the minimums of section 5.3 above are accepted. The
+                // pre-merge code was:
+                // CasperShardConf {
+                //     min_phlo_price: -1,
+                //     ..adopted.clone()
+                // },
                 CasperShardConf {
                     casper_version: -1,
                     ..adopted.clone()
@@ -119,28 +194,56 @@ fn adopted_chain_context_rejects_each_mismatch_and_invalid_adoption() {
 proptest! {
     #[test]
     fn genesis_minimum_matches_the_formal_equality(
-        genesis_minimum in any::<u64>(), adopted_minimum in any::<i64>(),
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the adopted and the genesis
+        // minimums span the full width of dev's `TokenAmount`, and the genesis minimum is a U256
+        // token amount. The pre-merge code was:
+        // genesis_minimum in any::<u64>(), adopted_minimum in any::<i64>(),
+        genesis_minimum in full_width_price(), adopted_minimum in full_width_minimum(),
         equal in any::<bool>(),
     ) {
-        let genesis_minimum = if equal { adopted_minimum as u64 } else { genesis_minimum };
+        // let genesis_minimum = if equal { adopted_minimum as u64 } else { genesis_minimum };
+        // let adopted = CasperShardConf { min_phlo_price: adopted_minimum, ..CasperShardConf::new() };
+        // prop_assert_eq!(check_genesis_minimum(genesis_minimum, &adopted).is_ok(),
+        //     i128::from(genesis_minimum) == i128::from(adopted_minimum));
+        let genesis_minimum = match equal {
+            true => U256::from(adopted_minimum.clone()),
+            false => genesis_minimum,
+        };
         let adopted = CasperShardConf { min_phlo_price: adopted_minimum, ..CasperShardConf::new() };
         prop_assert_eq!(check_genesis_minimum(genesis_minimum, &adopted).is_ok(),
-            i128::from(genesis_minimum) == i128::from(adopted_minimum));
+            BigInt::from(genesis_minimum) == *adopted.min_phlo_price.as_bigint());
     }
 
     #[test]
     fn adopted_chain_context_matches_the_formal_equalities(
-        adopted_minimum in any::<i64>(),
+        // Changed by the dev merge of 2026-11-18 (DR-138, P-PRICE): the adopted
+        // minimum spans the full width of dev's `TokenAmount`.
+        // adopted_minimum in any::<i64>(),
+        adopted_minimum in full_width_minimum(),
         adopted_version in any::<i64>(),
         shard in ".{0,32}",
-        alternate_minimum in any::<u64>(),
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the alternate minimum spans the
+        // full width of dev's `TokenAmount`. It was:
+        // alternate_minimum in any::<u64>(),
+        alternate_minimum in full_width_price(),
         alternate_version in any::<u64>(),
         alternate_shard in prop::collection::vec(any::<u8>(), 0..64),
         change_minimum in any::<bool>(),
         change_version in any::<bool>(),
         change_shard in any::<bool>(),
     ) {
-        let captured_minimum = if change_minimum { alternate_minimum } else { adopted_minimum as u64 };
+        // let captured_minimum = if change_minimum { alternate_minimum } else { adopted_minimum as u64 };
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the captured minimum is the
+        // adopted `TokenAmount` as a U256 token amount, with no fallback for a minimum above
+        // u64::MAX. It was:
+        // let captured_minimum = match change_minimum {
+        //     true => alternate_minimum,
+        //     false => u64::try_from(adopted_minimum.as_bigint()).unwrap_or(alternate_minimum),
+        // };
+        let captured_minimum = match change_minimum {
+            true => alternate_minimum,
+            false => U256::from(adopted_minimum.clone()),
+        };
         let captured_version = if change_version { alternate_version } else { adopted_version as u64 };
         let captured_shard = if change_shard { alternate_shard.as_slice() } else { shard.as_bytes() };
         let adopted = CasperShardConf {
@@ -149,7 +252,8 @@ proptest! {
             shard_name: shard.clone(),
             ..CasperShardConf::new()
         };
-        let expected = i128::from(captured_minimum) == i128::from(adopted_minimum)
+        // let expected = i128::from(captured_minimum) == i128::from(adopted_minimum)
+        let expected = BigInt::from(captured_minimum) == *adopted.min_phlo_price.as_bigint()
             && i128::from(captured_version) == i128::from(adopted_version)
             && !shard.is_empty()
             && captured_shard == shard.as_bytes();

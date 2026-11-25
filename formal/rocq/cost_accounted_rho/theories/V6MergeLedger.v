@@ -6,9 +6,9 @@
     The merge folds IntegerAdd diffs with checked addition at three places,
     each in an order that the merge does not choose:
     - [compute_branch_derived] folds the user parts and the system parts of
-      a branch's chains, then adds the two totals (dag_merger.rs:1408-1438);
+      a branch's chains, then adds the two totals (dag_merger.rs:1529-1559);
     - the availability walk folds a branch's combined parts
-      (dag_merger.rs:122-163);
+      (dag_merger.rs:93-134);
     - [compute_merged_state] folds the combined parts of every kept chain
       (conflict_set_merger.rs:547-579).
     The apply step then writes base + total and requires the result to lie
@@ -145,12 +145,14 @@ Proof.
 Qed.
 
 (** The apply step of the number override: it writes base + diff when the
-    result lies in [0, i64::MAX], and fails otherwise. *)
+    result lies in [0, MAX], and fails otherwise. Changed by DR-138 item 22
+    (ruling of 2026-11-23): the range was stated as [0, i64::MAX], but MAX is
+    dev's magnitude bound 2^256 - 1. *)
 Definition apply_number (base diff : Z) : option Z :=
   if (0 <=? base + diff) && (base + diff <=? MAX) then Some (base + diff) else None.
 
 (** HIGH-1: when the kept diffs' split fits and the final balance lies in
-    [0, i64::MAX], compose folds the diffs and applies them without error. *)
+    [0, MAX], compose folds the diffs and applies them without error. *)
 Theorem final_valid_implies_apply_ok :
   forall base l,
     fits l -> 0 <= base + total l <= MAX ->

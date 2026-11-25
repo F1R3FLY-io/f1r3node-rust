@@ -26,7 +26,10 @@ use models::rust::casper::protocol::casper_message::{ProcessedSystemDeploy, Proc
 use models::rust::casper::protocol::offered_processed_deploy::OfferedProcessedDeploy;
 use models::rust::deploy_envelope::{DeployEnvelope, DeployEnvelopeRef};
 use models::rust::deploy_id::DeployLookupId;
-use models::rust::phlo_intent::{PhloConversionCompositionV2, PhloFundingIntentV2Limits};
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the offered intent is the V3 intent
+// (decision 2). It was:
+// use models::rust::phlo_intent::{PhloConversionCompositionV2, PhloFundingIntentV2Limits};
+use models::rust::phlo_intent::{PhloConversionCompositionV3, PhloFundingIntentV3Limits};
 use models::rust::phlo_schedule::PhloGenesisPolicy;
 use models::rust::validator::Validator;
 use rholang::rust::interpreter::accounting::phlo_controls::PhloScheduleBinding;
@@ -34,6 +37,7 @@ use rholang::rust::interpreter::rho_runtime::RhoRuntime;
 use rholang::rust::interpreter::system_processes::BlockData;
 use rspace_plus_plus::rspace::hashing::blake2b256_hash::Blake2b256Hash;
 use rspace_plus_plus::rspace::merger::merging_logic::NumberChannelsEndVal;
+use shared::rust::u256::U256;
 
 use super::funding_groups::{
     check_canonical_order, decide_groups, later_holds, rerun_after_truncation, BatchCandidate,
@@ -247,8 +251,20 @@ fn offered_member_limits() -> OfferedCandidateLimits {
         .envelope
         .payload
         .funding;
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the funding limits are the V3
+    // limits; the phlo limit bound stays in phlo (D2). It was:
+    // OfferedCandidateLimits {
+    //     funding: PhloFundingIntentV2Limits {
+    //         wire: base.wire,
+    //         base,
+    //         grant_uses: base.wire.total_bytes / 8,
+    //         grant_id_bytes: base.wire.field_bytes,
+    //         quote_evidence_bytes: base.wire.field_bytes,
+    //     },
+    //     max_phlo_limit: i64::MAX as u64,
+    // }
     OfferedCandidateLimits {
-        funding: PhloFundingIntentV2Limits {
+        funding: PhloFundingIntentV3Limits {
             wire: base.wire,
             base,
             grant_uses: base.wire.total_bytes / 8,
@@ -293,9 +309,15 @@ impl RuntimeManager {
         };
         let limits = offered_member_limits();
         let prepared = prepare_offered_candidate(signed, adopted, root, root, limits)?;
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the composition is the V3 one.
+        // It was:
+        // if !matches!(
+        //     prepared.intent.conversion,
+        //     PhloConversionCompositionV2::NoConversion
+        // ) {
         if !matches!(
             prepared.intent.conversion,
-            PhloConversionCompositionV2::NoConversion
+            PhloConversionCompositionV3::NoConversion
         ) {
             return Err(CasperError::RuntimeError(
                 "offered conversion requires authenticated production composition".to_string(),
@@ -363,8 +385,28 @@ impl RuntimeManager {
                 CasperError::RuntimeError("an offered source custody is not 32 bytes".to_string())
             })?;
             custodies.push(custody);
-            supply.push((custody, u128::from(source.source().capacity)));
+            // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the capacity is the U256
+            // capacity of the snapshot source (R9). It was:
+            // supply.push((custody, u128::from(source.source().capacity)));
+            supply.push((custody, source.source().capacity));
         }
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): a purse with no hold holds the
+        // U256 zero. It was:
+        // let grants = match &grant_context {
+        //     None => Vec::new(),
+        //     Some(verified) => verified
+        //         .grant_ceilings()
+        //         .into_iter()
+        //         .map(|(grant, custody, remaining)| GrantDraw {
+        //             grant,
+        //             hold: holds
+        //                 .iter()
+        //                 .find(|(held, _)| *held == custody)
+        //                 .map_or(0, |(_, hold)| *hold),
+        //             remaining,
+        //         })
+        //         .collect(),
+        // };
         let grants = match &grant_context {
             None => Vec::new(),
             Some(verified) => verified
@@ -375,7 +417,7 @@ impl RuntimeManager {
                     hold: holds
                         .iter()
                         .find(|(held, _)| *held == custody)
-                        .map_or(0, |(_, hold)| *hold),
+                        .map_or(U256::ZERO, |(_, hold)| *hold),
                     remaining,
                 })
                 .collect(),
@@ -485,9 +527,15 @@ impl RuntimeManager {
         let limits = offered_member_limits();
         let prepared =
             prepare_offered_candidate(signed, adopted, root, member.execution_root, limits)?;
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the composition is the V3 one.
+        // It was:
+        // if !matches!(
+        //     prepared.intent.conversion,
+        //     PhloConversionCompositionV2::NoConversion
+        // ) {
         if !matches!(
             prepared.intent.conversion,
-            PhloConversionCompositionV2::NoConversion
+            PhloConversionCompositionV3::NoConversion
         ) {
             return Err(CasperError::RuntimeError(
                 "offered conversion requires authenticated production composition".to_string(),

@@ -134,6 +134,8 @@ run_rocq_checks() {
         "$REPO_ROOT/formal/rocq/fork_choice/theories/"
     ! grep -rnE "^[[:space:]]*(Axioms?|Admitted|Parameters?|Conjectures?)\b" \
         "$REPO_ROOT/formal/rocq/rspace_guards/theories/"
+    ! grep -rnE "^[[:space:]]*(Axioms?|Admitted|Parameters?|Conjectures?)\b" \
+        "$REPO_ROOT/formal/rocq/scope_trapped_gc/theories/"
 
     ! grep -rnE "^[[:space:]]*(Axioms?|Admitted|Parameters?|Conjectures?)\b" \
         "$REPO_ROOT/formal/rocq/node_observation/theories/"
@@ -225,6 +227,16 @@ run_rocq_checks() {
         rspace_replay_log_gated \
         rspace_replay_equivalent \
         rspace_replay_guard_complete
+
+    build_rocq_project scope_trapped_gc ScopeTrappedGC
+    # Changed by the dev merge of 2026-11-18 (DR-138, P-GC): the negative-control capstone.
+    # check_assumptions scope_trapped_gc ScopeTrappedGC 2 \
+    #     rholang_scope_trapped_invariant \
+    #     rholang_scope_trapped_sweep_safe
+    check_assumptions scope_trapped_gc ScopeTrappedGC 3 \
+        rholang_scope_trapped_invariant \
+        rholang_scope_trapped_sweep_safe \
+        rholang_scope_trapped_pre_fix_counterexample
 }
 
 if [[ "$run_tla" == true ]]; then

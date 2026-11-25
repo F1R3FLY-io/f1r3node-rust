@@ -29,6 +29,34 @@ fn wire_golden_vector_fixes_width_order_and_byte_length_prefix() {
     assert_eq!(reader.finish(), Ok(()));
 }
 
+// Added by the dev merge of 2026-11-18 (DR-138 item 22): the token amount word is the 32-byte
+// big-endian TokenAmount::to_wire encoding, with no length prefix. Zero and 2^256 - 1 round-trip,
+// and a truncated word is refused without advancing the cursor.
+#[test]
+fn wire_golden_vector_fixes_the_32_byte_amount_word() {
+    let bytes: [u8; 32] = std::array::from_fn(|index| index as u8 + 1);
+    let value = U256::from_be_bytes(bytes);
+    let mut writer = PhloWireEncoder::new(limits());
+    writer.u256(value).unwrap();
+    writer.u256(U256::ZERO).unwrap();
+    writer.u256(U256::MAX).unwrap();
+    let mut expected: Vec<u8> = (1..=32).collect();
+    expected.extend_from_slice(&[0; 32]);
+    expected.extend_from_slice(&[255; 32]);
+    assert_eq!(writer.as_bytes(), &expected);
+    let mut reader = PhloWireDecoder::new(&expected, limits()).unwrap();
+    assert_eq!(reader.u256(), Ok(value));
+    assert_eq!(reader.u256(), Ok(U256::ZERO));
+    assert_eq!(reader.u256(), Ok(U256::MAX));
+    assert_eq!(reader.finish(), Ok(()));
+    for length in 0..32 {
+        let mut reader = PhloWireDecoder::new(&expected[..length], limits()).unwrap();
+        let before = reader.clone();
+        assert_eq!(reader.u256(), Err(PhloWireError::Truncated));
+        assert_eq!(reader, before);
+    }
+}
+
 #[test]
 fn every_integer_width_preserves_zero_and_maximum_values() {
     let mut writer = PhloWireEncoder::new(limits());

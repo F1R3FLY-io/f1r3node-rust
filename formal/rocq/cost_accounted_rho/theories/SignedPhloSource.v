@@ -51,16 +51,30 @@ Record phlo_source_record := {
   source_record_permissions : list phlo_resource_record
 }.
 
-Definition phlo_source_fields domain resource_domain width word_width count_width record :=
-  [domain; source_record_custody record; phlo_word word_width (source_record_hold record);
-   phlo_word word_width (source_record_debit record); phlo_bool_bytes (source_record_fee record);
+(** Added by DR-138 item 22 (ruling of 2026-11-23): the hold cap and the debit
+    cap of a source are words of [amount_width] bytes. They hold dev's token
+    amounts, which the Rust encoding writes as 32-byte words. The source record
+    has no other word field. [word_width] stays a parameter, so that every
+    record encoder takes the same widths. After the section, each definition
+    and theorem below takes [amount_width] as its first argument. *)
+Section AmountWidth.
+Variable amount_width : nat.
+
+(* Changed by DR-138 item 22: the hold cap and the debit cap were
+   [phlo_word word_width (source_record_hold record)] and
+   [phlo_word word_width (source_record_debit record)]. *)
+Definition phlo_source_fields domain resource_domain width (word_width : nat) count_width record :=
+  [domain; source_record_custody record; phlo_word amount_width (source_record_hold record);
+   phlo_word amount_width (source_record_debit record); phlo_bool_bytes (source_record_fee record);
    phlo_permission_bytes resource_domain width count_width (source_record_permissions record)].
 
 Definition phlo_source_bytes domain resource_domain width word_width count_width record :=
   phlo_fields width (phlo_source_fields domain resource_domain width word_width count_width record).
 
+(* Changed by DR-138 item 22: the hold cap and the debit cap were bounded by
+   [256 ^ word_width]. *)
 Definition phlo_source_fits domain resource_domain width word_width count_width maximum record :=
-  source_record_hold record < 256 ^ word_width /\ source_record_debit record < 256 ^ word_width /\
+  source_record_hold record < 256 ^ amount_width /\ source_record_debit record < 256 ^ amount_width /\
   Forall (phlo_resource_fits resource_domain width count_width maximum) (source_record_permissions record) /\
   phlo_fields_fit width maximum
     (phlo_permission_fields resource_domain width count_width (source_record_permissions record)) /\
@@ -90,6 +104,8 @@ Proof.
   assert (permissions = other_permissions) by (eapply phlo_permission_encoding_preserves_every_key; eauto).
   subst. reflexivity.
 Qed.
+
+End AmountWidth.
 
 Definition phlo_source_allows record resource := In resource (source_record_permissions record).
 

@@ -226,24 +226,51 @@ pub fn encode_measured_funding_case(
             "native funding restriction witness has wrong source count",
         ));
     }
-    let mut encoded_size = 8usize + b"f1r3node:native-funding-case:v1".len() + 8;
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the funding case is version 2, whose
+    // seven source amounts, obligation amounts, assignment cells and witness values are 32-byte
+    // words, so the size bound counts 32 bytes for each (it counted 8). It was:
+    // let mut encoded_size = 8usize + b"f1r3node:native-funding-case:v1".len() + 8;
+    // for source in capture.sources() {
+    //     add(&mut encoded_size, 8 + source.source().custody.len() + 7 * 8)?;
+    // }
+    // for key in capture.obligation_keys() {
+    //     add(&mut encoded_size, 8 + key.len() + 2 * 8)?;
+    // }
+    // add(
+    //     &mut encoded_size,
+    //     cells
+    //         .checked_mul(9)
+    //         .ok_or_else(|| invalid("native funding matrix overflows"))?,
+    // )?;
+    // add(&mut encoded_size, 2 * 5 + 1 + 1 + 4 + 4 + n)?;
+    // if transition.resource_restriction_witness().is_some() {
+    //     add(
+    //         &mut encoded_size,
+    //         n.checked_mul(8)
+    //             .ok_or_else(|| invalid("native funding witness overflows"))?,
+    //     )?;
+    // }
+    let mut encoded_size = 8usize + b"f1r3node:native-funding-case:v2".len() + 8;
     for source in capture.sources() {
-        add(&mut encoded_size, 8 + source.source().custody.len() + 7 * 8)?;
+        add(
+            &mut encoded_size,
+            8 + source.source().custody.len() + 7 * 32,
+        )?;
     }
     for key in capture.obligation_keys() {
-        add(&mut encoded_size, 8 + key.len() + 2 * 8)?;
+        add(&mut encoded_size, 8 + key.len() + 8 + 32)?;
     }
     add(
         &mut encoded_size,
         cells
-            .checked_mul(9)
+            .checked_mul(33)
             .ok_or_else(|| invalid("native funding matrix overflows"))?,
     )?;
     add(&mut encoded_size, 2 * 5 + 1 + 1 + 4 + 4 + n)?;
     if transition.resource_restriction_witness().is_some() {
         add(
             &mut encoded_size,
-            n.checked_mul(8)
+            n.checked_mul(32)
                 .ok_or_else(|| invalid("native funding witness overflows"))?,
         )?;
     }
@@ -514,6 +541,8 @@ mod tests {
         (0..user + wallet + receipts).map(event).collect()
     }
 
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the price and the REV amounts
+    // are U256 zeros (they were the literal 0).
     fn evidence_with_wallet_events(wallet_events: u64) -> NativeCostEvidenceV1<'static> {
         NativeCostEvidenceV1 {
             envelope_commitment: [0; 32],
@@ -526,11 +555,11 @@ mod tests {
             fresh_phlo: 0,
             retained_phlo: 0,
             phlo_limit: 0,
-            phlo_price: 0,
-            fee_rev: 0,
+            phlo_price: shared::rust::u256::U256::ZERO,
+            fee_rev: shared::rust::u256::U256::ZERO,
             // Added by G3 (DR-135, S7): no owner funding.
             owner_phlo: 0,
-            owner_rev: 0,
+            owner_rev: shared::rust::u256::U256::ZERO,
             failure_class: NativeCostFailureClass::UserFailure,
             wallet_settlement_log_events: wallet_events,
             budget_recording: &[],

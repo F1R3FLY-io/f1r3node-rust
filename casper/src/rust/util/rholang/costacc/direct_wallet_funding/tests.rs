@@ -12,9 +12,15 @@ use models::rust::phlo_controls::PhloControlsV1;
 use models::rust::phlo_grant_creation::{
     PhloGrantCreationLimits, PhloGrantCreationTerms, PhloGrantCreationV1, VerifiedGrantCreationV1,
 };
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the offered test record is the V3 intent
+// (decision 2). It was:
+// use models::rust::phlo_intent::{
+//     PhloConversionCompositionV2, PhloFundingGrantUseV2, PhloFundingIntentV1, PhloFundingIntentV2,
+//     PhloFundingIntentV2Limits,
+// };
 use models::rust::phlo_intent::{
-    PhloConversionCompositionV2, PhloFundingGrantUseV2, PhloFundingIntentV1, PhloFundingIntentV2,
-    PhloFundingIntentV2Limits,
+    PhloConversionCompositionV3, PhloFundingGrantUseV3, PhloFundingIntentV1, PhloFundingIntentV3,
+    PhloFundingIntentV3Limits,
 };
 use models::rust::phlo_schedule::{PhloGenesisPolicy, PhloResourceClassV1, PhloScheduleV1};
 use models::rust::phlo_source::{PhloSourceLimits, PhloSourcePolicyV1};
@@ -27,12 +33,19 @@ use rholang::rust::interpreter::rho_runtime::RhoRuntime;
 use rspace_plus_plus::rspace::rspace::RSpaceStore;
 use rspace_plus_plus::rspace::shared::in_mem_key_value_store::InMemoryKeyValueStore;
 use shared::rust::store::key_value_typed_store_impl::KeyValueTypedStoreImpl;
+use shared::rust::u256::U256;
 
 use super::*;
 use crate::rust::rholang::runtime::RuntimeOps;
 use crate::rust::util::rholang::costacc::offered_grants::OfferedGrantLimits;
 use crate::rust::util::rholang::runtime_manager::RuntimeManager;
 
+// Added by the dev merge of 2026-11-18 (DR-138 item 22): the U256 token amount of a literal, for
+// the amounts that were integer literals.
+fn amount(value: u64) -> U256 { U256::from_u64(value) }
+
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the source caps are U256 token
+// amounts of the same literal 100.
 #[test]
 fn private_purse_requires_only_its_own_resource_permissions_and_no_fee() {
     let name = Par::default().with_unforgeables(vec![GUnforgeable {
@@ -76,8 +89,8 @@ fn private_purse_requires_only_its_own_resource_permissions_and_no_fee() {
     };
     let own_only = PhloSourcePolicyV1::new(
         &payer.custody_key,
-        100,
-        100,
+        amount(100),
+        amount(100),
         false,
         vec![own.clone()],
         limits,
@@ -86,8 +99,8 @@ fn private_purse_requires_only_its_own_resource_permissions_and_no_fee() {
     assert_eq!(private_name_payer(&own_only).unwrap(), Some(payer.clone()));
     let fee_enabled = PhloSourcePolicyV1::new(
         &payer.custody_key,
-        100,
-        100,
+        amount(100),
+        amount(100),
         true,
         vec![own.clone()],
         limits,
@@ -99,8 +112,8 @@ fn private_purse_requires_only_its_own_resource_permissions_and_no_fee() {
     ));
     let extra = PhloSourcePolicyV1::new(
         &payer.custody_key,
-        100,
-        100,
+        amount(100),
+        amount(100),
         false,
         vec![own, other],
         limits,
@@ -121,6 +134,8 @@ fn public_key(byte: u8) -> [u8; 65] {
         .unwrap()
 }
 
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the schedule price is the U256
+// amount 2 (it was the literal 2).
 fn schedule() -> PhloScheduleV1<'static> {
     PhloScheduleV1 {
         protocol_version: 6,
@@ -136,46 +151,56 @@ fn schedule() -> PhloScheduleV1<'static> {
             valuation_rule: [2; 32],
             weight: 1,
         }],
-        actual_price: 2,
+        actual_price: amount(2),
         compatibility_rule: [3; 32],
     }
 }
 
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the record is the V3 intent (it was V2),
+// the caps, ceilings, exposure, draws and price are U256 token amounts of the same literals, and
+// the limits are the V3 limits (`v3_limits`, it was `v2_limits`).
 fn offered(custody: &[u8], time_stamp: i64) -> Cosigned<OfferedFundedDeploy> {
     let limits = offered_funded_v6_limits().envelope.payload;
     let selected = schedule();
     let commitment = selected.digest(PhloGenesisPolicy::LIMITS).unwrap();
-    let source = PhloSourcePolicyV1::new(custody, 100, 100, true, vec![], PhloSourceLimits {
-        wire: limits.funding.wire,
-        resource_permissions: 0,
-        authority_nodes: 0,
-    })
+    let source = PhloSourcePolicyV1::new(
+        custody,
+        amount(100),
+        amount(100),
+        true,
+        vec![],
+        PhloSourceLimits {
+            wire: limits.funding.wire,
+            resource_permissions: 0,
+            authority_nodes: 0,
+        },
+    )
     .unwrap();
-    let intent = PhloFundingIntentV2 {
+    let intent = PhloFundingIntentV3 {
         base: PhloFundingIntentV1 {
             controls: PhloControlsV1 {
                 limit: 10,
-                price_ceiling: 2,
-                required_owner_ceilings: vec![2],
+                price_ceiling: amount(2),
+                required_owner_ceilings: vec![amount(2)],
                 permitted_schedules: vec![selected],
             },
             schedule_commitment: commitment,
-            total_exposure: 100,
+            total_exposure: amount(100),
             sources: vec![source],
         },
-        grant_uses: vec![PhloFundingGrantUseV2 {
+        grant_uses: vec![PhloFundingGrantUseV3 {
             source_index: 0,
             grant_id: b"grant",
             authority_version: 7,
             operation_id: [5; 32],
-            max_draw: 10,
-            cumulative_ceiling: 100,
+            max_draw: amount(10),
+            cumulative_ceiling: amount(100),
             valid_from: Some(10),
             valid_until: Some(20),
         }],
-        conversion: PhloConversionCompositionV2::NoConversion,
+        conversion: PhloConversionCompositionV3::NoConversion,
     };
-    let v2_limits = PhloFundingIntentV2Limits {
+    let v3_limits = PhloFundingIntentV3Limits {
         wire: limits.funding.wire,
         base: limits.funding,
         grant_uses: limits.funding.wire.total_bytes / 8,
@@ -192,8 +217,14 @@ fn offered(custody: &[u8], time_stamp: i64) -> Cosigned<OfferedFundedDeploy> {
         expiration_timestamp: None,
         authority_presentations: Vec::new(),
     };
-    let payload =
-        OfferedFundedDeploy::new(body, intent.encode(v2_limits).unwrap(), 10, 2, limits).unwrap();
+    let payload = OfferedFundedDeploy::new(
+        body,
+        intent.encode(v3_limits).unwrap(),
+        10,
+        amount(2),
+        limits,
+    )
+    .unwrap();
     Cosigned::create_single_envelope(
         payload,
         Box::new(Secp256k1),
@@ -202,8 +233,12 @@ fn offered(custody: &[u8], time_stamp: i64) -> Cosigned<OfferedFundedDeploy> {
     .unwrap()
 }
 
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the delegated source is signed in the V3
+// intent, and the grant creation draws are U256 token amounts of the same literals. The head was:
+// #[tokio::test]
+// async fn signed_v2_delegated_source_requires_its_root_and_envelope() {
 #[tokio::test]
-async fn signed_v2_delegated_source_requires_its_root_and_envelope() {
+async fn signed_v3_delegated_source_requires_its_root_and_envelope() {
     let limits = offered_funded_v6_limits();
     let grant_limits = OfferedGrantLimits {
         uses: 4,
@@ -248,8 +283,8 @@ async fn signed_v2_delegated_source_requires_its_root_and_envelope() {
             shard: b"root",
             schedule_commitment: commitment,
             authority_version: 7,
-            max_draw: 10,
-            cumulative_ceiling: 100,
+            max_draw: amount(10),
+            cumulative_ceiling: amount(100),
             valid_from: Some(10),
             valid_until: Some(20),
             operation_id: [6; 32],

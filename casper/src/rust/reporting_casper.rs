@@ -4,7 +4,6 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use block_storage::rust::dag::block_dag_key_value_storage::BlockDagKeyValueStorage;
 use models::rhoapi::{BindPattern, ListParWithRandom, Par, TaggedContinuation};
 // Changed by DR-134 (DR-70): a block report also holds offered deploys.
 // use models::rust::casper::protocol::casper_message::{
@@ -59,6 +58,8 @@ pub struct OfferedDeployReport {
 impl OfferedDeployReport {
     /// Added by DR-134 (DR-70): the proto form in the block report. The REV
     /// amounts are decimal strings, because they are 128-bit values.
+    /// (DR-138 item 22 corrected this text: every amount is dev's token amount, up
+    /// to 2^256 - 1, so the price and the balance are decimal strings too.)
     pub fn to_proto(&self) -> models::casper::OfferedDeployReport {
         models::casper::OfferedDeployReport {
             native_cost_evidence: self.native_cost_evidence.clone().into(),
@@ -70,7 +71,10 @@ impl OfferedDeployReport {
                     fresh_phlo: receipt.fresh_phlo,
                     retained_phlo: receipt.retained_phlo,
                     phlo_limit: receipt.phlo_limit,
-                    phlo_price: receipt.phlo_price,
+                    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the price is a
+                    // decimal string (C15, P-API). It was:
+                    // phlo_price: receipt.phlo_price,
+                    phlo_price: receipt.phlo_price.to_string(),
                     fee_rev: receipt.fee_rev.to_string(),
                     rev_spent: receipt.rev_spent.to_string(),
                     rev_ceiling: receipt.rev_ceiling.to_string(),
@@ -81,7 +85,10 @@ impl OfferedDeployReport {
                             address: purse.address.clone().into(),
                             resource_rev: purse.resource_rev.to_string(),
                             fee_rev: purse.fee_rev.to_string(),
-                            post_balance: purse.post_balance,
+                            // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the balance
+                            // is a decimal string (C15, P-API). It was:
+                            // post_balance: purse.post_balance,
+                            post_balance: purse.post_balance.to_string(),
                         })
                         .collect(),
                 }),
@@ -151,7 +158,6 @@ impl ReportingCasper for NoopReportingCasper {
 /// Real implementation using RhoReporter
 pub struct RhoReporterCasper {
     rspace_store: RSpaceStore,
-    block_dag_storage: BlockDagKeyValueStorage,
     replay_lock: Arc<crate::rust::util::rholang::runtime_manager::ReplayLock>,
     external_services: rholang::rust::interpreter::external_services::ExternalServices,
 }
@@ -417,29 +423,34 @@ impl RhoReporterCasper {
             .acquire_reporting()
             .await
             .map_err(|error| format!("Replay semaphore closed: {}", error))?;
-        let dag = self
-            .block_dag_storage
-            .get_representation()
-            .map_err(|e| format!("Failed to get DAG representation: {}", e))?;
-        // The invalid-blocks map of validation: the senders of the block's own
-        // slash targets (interpreter_util.rs, validate_block_checkpoint_with_policy).
-        let slashed_hashes: Vec<models::rust::block_hash::BlockHash> = block
-            .body
-            .system_deploys
-            .iter()
-            .filter_map(|system_deploy| match system_deploy {
-                ProcessedSystemDeploy::Succeeded {
-                    system_deploy:
-                        SystemDeployData::Slash {
-                            invalid_block_hash, ..
-                        },
-                    ..
-                } => Some(invalid_block_hash.clone()),
-                _ => None,
-            })
-            .collect();
-        let invalid_blocks = proto_util::slashed_block_senders(&dag, &slashed_hashes)
-            .map_err(|error| format!("Failed to read the slashed block senders: {}", error))?;
+        // Changed by the dev merge of 2026-11-18 (DR-138): dev's slash carries its
+        // equivocation evidence (7592c2e14), and validation builds the
+        // invalid-blocks map from the block's own evidence, without the DAG. The
+        // report builds it the same way, as dev's report does.
+        // let dag = self
+        //     .block_dag_storage
+        //     .get_representation()
+        //     .map_err(|e| format!("Failed to get DAG representation: {}", e))?;
+        // // The invalid-blocks map of validation: the senders of the block's own
+        // // slash targets (interpreter_util.rs, validate_block_checkpoint_with_policy).
+        // let slashed_hashes: Vec<models::rust::block_hash::BlockHash> = block
+        //     .body
+        //     .system_deploys
+        //     .iter()
+        //     .filter_map(|system_deploy| match system_deploy {
+        //         ProcessedSystemDeploy::Succeeded {
+        //             system_deploy:
+        //                 SystemDeployData::Slash {
+        //                     invalid_block_hash, ..
+        //                 },
+        //             ..
+        //         } => Some(invalid_block_hash.clone()),
+        //         _ => None,
+        //     })
+        //     .collect();
+        // let invalid_blocks = proto_util::slashed_block_senders(&dag, &slashed_hashes)
+        //     .map_err(|error| format!("Failed to read the slashed block senders: {}", error))?;
+        let invalid_blocks = proto_util::slash_evidence_senders(proto_util::slash_evidence(block));
         let pre_state_hash = proto_util::pre_state_hash(block);
         let block_data = BlockData::from_block(block);
         let mut user_run_events = Vec::with_capacity(offered.len());
@@ -586,35 +597,10 @@ impl RhoReporterCasper {
         .await
         .map_err(|e| format!("Failed to create reporting runtime: {}", e))?;
 
-        let dag = self
-            .block_dag_storage
-            .get_representation()
-            .map_err(|e| format!("Failed to get DAG representation: {}", e))?;
-
-        let invalid_blocks_set = dag.invalid_blocks();
-
         let pre_state_hash_bytes = proto_util::pre_state_hash(block);
         let pre_state_hash = Blake2b256Hash::from_bytes_prost(&pre_state_hash_bytes);
 
         let block_data = BlockData::from_block(block);
-
-        let unseen_blocks_set =
-            proto_util::unseen_block_hashes(&dag, &block.justifications, Some(&block.block_hash))
-                .map_err(|e| format!("Failed to get unseen block hashes: {}", e))?;
-
-        let seen_invalid_blocks: HashMap<
-            models::rust::block_hash::BlockHash,
-            models::rust::validator::Validator,
-        > = invalid_blocks_set
-            .iter()
-            .filter(|block_metadata| !unseen_blocks_set.contains(&block_metadata.block_hash))
-            .map(|block_metadata| {
-                (
-                    block_metadata.block_hash.clone(),
-                    block_metadata.sender.clone(),
-                )
-            })
-            .collect();
 
         Self::replay_deploys(
             &mut reporting_runtime,
@@ -623,7 +609,7 @@ impl RhoReporterCasper {
             &block.body.system_deploys,
             with_cost_accounting(&block.header.parents_hash_list),
             &block_data,
-            seen_invalid_blocks,
+            proto_util::slash_evidence_senders(proto_util::slash_evidence(block)),
         )
         .await
     }
@@ -772,13 +758,11 @@ pub fn noop() -> Arc<dyn ReportingCasper> { Arc::new(NoopReportingCasper) }
 /// Factory function to create rho reporter with real reporting capability
 pub fn rho_reporter(
     rspace_store: &RSpaceStore,
-    block_dag_storage: &BlockDagKeyValueStorage,
     replay_lock: Arc<crate::rust::util::rholang::runtime_manager::ReplayLock>,
     external_services: rholang::rust::interpreter::external_services::ExternalServices,
 ) -> Arc<dyn ReportingCasper> {
     Arc::new(RhoReporterCasper {
         rspace_store: rspace_store.clone(),
-        block_dag_storage: block_dag_storage.clone(),
         replay_lock,
         external_services,
     })

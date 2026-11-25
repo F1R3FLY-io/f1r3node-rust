@@ -1,11 +1,17 @@
 use models::rust::phlo_resource::{PhloAuthorityNode, PhloResourceKeyV1, PhloResourceLimits};
 use models::rust::phlo_wire::{PhloWireDecoder, PhloWireEncoder, PhloWireLimits};
+use shared::rust::u256::U256;
 
 use super::{invalid, CasperError};
 use crate::rust::util::rholang::costacc::genesis_resource_policy::AdoptedResourcePolicy;
 
-const DOMAIN: &[u8] = b"f1r3node:native-prepaid-cell:v1";
-const CONTRIBUTION_BYTES: usize = 48;
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the contribution amount is a 32-byte
+// word, so the record is version 2 and a contribution takes 72 bytes (a 40-byte custody field and
+// the word); a version-1 record is refused (C10, D5). It was:
+// const DOMAIN: &[u8] = b"f1r3node:native-prepaid-cell:v1";
+// const CONTRIBUTION_BYTES: usize = 48;
+const DOMAIN: &[u8] = b"f1r3node:native-prepaid-cell:v2";
+const CONTRIBUTION_BYTES: usize = 72;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct NativePrepaidOrigin {
@@ -18,8 +24,12 @@ pub struct NativePrepaidOrigin {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct NativePrepaidContribution {
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the contribution is a U256 token
+    // amount. It was:
+    // pub custody: [u8; 32],
+    // pub amount: u64,
     pub custody: [u8; 32],
-    pub amount: u64,
+    pub amount: U256,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -34,8 +44,12 @@ pub struct NativePrepaidCell<'a> {
     origin: NativePrepaidOrigin,
     resource_bytes: &'a [u8],
     resource: PhloResourceKeyV1<'a>,
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the acquisition value is a U256
+    // token amount. It was:
+    // contributions: Vec<NativePrepaidContribution>,
+    // acquisition_value: u64,
     contributions: Vec<NativePrepaidContribution>,
-    acquisition_value: u64,
+    acquisition_value: U256,
 }
 
 impl<'a> NativePrepaidCell<'a> {
@@ -47,7 +61,10 @@ impl<'a> NativePrepaidCell<'a> {
 
     pub fn contributions(&self) -> &[NativePrepaidContribution] { &self.contributions }
 
-    pub fn acquisition_value(&self) -> u64 { self.acquisition_value }
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the acquisition value is a U256
+    // token amount. It was:
+    // pub fn acquisition_value(&self) -> u64 { self.acquisition_value }
+    pub fn acquisition_value(&self) -> U256 { self.acquisition_value }
 
     pub fn encode(
         policy: &AdoptedResourcePolicy,
@@ -79,7 +96,11 @@ impl<'a> NativePrepaidCell<'a> {
         for contribution in contributions {
             out.bytes(&contribution.custody)
                 .map_err(|e| invalid(&e.to_string()))?;
-            out.u64(contribution.amount)
+            // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the amount is a 32-byte
+            // word. It was:
+            // out.u64(contribution.amount)
+            //     .map_err(|e| invalid(&e.to_string()))?;
+            out.u256(contribution.amount)
                 .map_err(|e| invalid(&e.to_string()))?;
         }
         Ok(out.into_bytes())
@@ -115,9 +136,15 @@ impl<'a> NativePrepaidCell<'a> {
             .try_reserve_exact(count)
             .map_err(|_| invalid("contribution allocation failed"))?;
         for _ in 0..count {
+            // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the amount is a 32-byte
+            // word. It was:
+            // contributions.push(NativePrepaidContribution {
+            //     custody: fixed_identity(&mut input)?,
+            //     amount: input.u64().map_err(|e| invalid(&e.to_string()))?,
+            // });
             contributions.push(NativePrepaidContribution {
                 custody: fixed_identity(&mut input)?,
-                amount: input.u64().map_err(|e| invalid(&e.to_string()))?,
+                amount: input.u256().map_err(|e| invalid(&e.to_string()))?,
             });
         }
         input.finish().map_err(|e| invalid(&e.to_string()))?;
@@ -168,7 +195,10 @@ fn check_resource<'a>(
     origin: NativePrepaidOrigin,
     bytes: &'a [u8],
     limits: NativePrepaidCellLimits,
-) -> Result<(PhloResourceKeyV1<'a>, u64), CasperError> {
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the acquisition value is a U256 token
+    // amount. It was:
+    // ) -> Result<(PhloResourceKeyV1<'a>, u64), CasperError> {
+) -> Result<(PhloResourceKeyV1<'a>, U256), CasperError> {
     if origin.genesis_root.as_slice() != policy.genesis().genesis_root().as_ref() {
         return Err(invalid("native cell belongs to another genesis"));
     }
@@ -198,24 +228,43 @@ fn check_resource<'a>(
             .count(),
     )
     .map_err(|_| invalid("authority occurrence count overflow"))?;
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the weight-leaf product stays a
+    // checked u64 (R4), and the value is its checked U256 product with the price; each overflow
+    // keeps the existing error. It was:
+    // let acquisition_value = class
+    //     .weight
+    //     .checked_mul(leaves)
+    //     .and_then(|value| value.checked_mul(terms.schedule().actual_price))
+    //     .ok_or_else(|| invalid("cell acquisition value exceeds the unsigned amount range"))?;
     let acquisition_value = class
         .weight
         .checked_mul(leaves)
-        .and_then(|value| value.checked_mul(terms.schedule().actual_price))
+        .and_then(|units| terms.schedule().actual_price.mul_u64(units))
         .ok_or_else(|| invalid("cell acquisition value exceeds the unsigned amount range"))?;
     Ok((resource, acquisition_value))
 }
 
 fn check_contributions(
     contributions: &[NativePrepaidContribution],
-    acquisition_value: u64,
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the acquisition value is a U256
+    // token amount. It was:
+    // acquisition_value: u64,
+    // ) -> Result<(), CasperError> {
+    acquisition_value: U256,
 ) -> Result<(), CasperError> {
     let mut previous = None;
-    let mut total = 0u64;
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the total is a U256 sum, a zero
+    // contribution is the U256 zero, and the i64 bound is gone, because the vault takes U256
+    // amounts (C10, D14). It was:
+    // let mut total = 0u64;
+    // for contribution in contributions {
+    //     if contribution.amount == 0
+    //         || i64::try_from(contribution.amount).is_err()
+    //         || previous.is_some_and(|key| key >= contribution.custody)
+    //     {
+    let mut total = U256::ZERO;
     for contribution in contributions {
-        if contribution.amount == 0
-            || i64::try_from(contribution.amount).is_err()
-            || previous.is_some_and(|key| key >= contribution.custody)
+        if contribution.amount.is_zero() || previous.is_some_and(|key| key >= contribution.custody)
         {
             return Err(invalid(
                 "native cell contributions must fit positive native amounts and be strictly custody-ordered",

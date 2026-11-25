@@ -41,6 +41,11 @@ impl<K: Ord, V> FrozenMap<K, V> {
 
     pub fn get(&self, key: &K) -> Option<&V> { self.0.get(key) }
 
+    /// Added by the dev merge of 2026-11-18 (DR-138): dev's sibling rule calls
+    /// `contains_key` on these maps (casper dag_merger.rs:339-351), which dev
+    /// keeps as a `DashMap`.
+    pub fn contains_key(&self, key: &K) -> bool { self.0.contains_key(key) }
+
     pub fn iter(&self) -> FrozenMapIter<'_, K, V> { FrozenMapIter(self.0.iter()) }
 }
 

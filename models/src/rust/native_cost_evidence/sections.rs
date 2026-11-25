@@ -1,10 +1,14 @@
 use std::collections::BTreeSet;
 
+use shared::rust::u256::U256;
 use thiserror::Error;
 
 use super::{PhloWireDecoder, PhloWireEncoder, PhloWireError, PhloWireLimits};
 
-const FUNDING_CASE_DOMAIN: &[u8] = b"f1r3node:native-funding-case:v1";
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the funding case holds dev's token
+// amounts as 32-byte words, so the format moves to v2. It was:
+// const FUNDING_CASE_DOMAIN: &[u8] = b"f1r3node:native-funding-case:v1";
+const FUNDING_CASE_DOMAIN: &[u8] = b"f1r3node:native-funding-case:v2";
 const PREPAID_DELTA_DOMAIN: &[u8] = b"f1r3node:native-prepaid-delta:v1";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -20,20 +24,22 @@ pub struct NativeFundingCaseLimits {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NativeFundingCaseSource<'a> {
     pub custody: &'a [u8],
-    pub capacity: u64,
-    pub exposure_limit: u64,
-    pub debit_limit: u64,
-    pub hold: u64,
-    pub debit: u64,
-    pub fee: u64,
-    pub refund: u64,
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the seven amounts below were u64.
+    pub capacity: U256,
+    pub exposure_limit: U256,
+    pub debit_limit: U256,
+    pub hold: U256,
+    pub debit: U256,
+    pub fee: U256,
+    pub refund: U256,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NativeFundingObligation<'a> {
     pub key: &'a [u8],
     pub quantity: u64,
-    pub amount: u64,
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): was `pub amount: u64,`.
+    pub amount: U256,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -41,11 +47,14 @@ pub struct NativeFundingCaseV1<'a> {
     pub sources: Vec<NativeFundingCaseSource<'a>>,
     pub obligations: Vec<NativeFundingObligation<'a>>,
     pub eligible: Vec<Vec<bool>>,
-    pub assignment: Vec<Vec<u64>>,
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): was `pub assignment: Vec<Vec<u64>>,`.
+    pub assignment: Vec<Vec<U256>>,
     pub resource_next_cursor: Option<u32>,
     pub fee_next_cursor: Option<u32>,
     pub resource_unrestricted: bool,
-    pub resource_restriction_witness: Option<Vec<u64>>,
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): was
+    // `pub resource_restriction_witness: Option<Vec<u64>>,`.
+    pub resource_restriction_witness: Option<Vec<U256>>,
     pub possible_fee_payers: Vec<bool>,
 }
 
@@ -177,15 +186,20 @@ impl NativeFundingCaseV1<'_> {
                 || source.debit > source.hold
                 || source.debit > source.debit_limit
                 || source.fee > source.debit
-                || source.refund != source.hold - source.debit
+                // Changed by the dev merge of 2026-11-18 (DR-138 item 22): U256 has no subtraction
+                // operator; the debit > hold test above makes the difference exist. The line was
+                // `|| source.refund != source.hold - source.debit`.
+                || source.hold.checked_sub(source.debit) != Some(source.refund)
                 || self.eligible[index].len() != obligation_count
                 || self.assignment[index].len() != obligation_count
             {
                 return Err(NativeSectionError::Noncanonical);
             }
-            let mut debit = 0u64;
+            // Changed by the dev merge of 2026-11-18 (DR-138 item 22): these lines were
+            // `let mut debit = 0u64;` and `if !eligible && *assigned != 0 {`.
+            let mut debit = U256::ZERO;
             for (eligible, assigned) in self.eligible[index].iter().zip(&self.assignment[index]) {
-                if !eligible && *assigned != 0 {
+                if !eligible && !assigned.is_zero() {
                     return Err(NativeSectionError::Conservation);
                 }
                 debit = debit
@@ -212,7 +226,8 @@ impl NativeFundingCaseV1<'_> {
             {
                 return Err(NativeSectionError::Noncanonical);
             }
-            let mut funded = 0u64;
+            // Changed by the dev merge of 2026-11-18 (DR-138 item 22): was `let mut funded = 0u64;`.
+            let mut funded = U256::ZERO;
             for row in &self.assignment {
                 funded = funded
                     .checked_add(row[column])
@@ -254,18 +269,22 @@ impl NativeFundingCaseV1<'_> {
                 source.fee,
                 source.refund,
             ] {
-                wire.u64(value)?;
+                // Changed by the dev merge of 2026-11-18 (DR-138 item 22): was `wire.u64(value)?;`.
+                wire.u256(value)?;
             }
         }
         for obligation in &self.obligations {
             wire.bytes(obligation.key)?;
             wire.u64(obligation.quantity)?;
-            wire.u64(obligation.amount)?;
+            // Changed by the dev merge of 2026-11-18 (DR-138 item 22): was
+            // `wire.u64(obligation.amount)?;`.
+            wire.u256(obligation.amount)?;
         }
         for (eligible, assigned) in self.eligible.iter().zip(&self.assignment) {
             for (allowed, value) in eligible.iter().zip(assigned) {
                 write_flag(&mut wire, *allowed)?;
-                wire.u64(*value)?;
+                // Changed by the dev merge of 2026-11-18 (DR-138 item 22): was `wire.u64(*value)?;`.
+                wire.u256(*value)?;
             }
         }
         write_cursor(&mut wire, self.resource_next_cursor)?;
@@ -275,7 +294,8 @@ impl NativeFundingCaseV1<'_> {
             write_flag(&mut wire, true)?;
             wire.u32(bounded_count(witness.len(), limits.sources)?)?;
             for value in witness {
-                wire.u64(*value)?;
+                // Changed by the dev merge of 2026-11-18 (DR-138 item 22): was `wire.u64(*value)?;`.
+                wire.u256(*value)?;
             }
         } else {
             write_flag(&mut wire, false)?;
@@ -317,13 +337,15 @@ impl<'a> NativeFundingCaseV1<'a> {
         for _ in 0..source_count {
             sources.push(NativeFundingCaseSource {
                 custody: wire.bytes()?,
-                capacity: wire.u64()?,
-                exposure_limit: wire.u64()?,
-                debit_limit: wire.u64()?,
-                hold: wire.u64()?,
-                debit: wire.u64()?,
-                fee: wire.u64()?,
-                refund: wire.u64()?,
+                // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the seven amounts below
+                // were read with `wire.u64()?`.
+                capacity: wire.u256()?,
+                exposure_limit: wire.u256()?,
+                debit_limit: wire.u256()?,
+                hold: wire.u256()?,
+                debit: wire.u256()?,
+                fee: wire.u256()?,
+                refund: wire.u256()?,
             });
         }
         let mut obligations = Vec::new();
@@ -334,7 +356,8 @@ impl<'a> NativeFundingCaseV1<'a> {
             obligations.push(NativeFundingObligation {
                 key: wire.bytes()?,
                 quantity: wire.u64()?,
-                amount: wire.u64()?,
+                // Changed by the dev merge of 2026-11-18 (DR-138 item 22): was `amount: wire.u64()?,`.
+                amount: wire.u256()?,
             });
         }
         let mut eligible = Vec::new();
@@ -355,7 +378,9 @@ impl<'a> NativeFundingCaseV1<'a> {
                 .map_err(|_| PhloWireError::AllocationFailed)?;
             for _ in 0..obligation_count {
                 mask.push(flag(&mut wire)?);
-                amounts.push(wire.u64()?);
+                // Changed by the dev merge of 2026-11-18 (DR-138 item 22): was
+                // `amounts.push(wire.u64()?);`.
+                amounts.push(wire.u256()?);
             }
             eligible.push(mask);
             assignment.push(amounts);
@@ -374,7 +399,9 @@ impl<'a> NativeFundingCaseV1<'a> {
                 .try_reserve_exact(witness_count)
                 .map_err(|_| PhloWireError::AllocationFailed)?;
             for _ in 0..witness_count {
-                values.push(wire.u64()?);
+                // Changed by the dev merge of 2026-11-18 (DR-138 item 22): was
+                // `values.push(wire.u64()?);`.
+                values.push(wire.u256()?);
             }
             Some(values)
         } else {

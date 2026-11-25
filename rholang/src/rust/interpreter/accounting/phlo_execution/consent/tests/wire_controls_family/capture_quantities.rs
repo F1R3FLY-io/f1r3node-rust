@@ -1,3 +1,7 @@
+// Added by the dev merge of 2026-11-18 (DR-138 item 22): the shares of an obligation divide a U256
+// amount by the wallet count.
+use std::num::NonZeroU64;
+
 use models::rust::phlo_obligation::PhloObligationKeyLimits;
 
 use super::*;
@@ -10,8 +14,12 @@ use crate::rust::interpreter::accounting::phlo_execution::{
 struct Column {
     key: Vec<u8>,
     quantity: u64,
-    amount: u64,
-    contributions: Vec<(Vec<u8>, u64)>,
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the column amounts are U256 token
+    // amounts.
+    // amount: u64,
+    // contributions: Vec<(Vec<u8>, u64)>,
+    amount: U256,
+    contributions: Vec<(Vec<u8>, U256)>,
 }
 
 mod births;
@@ -83,8 +91,12 @@ fn with_capture(
     }
     let descriptor = PhloControlsV1 {
         limit: 7,
-        price_ceiling: price,
-        required_owner_ceilings: vec![price],
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the ceilings are U256 token
+        // amounts; the helper keeps its u64 price and widens it.
+        // price_ceiling: price,
+        // required_owner_ceilings: vec![price],
+        price_ceiling: U256::from_u64(price),
+        required_owner_ceilings: vec![U256::from_u64(price)],
         permitted_schedules: vec![PhloScheduleV1 {
             protocol_version: ENV.protocol_version,
             network: ENV.network,
@@ -99,7 +111,10 @@ fn with_capture(
                 valuation_rule: [3; 32],
                 weight: 7,
             }],
-            actual_price: price,
+            // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the schedule price is a U256
+            // token amount.
+            // actual_price: price,
+            actual_price: U256::from_u64(price),
             compatibility_rule: [4; 32],
         }],
     };
@@ -116,7 +131,10 @@ fn with_capture(
             .digest(control_limits.schedule(1))
             .unwrap(),
         controls: descriptor,
-        total_exposure: u128::from(total),
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the total exposure is a U256
+        // token amount.
+        // total_exposure: u128::from(total),
+        total_exposure: U256::from_u64(total),
         sources: identities
             .iter()
             .map(|key| {
@@ -129,7 +147,12 @@ fn with_capture(
     let binding = PhloFundingIntentBinding::new(&record, intent_limits).unwrap();
     let view = binding.view().unwrap();
     let selected = view.controls().permitted_schedules[0];
-    let controls = check_phlo_controls(ENV, 0, u64::MAX, view.controls(), selected, 7).unwrap();
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the minimum price and the machine
+    // maximum are U256 token amounts, and the machine maximum is the U256 maximum, as the u64
+    // maximum was the maximum of the old type.
+    // let controls = check_phlo_controls(ENV, 0, u64::MAX, view.controls(), selected, 7).unwrap();
+    let controls =
+        check_phlo_controls(ENV, U256::ZERO, U256::MAX, view.controls(), selected, 7).unwrap();
     let execution = check_phlo_execution(
         controls,
         PhloExecutionWitness {
@@ -146,7 +169,10 @@ fn with_capture(
     .unwrap();
     let obligations =
         project_phlo_obligations(execution, PhloOutcome::Accepted(&[]), cap(4)).unwrap();
-    assert_eq!(obligations.total(), total);
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the obligation total is a U256 token
+    // amount.
+    // assert_eq!(obligations.total(), total);
+    assert_eq!(obligations.total(), U256::from_u64(total));
     let sources = identities
         .iter()
         .map(|key| source(key, total))
@@ -159,7 +185,17 @@ fn with_capture(
             obligations
                 .amounts()
                 .iter()
-                .map(|amount| amount / count as u64 + u64::from(index < amount % count as u64))
+                // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the obligation amounts
+                // are U256 token amounts, which have no `/` and `%`, so `div_rem_u64` splits each
+                // amount among the wallets.
+                // .map(|amount| amount / count as u64 + u64::from(index < amount % count as u64))
+                .map(|amount| {
+                    let (quotient, remainder) = amount
+                        .div_rem_u64(NonZeroU64::new(count as u64).expect("a capture has a wallet"));
+                    quotient
+                        .checked_add(U256::from_u64(u64::from(index < remainder)))
+                        .expect("a share of an obligation is a token amount")
+                })
                 .collect::<Vec<_>>()
         })
         .collect::<Vec<_>>();
@@ -169,7 +205,10 @@ fn with_capture(
         assignment: &assignment,
     }];
     let family =
-        check_phlo_funding_family(&sources, &cases, u128::from(total), PhloFundingLimits {
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the exposure limit is a U256 token
+    // amount.
+    //     check_phlo_funding_family(&sources, &cases, u128::from(total), PhloFundingLimits {
+        check_phlo_funding_family(&sources, &cases, U256::from_u64(total), PhloFundingLimits {
             sources: cap(count),
             cases: cap(1),
             obligations: cap(4),
@@ -207,15 +246,24 @@ fn with_capture(
         .obligations()
         .map(|column| {
             let expected = match column.key() {
-                PhloObligationKey::Fee => (1, 1),
+                // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the column amounts are
+                // U256 token amounts.
+                // PhloObligationKey::Fee => (1, 1),
+                PhloObligationKey::Fee => (1, U256::ONE),
                 PhloObligationKey::Resource(key) => {
                     assert_eq!(key, resources[0]);
-                    (1, 7 * price)
+                    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the column amount is
+                    // a U256 token amount.
+                    // (1, 7 * price)
+                    (1, U256::from_u64(7 * price))
                 }
                 PhloObligationKey::RetainedResource(key) => {
                     let quantity = quantity + u64::from(key == resources[1]);
                     assert!(resources.contains(&key));
-                    (quantity, quantity * 7 * price)
+                    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the column amount is
+                    // a U256 token amount.
+                    // (quantity, quantity * 7 * price)
+                    (quantity, U256::from_u64(quantity * 7 * price))
                 }
             };
             assert_eq!((column.quantity(), column.amount()), expected);
@@ -225,9 +273,15 @@ fn with_capture(
                 .map(|(source, amount)| (source.source().custody.to_vec(), amount))
                 .collect::<Vec<_>>();
             assert!(contributions.windows(2).all(|pair| pair[0].0 < pair[1].0));
+            // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the amounts are U256 token
+            // amounts, which have no `+`, so the BigInt oracle (`exact`) checks the sums.
+            // assert_eq!(
+            //     contributions.iter().map(|row| row.1).sum::<u64>(),
+            //     column.amount()
+            // );
             assert_eq!(
-                contributions.iter().map(|row| row.1).sum::<u64>(),
-                column.amount()
+                contributions.iter().map(|row| exact(row.1)).sum::<BigInt>(),
+                exact(column.amount())
             );
             Column {
                 key: column.encoded_key().to_vec(),
@@ -239,12 +293,21 @@ fn with_capture(
         .collect::<Vec<_>>();
     assert!(columns.windows(2).all(|pair| pair[0].key < pair[1].key));
     for (source_index, source) in capture.sources().iter().enumerate() {
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the amounts are U256 token
+        // amounts, which have no `+`, so the BigInt oracle (`exact`) checks the sums.
+        // assert_eq!(
+        //     columns
+        //         .iter()
+        //         .map(|column| column.contributions[source_index].1)
+        //         .sum::<u64>(),
+        //     source.debit()
+        // );
         assert_eq!(
             columns
                 .iter()
-                .map(|column| column.contributions[source_index].1)
-                .sum::<u64>(),
-            source.debit()
+                .map(|column| exact(column.contributions[source_index].1))
+                .sum::<BigInt>(),
+            exact(source.debit())
         );
     }
     columns

@@ -24,7 +24,10 @@ fn fresh_counted<'a>(entries: &'a [PhloResourceAmount<'a>]) -> CountedPhloExecut
 fn maximum_quantity_needs_two_entries_and_keeps_exact_usage() {
     let authority = Sig::Ground(vec![1]);
     let schedules = [PhloSchedule {
-        actual_price: 0,
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the schedule price is a U256
+        // token amount.
+        // actual_price: 0,
+        actual_price: U256::ZERO,
         ..SCHEDULES[0]
     }];
     let controls = configured(&schedules, u64::MAX, u64::MAX);
@@ -40,7 +43,13 @@ fn maximum_quantity_needs_two_entries_and_keeps_exact_usage() {
     let checked = check_counted_phlo_execution(controls, fresh_counted(&entries), limits).unwrap();
     assert_eq!(checked.usage(), u64::MAX);
     assert_eq!(checked.fresh_usage(), u64::MAX);
-    assert_eq!(checked.retained_charge(PhloOutcome::Accepted(&[])), 1);
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): token amounts are U256 (D1), so the
+    // literal amounts widen. It was:
+    // `assert_eq!(checked.retained_charge(PhloOutcome::Accepted(&[])), 1);`
+    assert_eq!(
+        checked.retained_charge(PhloOutcome::Accepted(&[])),
+        Ok(U256::ONE)
+    );
     assert!(checked.witness().occurrences().is_none());
     let obligations = project_phlo_obligations(
         checked,
@@ -48,7 +57,10 @@ fn maximum_quantity_needs_two_entries_and_keeps_exact_usage() {
         std::num::NonZeroUsize::new(2).unwrap(),
     )
     .unwrap();
-    assert_eq!(obligations.amounts(), &[1, 0]);
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the obligation amounts are U256
+    // token amounts.
+    // assert_eq!(obligations.amounts(), &[1, 0]);
+    assert_eq!(obligations.amounts(), &[U256::ONE, U256::ZERO]);
     assert_eq!(
         check_counted_phlo_execution(controls, fresh_counted(&entries), PhloExecutionLimits {
             resource_entries: 1,
@@ -62,7 +74,10 @@ fn maximum_quantity_needs_two_entries_and_keeps_exact_usage() {
 fn counted_overflow_and_zero_quantities_reject_without_changing_inputs() {
     let authority = Sig::Ground(vec![1]);
     let schedules = [PhloSchedule {
-        actual_price: 0,
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the schedule price is a U256
+        // token amount.
+        // actual_price: 0,
+        actual_price: U256::ZERO,
         ..SCHEDULES[0]
     }];
     let controls = configured(&schedules, u64::MAX, u64::MAX);
@@ -163,7 +178,14 @@ proptest! {
         prop_assert_eq!(compressed.fresh_usage(), expected_new);
         prop_assert_eq!(compressed.prepaid_usage(), expected_usage - expected_new);
         prop_assert_eq!(compressed.usage(), original.usage());
-        prop_assert_eq!(compressed.retained_charge(PhloOutcome::Accepted(&[])), 2 * expected_new + 1);
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the retained charge is a checked
+        // U256 token amount (Ok): the price 2 times the new usage plus the fee 1, without overflow
+        // (it was the u64 `2 * expected_new + 1`).
+        // prop_assert_eq!(compressed.retained_charge(PhloOutcome::Accepted(&[])), 2 * expected_new + 1);
+        prop_assert_eq!(
+            compressed.retained_charge(PhloOutcome::Accepted(&[])),
+            Ok(U256::from_u64(2).mul_u64(expected_new).and_then(|charge| charge.checked_add(U256::ONE)).expect("the charge of a test case is a token amount"))
+        );
         let mut split: [Vec<_>; 5] = std::array::from_fn(|i| parts[i].iter().flat_map(|entry| {
             let left = entry.quantity / 2;
             [left, entry.quantity - left].into_iter().filter(|q| *q > 0)

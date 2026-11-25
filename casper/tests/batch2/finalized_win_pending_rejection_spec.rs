@@ -28,6 +28,8 @@
 use models::rust::casper::protocol::casper_message::BlockMessage;
 use prost::bytes::Bytes;
 use serial_test::serial;
+// Added by the dev merge of 2026-11-18 (DR-138 item 22): the U256 price of the offered builders.
+use shared::rust::u256::U256;
 
 use crate::helper::offered_deploy as construct_deploy;
 use crate::helper::test_node::TestNode;
@@ -57,7 +59,12 @@ const CONFLICT_RHO: &str = r#"
 Nil
 "#;
 const PHLO_LIMIT: i64 = 8;
-const PHLO_PRICE: i64 = 1_000_000;
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the offered builders take the price as a
+// U256 token amount (`source_deploy_now_full` in offered_deploy.rs), so the constant is the U256 of
+// dev's price; dev's u64 price served the `.into()` of its TokenAmount legacy builder, which this
+// test no longer calls.
+// const PHLO_PRICE: u64 = 1_000_000;
+const PHLO_PRICE: U256 = U256::from_u64(1_000_000);
 
 struct ConflictFixture {
     nodes: Vec<TestNode>,
@@ -84,6 +91,9 @@ async fn build_conflict_siblings(ctx: &TestContext) -> ConflictFixture {
         construct_deploy::source_deploy_now_full(
             CONFLICT_RHO.to_string(),
             Some(PHLO_LIMIT),
+            // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the offered helper takes a
+            // U256 price, the token amount of dev's builder, so the price needs no conversion.
+            // Some((PHLO_PRICE).into()),
             Some(PHLO_PRICE),
             Some(construct_deploy::DEFAULT_SEC.clone()),
             None,
@@ -96,6 +106,9 @@ async fn build_conflict_siblings(ctx: &TestContext) -> ConflictFixture {
         construct_deploy::source_deploy_now_full(
             CONFLICT_RHO.to_string(),
             Some(PHLO_LIMIT),
+            // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the offered helper takes a
+            // U256 price, the token amount of dev's builder, so the price needs no conversion.
+            // Some((PHLO_PRICE).into()),
             Some(PHLO_PRICE),
             Some(construct_deploy::DEFAULT_SEC.clone()),
             None,

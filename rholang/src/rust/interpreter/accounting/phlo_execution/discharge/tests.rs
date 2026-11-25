@@ -2,6 +2,9 @@ use std::collections::BTreeMap;
 
 use models::rust::phlo_wire::PhloWireLimits;
 use proptest::prelude::*;
+// Added by the dev merge of 2026-11-18 (DR-138 item 22): the token amounts of the schedule and the
+// controls below.
+use shared::rust::u256::U256;
 
 use super::*;
 use crate::rust::interpreter::accounting::phlo_controls::{
@@ -88,16 +91,28 @@ fn assert_checked(prepared: &PreparedPhloDischarge<'_>) {
         commitment: [1; 32],
         environment,
         weights: &[2, 0],
-        actual_price: 1,
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the schedule price is a U256
+        // token amount.
+        // actual_price: 1,
+        actual_price: U256::ONE,
     }];
     let controls = check_phlo_controls(
         environment,
-        0,
-        u64::MAX,
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the minimum price and the
+        // machine maximum are U256 token amounts, and the machine maximum is the U256 maximum, as
+        // the u64 maximum was the maximum of the old type.
+        // 0,
+        // u64::MAX,
+        U256::ZERO,
+        U256::MAX,
         SignedPhloControls {
             limit: 100_000,
-            price_ceiling: 1,
-            required_owner_ceilings: &[1],
+            // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the ceilings are U256 token
+            // amounts.
+            // price_ceiling: 1,
+            // required_owner_ceilings: &[1],
+            price_ceiling: U256::ONE,
+            required_owner_ceilings: &[U256::ONE],
             permitted_schedules: &schedules,
         },
         schedules[0],
@@ -112,7 +127,12 @@ fn assert_checked(prepared: &PreparedPhloDischarge<'_>) {
     );
     assert_eq!(
         checked.retained_charge(PhloOutcome::Accepted(&[])),
-        checked.fresh_usage() + 1
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the retained charge is a checked
+        // U256 token amount (Ok): the price 1 times the fresh usage plus the fee 1.
+        // checked.fresh_usage() + 1
+        Ok(U256::from_u64(checked.fresh_usage())
+            .checked_add(U256::ONE)
+            .expect("the charge of the test is a token amount"))
     );
 }
 

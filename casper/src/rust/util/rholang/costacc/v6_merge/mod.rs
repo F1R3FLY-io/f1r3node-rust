@@ -7,9 +7,14 @@
 //!
 //! - `fast::try_compose` composes a scope whose chains provably commute. It
 //!   runs no rejection logic, because no chain can lose.
-//! - `ordered::ordered_pass` replaces dev's rejection-option search. It walks
-//!   the candidate branches once, in the strict order K of `order.rs`, and
-//!   then repairs the checks that are not monotone.
+//! - `ordered::ordered_pass` replaces dev's rejection-option search as the
+//!   round of dev's retry. It walks the candidate branches in the strict
+//!   order K of `order.rs`, and walks again after it excludes a candidate
+//!   for a failed balance. Dev's split then applies its availability,
+//!   untagged, sibling and lineage rules, and the retry runs the next round
+//!   without the chains that the split removed. Changed by the dev merge of
+//!   2026-11-18 (DR-138, M-SIB): dev's split and retry replace the repair
+//!   loop of the ordered pass.
 //!
 //! A legacy shard keeps dev's merger byte for byte (`MergeRule::Dev`).
 #![allow(clippy::mutable_key_type)]
@@ -42,7 +47,7 @@ use crate::rust::merging::dag_merger;
 use crate::rust::merging::deploy_chain_index::DeployChainIndex;
 
 /// The reader of a committed state, as `dag_merger::merge` builds it
-/// (dag_merger.rs:1447-1451).
+/// (dag_merger.rs:1562-1566).
 pub(crate) type RhoHistoryReader =
     Box<dyn HistoryReader<Blake2b256Hash, Par, BindPattern, ListParWithRandom, TaggedContinuation>>;
 
@@ -51,7 +56,8 @@ pub(crate) type RhoHistoryReader =
 pub enum MergeRule {
     /// Dev's merger: the rejection-option search with the unavailable retry.
     Dev,
-    /// DR-120: the fast path, or the ordered pass in the order K.
+    /// DR-120: the fast path, or dev's retry with the ordered pass in the
+    /// order K as its round (DR-138, M-SIB).
     OfferedV6,
 }
 
@@ -103,14 +109,14 @@ pub(crate) fn rule_for(
 }
 
 /// The dependency relation of the merge. `merging_logic::depends` evaluates
-/// the same expressions as dev's closure at dag_merger.rs:1456-1502.
+/// the same expressions as dev's closure at dag_merger.rs:1571-1617.
 pub(crate) fn chain_depends(target: &DeployChainIndex, source: &DeployChainIndex) -> bool {
     merging_logic::depends(&target.event_log_index, &source.event_log_index)
 }
 
-/// Dev's availability walk over one branch (dag_merger.rs:165-350), with the
-/// state-change and mergeable-channel readers of dag_merger.rs:1504-1507 and
-/// the base readers of dag_merger.rs:1793-1800.
+/// Dev's availability walk over one branch (dag_merger.rs:136-301), with the
+/// mergeable-channel reader of dag_merger.rs:1619-1620 and the base readers
+/// of dag_merger.rs:1899-1906.
 pub(crate) fn walk_branch(
     branch: HashableSet<DeployChainIndex>,
     depends: &dyn Fn(&DeployChainIndex, &DeployChainIndex) -> bool,

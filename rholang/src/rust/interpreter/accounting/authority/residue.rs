@@ -47,7 +47,9 @@ pub struct ResidueContext {
     /// Added by G3 (DR-135): the region price of the deployment. A resolved
     /// payer region carries it, as the region that the deployment opened did
     /// (R4).
-    price: u64,
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the price is a U256
+    // (D1). It was a `u64`.
+    price: U256,
 }
 
 impl ResidueContext {
@@ -57,7 +59,8 @@ impl ResidueContext {
             deploy_id,
             // Added by G3 (DR-135): a context without a price, as outside
             // native execution.
-            price: 0,
+            // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the U256 zero (D1). It was `0`.
+            price: U256::ZERO,
         })
     }
 
@@ -67,13 +70,17 @@ impl ResidueContext {
             payer: unit_cost_signature(),
             deploy_id: [0; 32],
             // Added by G3 (DR-135).
-            price: 0,
+            // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the U256 zero (D1). It was `0`.
+            price: U256::ZERO,
         }
     }
 
     /// Added by G3 (DR-135): this context with the region price of its
     /// deployment (R4).
-    pub fn with_price(mut self, price: u64) -> Self {
+    ///
+    /// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the price is a U256 (D1).
+    /// It was a `u64`.
+    pub fn with_price(mut self, price: U256) -> Self {
         self.price = price;
         self
     }
@@ -126,7 +133,9 @@ pub fn system_residue_region(
     Ok(CostRegion {
         instance_id: residue_identity(deploy_id, payer_region)?,
         signature: Some(unit_cost_signature()),
-        price: 0,
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the zero price is 32
+        // zero bytes (D4). It was `price: 0`.
+        price: stored_price_bytes(U256::ZERO),
         caller: None,
     })
 }
@@ -164,7 +173,9 @@ pub fn system_residue_authority_with_caller(
             if !is_unit_region(region) {
                 residue.caller = Some(CostCaller {
                     signature: Some(caller.signature.clone()),
-                    price: caller.price,
+                    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the
+                    // caller stores its U256 price as 32 bytes (D4). It was `price: caller.price`.
+                    price: stored_price_bytes(caller.price),
                 });
             }
         }

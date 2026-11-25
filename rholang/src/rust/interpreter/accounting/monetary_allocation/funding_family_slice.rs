@@ -1,3 +1,6 @@
+// Added by the dev merge of 2026-11-18 (DR-138 item 22): dev's token amount.
+use shared::rust::u256::U256;
+
 use super::{
     filled_vec, solve_box_funding_feasibility, FundingAssignmentError, FundingBoxFeasibility,
     FundingBoxProblem, FundingFamilyError, FundingFamilyLimits, FundingFamilyOptimizationProblem,
@@ -6,15 +9,24 @@ use super::{
 
 #[derive(Clone, Copy, Debug)]
 pub(super) enum FundingResourceConstraint<'a> {
-    Fixed(&'a [u64]),
-    Rank(&'a [u64]),
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the fixed draws and the rank are
+    // U256 token amounts (D1).
+    // Fixed(&'a [u64]),
+    // Rank(&'a [u64]),
+    Fixed(&'a [U256]),
+    Rank(&'a [U256]),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct FundingFamilySliceWitness {
-    pub(super) draws: Vec<Vec<u64>>,
-    pub(super) fees: Vec<Vec<u64>>,
-    pub(super) holds: Vec<u64>,
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the draws, the fees and the holds
+    // are U256 token amounts (D1).
+    // pub(super) draws: Vec<Vec<u64>>,
+    // pub(super) fees: Vec<Vec<u64>>,
+    // pub(super) holds: Vec<u64>,
+    pub(super) draws: Vec<Vec<U256>>,
+    pub(super) fees: Vec<Vec<U256>>,
+    pub(super) holds: Vec<U256>,
 }
 
 fn vector<T: Clone>(count: usize, value: T) -> Result<Vec<T>, FundingSearchError> {
@@ -31,17 +43,27 @@ fn cyclic(count: usize, cursor: usize, offset: usize) -> usize {
 
 struct OutcomeCursor<'a> {
     constraint: FundingResourceConstraint<'a>,
-    values: Vec<u64>,
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the rank values are U256 token
+    // amounts (D1). It was: `values: Vec<u64>,`
+    values: Vec<U256>,
     multiplicities: Vec<usize>,
     remaining: Vec<usize>,
     chosen: Vec<usize>,
     next: Vec<usize>,
-    draws: Vec<u64>,
-    fees: Vec<u64>,
-    available: Vec<u64>,
-    lower: Vec<u64>,
-    upper: Vec<u64>,
-    exposure: Vec<u128>,
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the draws, fees, capacities, bounds
+    // and exposures are U256 token amounts (D1). The exposures were `u128`.
+    // draws: Vec<u64>,
+    // fees: Vec<u64>,
+    // available: Vec<u64>,
+    // lower: Vec<u64>,
+    // upper: Vec<u64>,
+    // exposure: Vec<u128>,
+    draws: Vec<U256>,
+    fees: Vec<U256>,
+    available: Vec<U256>,
+    lower: Vec<U256>,
+    upper: Vec<U256>,
+    exposure: Vec<U256>,
     depth: usize,
     fee_next: usize,
     fee_active: bool,
@@ -55,7 +77,9 @@ impl<'a> OutcomeCursor<'a> {
         outcome: FundingOutcomeProblem<'_>,
         n: usize,
     ) -> Result<Self, FundingSearchError> {
-        let mut values = vector(n, 0_u64)?;
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the rank values are U256 token
+        // amounts (D1). It was: `let mut values = vector(n, 0_u64)?;`
+        let mut values = vector(n, U256::ZERO)?;
         let mut multiplicities = vector(n, 0_usize)?;
         let mut distinct = 0;
         if let FundingResourceConstraint::Rank(rank) = constraint {
@@ -76,14 +100,25 @@ impl<'a> OutcomeCursor<'a> {
             multiplicities,
             chosen: vector(n, 0_usize)?,
             next: vector(n, 0_usize)?,
-            draws: vector(n, 0_u64)?,
-            fees: vector(n, 0_u64)?,
-            available: vector(n, 0_u64)?,
-            lower: vector(n, 0_u64)?,
-            upper: vector(n, 0_u64)?,
+            // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the draws, fees, capacities,
+            // bounds and exposures are U256 token amounts (D1).
+            // draws: vector(n, 0_u64)?,
+            // fees: vector(n, 0_u64)?,
+            // available: vector(n, 0_u64)?,
+            // lower: vector(n, 0_u64)?,
+            // upper: vector(n, 0_u64)?,
+            // exposure: vector(
+            //     n.checked_add(1).ok_or(FundingSearchError::Overflow)?,
+            //     0_u128,
+            // )?,
+            draws: vector(n, U256::ZERO)?,
+            fees: vector(n, U256::ZERO)?,
+            available: vector(n, U256::ZERO)?,
+            lower: vector(n, U256::ZERO)?,
+            upper: vector(n, U256::ZERO)?,
             exposure: vector(
                 n.checked_add(1).ok_or(FundingSearchError::Overflow)?,
-                0_u128,
+                U256::ZERO,
             )?,
             depth: 0,
             fee_next: 0,
@@ -110,7 +145,9 @@ impl<'a> OutcomeCursor<'a> {
         problem: FundingFamilyOptimizationProblem<'_>,
         outcome: FundingOutcomeProblem<'_>,
         forced: Option<usize>,
-        prior: &[u64],
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the prior holds are U256 token
+        // amounts (D1). It was: `prior: &[u64],`
+        prior: &[U256],
     ) -> Result<bool, FundingSearchError> {
         let n = prior.len();
         loop {
@@ -129,9 +166,16 @@ impl<'a> OutcomeCursor<'a> {
                     self.fee_next += 1;
                     candidate
                 };
+                // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the capacity is a U256
+                // token amount (D1).
+                // if !eligible[candidate]
+                //     || problem.capacities[candidate].min(outcome.resources.capacities[candidate])
+                //         == 0
+                // {
                 if !eligible[candidate]
-                    || problem.capacities[candidate].min(outcome.resources.capacities[candidate])
-                        == 0
+                    || problem.capacities[candidate]
+                        .min(outcome.resources.capacities[candidate])
+                        .is_zero()
                 {
                     continue;
                 }
@@ -143,25 +187,48 @@ impl<'a> OutcomeCursor<'a> {
                 self.fee_next = 1;
                 None
             };
-            self.fees.fill(0);
+            // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the fees, the capacities and
+            // the exposure are U256 token amounts (D1). The exposure is an exact U256 sum: None
+            // means that it exceeds U256::MAX, which exceeds the limit. The u128 sum of u64 values
+            // could not overflow, so its Overflow error could not occur. The first exposure is
+            // stored only when the payer is accepted; the search reads it only then.
+            // self.fees.fill(0);
+            // if let Some(payer) = payer {
+            //     self.fees[payer] = 1;
+            // }
+            // self.exposure[0] = 0;
+            // for (i, held) in prior.iter().enumerate() {
+            //     self.available[i] = problem.capacities[i]
+            //         .min(outcome.resources.capacities[i])
+            //         .checked_sub(self.fees[i])
+            //         .ok_or(FundingSearchError::InvalidResult)?;
+            //     self.exposure[0] = self.exposure[0]
+            //         .checked_add(u128::from((*held).max(self.fees[i])))
+            //         .ok_or(FundingSearchError::Overflow)?;
+            // }
+            // if self.exposure[0] > problem.exposure_limit {
+            //     continue;
+            // }
+            // self.remaining.copy_from_slice(&self.multiplicities);
+            // self.draws.fill(0);
+            self.fees.fill(U256::ZERO);
             if let Some(payer) = payer {
-                self.fees[payer] = 1;
+                self.fees[payer] = U256::ONE;
             }
-            self.exposure[0] = 0;
+            let mut exposure = Some(U256::ZERO);
             for (i, held) in prior.iter().enumerate() {
                 self.available[i] = problem.capacities[i]
                     .min(outcome.resources.capacities[i])
                     .checked_sub(self.fees[i])
                     .ok_or(FundingSearchError::InvalidResult)?;
-                self.exposure[0] = self.exposure[0]
-                    .checked_add(u128::from((*held).max(self.fees[i])))
-                    .ok_or(FundingSearchError::Overflow)?;
+                exposure = exposure.and_then(|total| total.checked_add((*held).max(self.fees[i])));
             }
-            if self.exposure[0] > problem.exposure_limit {
+            let Some(exposure) = exposure.filter(|total| *total <= problem.exposure_limit) else {
                 continue;
-            }
+            };
+            self.exposure[0] = exposure;
             self.remaining.copy_from_slice(&self.multiplicities);
-            self.draws.fill(0);
+            self.draws.fill(U256::ZERO);
             self.next.fill(0);
             self.depth = 0;
             self.yielded = false;
@@ -180,7 +247,9 @@ impl<'a> OutcomeCursor<'a> {
         if self.all_edges {
             return Ok(true);
         }
-        self.lower.fill(0);
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the lower bounds are U256 token
+        // amounts (D1). It was: `self.lower.fill(0);`
+        self.lower.fill(U256::ZERO);
         self.upper.copy_from_slice(&self.available);
         for depth in 0..self.depth {
             let i = cyclic(n, cursor, depth);
@@ -193,7 +262,9 @@ impl<'a> OutcomeCursor<'a> {
                 .iter()
                 .zip(&self.remaining)
                 .find(|(_, count)| **count != 0)
-                .map_or(0, |(value, _)| *value);
+                // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the rank maximum is a
+                // U256 token amount (D1). It was: `.map_or(0, |(value, _)| *value);`
+                .map_or(U256::ZERO, |(value, _)| *value);
             for depth in self.depth..n {
                 let i = cyclic(n, cursor, depth);
                 self.upper[i] = self.upper[i].min(maximum);
@@ -218,7 +289,9 @@ impl<'a> OutcomeCursor<'a> {
         problem: FundingFamilyOptimizationProblem<'_>,
         outcome: FundingOutcomeProblem<'_>,
         forced: Option<usize>,
-        prior: &[u64],
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the prior holds are U256 token
+        // amounts (D1). It was: `prior: &[u64],`
+        prior: &[U256],
         limits: FundingFamilyLimits,
     ) -> Result<bool, FundingSearchError> {
         let n = prior.len();
@@ -235,16 +308,30 @@ impl<'a> OutcomeCursor<'a> {
                 {
                     continue;
                 }
+                // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the exposure total is an
+                // exact U256 sum (D1): None means that it exceeds U256::MAX, which exceeds the
+                // limit. A draw is at most its capacity minus the fee, so the debit keeps its
+                // unreachable Overflow error. The u128 sum of u64 values could not overflow.
+                // let total = fixed.iter().zip(&self.fees).zip(prior).try_fold(
+                //     0_u128,
+                //     |total, ((draw, fee), held)| {
+                //         let debit = draw.checked_add(*fee).ok_or(FundingSearchError::Overflow)?;
+                //         total
+                //             .checked_add(u128::from(debit.max(*held)))
+                //             .ok_or(FundingSearchError::Overflow)
+                //     },
+                // )?;
+                // if total > problem.exposure_limit {
                 let total = fixed.iter().zip(&self.fees).zip(prior).try_fold(
-                    0_u128,
+                    Some(U256::ZERO),
                     |total, ((draw, fee), held)| {
                         let debit = draw.checked_add(*fee).ok_or(FundingSearchError::Overflow)?;
-                        total
-                            .checked_add(u128::from(debit.max(*held)))
-                            .ok_or(FundingSearchError::Overflow)
+                        Ok::<_, FundingSearchError>(
+                            total.and_then(|sum| sum.checked_add(debit.max(*held))),
+                        )
                     },
                 )?;
-                if total > problem.exposure_limit {
+                if total.is_none_or(|sum| sum > problem.exposure_limit) {
                     continue;
                 }
                 self.draws.copy_from_slice(fixed);
@@ -276,14 +363,29 @@ impl<'a> OutcomeCursor<'a> {
                     let debit = value
                         .checked_add(self.fees[source])
                         .ok_or(FundingSearchError::Overflow)?;
-                    let increment = u128::from(debit.max(prior[source]))
-                        - u128::from(self.fees[source].max(prior[source]));
-                    let exposure = self.exposure[self.depth]
+                    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the increment and
+                    // the exposure are U256 token amounts (D1). The debit is at least the fee, so
+                    // the checked increment is unreachable. The exposure is exact: None means that
+                    // it exceeds U256::MAX, which exceeds the limit. The u128 sum could not
+                    // overflow.
+                    // let increment = u128::from(debit.max(prior[source]))
+                    //     - u128::from(self.fees[source].max(prior[source]));
+                    // let exposure = self.exposure[self.depth]
+                    //     .checked_add(increment)
+                    //     .ok_or(FundingSearchError::Overflow)?;
+                    // if exposure > problem.exposure_limit {
+                    //     continue;
+                    // }
+                    let increment = debit
+                        .max(prior[source])
+                        .checked_sub(self.fees[source].max(prior[source]))
+                        .ok_or(FundingSearchError::InvalidResult)?;
+                    let Some(exposure) = self.exposure[self.depth]
                         .checked_add(increment)
-                        .ok_or(FundingSearchError::Overflow)?;
-                    if exposure > problem.exposure_limit {
+                        .filter(|total| *total <= problem.exposure_limit)
+                    else {
                         continue;
-                    }
+                    };
                     self.draws[source] = value;
                     self.chosen[self.depth] = choice;
                     self.remaining[choice] -= 1;
@@ -340,7 +442,9 @@ pub(super) fn solve_funding_family_slice(
     if problem.resource_cursor >= n || problem.fee_cursor >= n {
         return Err(FundingSearchError::InvalidPriorityCursor.into());
     }
-    let zero = vector(n, 0_u64)?;
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the zero draws are U256 token
+    // amounts (D1). It was: `let zero = vector(n, 0_u64)?;`
+    let zero = vector(n, U256::ZERO)?;
     for ((outcome, constraint), forced) in problem
         .outcomes
         .iter()
@@ -377,8 +481,13 @@ pub(super) fn solve_funding_family_slice(
         {
             return Err(FundingSearchError::InvalidResult.into());
         }
-        let sum = |items: &[u64]| {
-            items.iter().try_fold(0_u64, |total, value| {
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the sum of U256 token amounts
+        // (D1). The two sums are compared with each other, so they keep Overflow, which now fires
+        // above U256::MAX (D15). It was: `let sum = |items: &[u64]| {`
+        let sum = |items: &[U256]| {
+            // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the sum of U256 token
+            // amounts (D1). It was: `items.iter().try_fold(0_u64, |total, value| {`
+            items.iter().try_fold(U256::ZERO, |total, value| {
                 total
                     .checked_add(*value)
                     .ok_or(FundingSearchError::Overflow)
@@ -402,7 +511,9 @@ pub(super) fn solve_funding_family_slice(
         Vec::new(),
     )?;
     for row in draws.iter_mut().chain(&mut fees).chain(&mut holds) {
-        *row = vector(n, 0_u64)?;
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the draws, the fees and the
+        // holds are U256 token amounts (D1). It was: `*row = vector(n, 0_u64)?;`
+        *row = vector(n, U256::ZERO)?;
     }
     let mut depth = 0;
     while depth < k {

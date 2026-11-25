@@ -48,6 +48,8 @@ fn normalizer_context_preserves_each_authenticated_envelope_identity() {
     }
 }
 
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the offer signs the U256 price 2
+// over the V3 funding of `standard_offered_funding` (it was `funding(10, 3, 30), 10, 2`).
 #[test]
 fn funded_normalizer_context_separates_signers_from_policy_members() {
     use crate::rhoapi::expr::ExprInstance;
@@ -55,7 +57,8 @@ fn funded_normalizer_context_separates_signers_from_policy_members() {
 
     for count in [1, 2, 3, 8, 9, 33, 65] {
         let signed = threshold_envelope(
-            OfferedFundedDeploy::new(body(), funding(10, 3, 30), 10, 2, limits()).unwrap(),
+            OfferedFundedDeploy::new(body(), standard_offered_funding(), 10, amount(2), limits())
+                .unwrap(),
             count,
         );
         let envelope = DeployEnvelope::from_proto(
@@ -83,23 +86,27 @@ fn funded_normalizer_context_separates_signers_from_policy_members() {
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(64))]
 
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the price ranges over the full
+    // U256 width (it was `0_i64..=i64::MAX`), a changed price flips its lowest bit (it was
+    // `price ^ 1`), and the funding is the V3 intent of `standard_offered_funding` (it was
+    // `funding(10, 3, 30)`).
     #[test]
     fn changed_funding_terms_change_deploy_context_not_signer_authority(
         limit in 0_i64..=i64::MAX,
-        price in 0_i64..=i64::MAX,
+        price in any::<[u8; 32]>().prop_map(U256::from_be_bytes),
         change_limit in any::<bool>(),
     ) {
         use crate::rust::normalizer_env::normalizer_env_from_envelope;
         let make = |limit, price| {
             let signed = Cosigned::create_single_envelope(
-                OfferedFundedDeploy::new(body(), funding(10, 3, 30), limit, price, limits()).unwrap(),
+                OfferedFundedDeploy::new(body(), standard_offered_funding(), limit, price, limits()).unwrap(),
                 Box::new(Secp256k1),
                 PrivateKey::from_bytes(&[1; 32]),
             ).unwrap();
             DeployEnvelope::from_proto(OfferedFundedDeploy::to_proto(&signed).unwrap(), envelope_limits()).unwrap()
         };
         let first = make(limit, price);
-        let second = if change_limit { make(limit ^ 1, price) } else { make(limit, price ^ 1) };
+        let second = if change_limit { make(limit ^ 1, price) } else { make(limit, low_bit_flipped(price)) };
         let mut first_env = normalizer_env_from_envelope(&first).unwrap();
         let mut second_env = normalizer_env_from_envelope(&second).unwrap();
         prop_assert_ne!(first_env.remove("rho:system:deployId"), second_env.remove("rho:system:deployId"));
@@ -108,12 +115,15 @@ proptest! {
     }
 }
 
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the offer signs the U256 price 1 over
+// the V3 funding of `standard_offered_funding` (it was `funding(10, 3, 30), 10, 1`).
 fn variants() -> Vec<(DeployEnvelopeFormat, DeployDataProto)> {
     let key = PrivateKey::from_bytes(&[1; 32]);
     let legacy = Signed::create(body(), Box::new(Secp256k1), key.clone()).unwrap();
     let plain = Cosigned::create_single_envelope(body(), Box::new(Secp256k1), key.clone()).unwrap();
     let offered = Cosigned::create_single_envelope(
-        OfferedFundedDeploy::new(body(), funding(10, 3, 30), 10, 1, limits()).unwrap(),
+        OfferedFundedDeploy::new(body(), standard_offered_funding(), 10, U256::ONE, limits())
+            .unwrap(),
         Box::new(Secp256k1),
         key,
     )
@@ -400,6 +410,45 @@ fn stored(schema: u32, format: Option<u32>, wire: Vec<u8>) -> StoredDeployEnvelo
     bincode::deserialize(&bincode::serialize(&(schema, format, wire)).unwrap()).unwrap()
 }
 
+// Added by the dev merge of 2026-11-18 (DR-138 item 22): the retired offered authorization
+// 0x0006_0003, which signed an 8-byte price, is refused with a message that names its
+// replacement, by the format dispatch, the envelope decoder and the offered submission decoder
+// (decision 4).
+#[test]
+fn retired_offered_version_is_refused_with_an_explicit_message() {
+    let message = "offered-funded authorization 0x0006_0003 is retired; sign 0x0006_0004 (uint256 \
+                   phloPrice)"
+        .to_string();
+    assert_eq!(
+        DeployEnvelopeFormat::from_authorization_version(Some(
+            RETIRED_OFFERED_FUNDED_DEPLOY_AUTHORIZATION_VERSION
+        )),
+        Err(message.clone())
+    );
+    let mut proto = OfferedFundedDeploy::to_proto(
+        &Cosigned::create_single_envelope(
+            OfferedFundedDeploy::new(body(), standard_offered_funding(), 10, amount(2), limits())
+                .unwrap(),
+            Box::new(Secp256k1),
+            PrivateKey::from_bytes(&[1; 32]),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    proto.authorization_v61.as_mut().unwrap().format_version =
+        RETIRED_OFFERED_FUNDED_DEPLOY_AUTHORIZATION_VERSION;
+    assert_eq!(
+        DeployEnvelope::from_proto(proto.clone(), envelope_limits()).map(|_| ()),
+        Err(message.clone())
+    );
+    assert_eq!(
+        DeployEnvelope::decode_offered_submission(proto).map(|_| ()),
+        Err(message)
+    );
+}
+
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the offered version 0x0006_0004 joins
+// the versions that a record of another format must refuse.
 #[test]
 fn records_reject_schema_format_identity_and_canonical_wire_substitution() {
     for (format, proto) in variants() {
@@ -416,6 +465,7 @@ fn records_reject_schema_format_identity_and_canonical_wire_substitution() {
             Some(0x60001),
             Some(0x60002),
             Some(0x60003),
+            Some(0x60004),
             Some(u32::MAX),
         ] {
             if version != format.authorization_version() {
@@ -445,19 +495,32 @@ fn records_reject_schema_format_identity_and_canonical_wire_substitution() {
 
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(64))]
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the offered version is 0x0006_0004
+    // and 0x0006_0003 is retired, so the envelope decodes only 0x60004 and the dispatch accepts
+    // 0x60001, 0x60002 and 0x60004. The offer signs the U256 price 1 over the V3 funding of
+    // `standard_offered_funding`. The body was:
+    // fn exact_format_dispatch_has_no_unknown_version_fallback(version in any::<u32>()) {
+    //     let mut proto = OfferedFundedDeploy::to_proto(&absent_first(
+    //         OfferedFundedDeploy::new(body(),funding(10,3,30),10,1,limits()).unwrap())).unwrap();
+    //     proto.authorization_v61.as_mut().unwrap().format_version = version;
+    //     prop_assert_eq!(DeployEnvelope::from_proto(proto,envelope_limits()).is_ok(), version == 0x60003);
+    //     prop_assert_eq!(DeployEnvelopeFormat::from_authorization_version(Some(version)).is_ok(), matches!(version,0x60001..=0x60003));
+    // }
     #[test]
     fn exact_format_dispatch_has_no_unknown_version_fallback(version in any::<u32>()) {
         let mut proto = OfferedFundedDeploy::to_proto(&absent_first(
-            OfferedFundedDeploy::new(body(),funding(10,3,30),10,1,limits()).unwrap())).unwrap();
+            OfferedFundedDeploy::new(body(),standard_offered_funding(),10,U256::ONE,limits()).unwrap())).unwrap();
         proto.authorization_v61.as_mut().unwrap().format_version = version;
-        prop_assert_eq!(DeployEnvelope::from_proto(proto,envelope_limits()).is_ok(), version == 0x60003);
-        prop_assert_eq!(DeployEnvelopeFormat::from_authorization_version(Some(version)).is_ok(), matches!(version,0x60001..=0x60003));
+        prop_assert_eq!(DeployEnvelope::from_proto(proto,envelope_limits()).is_ok(), version == 0x60004);
+        prop_assert_eq!(DeployEnvelopeFormat::from_authorization_version(Some(version)).is_ok(), matches!(version,0x60001|0x60002|0x60004));
     }
 }
 
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(32))]
 
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the offer signs the U256 price 2
+    // over the V3 funding of `standard_offered_funding` (it was `funding(10, 3, 30), 10, 2`).
     #[test]
     fn offered_parameters_are_authenticated_and_reach_the_normalizer(value in any::<i64>()) {
         use crate::rust::deploy_parameters::{DeployParameter, RholangValue};
@@ -469,7 +532,7 @@ proptest! {
                 value: RholangValue::Int(value),
             }];
             let signed = Cosigned::create_single_envelope(
-                OfferedFundedDeploy::new(data, funding(10, 3, 30), 10, 2, limits()).unwrap(),
+                OfferedFundedDeploy::new(data, standard_offered_funding(), 10, amount(2), limits()).unwrap(),
                 Box::new(Secp256k1),
                 PrivateKey::from_bytes(&[1; 32]),
             ).unwrap();

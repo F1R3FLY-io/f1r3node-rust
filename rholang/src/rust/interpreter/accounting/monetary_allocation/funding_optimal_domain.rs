@@ -1,3 +1,6 @@
+// Added by the dev merge of 2026-11-18 (DR-138 item 22): dev's token amount.
+use shared::rust::u256::U256;
+
 use super::funding_feasibility::filled_vec;
 use super::{
     check_funding_minimax_certificate, FundingAssignmentTotals, FundingBoxProblem,
@@ -6,9 +9,14 @@ use super::{
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FundingOptimalDomain {
-    lower: Vec<u64>,
-    upper: Vec<u64>,
-    obligations: Vec<u64>,
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the bounds and the obligations are
+    // U256 token amounts (D1).
+    // lower: Vec<u64>,
+    // upper: Vec<u64>,
+    // obligations: Vec<u64>,
+    lower: Vec<U256>,
+    upper: Vec<U256>,
+    obligations: Vec<U256>,
     eligible: Vec<Vec<bool>>,
 }
 
@@ -24,7 +32,9 @@ impl FundingOptimalDomain {
 
     pub(super) fn check_assignment(
         &self,
-        assignment: &[Vec<u64>],
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the assignment cells are U256
+        // token amounts (D1). It was: `assignment: &[Vec<u64>],`
+        assignment: &[Vec<U256>],
         limits: FundingSearchLimits,
     ) -> Result<FundingAssignmentTotals, FundingSearchError> {
         let problem = FundingMinimaxProblem {
@@ -47,7 +57,9 @@ impl FundingOptimalDomain {
 
 pub fn derive_funding_optimal_domain(
     problem: FundingMinimaxProblem<'_>,
-    assignment: &[Vec<u64>],
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the assignment cells are U256 token
+    // amounts (D1). It was: `assignment: &[Vec<u64>],`
+    assignment: &[Vec<U256>],
     cuts: &[FundingExcessCut],
     limits: FundingSearchLimits,
 ) -> Result<FundingOptimalDomain, FundingSearchError> {
@@ -57,9 +69,14 @@ pub fn derive_funding_optimal_domain(
     let sources = problem.capacities.len();
     let obligations = problem.obligations.len();
     let mut domain = FundingOptimalDomain {
-        lower: filled_vec(sources, 0_u64)?,
-        upper: filled_vec(sources, 0_u64)?,
-        obligations: filled_vec(obligations, 0_u64)?,
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the bounds and the obligations
+        // are U256 token amounts (D1).
+        // lower: filled_vec(sources, 0_u64)?,
+        // upper: filled_vec(sources, 0_u64)?,
+        // obligations: filled_vec(obligations, 0_u64)?,
+        lower: filled_vec(sources, U256::ZERO)?,
+        upper: filled_vec(sources, U256::ZERO)?,
+        obligations: filled_vec(obligations, U256::ZERO)?,
         eligible: filled_vec(sources, Vec::new())?,
     };
     domain.upper.copy_from_slice(problem.capacities);

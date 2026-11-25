@@ -3,6 +3,7 @@ use crypto::rust::signatures::secp256k1::Secp256k1;
 use crypto::rust::signatures::signed::Signed;
 use models::rust::casper::protocol::casper_message::DeployData;
 use prost::Message;
+use shared::rust::token_amount::TokenAmount;
 
 #[test]
 fn legacy_casper_accepts_legacy_wire_and_rejects_cost_authorization() {
@@ -10,7 +11,7 @@ fn legacy_casper_accepts_legacy_wire_and_rejects_cost_authorization() {
         parameters: Vec::new(),
         term: "Nil".to_string(),
         time_stamp: 1,
-        phlo_price: 1,
+        phlo_price: TokenAmount::from(1u64),
         phlo_limit: 100,
         valid_after_block_number: 0,
         shard_id: "root".to_string(),

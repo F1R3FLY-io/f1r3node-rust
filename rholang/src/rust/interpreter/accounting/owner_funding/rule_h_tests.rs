@@ -48,14 +48,19 @@ fn unit() -> CostSignature {
 fn holder(byte: u8, price: u64) -> RegionOwner {
     RegionOwner {
         signature: ground(byte),
-        price,
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): a region owner's price is a U256
+        // token amount (D1); the helper keeps its u64 price and widens it.
+        // price,
+        price: U256::from_u64(price),
     }
 }
 
 fn caller_of(owner: &RegionOwner) -> CostCaller {
     CostCaller {
         signature: Some(owner.signature.clone()),
-        price: owner.price,
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): a caller price is stored as 32
+        // big-endian bytes (D4). It was: `price: owner.price,`
+        price: stored_price_bytes(owner.price),
     }
 }
 
@@ -157,7 +162,10 @@ fn held_of(spans: &[(u32, u32, RegionOwner)]) -> HeldMap {
     held
 }
 
-fn region(signature: &CostSignature, id: &[u8], price: u64) -> CostRegion {
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the region price is a U256 token amount
+// (D1), so the helper takes a U256 price, and its callers widen their literal prices.
+// fn region(signature: &CostSignature, id: &[u8], price: u64) -> CostRegion {
+fn region(signature: &CostSignature, id: &[u8], price: U256) -> CostRegion {
     priced_cost_region(signature, id, 0, price).expect("a region")
 }
 
@@ -166,7 +174,9 @@ fn recording(id: u8, caller: Option<CostCaller>) -> CostRegion {
     CostRegion {
         instance_id: vec![id; 32],
         signature: Some(unit()),
-        price: 0,
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): token amounts are U256 (D1), so
+        // the literal amounts widen. It was: `price: 0,`
+        price: stored_price_bytes(U256::ZERO),
         caller,
     }
 }
@@ -248,7 +258,9 @@ proptest! {
 fn a_datum_holder_reads_the_first_recorded_caller_then_the_signer() {
     let (first, second) = (holder(1, 5), holder(2, 6));
     let first_caller = sealed(vec![
-        region(&ground(9), b"s", 4),
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the region helper takes a U256
+        // price (D1), so the literal price widens. It was: `region(&ground(9), b"s", 4),`
+        region(&ground(9), b"s", U256::from_u64(4)),
         recording(1, Some(caller_of(&first))),
         recording(2, Some(caller_of(&second))),
     ]);
@@ -266,9 +278,15 @@ fn a_datum_holder_reads_the_first_recorded_caller_then_the_signer() {
         "a Unit sentinel stops the search"
     );
     let signer = sealed(vec![
-        region(&ground(1), b"a", 9),
-        region(&ground(2), b"b", 4),
-        region(&unit(), b"u", 0),
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the region helper takes a U256
+        // price (D1), so the literal price widens. It was: `region(&ground(1), b"a", 9),`
+        region(&ground(1), b"a", U256::from_u64(9)),
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the region helper takes a U256
+        // price (D1), so the literal price widens. It was: `region(&ground(2), b"b", 4),`
+        region(&ground(2), b"b", U256::from_u64(4)),
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the region helper takes a U256
+        // price (D1), so the literal price widens. It was: `region(&unit(), b"u", 0),`
+        region(&unit(), b"u", U256::ZERO),
     ]);
     let compound = sort_signature(&CostSignature {
         value: Some(CostSignatureValue::Compound(CostSignatureCompound {
@@ -280,11 +298,16 @@ fn a_datum_holder_reads_the_first_recorded_caller_then_the_signer() {
         datum_holder(&signer).expect("a seal"),
         Some(RegionOwner {
             signature: compound,
-            price: 4
+            // Changed by the dev merge of 2026-11-18 (DR-138 item 22): token amounts are U256 (D1),
+            // so the literal amounts widen. It was: `price: 4`
+            price: U256::from_u64(4)
         }),
         "the signer at the minimum price"
     );
-    let free = sealed(vec![region(&ground(1), b"a", 0)]);
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the region helper takes a U256 price
+    // (D1), so the literal price widens. It was: `let free = sealed(vec![region(&ground(1), b"a",
+    // 0)]);`
+    let free = sealed(vec![region(&ground(1), b"a", U256::ZERO)]);
     assert_eq!(datum_holder(&free).expect("a seal"), None, "price 0 (T13)");
     let free_caller = sealed(vec![recording(1, Some(caller_of(&holder(1, 0))))]);
     assert_eq!(
@@ -292,7 +315,10 @@ fn a_datum_holder_reads_the_first_recorded_caller_then_the_signer() {
         None,
         "price 0 (T13)"
     );
-    let system = sealed(vec![region(&unit(), b"u", 0), recording(1, None)]);
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the region helper takes a U256 price
+    // (D1), so the literal price widens. It was: `let system = sealed(vec![region(&unit(), b"u",
+    // 0), recording(1, None)]);`
+    let system = sealed(vec![region(&unit(), b"u", U256::ZERO), recording(1, None)]);
     assert_eq!(datum_holder(&system).expect("a seal"), None);
 }
 
@@ -362,7 +388,10 @@ fn oracle_caller(seal: Option<&CostAuthority>, data: &[ListParWithRandom]) -> Op
             let signature = caller.signature.clone()?;
             (!is_unit_cost_signature(&signature)).then_some(RegionOwner {
                 signature,
-                price: caller.price,
+                // Changed by the dev merge of 2026-11-18 (DR-138 item 22): a caller price is stored
+                // as 32 big-endian bytes (D4), and the oracle decodes it; the generated callers
+                // store valid prices. It was: `price: caller.price,`
+                price: stored_price(&caller.price).expect("a 32-byte caller price"),
             })
         });
         recorded.into_iter().for_each(&mut add);
@@ -494,6 +523,10 @@ fn code_free_oracle(par: &Par) -> bool {
                 | ExprInstance::GUint16(_)
                 | ExprInstance::GUint8(_),
             ) => true,
+            // Added by the dev merge of 2026-11-18 (DR-138, P-EAPP).
+            Some(
+                ExprInstance::ELambdaBody(_) | ExprInstance::EAppBody(_) | ExprInstance::EPiBody(_),
+            ) => false,
             _ => false,
         })
 }
@@ -833,18 +866,31 @@ impl OracleScope<'_> {
     /// signature, at the minimum price of their holders.
     fn check_held_terms(&self, par: &Par, frames: &[OracleFrame]) -> Result<(), String> {
         for term in &par.cost_signed_terms {
-            let Some(price) = term.held_price else {
+            // Changed by the dev merge of 2026-11-18 (DR-138 item 22): a held price is stored as 32
+            // big-endian bytes (D4), so the oracle borrows the bytes and decodes them; the lowest
+            // use price is a U256 token amount (D1).
+            // let Some(price) = term.held_price else {
+            //     if let Some(body) = term.body.as_ref() {
+            //         self.check_held_terms(body, frames)?;
+            //     }
+            //     continue;
+            // };
+            let Some(price) = term.held_price.as_ref() else {
                 if let Some(body) = term.body.as_ref() {
                     self.check_held_terms(body, frames)?;
                 }
                 continue;
             };
+            let price = stored_price(price).map_err(|_| "a held price that is not 32 bytes")?;
             let body = term.body.as_ref().ok_or("a held term without a body")?;
             let signature = term
                 .signature
                 .as_ref()
                 .ok_or("a held term without a signature")?;
-            let mut lowest = u64::MAX;
+            // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the lowest use price is a
+            // U256 token amount (D1), and the U256 maximum sets no bound. It was: `let mut lowest =
+            // u64::MAX;`
+            let mut lowest = U256::MAX;
             for expr in &body.exprs {
                 let (holder, _) = self
                     .use_holder(expr, frames)
@@ -1024,7 +1070,11 @@ fn arb_body_with(held_terms: bool) -> impl Strategy<Value = Par> {
                 cost_signed_terms: vec![CostSignedTerm {
                     body: Some(body),
                     signature: Some(ground(7)),
-                    held_price: (held && held_terms).then_some(3),
+                    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): token amounts are
+                    // U256 (D1), so the literal amounts widen. It was: `held_price: (held &&
+                    // held_terms).then_some(3),`
+                    held_price: (held && held_terms)
+                        .then_some(stored_price_bytes(U256::from_u64(3))),
                 }],
                 ..Default::default()
             }),
@@ -1268,7 +1318,10 @@ fn record_text(record: &SendRecord) -> String {
         SendRecord::Caller(caller) if caller == &unit_sentinel() => "sentinel".to_owned(),
         SendRecord::Caller(caller) => format!("caller {:?}", RegionOwner {
             signature: caller.signature.clone().expect("a caller signature"),
-            price: caller.price,
+            // Changed by the dev merge of 2026-11-18 (DR-138 item 22): a caller price is stored as
+            // 32 big-endian bytes (D4), and the oracle decodes it; the generated callers store
+            // valid prices. It was: `price: caller.price,`
+            price: stored_price(&caller.price).expect("a 32-byte caller price"),
         }),
         SendRecord::Residue(Some(owner)) => format!("residue {owner:?}"),
         SendRecord::Residue(None) => "residue none".to_owned(),
@@ -1411,7 +1464,10 @@ fn held_signed(signature: Option<CostSignature>, held_price: Option<u64>) -> Cos
     CostSignedTerm {
         body: Some(code(1)),
         signature,
-        held_price,
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): a held price is stored as 32
+        // big-endian bytes (D4); the helper keeps its u64 price and stores it.
+        // held_price,
+        held_price: held_price.map(|price| stored_price_bytes(U256::from_u64(price))),
     }
 }
 

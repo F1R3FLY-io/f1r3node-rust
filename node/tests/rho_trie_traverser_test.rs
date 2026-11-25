@@ -157,6 +157,9 @@ new
                 )
                 .expect("the read term compiles"),
                 &check2_root_bytes,
+                // Changed by the dev merge of 2026-11-18 (DR-138): dev added only the
+                // deploy-parameters argument to the exploratory deploy that DR-134
+                // replaced; the strict read takes no parameters.
             )
             .await
             .expect("Failed to play exploratory deploy");

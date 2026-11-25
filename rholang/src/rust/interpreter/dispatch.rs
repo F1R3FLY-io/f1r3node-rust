@@ -42,6 +42,16 @@ pub enum DispatchType {
 }
 
 impl RholangAndScalaDispatcher {
+    // Changed by the dev merge of 2026-11-18 (DR-138): the branch's cell holds
+    // the shared `ReducerCore`, so dev's accessor returns that core.
+    // pub(super) fn reducer(&self) -> Result<Arc<DebruijnInterpreter>, InterpreterError> {
+    pub(super) fn reducer(&self) -> Result<Arc<ReducerCore>, InterpreterError> {
+        self.reducer
+            .get()
+            .and_then(|weak| weak.upgrade())
+            .ok_or_else(|| InterpreterError::BugFoundError("Reducer not initialized".to_string()))
+    }
+
     pub async fn dispatch(
         &self,
         continuation: TaggedContinuation,
@@ -65,13 +75,7 @@ impl RholangAndScalaDispatcher {
                             .map(|p| Blake2b512Random::from_bytes(&p.random_state)),
                     );
 
-                    let reducer = self
-                        .reducer
-                        .get()
-                        .and_then(|weak| weak.upgrade())
-                        .ok_or_else(|| {
-                            InterpreterError::BugFoundError("Reducer not initialized".to_string())
-                        })?;
+                    let reducer = self.reducer()?;
                     let body = unwrap_option_safe(par_with_rand.body)?;
                     let merged_rand = Blake2b512Random::merge(randoms);
                     // Added by G3 (DR-135): the body runs for the owner of its

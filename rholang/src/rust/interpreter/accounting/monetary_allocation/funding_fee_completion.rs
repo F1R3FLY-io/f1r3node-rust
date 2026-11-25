@@ -1,10 +1,17 @@
 use std::num::NonZeroUsize;
 
+// Added by the dev merge of 2026-11-18 (DR-138 item 22): dev's token amount.
+use shared::rust::u256::U256;
+
 use super::{FundingAssignmentError, FundingSearchError};
 
 pub fn can_complete_unit_fee(
-    capacities: &[u64],
-    resource_draws: &[u64],
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the capacities and the resource
+    // draws are U256 token amounts (D1).
+    // capacities: &[u64],
+    // resource_draws: &[u64],
+    capacities: &[U256],
+    resource_draws: &[U256],
     fee_eligible: &[bool],
     source_cap: NonZeroUsize,
 ) -> Result<bool, FundingSearchError> {

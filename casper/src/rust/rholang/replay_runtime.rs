@@ -124,8 +124,13 @@ pub fn verify_offered_replay_completion(
     settlement_events: &[Event],
     final_root: &[u8],
     wallet_receipt: &[u8],
-    resource_rev: u128,
-    fee_rev: u128,
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the REV amounts are U256 token
+    // amounts, as the cost evidence carries them (M8). They were:
+    // resource_rev: u128,
+    // fee_rev: u128,
+    // ) -> Result<(), CasperError> {
+    resource_rev: shared::rust::u256::U256,
+    fee_rev: shared::rust::u256::U256,
 ) -> Result<(), CasperError> {
     let evidence = processed
         .evidence(offered_funded_v6_limits().evidence)
@@ -510,6 +515,10 @@ impl ReplayRuntimeOps {
         Ok(channels_data)
     }
 
+    // The dev merge of 2026-11-18 (DR-138) keeps the legacy pre-charge replay
+    // deleted (DR-134, class d). dev added `validate_amounts` to it; the offered
+    // decode refuses a REV ceiling above 2^256-1 (DR-138 item 22, D8), which
+    // covers that check. It cited the retired `offered_phlo_price` bound.
     async fn process_deploy_without_cost_accounting(
         &mut self,
         processed_deploy: &ProcessedDeploy,
@@ -633,20 +642,14 @@ impl ReplayRuntimeOps {
 
         match system_deploy {
             SystemDeployData::Slash {
-                invalid_block_hash,
+                evidence,
                 issuer_public_key,
-                target_activation_epoch,
             } => {
-                let mut slash_deploy = SlashDeploy {
-                    invalid_block_hash: invalid_block_hash.clone(),
-                    pk: issuer_public_key.clone(),
-                    target_activation_epoch: *target_activation_epoch,
-                    initial_rand: system_deploy_util::generate_slash_deploy_random_seed(
-                        block_data.sender.bytes.clone(),
-                        block_data.seq_num,
-                        invalid_block_hash,
-                    ),
-                };
+                let mut slash_deploy = SlashDeploy::new(
+                    (**evidence).clone(),
+                    issuer_public_key.clone(),
+                    block_data.seq_num,
+                );
 
                 self.rig_system_deploy(processed_system_deploy).await?;
                 let (_, eval_result) = self

@@ -92,8 +92,15 @@ async fn state_hash_after_fixed_rholang_term_execution_should_be_hash_fixed_with
     // let expected_hash = Blake2b256Hash::from_hex(
     //     "b1995ca995a2b700303559675f1a6f07232972285ed0b2657ea1f0e48681f745",
     // );
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): every stored price has exactly 32
+    // bytes (D4). The bincode that RSpace hashes holds a 32-byte vector (40 bytes with its length)
+    // for each stored price in place of a u64 (8 bytes), so the root changes (measured on
+    // 2026-11-24).
+    // let expected_hash = Blake2b256Hash::from_hex(
+    //     "3ced75535459db0d9988001cfb88272c22112f901faa2c218cda20374eed4e42",
+    // );
     let expected_hash = Blake2b256Hash::from_hex(
-        "3ced75535459db0d9988001cfb88272c22112f901faa2c218cda20374eed4e42",
+        "3859b783e23c4e57005ab767a17c91bfd74075a80a2825268db49d002adbfffa",
     );
 
     assert_eq!(expected_hash, checkpoint.root);

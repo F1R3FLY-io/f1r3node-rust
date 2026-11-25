@@ -14,6 +14,9 @@ use rspace_plus_plus::rspace::shared::key_value_store_manager::KeyValueStoreMana
 use super::stack_safety_tests::{arb_program, render};
 use super::tests::schedule;
 use super::*;
+// Added by the dev merge of 2026-11-18 (DR-138 item 22): the region at the zero price. Its copy
+// with an empty price is the base of the 32-byte price check.
+use crate::rust::interpreter::accounting::authority::cost_region;
 use crate::rust::interpreter::accounting::authority::{
     cost_signature_to_sig, AuthorityByteEventKind,
 };
@@ -24,6 +27,9 @@ use crate::rust::interpreter::accounting::native_phlo_rules::{
 use crate::rust::interpreter::accounting::phlo_controls::{
     check_phlo_controls, PhloScheduleBinding, SignedPhloControls,
 };
+// Added by the dev merge of 2026-11-18 (DR-138 item 22): narrows the small schedule price of the
+// tests.
+use crate::rust::interpreter::accounting::test_support::small_amount;
 use crate::rust::interpreter::accounting::NativeRuntimeConfig;
 use crate::rust::interpreter::compiler::compiler::Compiler;
 use crate::rust::interpreter::interpreter::EvaluateResult;
@@ -38,7 +44,10 @@ fn runtime_funding() -> Sig { Sig::Ground(vec![4, 4, 4, 4]) }
 /// Added by G3 (DR-135): the schedule of the tests at `price`.
 fn priced_schedule(price: u64) -> PhloScheduleV1<'static> {
     let mut descriptor = schedule(WEIGHTS);
-    descriptor.actual_price = price;
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the schedule price is a U256 token
+    // amount (D1); the helper keeps its u64 test price and widens it. It was:
+    // `descriptor.actual_price = price;`
+    descriptor.actual_price = U256::from_u64(price);
     descriptor
 }
 
@@ -64,8 +73,13 @@ fn priced_native_config(price: u64) -> NativeRuntimeConfig {
     let owner_ceilings = [descriptor.actual_price];
     let controls = check_phlo_controls(
         selected.environment,
-        0,
-        u64::MAX,
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the minimum price and the
+        // machine maximum are U256 token amounts: zero and the U256 maximum (C2). The u64 limit of
+        // `priced_limit` stays below the old u64 maximum, so it also fits the U256 maximum.
+        // 0,
+        // u64::MAX,
+        U256::ZERO,
+        U256::MAX,
         SignedPhloControls {
             // Changed by G3 (DR-135): the limit at the price.
             // limit: LIMIT,
@@ -135,7 +149,16 @@ async fn fresh_runtime() -> RhoRuntimeImpl {
 /// further checks.
 async fn assert_measured_within_estimate(source: &str, seed: &[u8]) -> Option<CostEstimate> {
     // Added by G3 (DR-135): the check at the price of the schedule.
-    assert_measured_within_priced_estimate(source, seed, schedule(WEIGHTS).actual_price).await
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the schedule price is a U256 token
+    // amount (D1); the test narrows the small schedule price to the u64 price of its helpers. It
+    // was: `assert_measured_within_priced_estimate(source, seed,
+    // schedule(WEIGHTS).actual_price).await`
+    assert_measured_within_priced_estimate(
+        source,
+        seed,
+        small_amount(schedule(WEIGHTS).actual_price),
+    )
+    .await
 }
 
 // Changed by G3 (DR-135): the estimate and the run take one price, which
@@ -284,6 +307,10 @@ proptest! {
     /// region at that price, so a complete estimate still bounds every
     /// measured quantity. The prices cover each varint length from zero bytes
     /// (price 0, which prost omits) to six bytes.
+    ///
+    /// Changed by the dev merge of 2026-11-18 (DR-138 item 22): every region
+    /// stores its price as 32 bytes (D4), so the seal grows by the same 34
+    /// bytes at every price. The prices still cover the old varint lengths.
     #[test]
     fn the_estimate_still_bounds_measured_bytes(
         program in arb_program(true),
@@ -308,18 +335,50 @@ proptest! {
     }
 }
 
-/// Added by G3 (DR-135): the price property is not vacuous. A priced region
-/// is longer than an unpriced one, and the named programs keep a complete
-/// estimate that bounds their measurement at a six-byte price.
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): every region stores its price as 32
+// bytes (D4), so a priced region and an unpriced region have the same length, and the test name no
+// longer says that a priced region is longer. The non-vacuity check is now that the 32 price bytes
+// are in the region's length: a field tag, a length byte and 32 bytes over a region without a
+// price. The prices are U256 token amounts (D1).
+// /// Added by G3 (DR-135): the price property is not vacuous. A priced region
+// /// is longer than an unpriced one, and the named programs keep a complete
+// /// estimate that bounds their measurement at a six-byte price.
+// #[test]
+// fn a_priced_region_is_longer_and_still_bounded() {
+//     let signature = sig_to_cost_signature(&runtime_funding()).expect("a ground funding signature");
+//     let unpriced = region_field_bytes(&signature, 0, 0).expect("a sized region");
+//     let priced = region_field_bytes(&signature, 0, 1 << 35).expect("a sized region");
+//     assert_eq!(
+//         priced,
+//         unpriced + 1 + 6,
+//         "a field tag and a six-byte varint"
+//     );
+/// Added by G3 (DR-135): the price property is not vacuous. Each region holds
+/// the 32 bytes of its price, at price 0 too, and the named programs keep a
+/// complete estimate that bounds their measurement at a large price.
 #[test]
-fn a_priced_region_is_longer_and_still_bounded() {
+fn a_priced_region_holds_32_price_bytes_and_is_still_bounded() {
     let signature = sig_to_cost_signature(&runtime_funding()).expect("a ground funding signature");
-    let unpriced = region_field_bytes(&signature, 0, 0).expect("a sized region");
-    let priced = region_field_bytes(&signature, 0, 1 << 35).expect("a sized region");
+    let unpriced = region_field_bytes(&signature, 0, U256::ZERO).expect("a sized region");
+    let priced =
+        region_field_bytes(&signature, 0, U256::from_u64(1 << 35)).expect("a sized region");
+    let largest = region_field_bytes(&signature, 0, U256::MAX).expect("a sized region");
+    assert_eq!(priced, unpriced, "every price is 32 bytes");
+    assert_eq!(largest, unpriced, "every price is 32 bytes");
+    let zero = cost_region(&signature, &[0; 32], 0).expect("a region");
+    let bare = models::rhoapi::CostRegion {
+        price: Vec::new(),
+        ..zero.clone()
+    }
+    .encoded_len();
+    let held = priced_cost_region(&signature, &[0; 32], 0, U256::from_u64(1 << 35))
+        .expect("a region")
+        .encoded_len();
+    assert_eq!(zero.encoded_len(), held, "the zero price is 32 bytes too");
     assert_eq!(
-        priced,
-        unpriced + 1 + 6,
-        "a field tag and a six-byte varint"
+        held,
+        bare + 1 + 1 + 32,
+        "a field tag, a length byte and 32 price bytes"
     );
     block_on(async {
         for (index, source) in [

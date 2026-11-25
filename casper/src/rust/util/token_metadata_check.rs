@@ -17,7 +17,7 @@ use models::rust::block::state_hash::StateHash;
 use rholang::rust::interpreter::rho_type::{RhoNumber, RhoString};
 
 use crate::rust::errors::CasperError;
-use crate::rust::rholang::runtime::RuntimeOps;
+use crate::rust::rholang::runtime::{ConsensusParameters, RuntimeOps};
 use crate::rust::util::rholang::runtime_manager::RuntimeManager;
 
 const TOKEN_METADATA_QUERY: &str = r#"
@@ -39,6 +39,8 @@ pub async fn read_on_chain_token_metadata(
     // Changed by DR-134 (DR-66 scope map, DR-71): an internal read of token
     // metadata uses the unmetered internal read path, as the policy and
     // consensus-parameter reads do.
+    // The dev merge of 2026-11-18 (DR-138) keeps this read: dev added only the
+    // deploy-parameters argument to the exploratory deploy that DR-134 replaced.
     // let (result, _cost) = runtime_manager
     //     .play_exploratory_deploy(TOKEN_METADATA_QUERY.to_string(), post_state_hash, None)
     //     .await?;
@@ -128,8 +130,7 @@ pub async fn read_on_chain_fault_tolerance_threshold_ppm(
         })
 }
 
-/// The CANONICAL read of the on-chain consensus parameters
-/// `(max-parent-depth, deploy-lifespan, min-phlo-price)`. Same policy as the
+/// The CANONICAL read of the on-chain consensus parameters. Same policy as the
 /// protocol FTT above: validity rules fork on these values, so absent is a
 /// HARD ERROR, never a fallback to local configuration — a node running its
 /// own copies would accept blocks its peers reject (and vice versa). Safe to
@@ -138,14 +139,14 @@ pub async fn read_on_chain_fault_tolerance_threshold_ppm(
 pub async fn read_on_chain_consensus_parameters(
     runtime_manager: &RuntimeManager,
     post_state_hash: &StateHash,
-) -> Result<(i32, i64, i64), CasperError> {
+) -> Result<ConsensusParameters, CasperError> {
     runtime_manager
         .get_consensus_parameters(post_state_hash)
         .await?
         .ok_or_else(|| {
             CasperError::RuntimeError(
                 "PoS contract exposes no getConsensusParameters: max-parent-depth, \
-                 deploy-lifespan and min-phlo-price are consensus values and MUST come \
+                 deploy-lifespan, min-phlo-price and epoch-length are consensus values and MUST come \
                  from chain state; refusing to fall back to local configuration (it \
                  would diverge this node's validity verdicts from its peers')"
                     .to_string(),

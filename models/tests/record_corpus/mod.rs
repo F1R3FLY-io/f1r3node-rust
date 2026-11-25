@@ -3,8 +3,10 @@
 //! Ported from `feature/f1r3lang-mettail-only`
 //! (`e5102e945:models/tests/par_corpus/mod.rs`) to this branch's schema:
 //!
-//! - `ExprInstance` has 42 arms here, with the five numeric arms `GUint64`,
-//!   `GInt32`, `GUint32`, `GUint16` and `GUint8`.
+//! - `ExprInstance` has 45 arms here, with the five numeric arms `GUint64`,
+//!   `GInt32`, `GUint32`, `GUint16` and `GUint8`, and dev's `ELambdaBody`,
+//!   `EAppBody` and `EPiBody` (dev merge of 2026-11-18). `ConnectiveInstance`
+//!   has 20 arms.
 //! - `EPathMap` is a plain generated message (`ps`, `locally_free`,
 //!   `connective_used`, `remainder`) with derived serde. `EZipper` has no
 //!   `cursor_kind`.
@@ -32,8 +34,8 @@
 //! ```text
 //!   layer        what it covers                            check against vacuity
 //!   ──────────── ───────────────────────────────────────── ─────────────────────────
-//!   EXHAUSTIVE   one value of every ExprInstance (42),      the reached arms are
-//!                ConnectiveInstance (9) and cost signature  compared with the full
+//!   EXHAUSTIVE   one value of every ExprInstance (45),      the reached arms are
+//!                ConnectiveInstance (20) and cost signature compared with the full
 //!                (6) arm, every Par field, every root type  alphabets
 //!
 //!   EDGE         scalar extremes: i32 and i64 MIN and MAX,  each case is named
@@ -68,19 +70,20 @@ use models::rhoapi::var::{VarInstance, WildcardMsg};
 // use models::rhoapi::{
 //     BindPattern, Bundle, Connective, ConnectiveBody, CostAuthority, CostRegion, CostSignature,
 use models::rhoapi::{
-    BindPattern, Bundle, Connective, ConnectiveBody, CostAuthority, CostCaller, CostRegion,
-    CostSignature, CostSignatureCompound, CostSignedTerm, CostStack, EAnd, EDiv, EEq, EGt, EGte,
-    EList, ELt, ELte, EMap, EMatches, EMethod, EMinus, EMinusMinus, EMod, EMult, ENeg, ENeq, ENot,
-    EOr, EPathMap, EPercentPercent, EPlus, EPlusPlus, ESet, ETuple, EVar, EZipper, Expr,
-    GAuthorityId, GBigRational, GDeployId, GDeployerId, GFixedPoint, GPrincipalId, GPrivate,
-    GSysAuthToken, GUnforgeable, If, KeyValuePair, ListBindPatterns, ListParWithRandom, Match,
-    MatchCase, New, Par, ParWithRandom, Receive, ReceiveBind, Send, TaggedContinuation, Var,
-    VarRef,
+    BindPattern, Bundle, ConnFixedPointBody, Connective, ConnectiveBody, CostAuthority, CostCaller,
+    CostRegion, CostSignature, CostSignatureCompound, CostSignedTerm, CostStack, EAnd, EApp, EDiv,
+    EEq, EGt, EGte, ELambda, EList, ELt, ELte, EMap, EMatches, EMethod, EMinus, EMinusMinus, EMod,
+    EMult, ENeg, ENeq, ENot, EOr, EPathMap, EPercentPercent, EPi, EPlus, EPlusPlus, ESet, ETuple,
+    EVar, EZipper, Expr, GAuthorityId, GBigRational, GDeployId, GDeployerId, GFixedPoint,
+    GPrincipalId, GPrivate, GSysAuthToken, GUnforgeable, If, KeyValuePair, ListBindPatterns,
+    ListParWithRandom, Match, MatchCase, New, Par, ParWithRandom, Receive, ReceiveBind, Send,
+    TaggedContinuation, Var, VarRef,
 };
 use models::rust::rholang::record_decoder::{
     connective_instance_variant_index, cost_value_variant_index, expr_instance_variant_index,
 };
 use proptest::prelude::*;
+use shared::rust::u256::U256;
 
 // ---------------------------------------------------------------------------
 // Small builders
@@ -150,6 +153,11 @@ pub fn compound_signature() -> CostSignature {
     }
 }
 
+// Added by the dev merge of 2026-11-18 (DR-138 item 22): a price is stored as its 32-byte token
+// amount, so the corpus writes each price that was a u64 literal `n` as `price_bytes(n)`, and the
+// widest price is U256::MAX.
+pub fn price_bytes(value: u64) -> Vec<u8> { U256::from_u64(value).to_be_bytes().to_vec() }
+
 pub fn cost_authority() -> CostAuthority {
     CostAuthority {
         regions: vec![
@@ -157,7 +165,7 @@ pub fn cost_authority() -> CostAuthority {
                 instance_id: vec![1, 2, 3],
                 signature: Some(compound_signature()),
                 // Added by G3 (DR-135): an unpriced region without a caller.
-                price: 0,
+                price: price_bytes(0),
                 caller: None,
             },
             CostRegion {
@@ -165,10 +173,10 @@ pub fn cost_authority() -> CostAuthority {
                 signature: None,
                 // Added by G3 (DR-135): the widest price, and a caller with no
                 // signature.
-                price: u64::MAX,
+                price: U256::MAX.to_be_bytes().to_vec(),
                 caller: Some(CostCaller {
                     signature: None,
-                    price: 0,
+                    price: price_bytes(0),
                 }),
             },
             // Added by G3 (DR-135): a priced region whose caller quotes a
@@ -176,7 +184,7 @@ pub fn cost_authority() -> CostAuthority {
             CostRegion {
                 instance_id: vec![9; 32],
                 signature: Some(unit_signature()),
-                price: 3,
+                price: price_bytes(3),
                 caller: Some(quoting_caller()),
             },
         ],
@@ -185,12 +193,15 @@ pub fn cost_authority() -> CostAuthority {
 
 /// Added by G3 (DR-135): a caller whose signature quotes a `Par` with every
 /// field, at a price whose eight bytes all differ.
+/// (DR-138 item 22 corrected this text: the price has 32 bytes, all different.)
 pub fn quoting_caller() -> CostCaller {
     CostCaller {
         signature: Some(CostSignature {
             value: Some(CostValue::Quote(all_par_fields())),
         }),
-        price: 0x0102_0304_0506_0708,
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): was
+        // `price: 0x0102_0304_0506_0708,`.
+        price: (1..=32).collect(),
     }
 }
 
@@ -381,6 +392,34 @@ pub fn every_expr_instance() -> Vec<(&'static str, ExprInstance)> {
         ("GUint32", ExprInstance::GUint32(u32::MAX)),
         ("GUint16", ExprInstance::GUint16(0xBEEF)),
         ("GUint8", ExprInstance::GUint8(0xA5)),
+        (
+            "ELambdaBody",
+            ExprInstance::ELambdaBody(ELambda {
+                bind_count: i32::MIN,
+                body: a(),
+                locally_free: vec![3],
+                connective_used: true,
+            }),
+        ),
+        (
+            "EAppBody",
+            ExprInstance::EAppBody(EApp {
+                fun: a(),
+                args: vec![gint(9), gint(10)],
+                locally_free: vec![2, 1],
+                connective_used: true,
+            }),
+        ),
+        (
+            "EPiBody",
+            ExprInstance::EPiBody(EPi {
+                bind_count: i32::MAX,
+                param_types: vec![gint(11), gint(12)],
+                codomain: b(),
+                locally_free: vec![1],
+                connective_used: true,
+            }),
+        ),
     ]
 }
 
@@ -414,6 +453,22 @@ pub fn every_connective_instance() -> Vec<(&'static str, ConnectiveInstance)> {
         ("ConnString", ConnectiveInstance::ConnString(true)),
         ("ConnUri", ConnectiveInstance::ConnUri(false)),
         ("ConnByteArray", ConnectiveInstance::ConnByteArray(true)),
+        ("ConnInt32", ConnectiveInstance::ConnInt32(true)),
+        ("ConnUint64", ConnectiveInstance::ConnUint64(false)),
+        ("ConnUint32", ConnectiveInstance::ConnUint32(true)),
+        ("ConnUint16", ConnectiveInstance::ConnUint16(false)),
+        ("ConnUint8", ConnectiveInstance::ConnUint8(true)),
+        ("ConnFloat64", ConnectiveInstance::ConnFloat64(false)),
+        ("ConnFloat32", ConnectiveInstance::ConnFloat32(true)),
+        ("ConnBigInt", ConnectiveInstance::ConnBigInt(false)),
+        ("ConnBigRat", ConnectiveInstance::ConnBigRat(true)),
+        (
+            "ConnFixedPointBody",
+            ConnectiveInstance::ConnFixedPointBody(ConnFixedPointBody {
+                scale: Some(gint(24)),
+            }),
+        ),
+        ("ConnType", ConnectiveInstance::ConnType(true)),
     ]
 }
 
@@ -628,7 +683,7 @@ pub fn all_par_fields() -> Par {
                 signature: Some(unit_signature()),
                 // Added by G3 (DR-135, S3b): a held term, so the corpus holds
                 // a held price.
-                held_price: Some(25),
+                held_price: Some(price_bytes(25)),
             },
             CostSignedTerm {
                 body: None,
@@ -766,7 +821,9 @@ pub fn deep_mixed_par(depth: usize) -> Par {
                     signature: None,
                     // Added by G3 (DR-135, S3b): the held price follows the
                     // body in the stream, so a deep chain interleaves both.
-                    held_price: Some(level as u64),
+                    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): was
+                    // `held_price: Some(level as u64),`.
+                    held_price: Some(price_bytes(level as u64)),
                 }],
                 ..Default::default()
             },
@@ -1038,12 +1095,25 @@ pub fn reached_arms<'a>(roots: impl IntoIterator<Item = &'a Par>) -> ReachedArms
                         ConnectiveInstance::ConnAndBody(body)
                         | ConnectiveInstance::ConnOrBody(body) => pars.extend(body.ps.iter()),
                         ConnectiveInstance::ConnNotBody(body) => pars.push(body),
+                        ConnectiveInstance::ConnFixedPointBody(body) => {
+                            pars.extend(body.scale.iter())
+                        }
                         ConnectiveInstance::VarRefBody(_)
                         | ConnectiveInstance::ConnBool(_)
                         | ConnectiveInstance::ConnInt(_)
                         | ConnectiveInstance::ConnString(_)
                         | ConnectiveInstance::ConnUri(_)
-                        | ConnectiveInstance::ConnByteArray(_) => {}
+                        | ConnectiveInstance::ConnByteArray(_)
+                        | ConnectiveInstance::ConnInt32(_)
+                        | ConnectiveInstance::ConnUint64(_)
+                        | ConnectiveInstance::ConnUint32(_)
+                        | ConnectiveInstance::ConnUint16(_)
+                        | ConnectiveInstance::ConnUint8(_)
+                        | ConnectiveInstance::ConnFloat64(_)
+                        | ConnectiveInstance::ConnFloat32(_)
+                        | ConnectiveInstance::ConnBigInt(_)
+                        | ConnectiveInstance::ConnBigRat(_)
+                        | ConnectiveInstance::ConnType(_) => {}
                     }
                 }
             }
@@ -1114,6 +1184,15 @@ fn push_expr_operands<'a>(instance: &'a ExprInstance, pars: &mut Vec<&'a Par>) {
         ExprInstance::EMethodBody(method) => {
             pars.extend(method.target.iter());
             pars.extend(method.arguments.iter());
+        }
+        ExprInstance::ELambdaBody(lambda) => pars.extend(lambda.body.iter()),
+        ExprInstance::EAppBody(app) => {
+            pars.extend(app.fun.iter());
+            pars.extend(app.args.iter());
+        }
+        ExprInstance::EPiBody(pi) => {
+            pars.extend(pi.param_types.iter());
+            pars.extend(pi.codomain.iter());
         }
         ExprInstance::EPathmapBody(map) => pars.extend(map.ps.iter()),
         ExprInstance::EZipperBody(zipper) => {

@@ -1,4 +1,7 @@
 use super::*;
+// Added by the dev merge of 2026-11-18 (DR-138 item 22): a region or caller price is stored as 32
+// bytes (D4).
+use crate::rust::interpreter::accounting::authority::{stored_price, stored_price_bytes};
 use crate::rust::interpreter::accounting::native_runtime::{NativePathTrie, PathId};
 
 /// The node of the one-segment path [(id, 0)] in a fixture trie (C7b,
@@ -335,18 +338,36 @@ fn observation_equality_sees_the_price() {
             let mut altered = rows[0].observation.as_ref().clone();
             let region = &mut altered.authority.regions[0];
             match change {
-                0 => region.price += 1,
-                1 => region.price = u64::MAX,
+                // Changed by the dev merge of 2026-11-18 (DR-138 item 22): a region or caller price
+                // is stored as 32 bytes (D4), so the changes read and store the U256 price; the
+                // largest price is the U256 maximum (it was the u64 maximum).
+                // 0 => region.price += 1,
+                // 1 => region.price = u64::MAX,
+                0 => {
+                    region.price = stored_price_bytes(
+                        stored_price(&region.price)
+                            .expect("a stored price")
+                            .checked_add(U256::ONE)
+                            .expect("the test price is below the maximum"),
+                    )
+                }
+                1 => region.price = stored_price_bytes(U256::MAX),
                 2 => {
                     region.caller = Some(CostCaller {
                         signature: None,
-                        price: 0,
+                        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the caller price
+                        // is stored as 32 bytes (D4).
+                        // price: 0,
+                        price: stored_price_bytes(U256::ZERO),
                     })
                 }
                 _ => {
                     region.caller = Some(CostCaller {
                         signature: region.signature.clone(),
-                        price: 1,
+                        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the caller price
+                        // is stored as 32 bytes (D4).
+                        // price: 1,
+                        price: stored_price_bytes(U256::ONE),
                     })
                 }
             }
@@ -389,6 +410,8 @@ mod owner_fold {
         OwnerFundingBinding, OwnerPurse, OwnerPurseSet, OwnerTable, OwnerTableEntry,
     };
 
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): priced_cost_region takes a U256
+    // price, so its calls widen this price with U256::from_u64; with_contract keeps its u64 price.
     const OWNER_PRICE: u64 = 2;
 
     fn owner() -> CostSignature {
@@ -418,7 +441,10 @@ mod owner_fold {
             .map(|budget| {
                 (custody(&owner()), OwnerTableEntry {
                     signature: owner(),
-                    budget,
+                    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the budget is a U256
+                    // token amount; the helper keeps its u64 budget and widens it.
+                    // budget,
+                    budget: U256::from_u64(budget),
                 })
             })
             .into_iter()
@@ -437,8 +463,9 @@ mod owner_fold {
         granted: bool,
         owner_refused: bool,
     ) -> NativeBudgetAttempt {
-        let region = priced_cost_region(&owner(), &id.to_be_bytes(), 0, OWNER_PRICE)
-            .expect("a priced owner region");
+        let region =
+            priced_cost_region(&owner(), &id.to_be_bytes(), 0, U256::from_u64(OWNER_PRICE))
+                .expect("a priced owner region");
         let mut attempt = attempt(id, bytes, granted);
         let observation = Arc::make_mut(&mut attempt.observation);
         observation.authority = CostAuthority {
@@ -471,10 +498,12 @@ mod owner_fold {
     /// region uses `bytes`, so the attempt uses `2 * bytes`, and its client
     /// part is `bytes`.
     fn mixed_attempt(id: u64, bytes: u64, granted: bool) -> NativeBudgetAttempt {
-        let owner_region = priced_cost_region(&owner(), &id.to_be_bytes(), 0, OWNER_PRICE)
-            .expect("a priced owner region");
-        let client_region = priced_cost_region(&client(), &id.to_be_bytes(), 1, OWNER_PRICE)
-            .expect("a priced client region");
+        let owner_region =
+            priced_cost_region(&owner(), &id.to_be_bytes(), 0, U256::from_u64(OWNER_PRICE))
+                .expect("a priced owner region");
+        let client_region =
+            priced_cost_region(&client(), &id.to_be_bytes(), 1, U256::from_u64(OWNER_PRICE))
+                .expect("a priced client region");
         let mut attempt = attempt(id, bytes, granted);
         let observation = Arc::make_mut(&mut attempt.observation);
         observation.authority = canonical_regions([owner_region, client_region].iter())
@@ -513,12 +542,29 @@ mod owner_fold {
             let evidence = fold(&contract, vec![first.clone()], Some(&listed))
                 .expect("the first grant draws 8 of 10");
             let owner_fold = evidence.owner().expect("an owner fold");
-            assert_eq!(owner_fold.remaining_at(&custody(&owner()), 0), Some(10));
-            assert_eq!(owner_fold.remaining_at(&custody(&owner()), 1), Some(2));
-            assert_eq!(owner_fold.ledger().debits().get(&custody(&owner())), 8);
+            // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the remaining budgets, the
+            // debit and the owner REV are U256 token amounts.
+            // assert_eq!(owner_fold.remaining_at(&custody(&owner()), 0), Some(10));
+            // assert_eq!(owner_fold.remaining_at(&custody(&owner()), 1), Some(2));
+            // assert_eq!(owner_fold.ledger().debits().get(&custody(&owner())), 8);
+            assert_eq!(
+                owner_fold.remaining_at(&custody(&owner()), 0),
+                Some(U256::from_u64(10))
+            );
+            assert_eq!(
+                owner_fold.remaining_at(&custody(&owner()), 1),
+                Some(U256::from_u64(2))
+            );
+            assert_eq!(
+                owner_fold.ledger().debits().get(&custody(&owner())),
+                U256::from_u64(8)
+            );
             assert_eq!(
                 (owner_fold.ledger().usage(), owner_fold.ledger().rev()),
-                (4, 8)
+                // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the owner REV is a U256
+                // token amount.
+                // (4, 8)
+                (4, U256::from_u64(8))
             );
             assert!(matches!(
                 fold(

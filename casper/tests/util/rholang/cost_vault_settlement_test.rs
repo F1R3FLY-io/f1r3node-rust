@@ -17,6 +17,7 @@ use rholang::rust::interpreter::accounting::monetary_allocation::{
 use rholang::rust::interpreter::rho_runtime::RhoRuntime;
 use rholang::rust::interpreter::rho_type::{RhoBigInt, RhoNumber};
 use rholang::rust::interpreter::util::vault_address::VaultAddress;
+use shared::rust::u256::U256;
 
 // Changed by DR-134 (DR-71): the exploratory reads take the adopted policy.
 // use crate::util::rholang::resources::with_runtime_manager;
@@ -34,7 +35,13 @@ async fn balance(
     address: &VaultAddress,
 ) -> i64 {
     let (values, _) = manager
-        .play_exploratory_deploy(balance_query_source(address), root, None, adopted)
+        .play_exploratory_deploy(
+            balance_query_source(address),
+            root,
+            None,
+            adopted,
+            Vec::new(),
+        )
         .await
         .unwrap();
     assert_eq!(values.len(), 1);
@@ -57,7 +64,7 @@ async fn cursor(
 ) -> Option<MonetaryCursor> {
     let (values, _) = manager
         // .play_exploratory_deploy(monetary_cursor::query_source(&scope), root, None)
-        .play_exploratory_deploy(monetary_cursor::query_source(&scope), root, None, adopted)
+        .play_exploratory_deploy(monetary_cursor::query_source(&scope), root, None, adopted, Vec::new())
         .await
         .unwrap();
     monetary_cursor::decode_snapshot(&values, NonZeroUsize::new(2).unwrap()).unwrap()
@@ -74,8 +81,12 @@ fn request(
     ApplyPhloCostDeploy::new(
         ApplyCostDeploy::new(
             [0xe1; 32],
-            vec![VaultAllocation::new(payer.to_base58(), 5).unwrap()],
-            vec![VaultSettlement::new(payer.to_base58(), 2, 1).unwrap()],
+            // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the amounts are U256 token
+            // amounts of the same literals. It was:
+            // vec![VaultAllocation::new(payer.to_base58(), 5).unwrap()],
+            // vec![VaultSettlement::new(payer.to_base58(), 2, 1).unwrap()],
+            vec![VaultAllocation::new(payer.to_base58(), U256::from_u64(5)).unwrap()],
+            vec![VaultSettlement::new(payer.to_base58(), U256::from_u64(2), U256::ONE).unwrap()],
             recipient.to_base58(),
             Blake2b512Random::create_from_bytes(&[0xe1]),
         )
@@ -374,8 +385,13 @@ fn settlement(
     ApplyPhloCostDeploy::new(
         ApplyCostDeploy::new(
             [salt; 32],
-            vec![VaultAllocation::new(payer.to_base58(), 5).expect("an allocation")],
-            vec![VaultSettlement::new(payer.to_base58(), 2, 1).expect("a settlement")],
+            // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the amounts are U256 token
+            // amounts of the same literals. It was:
+            // vec![VaultAllocation::new(payer.to_base58(), 5).expect("an allocation")],
+            // vec![VaultSettlement::new(payer.to_base58(), 2, 1).expect("a settlement")],
+            vec![VaultAllocation::new(payer.to_base58(), U256::from_u64(5)).expect("an allocation")],
+            vec![VaultSettlement::new(payer.to_base58(), U256::from_u64(2), U256::ONE)
+                .expect("a settlement")],
             recipient.to_base58(),
             Blake2b512Random::create_from_bytes(&[salt, 0x19]),
         )

@@ -38,7 +38,10 @@ pub(super) fn native_schedule(weights: [u64; 4], price: u64) -> PhloScheduleV1<'
             .zip([b"c".as_slice(), b"i", b"t", b"r"])
             .map(|((dimension, weight), name)| dimension.resource_class(name, weight))
             .collect(),
-        actual_price: price,
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the schedule price is a U256
+        // token amount; the helper keeps its u64 price and widens it.
+        // actual_price: price,
+        actual_price: U256::from_u64(price),
         compatibility_rule: native_resource_compatibility_rule(),
     }
 }
@@ -75,14 +78,25 @@ pub(super) fn with_priced_contract_from<T>(
     let binding = PhloScheduleBinding::new(&descriptor, PhloGenesisPolicy::LIMITS).unwrap();
     let selected = binding.schedule();
     let schedules = [selected];
-    let owner_ceilings = [price];
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the owner ceiling is a U256 token
+    // amount.
+    // let owner_ceilings = [price];
+    let owner_ceilings = [U256::from_u64(price)];
     let controls = check_phlo_controls(
         selected.environment,
-        0,
-        u64::MAX,
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the minimum price and the
+        // machine maximum are U256 token amounts, and the machine maximum is the U256 maximum, as
+        // the u64 maximum was the maximum of the old type.
+        // 0,
+        // u64::MAX,
+        U256::ZERO,
+        U256::MAX,
         SignedPhloControls {
             limit,
-            price_ceiling: price,
+            // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the price ceiling is a U256
+            // token amount.
+            // price_ceiling: price,
+            price_ceiling: U256::from_u64(price),
             required_owner_ceilings: &owner_ceilings,
             permitted_schedules: &schedules,
         },

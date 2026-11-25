@@ -1,5 +1,10 @@
 use std::cmp::Ordering;
 
+// Added by the dev merge of 2026-11-18 (DR-138 item 22): dev's token amount.
+use shared::rust::u256::U256;
+
+// Added by the dev merge of 2026-11-18 (DR-138 item 22): the exact U256 sum.
+use super::checked_amount_sum;
 use super::funding_family::{push, split_hold_box, sum, vector, HoldBox};
 use super::{
     select_fixed_funding_policy, select_funding_with_unit_fee, FundingAssignmentError,
@@ -15,56 +20,86 @@ pub struct FundingOutcomeProblem<'a> {
 
 #[derive(Clone, Copy, Debug)]
 pub struct FundingFamilyOptimizationProblem<'a> {
-    pub capacities: &'a [u64],
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the capacities are U256 token
+    // amounts (D1). It was: `pub capacities: &'a [u64],`
+    pub capacities: &'a [U256],
     pub outcomes: &'a [FundingOutcomeProblem<'a>],
-    pub exposure_limit: u128,
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the exposure limit is a U256 token
+    // amount (D1). It was: `pub exposure_limit: u128,`
+    pub exposure_limit: U256,
     pub resource_cursor: usize,
     pub fee_cursor: usize,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FundingOutcomeAllocation {
-    resources: Vec<Vec<u64>>,
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the resource cells and the fee
+    // debits are U256 token amounts (D1).
+    // resources: Vec<Vec<u64>>,
+    // resource_totals: FundingAssignmentTotals,
+    // fee_debits: Vec<u64>,
+    resources: Vec<Vec<U256>>,
     resource_totals: FundingAssignmentTotals,
-    fee_debits: Vec<u64>,
+    fee_debits: Vec<U256>,
 }
 
 impl FundingOutcomeAllocation {
-    pub fn resources(&self) -> &[Vec<u64>] { &self.resources }
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the resource cells are U256 token
+    // amounts (D1). It was: `pub fn resources(&self) -> &[Vec<u64>] { &self.resources }`
+    pub fn resources(&self) -> &[Vec<U256>] { &self.resources }
     pub fn resource_totals(&self) -> &FundingAssignmentTotals { &self.resource_totals }
-    pub fn fee_debits(&self) -> &[u64] { &self.fee_debits }
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the fee debits are U256 token
+    // amounts (D1). It was: `pub fn fee_debits(&self) -> &[u64] { &self.fee_debits }`
+    pub fn fee_debits(&self) -> &[U256] { &self.fee_debits }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FundingFamilyAllocation {
     outcomes: Vec<FundingOutcomeAllocation>,
-    holds: Vec<u64>,
-    total_held: u128,
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the holds and the total held are
+    // U256 token amounts (D1). The total was a `u128`.
+    // holds: Vec<u64>,
+    // total_held: u128,
+    holds: Vec<U256>,
+    total_held: U256,
     resource_priority: FundingFamilyResourcePriority,
 }
 
 impl FundingFamilyAllocation {
     pub fn outcomes(&self) -> &[FundingOutcomeAllocation] { &self.outcomes }
-    pub fn holds(&self) -> &[u64] { &self.holds }
-    pub fn total_held(&self) -> u128 { self.total_held }
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the holds and the total held are
+    // U256 token amounts (D1).
+    // pub fn holds(&self) -> &[u64] { &self.holds }
+    // pub fn total_held(&self) -> u128 { self.total_held }
+    pub fn holds(&self) -> &[U256] { &self.holds }
+    pub fn total_held(&self) -> U256 { self.total_held }
 }
 
 #[derive(Clone, Copy, Debug)]
 pub struct FundingOutcomeProposal<'a> {
-    pub resources: &'a [Vec<u64>],
-    pub fee_debits: &'a [u64],
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the resource cells and the fee
+    // debits are U256 token amounts (D1).
+    // pub resources: &'a [Vec<u64>],
+    // pub fee_debits: &'a [u64],
+    pub resources: &'a [Vec<U256>],
+    pub fee_debits: &'a [U256],
 }
 
 #[derive(Clone, Copy, Debug)]
 pub struct FundingFamilyProposal<'a> {
     pub outcomes: &'a [FundingOutcomeProposal<'a>],
-    pub holds: &'a [u64],
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the holds are U256 token amounts
+    // (D1). It was: `pub holds: &'a [u64],`
+    pub holds: &'a [U256],
 }
 
 fn validate(
     problem: FundingFamilyOptimizationProblem<'_>,
     limits: FundingFamilyLimits,
-) -> Result<(HoldBox, u128), FundingFamilyError> {
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the largest charge is a U256 token
+    // amount (D1), and None means that some charge exceeds U256::MAX. It was: `) -> Result<(HoldBox,
+    // u128), FundingFamilyError> {`
+) -> Result<(HoldBox, Option<U256>), FundingFamilyError> {
     let n = problem.capacities.len();
     if n == 0 {
         return Err(FundingSearchError::from(FundingAssignmentError::EmptySources).into());
@@ -83,7 +118,10 @@ fn validate(
     }
     let lower = vector(n)?;
     let mut upper = vector(n)?;
-    let mut largest_charge = 0_u128;
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the largest charge is a U256 token
+    // amount (D1), and None means that some charge exceeds U256::MAX. It was: `let mut
+    // largest_charge = 0_u128;`
+    let mut largest_charge = Some(U256::ZERO);
     for outcome in problem.outcomes {
         let resources = outcome.resources;
         if resources.capacities.len() != n
@@ -105,18 +143,33 @@ fn validate(
             eligible: resources.eligible,
         }
         .validate(limits.search)?;
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the charge of a case is an exact
+        // U256 sum (D1): `validate` above bounds the obligations by U256::MAX, so the sum is None
+        // exactly when the charge is U256::MAX + 1. A charge above U256::MAX exceeds every
+        // capacity, so the hold cap is the capacity. The narrowing to u64 is gone (D3).
+        // let total = resources.obligations.iter().try_fold(
+        //     u128::from(outcome.unit_fee_eligible.is_some()),
+        //     |total, amount| {
+        //         total
+        //             .checked_add(u128::from(*amount))
+        //             .ok_or(FundingSearchError::Overflow)
+        //     },
+        // )?;
+        // largest_charge = largest_charge.max(total);
+        // for (i, cap) in upper.iter_mut().enumerate() {
+        //     let bounded = u128::from(resources.capacities[i].min(problem.capacities[i])).min(total);
+        //     *cap = (*cap).max(u64::try_from(bounded).map_err(|_| FundingSearchError::Overflow)?);
+        // }
         let total = resources.obligations.iter().try_fold(
-            u128::from(outcome.unit_fee_eligible.is_some()),
-            |total, amount| {
-                total
-                    .checked_add(u128::from(*amount))
-                    .ok_or(FundingSearchError::Overflow)
-            },
-        )?;
-        largest_charge = largest_charge.max(total);
+            U256::from_u64(u64::from(outcome.unit_fee_eligible.is_some())),
+            |total, amount| total.checked_add(*amount),
+        );
+        largest_charge = largest_charge
+            .zip(total)
+            .map(|(largest, total)| largest.max(total));
         for (i, cap) in upper.iter_mut().enumerate() {
-            let bounded = u128::from(resources.capacities[i].min(problem.capacities[i])).min(total);
-            *cap = (*cap).max(u64::try_from(bounded).map_err(|_| FundingSearchError::Overflow)?);
+            let capacity = resources.capacities[i].min(problem.capacities[i]);
+            *cap = (*cap).max(total.map_or(capacity, |total| capacity.min(total)));
         }
     }
     Ok((HoldBox { lower, upper }, largest_charge))
@@ -238,7 +291,9 @@ pub fn optimize_funding_family(
     let (root, largest_charge) = validate(problem, limits)?;
     // Added by DR-131 (decision D-J): every accepted node holds at least the
     // charge of each case, so a charge above the exposure limit admits no node.
-    if largest_charge > problem.exposure_limit {
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): an exact comparison (D1): a charge
+    // above U256::MAX exceeds the limit. It was: `if largest_charge > problem.exposure_limit {`
+    if largest_charge.is_none_or(|charge| charge > problem.exposure_limit) {
         return Ok(None);
     }
     search_funding_family(problem, root, limits)
@@ -253,7 +308,10 @@ fn search_funding_family(
     push(&mut stack, root)?;
     let mut best = None;
     while let Some(bounds) = stack.pop() {
-        if sum(&bounds.lower)? > problem.exposure_limit {
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): an exact comparison of a U256
+        // sum (D1): a sum that exceeds U256::MAX exceeds the limit. The u128 sum of u64 values
+        // could not overflow. It was: `if sum(&bounds.lower)? > problem.exposure_limit {`
+        if checked_amount_sum(&bounds.lower).is_none_or(|sum| sum > problem.exposure_limit) {
             continue;
         }
         let Some(relaxed) = relaxed_optimum(problem, &bounds, limits)? else {
@@ -264,15 +322,26 @@ fn search_funding_family(
                 continue;
             }
         }
-        let padded = relaxed.holds.iter().zip(&bounds.lower).try_fold(
-            0_u128,
-            |total, (actual, lower)| {
-                total
-                    .checked_add(u128::from((*actual).max(*lower)))
-                    .ok_or(FundingSearchError::Overflow)
-            },
-        )?;
-        if padded <= problem.exposure_limit {
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the padded total is an exact
+        // U256 sum (D1): None means that it exceeds U256::MAX, which exceeds the limit. The u128
+        // sum of u64 values could not overflow.
+        // let padded = relaxed.holds.iter().zip(&bounds.lower).try_fold(
+        //     0_u128,
+        //     |total, (actual, lower)| {
+        //         total
+        //             .checked_add(u128::from((*actual).max(*lower)))
+        //             .ok_or(FundingSearchError::Overflow)
+        //     },
+        // )?;
+        // if padded <= problem.exposure_limit {
+        let padded = relaxed
+            .holds
+            .iter()
+            .zip(&bounds.lower)
+            .try_fold(U256::ZERO, |total, (actual, lower)| {
+                total.checked_add((*actual).max(*lower))
+            });
+        if padded.is_some_and(|total| total <= problem.exposure_limit) {
             best = Some(relaxed);
         } else {
             drop(relaxed);

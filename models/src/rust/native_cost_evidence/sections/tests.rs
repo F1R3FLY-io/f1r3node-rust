@@ -1,4 +1,11 @@
+use shared::rust::u256::U256;
+
 use super::*;
+
+// Added by the dev merge of 2026-11-18 (DR-138 item 22): the funding-case amounts are U256 token
+// amounts. In the tests below, every source amount, obligation amount, assignment and witness value
+// that was an integer literal `n` is `amount(n)`.
+fn amount(value: u64) -> U256 { U256::from_u64(value) }
 
 fn funding_limits() -> NativeFundingCaseLimits {
     NativeFundingCaseLimits {
@@ -19,43 +26,43 @@ fn funding_case() -> NativeFundingCaseV1<'static> {
         sources: vec![
             NativeFundingCaseSource {
                 custody: b"alice",
-                capacity: 30,
-                exposure_limit: 20,
-                debit_limit: 20,
-                hold: 12,
-                debit: 9,
-                fee: 1,
-                refund: 3,
+                capacity: amount(30),
+                exposure_limit: amount(20),
+                debit_limit: amount(20),
+                hold: amount(12),
+                debit: amount(9),
+                fee: amount(1),
+                refund: amount(3),
             },
             NativeFundingCaseSource {
                 custody: b"bob",
-                capacity: 20,
-                exposure_limit: 20,
-                debit_limit: 20,
-                hold: 8,
-                debit: 6,
-                fee: 0,
-                refund: 2,
+                capacity: amount(20),
+                exposure_limit: amount(20),
+                debit_limit: amount(20),
+                hold: amount(8),
+                debit: amount(6),
+                fee: amount(0),
+                refund: amount(2),
             },
         ],
         obligations: vec![
             NativeFundingObligation {
                 key: b"fee",
                 quantity: 1,
-                amount: 1,
+                amount: amount(1),
             },
             NativeFundingObligation {
                 key: b"resource",
                 quantity: 2,
-                amount: 14,
+                amount: amount(14),
             },
         ],
         eligible: vec![vec![true, true], vec![false, true]],
-        assignment: vec![vec![1, 8], vec![0, 6]],
+        assignment: vec![vec![amount(1), amount(8)], vec![U256::ZERO, amount(6)]],
         resource_next_cursor: Some(1),
         fee_next_cursor: Some(0),
         resource_unrestricted: false,
-        resource_restriction_witness: Some(vec![1, 0]),
+        resource_restriction_witness: Some(vec![amount(1), U256::ZERO]),
         possible_fee_payers: vec![true, false],
     }
 }
@@ -85,7 +92,11 @@ fn funding_case_roundtrip_and_conservation_rejection() {
         assert!(NativeFundingCaseV1::decode(&encoded[..end], funding_limits()).is_err());
     }
     let mut incorrect = case.clone();
-    incorrect.assignment[1][1] += 1;
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): was
+    // `incorrect.assignment[1][1] += 1;`; U256 has no addition operator.
+    incorrect.assignment[1][1] = incorrect.assignment[1][1]
+        .checked_add(U256::ONE)
+        .expect("a small assignment has room for one more unit");
     assert_eq!(
         incorrect.encode(funding_limits()),
         Err(NativeSectionError::Conservation)
@@ -177,5 +188,65 @@ fn prepaid_delta_accepts_consumption_and_rejects_noop_receipt_transition() {
     assert_eq!(
         delta.encode(prepaid_limits()),
         Err(NativeSectionError::Noncanonical)
+    );
+}
+
+// Added by the dev merge of 2026-11-18 (DR-138 item 22): a funding case holds full-width token
+// amounts, a column whose exact total leaves [0, 2^256 - 1] fails conservation, and a v1 case is
+// refused by its domain.
+#[test]
+fn funding_case_accepts_exactly_the_token_range_and_refuses_v1() {
+    let full = NativeFundingCaseV1 {
+        sources: vec![NativeFundingCaseSource {
+            custody: b"alice",
+            capacity: U256::MAX,
+            exposure_limit: U256::MAX,
+            debit_limit: U256::MAX,
+            hold: U256::MAX,
+            debit: U256::MAX,
+            fee: U256::ZERO,
+            refund: U256::ZERO,
+        }],
+        obligations: vec![NativeFundingObligation {
+            key: b"resource",
+            quantity: 1,
+            amount: U256::MAX,
+        }],
+        eligible: vec![vec![true]],
+        assignment: vec![vec![U256::MAX]],
+        resource_next_cursor: None,
+        fee_next_cursor: None,
+        resource_unrestricted: true,
+        resource_restriction_witness: None,
+        possible_fee_payers: vec![false],
+    };
+    let encoded = full
+        .encode(funding_limits())
+        .expect("a full-width funding case encodes");
+    assert_eq!(
+        NativeFundingCaseV1::decode(&encoded, funding_limits()),
+        Ok(full.clone())
+    );
+    let mut overflowing = full.clone();
+    let mut second = overflowing.sources[0].clone();
+    second.custody = b"bob";
+    overflowing.sources.push(second);
+    overflowing.eligible.push(vec![true]);
+    overflowing.assignment.push(vec![U256::MAX]);
+    overflowing.possible_fee_payers.push(false);
+    assert_eq!(
+        overflowing.encode(funding_limits()),
+        Err(NativeSectionError::Conservation)
+    );
+    let mut v1 = encoded;
+    let domain = b"f1r3node:native-funding-case:v2";
+    let position = v1
+        .windows(domain.len())
+        .position(|window| window == domain)
+        .expect("the encoding holds its domain");
+    v1[position + domain.len() - 1] = b'1';
+    assert_eq!(
+        NativeFundingCaseV1::decode(&v1, funding_limits()),
+        Err(NativeSectionError::FormatDomain)
     );
 }

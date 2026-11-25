@@ -4,6 +4,9 @@ use models::rust::phlo_wire::PhloWireLimits;
 use proptest::prelude::*;
 
 use super::*;
+// Added by the dev merge of 2026-11-18 (DR-138 item 22): the generated caps range over the whole
+// token range.
+use crate::rust::interpreter::accounting::test_support::token_amount;
 use crate::rust::interpreter::accounting::Sig;
 
 const WORK: PhloExecutionLimits = PhloExecutionLimits {
@@ -32,8 +35,10 @@ fn resource(authority: &Sig, class: usize) -> PhloResource<'_> {
 fn consent<'a>(resources: &'a [PhloResource<'a>]) -> PhloSourceConsent<'a> {
     PhloSourceConsent {
         custody: b"A",
-        hold_cap: 100,
-        debit_cap: 20,
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): token amounts are U256 (D1), so
+        // the literal amounts widen. It was: `hold_cap: 100,` `debit_cap: 20,`
+        hold_cap: U256::from_u64(100),
+        debit_cap: U256::from_u64(20),
         fee_permitted: false,
         resources,
     }
@@ -156,8 +161,13 @@ proptest! {
     #![proptest_config(ProptestConfig::with_cases(256))]
     #[test]
     fn phlo_source_projection_preserves_permissions_under_reordering_and_repetition(
-        classes in prop::collection::vec(any::<u32>(), 0..129), hold in any::<u64>(),
-        debit in any::<u64>(), fee in any::<bool>(),
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the caps are U256 token amounts,
+        // which the source policy carries as 32-byte words, so the generators cover the whole token
+        // range (they were any::<u64>()).
+        // classes in prop::collection::vec(any::<u32>(), 0..129), hold in any::<u64>(),
+        // debit in any::<u64>(), fee in any::<bool>(),
+        classes in prop::collection::vec(any::<u32>(), 0..129), hold in token_amount(),
+        debit in token_amount(), fee in any::<bool>(),
     ) {
         let authority = Sig::And(Box::new(Sig::Ground(vec![1])), Box::new(Sig::Ground(vec![1])));
         let resources: Vec<_> = classes.iter().map(|class| resource(&authority, *class as usize)).collect();

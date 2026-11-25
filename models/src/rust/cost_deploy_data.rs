@@ -310,12 +310,8 @@ impl DeployData {
         let pk = PublicKey::from_bytes(&proto.deployer);
         let data = DeployData::_from_proto(proto)?;
         data.validate_authority_presentations()?;
-        let signed = Signed::from_signed_data(data, pk, sig, algorithm)?;
-
-        match signed {
-            Some(signed) => Ok(signed),
-            None => Err("Invalid signature".to_string()),
-        }
+        Signed::from_signed_data(data, pk, sig, algorithm)
+            .ok_or_else(|| "Invalid signature".to_string())
     }
 
     /// Multi-signature aware decode. Returns a [`Cosigned<DeployData>`]
@@ -437,7 +433,7 @@ impl DeployData {
     }
 
     pub(crate) fn reject_phlo_offer(proto: &DeployDataProto) -> Result<(), String> {
-        if proto.phlo_price != 0 || proto.phlo_limit != 0 {
+        if !proto.phlo_price.is_empty() || proto.phlo_limit != 0 {
             return Err("phlo offer requires its explicit authorization decoder".to_string());
         }
         Ok(())

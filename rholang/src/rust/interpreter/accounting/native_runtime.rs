@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
 use rspace_plus_plus::rspace::operation_context;
+use shared::rust::u256::U256;
 
 use super::byte_accounting::{ByteCharge, BYTE_COST_SCHEDULE_V1};
 use super::byte_receipts::ByteObservation;
@@ -82,7 +83,10 @@ pub struct NativeRuntimeConfig {
     /// signed consent of the deployment already checked it against every
     /// required owner ceiling (R4). Each region that the run creates carries
     /// it.
-    price: u64,
+    ///
+    /// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the price is the U256
+    /// actual price of schedule v2 (D1). It was a `u64`.
+    price: U256,
     /// Added by G3 (DR-135): the owner funding of the run (R11). None keeps
     /// the behavior of dev.
     owner: Option<Arc<super::owner_funding::OwnerFundingBinding>>,
@@ -178,8 +182,10 @@ impl RuntimeBudget {
         config.session = self.deploy_id();
         // Added by G3 (DR-135): the regions of the run carry the price of its
         // contract (R4). The reset above cleared the price of an earlier run.
-        self.region_price
-            .store(config.price, std::sync::atomic::Ordering::Release);
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the U256 cell (L3).
+        // self.region_price
+        //     .store(config.price, std::sync::atomic::Ordering::Release);
+        self.region_price.store(Arc::new(config.price));
         // Added by G3 (DR-135): the fired bodies of the run load the binding
         // (R11). The reset above cleared the binding of an earlier run.
         self.owner_binding.store(config.owner.clone());

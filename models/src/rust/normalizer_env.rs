@@ -338,6 +338,21 @@ pub fn normalizer_env_from_v61_single_signer(
     env
 }
 
+/// Added by the dev merge of 2026-11-18 (DR-138): the environment of
+/// `normalizer_env_from_v61_single_signer` with dev's deploy parameters bound
+/// as `rho:deploy:param:<name>`, as an offered deploy binds them
+/// (`normalizer_env_from_envelope`).
+pub fn normalizer_env_from_v61_single_signer_with_parameters(
+    deploy_id: &[u8],
+    public_key: &PublicKey,
+    parameters: &[DeployParameter],
+) -> Result<HashMap<String, Par>, ParameterError> {
+    with_parameters(
+        normalizer_env_from_v61_single_signer(deploy_id, public_key),
+        parameters,
+    )
+}
+
 fn principal_descriptor(scheme: u16, public_key: &[u8]) -> Par {
     let scheme = Par::default().with_exprs(vec![Expr {
         expr_instance: Some(ExprInstance::GInt(i64::from(scheme))),

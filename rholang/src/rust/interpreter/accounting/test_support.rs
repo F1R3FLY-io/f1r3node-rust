@@ -2,10 +2,15 @@ use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 // Added by DR-132 (F4): the live-heap count of a measured runtime.
 use std::future::Future;
+// Added by the dev merge of 2026-11-18 (DR-138 item 22): the divisor of `bounded_amounts`.
+use std::num::NonZeroU64;
 use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
 
 use models::rhoapi::*;
+// Added by the dev merge of 2026-11-18 (DR-138 item 22): the token-amount test helpers below.
+use num_bigint::BigInt;
 use proptest::prelude::*;
+use shared::rust::u256::U256;
 
 thread_local! {
     static ALLOCATED: Cell<Option<usize>> = const { Cell::new(None) };
@@ -179,4 +184,100 @@ pub(crate) fn term() -> impl Strategy<Value = Par> {
                 ..Default::default()
             })
         })
+}
+
+// Added by the dev merge of 2026-11-18 (DR-138 item 22): token amounts are dev's 256-bit U256.
+// `amount`, `amounts` and `amount_rows` build the small amounts of literal test cases. `amount_total`
+// sums the amounts of a test case, because U256 has no `+`. `exact`
+// is the BigInt oracle value of an amount. `token_amount` generates amounts over the whole token
+// range: 0, 1, 2^64, 2^256 - 1, the sixteen values below 2^256 - 1, and random 64-bit, 128-bit
+// and 256-bit values.
+pub(crate) fn amount(value: u64) -> U256 { U256::from_u64(value) }
+
+pub(crate) fn amounts(values: &[u64]) -> Vec<U256> {
+    values.iter().copied().map(U256::from_u64).collect()
+}
+
+pub(crate) fn amount_rows(rows: &[Vec<u64>]) -> Vec<Vec<U256>> {
+    rows.iter().map(|row| amounts(row)).collect()
+}
+
+pub(crate) fn amount_total(values: &[U256]) -> U256 {
+    values
+        .iter()
+        .try_fold(U256::ZERO, |total, value| total.checked_add(*value))
+        .expect("the amounts of a test case sum to a token amount")
+}
+
+pub(crate) fn exact(value: U256) -> BigInt { BigInt::from(value) }
+
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): `token_amount` also draws the boundary
+// values 2^63 - 1, 2^63, 2^64 - 1 and 2^128 of the implementation plan (section 5.3).
+// pub(crate) fn token_amount() -> impl Strategy<Value = U256> {
+//     prop_oneof![
+//         Just(U256::ZERO),
+//         Just(U256::ONE),
+//         Just(U256::from_u128(1_u128 << 64)),
+//         Just(U256::MAX),
+//         (1_u64..=16).prop_map(|distance| {
+//             U256::MAX
+//                 .checked_sub(U256::from_u64(distance))
+//                 .expect("2^256 - 1 exceeds 16")
+//         }),
+//         any::<u64>().prop_map(U256::from_u64),
+//         any::<u128>().prop_map(U256::from_u128),
+//         any::<[u8; 32]>().prop_map(U256::from_be_bytes),
+//     ]
+// }
+pub(crate) fn token_amount() -> impl Strategy<Value = U256> {
+    prop_oneof![
+        Just(U256::ZERO),
+        Just(U256::ONE),
+        Just(U256::from_u64((1 << 63) - 1)),
+        Just(U256::from_u64(1 << 63)),
+        Just(U256::from_u64(u64::MAX)),
+        Just(U256::from_u128(1_u128 << 64)),
+        Just(
+            U256::from_u128(u128::MAX)
+                .checked_add(U256::ONE)
+                .expect("2^128 fits")
+        ),
+        Just(U256::MAX),
+        (1_u64..=16).prop_map(|distance| {
+            U256::MAX
+                .checked_sub(U256::from_u64(distance))
+                .expect("2^256 - 1 exceeds 16")
+        }),
+        any::<u64>().prop_map(U256::from_u64),
+        any::<u128>().prop_map(U256::from_u128),
+        any::<[u8; 32]>().prop_map(U256::from_be_bytes),
+    ]
+}
+
+// Added by the dev merge of 2026-11-18 (DR-138 item 22): `exact_sum` is the BigInt oracle sum of
+// amounts, and `from_exact` turns an oracle value back into an amount. `small_amount` narrows a
+// small test amount for the oracles that enumerate units. `bounded_amounts` generates `len`
+// full-range amounts whose sum is at most 2^256 - 1, so the generated problems stay valid with
+// totals near the maximum.
+pub(crate) fn exact_sum(values: &[U256]) -> BigInt {
+    values.iter().copied().map(BigInt::from).sum()
+}
+
+pub(crate) fn from_exact(value: &BigInt) -> U256 {
+    U256::try_from(value).expect("the oracle value is a token amount")
+}
+
+pub(crate) fn small_amount(value: U256) -> u64 {
+    u64::try_from(&BigInt::from(value)).expect("a small test amount")
+}
+
+pub(crate) fn bounded_amounts(len: usize) -> impl Strategy<Value = Vec<U256>> {
+    let divisor = NonZeroU64::new(u64::try_from(len.max(1)).expect("a small length"))
+        .expect("a nonzero length");
+    prop::collection::vec(token_amount(), len).prop_map(move |values| {
+        values
+            .into_iter()
+            .map(|value| value.div_rem_u64(divisor).0)
+            .collect()
+    })
 }

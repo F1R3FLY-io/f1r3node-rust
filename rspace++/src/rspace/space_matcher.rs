@@ -87,45 +87,49 @@ where
         pattern: &P,
         item: Option<ItemAdmission<'_, C, P, A, K>>,
     ) -> Option<MatchingDataCandidate<C, A>> {
-        for (idx, (datum, data_index)) in data.iter().enumerate() {
-            metrics::counter!("rspace.matcher.get_calls", "source" => "rspace").increment(1);
-            // Probe by reference — no whole-pattern/whole-datum clone per attempt.
-            let t_match = std::time::Instant::now();
-            let match_result = matcher.get(pattern, &datum.a);
-            metrics::counter!("rspace.matcher.fold_match_ns", "source" => "rspace")
-                .increment(t_match.elapsed().as_nanos() as u64);
-            // Added by G3 (DR-135, S5): a datum whose owners cannot pay its
-            // share of a COMM with this continuation is a miss (R5).
-            let match_result = match (match_result, item) {
-                (Some(mat), Some(item)) if !item.admits(&mat, datum.persist) => None,
-                (result, _) => result,
-            };
-
-            if let Some(mat) = match_result {
-                let indexed_datums = if datum.persist {
-                    data.to_vec()
-                } else {
-                    let mut remaining = Vec::with_capacity(data.len() - 1);
-                    remaining.extend_from_slice(&data[..idx]);
-                    remaining.extend_from_slice(&data[idx + 1..]);
-                    remaining
+        let match_start = std::time::Instant::now();
+        let mut attempts: u64 = 0;
+        let found = data
+            .iter()
+            .enumerate()
+            .find_map(|(idx, (datum, data_index))| {
+                attempts += 1;
+                // Probe by reference — no whole-pattern/whole-datum clone per attempt.
+                let match_result = matcher.get(pattern, &datum.a);
+                // Added by G3 (DR-135, S5): a datum whose owners cannot pay its
+                // share of a COMM with this continuation is a miss (R5).
+                let match_result = match (match_result, item) {
+                    (Some(mat), Some(item)) if !item.admits(&mat, datum.persist) => None,
+                    (result, _) => result,
                 };
-                return Some((
-                    ConsumeCandidate {
-                        channel,
-                        datum: Datum {
-                            a: mat,
-                            persist: datum.persist,
-                            source: datum.source.clone(),
-                        },
-                        removed_datum: datum.a.clone(),
-                        datum_index: *data_index,
-                    },
-                    indexed_datums,
-                ));
-            }
-        }
-        None
+                match_result.map(|mat| (idx, datum, data_index, mat))
+            });
+        metrics::counter!("rspace.matcher.get_calls", "source" => "rspace").increment(attempts);
+        metrics::counter!("rspace.matcher.fold_match_ns", "source" => "rspace")
+            .increment(match_start.elapsed().as_nanos() as u64);
+
+        let (idx, datum, data_index, mat) = found?;
+        let indexed_datums = if datum.persist {
+            data.to_vec()
+        } else {
+            let mut remaining = Vec::with_capacity(data.len() - 1);
+            remaining.extend_from_slice(&data[..idx]);
+            remaining.extend_from_slice(&data[idx + 1..]);
+            remaining
+        };
+        Some((
+            ConsumeCandidate {
+                channel,
+                datum: Datum {
+                    a: mat,
+                    persist: datum.persist,
+                    source: datum.source.clone(),
+                },
+                removed_datum: datum.a.clone(),
+                datum_index: *data_index,
+            },
+            indexed_datums,
+        ))
     }
 
     /// Attempts to match all channel-pattern pairs against the data map.
@@ -308,14 +312,7 @@ where
                 if !matcher.check_commit(&cont.continuation, &matched_data) {
                     // Guard rejected: roll back and try the next
                     // waiting continuation, just like a spatial miss.
-                    // Changed by DR-129 (R3): a channel that the join names
-                    // more than once is saved once for each match. The
-                    // restore runs in reverse, so the first saved list, the
-                    // whole one, is the last one written back.
-                    // for (ch, original) in rollback {
-                    for (ch, original) in rollback.into_iter().rev() {
-                        channel_to_index_data.insert(ch, original);
-                    }
+                    restore(&mut channel_to_index_data, rollback);
                     continue;
                 }
                 // Added by G3 (DR-135, S5): the tuple test (R5). The owners of
@@ -346,13 +343,101 @@ where
                 });
             }
 
-            // Restore only the channels that were actually mutated
-            // Changed by DR-129 (R3): in reverse, as above.
-            // for (ch, original) in rollback {
-            for (ch, original) in rollback.into_iter().rev() {
-                channel_to_index_data.insert(ch, original);
-            }
+            restore(&mut channel_to_index_data, rollback);
         }
         None
+    }
+}
+
+/// Undoes speculative matches newest first, so a channel matched more than
+/// once ends at the state it had before the first match.
+fn restore<C: std::hash::Hash + Eq, D>(
+    channel_to_index_data: &mut HashMap<C, Vec<D>>,
+    rollback: Vec<(C, Vec<D>)>,
+) {
+    for (channel, original) in rollback.into_iter().rev() {
+        channel_to_index_data.insert(channel, original);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::{BTreeSet, HashMap};
+    use std::sync::Arc;
+
+    use serde::{Deserialize, Serialize};
+
+    use super::SpaceMatcher;
+    use crate::rspace::internal::{Datum, WaitingContinuation};
+    use crate::rspace::r#match::Match;
+    use crate::rspace::rspace::RSpace;
+    use crate::rspace::shared::in_mem_store_manager::InMemoryStoreManager;
+    use crate::rspace::shared::key_value_store_manager::KeyValueStoreManager;
+    use crate::rspace::trace::event::Consume;
+
+    #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+    enum Pattern {
+        #[default]
+        Any,
+        Exactly(String),
+    }
+
+    struct PatternMatch;
+
+    impl Match<Pattern, String, String> for PatternMatch {
+        fn get(&self, pattern: &Pattern, a: &String) -> Option<String> {
+            match pattern {
+                Pattern::Any => Some(a.clone()),
+                Pattern::Exactly(expected) => (expected == a).then(|| a.clone()),
+            }
+        }
+    }
+
+    fn continuation(
+        channels: &[String],
+        patterns: Vec<Pattern>,
+        body: &str,
+    ) -> Arc<WaitingContinuation<Pattern, String>> {
+        let body = body.to_string();
+        Arc::new(WaitingContinuation {
+            source: Consume::create(&channels.to_vec(), &patterns, &body, false),
+            patterns,
+            continuation: body,
+            persist: false,
+            peeks: BTreeSet::new(),
+        })
+    }
+
+    fn datum(channel: &str, value: &str) -> Arc<Datum<String>> {
+        Arc::new(Datum::create(&channel.to_string(), value.to_string(), false))
+    }
+
+    #[tokio::test]
+    async fn a_candidate_that_fails_after_matching_one_channel_twice_leaves_its_data_for_the_next()
+    {
+        let mut kvm = InMemoryStoreManager::new();
+        let space: RSpace<String, Pattern, String, String> =
+            RSpace::create(kvm.r_space_stores().await.unwrap(), Arc::new(Box::new(PatternMatch)))
+                .unwrap();
+        let matcher: Box<dyn Match<Pattern, String, String>> = Box::new(PatternMatch);
+
+        let channels = vec!["a".to_string(), "a".to_string(), "b".to_string()];
+        let first = Pattern::Exactly("1".to_string());
+        let second = Pattern::Exactly("2".to_string());
+        let candidates = vec![
+            (continuation(&channels, vec![Pattern::Any, Pattern::Any, first], "first"), 0),
+            (continuation(&channels, vec![Pattern::Any, Pattern::Any, second], "second"), 1),
+        ];
+        let data = HashMap::from([
+            ("a".to_string(), vec![(datum("a", "x"), 0), (datum("a", "y"), 1)]),
+            ("b".to_string(), vec![(datum("b", "2"), 0)]),
+        ]);
+
+        let matched = space.extract_first_match(&matcher, channels, candidates, data, None);
+
+        assert_eq!(
+            matched.map(|candidate| candidate.continuation.continuation),
+            Some("second".to_string())
+        );
     }
 }

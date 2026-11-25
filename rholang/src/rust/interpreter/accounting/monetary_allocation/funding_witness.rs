@@ -1,3 +1,8 @@
+// Added by the dev merge of 2026-11-18 (DR-138 item 22): dev's token amount.
+use shared::rust::u256::U256;
+
+// Added by the dev merge of 2026-11-18 (DR-138 item 22): the checked U256 midpoint.
+use super::floor_midpoint;
 use super::funding_feasibility::filled_vec;
 use super::{
     check_funding_cell_deficit, solve_funding_cell_bound, solve_funding_feasibility,
@@ -23,7 +28,9 @@ impl FundingWitnessCertificate {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum FundingWitnessResult {
     Canonical {
-        assignment: Vec<Vec<u64>>,
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the assignment cells are U256
+        // token amounts (D1). It was: `assignment: Vec<Vec<u64>>,`
+        assignment: Vec<Vec<U256>>,
         totals: FundingAssignmentTotals,
         certificate: FundingWitnessCertificate,
     },
@@ -33,8 +40,12 @@ pub enum FundingWitnessResult {
 }
 
 struct WitnessResidual {
-    contributions: Vec<u64>,
-    obligations: Vec<u64>,
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the residual contributions and
+    // obligations are U256 token amounts (D1).
+    // contributions: Vec<u64>,
+    // obligations: Vec<u64>,
+    contributions: Vec<U256>,
+    obligations: Vec<U256>,
     eligible: Vec<Vec<bool>>,
 }
 
@@ -42,8 +53,12 @@ impl WitnessResidual {
     fn new(problem: FundingMinimaxProblem<'_>) -> Result<Self, FundingSearchError> {
         let n = problem.capacities.len();
         let m = problem.obligations.len();
-        let mut contributions = filled_vec(n, 0_u64)?;
-        let mut obligations = filled_vec(m, 0_u64)?;
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the residual contributions and
+        // obligations are U256 token amounts (D1).
+        // let mut contributions = filled_vec(n, 0_u64)?;
+        // let mut obligations = filled_vec(m, 0_u64)?;
+        let mut contributions = filled_vec(n, U256::ZERO)?;
+        let mut obligations = filled_vec(m, U256::ZERO)?;
         let mut eligible = filled_vec(n, Vec::new())?;
         contributions.copy_from_slice(problem.capacities);
         obligations.copy_from_slice(problem.obligations);
@@ -70,7 +85,9 @@ impl WitnessResidual {
         &mut self,
         source: usize,
         obligation: usize,
-        amount: u64,
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the frozen amount is a U256
+        // token amount (D1). It was: `amount: u64,`
+        amount: U256,
     ) -> Result<(), FundingSearchError> {
         let contribution = self.contributions[source]
             .checked_sub(amount)
@@ -106,12 +123,20 @@ fn validate_exact_totals(
     let rows = problem
         .capacities
         .iter()
-        .try_fold(0_u64, |sum, value| sum.checked_add(*value))
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the capacities and the
+        // obligations are U256 token amounts (D1). The two sums are compared with each other, so
+        // they keep FundingAssignmentError::Overflow, which now fires above U256::MAX (D15). It
+        // was: `.try_fold(0_u64, |sum, value| sum.checked_add(*value))`
+        .try_fold(U256::ZERO, |sum, value| sum.checked_add(*value))
         .ok_or(FundingAssignmentError::Overflow)?;
     let columns = problem
         .obligations
         .iter()
-        .try_fold(0_u64, |sum, value| sum.checked_add(*value))
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the capacities and the
+        // obligations are U256 token amounts (D1). The two sums are compared with each other, so
+        // they keep FundingAssignmentError::Overflow, which now fires above U256::MAX (D15). It
+        // was: `.try_fold(0_u64, |sum, value| sum.checked_add(*value))`
+        .try_fold(U256::ZERO, |sum, value| sum.checked_add(*value))
         .ok_or(FundingAssignmentError::Overflow)?;
     if rows != columns {
         return Err(FundingSearchError::UnequalFundingTotals);
@@ -121,7 +146,9 @@ fn validate_exact_totals(
 
 pub fn check_fixed_funding_witness(
     problem: FundingMinimaxProblem<'_>,
-    assignment: &[Vec<u64>],
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the assignment cells are U256 token
+    // amounts (D1). It was: `assignment: &[Vec<u64>],`
+    assignment: &[Vec<U256>],
     entries: &[FundingEntryMinimum],
     limits: FundingSearchLimits,
 ) -> Result<bool, FundingSearchError> {
@@ -136,21 +163,30 @@ pub fn check_fixed_funding_witness(
         for (j, amount) in row.iter().copied().enumerate() {
             match proofs.next().ok_or(FundingSearchError::InvalidResult)? {
                 FundingEntryMinimum::Zero => {
-                    if amount != 0 {
+                    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the cell amount is a
+                    // U256 token amount (D1). It was: `if amount != 0 {`
+                    if !amount.is_zero() {
                         return Ok(false);
                     }
                 }
                 FundingEntryMinimum::Deficit {
                     selected_obligations,
                 } => {
-                    if amount == 0 {
+                    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the cell amount is a
+                    // U256 token amount (D1). It was: `if amount == 0 {`
+                    if amount.is_zero() {
                         return Ok(false);
                     }
                     let query = FundingCellQuery {
                         exact: residual.problem(),
                         source: i,
                         obligation: j,
-                        maximum: amount - 1,
+                        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): a checked U256
+                        // decrement (D1). Its guard (the amount is not zero) makes the check
+                        // unreachable. It was: `maximum: amount - 1,`
+                        maximum: amount
+                            .checked_sub(U256::ONE)
+                            .ok_or(FundingSearchError::InvalidResult)?,
                     };
                     if !check_funding_cell_deficit(query, selected_obligations, limits)? {
                         return Ok(false);
@@ -164,7 +200,9 @@ pub fn check_fixed_funding_witness(
         .contributions
         .iter()
         .chain(&residual.obligations)
-        .all(|value| *value == 0))
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the residual amounts are U256
+        // token amounts (D1). It was: `.all(|value| *value == 0))`
+        .all(|value| value.is_zero()))
 }
 
 pub fn select_fixed_funding_witness(
@@ -192,7 +230,9 @@ pub fn select_fixed_funding_witness(
     let mut residual = WitnessResidual::new(problem)?;
     let mut assignment = filled_vec(n, Vec::new())?;
     for row in &mut assignment {
-        *row = filled_vec(m, 0_u64)?;
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the assignment cells are U256
+        // token amounts (D1). It was: `*row = filled_vec(m, 0_u64)?;`
+        *row = filled_vec(m, U256::ZERO)?;
     }
     let mut entries = Vec::new();
     entries
@@ -200,10 +240,17 @@ pub fn select_fixed_funding_witness(
         .map_err(|_| FundingSearchError::AllocationFailed)?;
     for (i, row) in assignment.iter_mut().enumerate() {
         for (j, selected) in row.iter_mut().enumerate() {
-            let mut lower = 0;
+            // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the cell bound is a U256
+            // token amount (D1). It was: `let mut lower = 0;`
+            let mut lower = U256::ZERO;
             let mut upper = working[i][j];
             while lower < upper {
-                let middle = lower + (upper - lower) / 2;
+                // Changed by the dev merge of 2026-11-18 (DR-138 item 22): a checked U256 midpoint
+                // (D1). Its guard (lower < upper) makes the check unreachable. A cell takes at most
+                // bit_length(cell) <= 256 iterations. It was: `let middle = lower + (upper - lower)
+                // / 2;`
+                let middle =
+                    floor_midpoint(lower, upper).ok_or(FundingSearchError::InvalidResult)?;
                 let query = FundingCellQuery {
                     exact: residual.problem(),
                     source: i,
@@ -221,21 +268,33 @@ pub fn select_fixed_funding_witness(
                         working = next;
                     }
                     FundingFeasibility::Infeasible { .. } => {
-                        lower = middle.checked_add(1).ok_or(FundingSearchError::Overflow)?
+                        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the cell bound
+                        // is a U256 token amount (D1). It was: `lower =
+                        // middle.checked_add(1).ok_or(FundingSearchError::Overflow)?`
+                        lower = middle
+                            .checked_add(U256::ONE)
+                            .ok_or(FundingSearchError::Overflow)?
                     }
                 }
             }
             if working[i][j] != lower {
                 return Err(FundingSearchError::InvalidResult);
             }
-            let proof = if lower == 0 {
+            // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the cell bound is a U256
+            // token amount (D1). It was: `let proof = if lower == 0 {`
+            let proof = if lower.is_zero() {
                 FundingEntryMinimum::Zero
             } else {
                 let query = FundingCellQuery {
                     exact: residual.problem(),
                     source: i,
                     obligation: j,
-                    maximum: lower - 1,
+                    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): a checked U256
+                    // decrement (D1). Its guard (the bound is not zero) makes the check
+                    // unreachable. It was: `maximum: lower - 1,`
+                    maximum: lower
+                        .checked_sub(U256::ONE)
+                        .ok_or(FundingSearchError::InvalidResult)?,
                 };
                 match solve_funding_cell_bound(query, limits)? {
                     FundingFeasibility::Infeasible {
@@ -250,7 +309,9 @@ pub fn select_fixed_funding_witness(
             };
             entries.push(proof);
             *selected = lower;
-            working[i][j] = 0;
+            // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the cell is a U256 token
+            // amount (D1). It was: `working[i][j] = 0;`
+            working[i][j] = U256::ZERO;
             residual.freeze(i, j, lower)?;
         }
     }

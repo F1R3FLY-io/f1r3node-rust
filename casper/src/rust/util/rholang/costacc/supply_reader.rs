@@ -142,11 +142,18 @@ impl SupplyReader for RuntimeManagerSupplyReader<'_> {
                     "SystemVault balance is negative".into(),
                 ));
             }
-            inventory.balance = Some(i64::try_from(balance).map_err(|_| {
-                CasperError::RuntimeError(
-                    "SystemVault balance exceeds the cost settlement range".into(),
-                )
-            })?);
+            // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the balance is read as a
+            // U256 token amount, so every balance of dev's uint256 vault is read; the supply
+            // invariant makes the refusal unreachable (C1, CE-1). It was:
+            // inventory.balance = Some(i64::try_from(balance).map_err(|_| {
+            //     CasperError::RuntimeError(
+            //         "SystemVault balance exceeds the cost settlement range".into(),
+            //     )
+            // })?);
+            inventory.balance =
+                Some(shared::rust::u256::U256::try_from(&balance).map_err(|_| {
+                    CasperError::RuntimeError("SystemVault balance exceeds 2^256-1".into())
+                })?);
             Ok(inventory)
         })
     }

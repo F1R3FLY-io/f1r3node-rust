@@ -24,6 +24,7 @@ use models::rust::casper::protocol::casper_message::{
 use models::rust::phlo_schedule::PhloGenesisPolicy;
 use prost::bytes;
 use rholang::rust::interpreter::util::vault_address::VaultAddress;
+use shared::rust::token_amount::TokenAmount;
 use tempfile::TempDir;
 
 use crate::util::rholang::resources::{generate_scope_id, mk_test_rnode_store_manager_shared};
@@ -82,11 +83,21 @@ static CACHE_MISSES: AtomicU64 = AtomicU64::new(0);
 /// whole signed limit, the limit times the price plus the fee.
 pub const OFFERED_TEST_VAULT_BALANCE: u64 = 1_000_000_000_000;
 
+// Changed by the dev merge of 2026-11-18 (DR-138): dev derives `Default`
+// (cdf339acc). A derived default would build the genesis without the
+// offered-funded policy, which DR-134 removed from tests, so `Default` is
+// `new`, the offered-funded v6 builder (the impl after the struct).
+// #[derive(Default)]
 pub struct GenesisBuilder {
     vaults: Option<Vec<Vault>>,
     resource_policy: Option<PhloGenesisPolicy>,
     /// Added by DR-116 (gap G6): build a protocol-6 offered-funded genesis.
     offered_v6: bool,
+}
+
+// Added by the dev merge of 2026-11-18 (DR-138): see the note above the struct.
+impl Default for GenesisBuilder {
+    fn default() -> Self { Self::new() }
 }
 
 impl GenesisBuilder {
@@ -126,26 +137,46 @@ impl GenesisBuilder {
 
     /// Added by DR-134 (DR-66 item 5): the parameters of an offered-funded v6
     /// genesis, as `offered_v6` builds it: header version 6, a minimum phlo
-    /// price of at least 1 (a test may set a higher one), and
-    /// `OFFERED_TEST_VAULT_BALANCE` in every funded vault. A test that compares
-    /// its own parameters with the built genesis applies it too. The adjustment
-    /// is idempotent.
+    /// price of at least 1 (a test may set a higher one), and at least
+    /// `OFFERED_TEST_VAULT_BALANCE` in every funded vault (a test may set a
+    /// higher one). A test that compares its own parameters with the built
+    /// genesis applies it too. The adjustment is idempotent.
     pub fn apply_offered_v6(parameters: &mut GenesisParameters) {
         parameters.2.version = 6;
-        parameters.2.proof_of_stake.min_phlo_price =
-            parameters.2.proof_of_stake.min_phlo_price.max(1);
+        // Changed by the dev merge of 2026-11-18 (DR-138, P-PRICE): dev holds the
+        // minimum price and the vault balances as `TokenAmount`.
+        // parameters.2.proof_of_stake.min_phlo_price =
+        //     parameters.2.proof_of_stake.min_phlo_price.max(1);
+        parameters.2.proof_of_stake.min_phlo_price = std::cmp::max(
+            parameters.2.proof_of_stake.min_phlo_price.clone(),
+            TokenAmount::from(1),
+        );
         for vault in parameters.2.vaults.iter_mut() {
-            if vault.initial_balance > 0 {
-                vault.initial_balance = u128::from(OFFERED_TEST_VAULT_BALANCE);
+            // if vault.initial_balance > 0 {
+            //     vault.initial_balance = u128::from(OFFERED_TEST_VAULT_BALANCE);
+            // Changed by the dev merge of 2026-11-18 (DR-138): dev's uint256
+            // bonding test (ddf2e6401) funds a vault far above the offered
+            // balance and bonds more than the offered balance. The offered
+            // balance is a lower bound for each funded vault, as the minimum
+            // price is, so a larger balance stays.
+            // if !vault.initial_balance.is_zero() {
+            //     vault.initial_balance = TokenAmount::from(OFFERED_TEST_VAULT_BALANCE);
+            // }
+            if !vault.initial_balance.is_zero() {
+                vault.initial_balance = std::cmp::max(
+                    vault.initial_balance.clone(),
+                    TokenAmount::from(OFFERED_TEST_VAULT_BALANCE),
+                );
             }
         }
     }
 
-    pub fn create_bonds(validators: Vec<PublicKey>) -> HashMap<PublicKey, i64> {
+    pub fn create_bonds(validators: Vec<PublicKey>) -> HashMap<PublicKey, TokenAmount> {
         validators
             .into_iter()
             .enumerate()
-            .map(|(i, v)| (v, (i as i64) * 2 + 1))
+            .map(|(i, v)| (v, (i as u64) * 2 + 1))
+            .map(|(key, stake)| (key, stake.into()))
             .collect()
     }
 
@@ -188,6 +219,7 @@ impl GenesisBuilder {
             timestamp: 0, // Using 0 like in GenesisBuilder
             version: 1,
             extra_bytes: bytes::Bytes::new(),
+            chain_id: bytes::Bytes::new(),
         };
 
         BlockMessage {
@@ -206,7 +238,7 @@ impl GenesisBuilder {
 
     #[allow(clippy::type_complexity)]
     pub fn build_genesis_parameters_with_defaults(
-        bonds_function: Option<fn(Vec<PublicKey>) -> HashMap<PublicKey, i64>>,
+        bonds_function: Option<fn(Vec<PublicKey>) -> HashMap<PublicKey, TokenAmount>>,
         validators_num: Option<usize>,
     ) -> GenesisParameters {
         let bonds_function = bonds_function.unwrap_or(Self::create_bonds);
@@ -230,7 +262,7 @@ impl GenesisBuilder {
 
     pub fn build_genesis_parameters(
         validator_key_pairs: Vec<(PrivateKey, PublicKey)>,
-        bonds: &HashMap<PublicKey, i64>,
+        bonds: &HashMap<PublicKey, TokenAmount>,
     ) -> GenesisParameters {
         let mut genesis_vaults: Vec<(PrivateKey, PublicKey)> = vec![
             (DEFAULT_SEC.clone(), DEFAULT_PUB.clone()),
@@ -260,7 +292,7 @@ impl GenesisBuilder {
                 VaultAddress::from_public_key(pk)
                     .map(|vault_address| Vault {
                         vault_address,
-                        initial_balance: 0,
+                        initial_balance: 0.into(),
                     })
                     .expect("GenesisBuilder: Failed to create rev address")
             }))
@@ -270,8 +302,8 @@ impl GenesisBuilder {
             shard_id: "root".to_string(),
             timestamp: 0,
             proof_of_stake: ProofOfStake {
-                minimum_bond: 1,
-                maximum_bond: i64::MAX,
+                minimum_bond: 1.into(),
+                maximum_bond: (i64::MAX as u64).into(),
                 // Epoch length is set to large number to prevent trigger of epoch change
                 // in PoS close block method, which causes block merge conflicts
                 // - epoch change can be set as a parameter in Rholang tests (e.g. PoSSpec)
@@ -281,19 +313,19 @@ impl GenesisBuilder {
                 fault_tolerance_threshold_ppm: 0,
                 max_parent_depth: 15,
                 deploy_lifespan: 50,
-                min_phlo_price: 0,
+                min_phlo_price: (0).into(),
                 validators: bonds
                     .iter()
                     .map(|(pk, stake)| Validator {
                         pk: pk.clone(),
-                        stake: *stake,
+                        stake: stake.clone(),
                     })
                     .collect(),
                 pos_multi_sig_public_keys: DEFAULT_POS_MULTI_SIG_PUBLIC_KEYS.to_vec(),
                 pos_multi_sig_quorum: DEFAULT_POS_MULTI_SIG_PUBLIC_KEYS.len() as u32 - 1,
             },
             vaults,
-            supply: i64::MAX,
+            supply: (i64::MAX as u64).into(),
             block_number: 0,
             version: 1,
             native_token_name: "F1R3CAP".to_string(),
@@ -308,7 +340,7 @@ impl GenesisBuilder {
         Vault {
             vault_address: VaultAddress::from_public_key(pubkey)
                 .expect("GenesisBuilder: Failed to create rev address"),
-            initial_balance: 9000000,
+            initial_balance: 9000000.into(),
         }
     }
 
@@ -518,6 +550,7 @@ mod offered_vault_tests {
                     &root,
                     None,
                     node.adopted_policy(),
+                    Vec::new(),
                 )
                 .await
                 .expect("the balance query runs on the genesis root");

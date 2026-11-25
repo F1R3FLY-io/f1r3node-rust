@@ -170,6 +170,8 @@ fn error_or_bug(err: &InterpreterError) -> ErrorKind {
         InterpreterError::UnexpectedProcContext { .. } => ErrorKind::UserError,
         InterpreterError::UnrecognizedNormalizerError(_) => ErrorKind::UserError,
         InterpreterError::IoError(_) => ErrorKind::UserError,
+        // Added by the dev merge of 2026-11-18 (DR-138, P-LIMIT).
+        InterpreterError::DeclaredFiringLimitUnsupported { .. } => ErrorKind::UserError,
         _ => ErrorKind::Bug,
     }
 }
@@ -246,7 +248,9 @@ async fn evaluate(runtime: &mut impl RhoRuntime, source: &str) -> Result<(), Int
                 | InterpreterError::UnexpectedBundleContent(_)
                 | InterpreterError::UnexpectedNameContext { .. }
                 | InterpreterError::UnexpectedProcContext { .. }
-                | InterpreterError::UnrecognizedNormalizerError(_) => {
+                | InterpreterError::UnrecognizedNormalizerError(_)
+                // Added by the dev merge of 2026-11-18 (DR-138, P-LIMIT).
+                | InterpreterError::DeclaredFiringLimitUnsupported { .. } => {
                     eprint!("{}", error);
                 }
                 _ => {

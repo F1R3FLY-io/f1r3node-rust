@@ -192,7 +192,7 @@ Missing or invalid chain parameters stop adoption. Local configuration is not a 
 | --- | --- | --- |
 | Maximum parent depth | 1 through `i32::MAX` | Snapshot construction supplies the adopted depth to the stateless estimator. |
 | Deploy lifespan | 1 through `i32::MAX` | Deploy validity uses the adopted shard configuration. |
-| Minimum phlo price | 0 through `i64::MAX` | The restored offered-price admission path must use this adopted minimum. |
+| Minimum phlo price | 0 through $`2^{256}-1`$, the `TokenAmount` range of `dev` (DR-138 item 22; before it, 0 through `i64::MAX`) | The restored offered-price admission path must use this adopted minimum. |
 
 [`validate_chain_parameter_values`](../../../../casper/src/rust/casper_conf.rs) applies one range predicate at startup, genesis construction, and chain-result decoding.
 This prevents construction of a genesis that its own chain reader would reject.
@@ -561,20 +561,21 @@ Let $`H_i`$ denote a source hold, $`D_i`$ its selected debit, and $`F_i`$ its fe
 The conversion accepts precisely these amount constraints:
 
 ```math
-0 \le F_i \le D_i \le H_i \le 2^{63}-1.
+0 \le F_i \le D_i \le H_i \le 2^{256}-1.
 ```
 
 The acquisition amount is $`D_i-F_i`$, and the refund is $`H_i-D_i`$.
 Thus, acquisition plus fee equals the debit, and acquisition plus fee plus refund equals the hold.
-Every returned amount fits the native signed integer representation.
-The aggregate hold remains `u128` because separate valid purse amounts can sum to more than `i64::MAX`.
+Each amount is a `U256` token amount, so the bound $`H_i \le 2^{256}-1`$ holds by its type, and the conversion checks only $`F_i \le D_i \le H_i`$.
+The amounts reach Rholang as `BigInt` terms, so no amount must fit a native signed integer.
+The aggregate hold is a checked `U256` sum, which fails with `Overflow` only when the holds sum past $`2^{256}-1`$.
 
-For example, one purse can hold `i64::MAX` units while another holds one unit.
-Both purse amounts fit individually, although their sum does not fit `i64`.
-A single purse hold of `i64::MAX + 1` fails conversion.
-No aggregate narrowing can replace the per-purse checks.
+Before DR-138 item 22 (the ruling of 2026-11-23), the bound was $`2^{63}-1`$, the native signed integer range.
+A single purse hold of $`2^{63}`$ failed conversion, and the aggregate hold was a `u128` sum.
+Now such a hold is an ordinary amount.
 
 `lower_phlo_amounts_acceptance_exact` proves the acceptance conditions above.
+Its maximum is a parameter, and the code uses the token maximum $`2^{256}-1`$.
 `lowered_phlo_amounts_conserve_and_fit` proves conservation and all output bounds.
 `checked_family_has_native_amounts` connects admitted funding families to successful conversion when each hold fits the native representation.
 Property tests compare full-width inputs against these conditions and generate valid partitions across the signed integer range.

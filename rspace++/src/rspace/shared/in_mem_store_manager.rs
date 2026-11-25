@@ -1,8 +1,9 @@
-use std::sync::{Arc, RwLock};
+use std::sync::Arc;
 
 use async_trait::async_trait;
 use dashmap::DashMap;
 use shared::rust::store::key_value_store::KeyValueStore;
+use shared::rust::store::memory_key_value_store::MemoryEnvironment;
 
 use super::in_mem_key_value_store::InMemoryKeyValueStore;
 use super::key_value_store_manager::KeyValueStoreManager;
@@ -11,7 +12,7 @@ use super::key_value_store_manager::KeyValueStoreManager;
 // Simple in-memory key value store manager
 pub struct InMemoryStoreManager {
     state: DashMap<String, InMemoryKeyValueStore>,
-    coordinator: Arc<RwLock<()>>,
+    environment: Arc<MemoryEnvironment>,
 }
 
 #[async_trait]
@@ -19,19 +20,17 @@ impl KeyValueStoreManager for InMemoryStoreManager {
     // This method will return a new instance of the store because of cloning the
     // store
     async fn store(&mut self, name: String) -> Result<Arc<dyn KeyValueStore>, heed::Error> {
-        let kv_store = self.state.entry(name).or_insert_with(|| {
-            InMemoryKeyValueStore::new_with_coordinator(self.coordinator.clone())
-        });
+        let kv_store = self
+            .state
+            .entry(name)
+            .or_insert_with(|| self.environment.create_store());
 
         Ok(Arc::new(kv_store.value().clone()))
     }
 
     async fn shutdown(&mut self) -> Result<(), heed::Error> {
-        let _guard = self
-            .coordinator
-            .write()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
         self.state.clear();
+        self.environment = Arc::new(MemoryEnvironment::new());
         Ok(())
     }
 }
@@ -40,7 +39,7 @@ impl InMemoryStoreManager {
     pub fn new() -> Self {
         InMemoryStoreManager {
             state: DashMap::new(),
-            coordinator: Arc::new(RwLock::new(())),
+            environment: Arc::new(MemoryEnvironment::new()),
         }
     }
 }

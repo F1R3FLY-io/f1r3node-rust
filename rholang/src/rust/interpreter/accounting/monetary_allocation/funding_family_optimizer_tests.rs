@@ -1,15 +1,29 @@
 use std::num::NonZeroUsize;
 
+// Added by the dev merge of 2026-11-18 (DR-138 item 22): the BigInt references.
+use num_bigint::BigInt;
 use proptest::prelude::*;
 
 use super::*;
 use crate::rust::interpreter::accounting::monetary_allocation::FundingSearchLimits;
+// Added by the dev merge of 2026-11-18 (DR-138 item 22): the token-amount test helpers.
+use crate::rust::interpreter::accounting::test_support::{
+    amount, amount_rows, amounts, exact, small_amount,
+};
 
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the cells, the draws and the fee debits
+// are U256 token amounts (D1).
+// #[derive(Clone, Debug, PartialEq, Eq)]
+// struct Candidate {
+//     resources: Vec<Vec<u64>>,
+//     draws: Vec<u64>,
+//     fee: Vec<u64>,
+// }
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Candidate {
-    resources: Vec<Vec<u64>>,
-    draws: Vec<u64>,
-    fee: Vec<u64>,
+    resources: Vec<Vec<U256>>,
+    draws: Vec<U256>,
+    fee: Vec<U256>,
 }
 
 fn limits() -> FundingFamilyLimits {
@@ -22,7 +36,10 @@ fn limits() -> FundingFamilyLimits {
     }
 }
 
-fn candidates(problem: FundingOutcomeProblem<'_>, capacities: &[u64]) -> Vec<Candidate> {
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the common capacities are U256 token
+// amounts (D1). It was: `fn candidates(problem: FundingOutcomeProblem<'_>, capacities: &[u64]) ->
+// Vec<Candidate> {`
+fn candidates(problem: FundingOutcomeProblem<'_>, capacities: &[U256]) -> Vec<Candidate> {
     fn visit(
         problem: FundingOutcomeProblem<'_>,
         cell: usize,
@@ -35,14 +52,25 @@ fn candidates(problem: FundingOutcomeProblem<'_>, capacities: &[u64]) -> Vec<Can
             if remaining.iter().any(|x| *x != 0) {
                 return;
             }
-            let draws: Vec<_> = matrix.iter().map(|row| row.iter().sum()).collect();
+            // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the candidates hold U256
+            // token amounts (D1); the u64 unit counts widen. It was: `let draws: Vec<_> =
+            // matrix.iter().map(|row| row.iter().sum()).collect();`
+            let draws: Vec<U256> = matrix.iter().map(|row| amount(row.iter().sum())).collect();
             if let Some(allowed) = problem.unit_fee_eligible {
                 for payer in 0..available.len() {
                     if allowed[payer] && available[payer] > 0 {
-                        let mut fee = vec![0; available.len()];
-                        fee[payer] = 1;
+                        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the fee debits
+                        // are U256 token amounts (D1). It was: `let mut fee = vec![0;
+                        // available.len()];`
+                        let mut fee = vec![U256::ZERO; available.len()];
+                        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the fee debits
+                        // are U256 token amounts (D1). It was: `fee[payer] = 1;`
+                        fee[payer] = U256::ONE;
                         output.push(Candidate {
-                            resources: matrix.to_vec(),
+                            // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the cells
+                            // are U256 token amounts (D1); the u64 unit counts widen. It was:
+                            // `resources: matrix.to_vec(),`
+                            resources: amount_rows(matrix),
                             draws: draws.clone(),
                             fee,
                         });
@@ -50,9 +78,14 @@ fn candidates(problem: FundingOutcomeProblem<'_>, capacities: &[u64]) -> Vec<Can
                 }
             } else {
                 output.push(Candidate {
-                    resources: matrix.to_vec(),
+                    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the cells are U256
+                    // token amounts (D1); the u64 unit counts widen. It was: `resources:
+                    // matrix.to_vec(),`
+                    resources: amount_rows(matrix),
                     draws,
-                    fee: vec![0; available.len()],
+                    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the fee debits are
+                    // U256 token amounts (D1). It was: `fee: vec![0; available.len()],`
+                    fee: vec![U256::ZERO; available.len()],
                 });
             }
             return;
@@ -78,13 +111,25 @@ fn candidates(problem: FundingOutcomeProblem<'_>, capacities: &[u64]) -> Vec<Can
     let mut available: Vec<_> = capacities
         .iter()
         .zip(problem.resources.capacities)
-        .map(|(a, b)| (*a).min(*b))
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the capacities are U256 token
+        // amounts (D1); the unit enumeration narrows the small test amounts. It was: `.map(|(a, b)|
+        // (*a).min(*b))`
+        .map(|(a, b)| small_amount((*a).min(*b)))
         .collect();
     visit(
         problem,
         0,
         &mut available,
-        &mut problem.resources.obligations.to_vec(),
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the obligations are U256 token
+        // amounts (D1); the unit enumeration narrows the small test amounts. It was: `&mut
+        // problem.resources.obligations.to_vec(),`
+        &mut problem
+            .resources
+            .obligations
+            .iter()
+            .copied()
+            .map(small_amount)
+            .collect::<Vec<_>>(),
         &mut vec![vec![0; problem.resources.obligations.len()]; capacities.len()],
         &mut output,
     );
@@ -138,13 +183,25 @@ fn oracle(problem: FundingFamilyOptimizationProblem<'_>) -> Option<Vec<Candidate
         best: &mut Option<Vec<Candidate>>,
     ) {
         if selected.len() == alternatives.len() {
-            let mut holds = vec![0_u64; problem.capacities.len()];
+            // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the holds of the oracle are
+            // exact BigInt values instead of u64 values (D1, design section 6.4). It was: `let mut
+            // holds = vec![0_u64; problem.capacities.len()];`
+            let mut holds = vec![BigInt::from(0_u8); problem.capacities.len()];
             for outcome in selected.iter() {
                 for (i, hold) in holds.iter_mut().enumerate() {
-                    *hold = (*hold).max(outcome.draws[i] + outcome.fee[i]);
+                    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the draws and the
+                    // fees are U256 token amounts (D1), so each debit is an exact BigInt sum. It
+                    // was: `*hold = (*hold).max(outcome.draws[i] + outcome.fee[i]);`
+                    *hold = hold
+                        .clone()
+                        .max(exact(outcome.draws[i]) + exact(outcome.fee[i]));
                 }
             }
-            if holds.iter().map(|x| u128::from(*x)).sum::<u128>() > problem.exposure_limit {
+            // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the exposure limit is a U256
+            // token amount (D1); the holds sum as a BigInt value instead of a u128 value (design
+            // section 6.4, line 147). It was: `if holds.iter().map(|x|
+            // u128::from(*x)).sum::<u128>() > problem.exposure_limit {`
+            if holds.iter().sum::<BigInt>() > exact(problem.exposure_limit) {
                 return;
             }
             if best.as_ref().is_none_or(|current| {
@@ -180,27 +237,50 @@ fn assert_oracle(problem: FundingFamilyOptimizationProblem<'_>) {
     let actual = optimize_funding_family(problem, limits()).unwrap();
     assert_eq!(actual.is_some(), expected.is_some());
     if let (Some(actual), Some(expected)) = (actual, expected) {
-        let mut holds = vec![0; problem.capacities.len()];
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the reference holds are exact
+        // BigInt values (D1, design section 6.4). It was: `let mut holds = vec![0;
+        // problem.capacities.len()];`
+        let mut holds = vec![BigInt::from(0_u8); problem.capacities.len()];
         for (selected, expected) in actual.outcomes().iter().zip(expected) {
             assert_eq!(selected.resources(), expected.resources);
             assert_eq!(selected.resource_totals().source_debits(), expected.draws);
             assert_eq!(selected.fee_debits(), expected.fee);
             for (i, hold) in holds.iter_mut().enumerate() {
-                *hold = (*hold).max(expected.draws[i] + expected.fee[i]);
+                // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the draws and the fees
+                // are U256 token amounts (D1), so each debit is an exact BigInt sum. It was: `*hold
+                // = (*hold).max(expected.draws[i] + expected.fee[i]);`
+                *hold = hold
+                    .clone()
+                    .max(exact(expected.draws[i]) + exact(expected.fee[i]));
             }
         }
-        assert_eq!(actual.holds(), holds);
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the allocated holds and the hold
+        // total are U256 token amounts (D1); they are compared with the exact BigInt holds and
+        // their BigInt sum instead of the u128 sum (design section 6.4, line 195).
+        // assert_eq!(actual.holds(), holds);
+        // assert_eq!(
+        //     actual.total_held(),
+        //     holds.iter().map(|x| u128::from(*x)).sum::<u128>()
+        // );
         assert_eq!(
-            actual.total_held(),
-            holds.iter().map(|x| u128::from(*x)).sum::<u128>()
+            actual
+                .holds()
+                .iter()
+                .map(|held| exact(*held))
+                .collect::<Vec<_>>(),
+            holds
         );
+        assert_eq!(exact(actual.total_held()), holds.iter().sum::<BigInt>());
         assert!(actual.total_held() <= problem.exposure_limit);
     }
 }
 
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the capacities [2, 2, 2, 2, 1], the
+// obligations [1, 1] and [1, 2], the exposure limit 4, the holds and the debits are U256 token
+// amounts (D1), so the literal amounts widen.
 #[test]
 fn family_optimizer_selects_the_approved_five_source_family() {
-    let capacities = [2, 2, 2, 2, 1];
+    let capacities = amounts(&[2, 2, 2, 2, 1]);
     let alpha = vec![
         vec![false, false],
         vec![true, false],
@@ -220,7 +300,7 @@ fn family_optimizer_selects_the_approved_five_source_family() {
         FundingOutcomeProblem {
             resources: FundingMinimaxProblem {
                 capacities: &capacities,
-                obligations: &[1, 1],
+                obligations: &amounts(&[1, 1]),
                 eligible: &alpha,
             },
             unit_fee_eligible: Some(&fee),
@@ -228,7 +308,7 @@ fn family_optimizer_selects_the_approved_five_source_family() {
         FundingOutcomeProblem {
             resources: FundingMinimaxProblem {
                 capacities: &capacities,
-                obligations: &[1, 2],
+                obligations: &amounts(&[1, 2]),
                 eligible: &beta,
             },
             unit_fee_eligible: Some(&fee),
@@ -237,18 +317,20 @@ fn family_optimizer_selects_the_approved_five_source_family() {
     let problem = FundingFamilyOptimizationProblem {
         capacities: &capacities,
         outcomes: &outcomes,
-        exposure_limit: 4,
+        exposure_limit: amount(4),
         resource_cursor: 0,
         fee_cursor: 0,
     };
     let selected = optimize_funding_family(problem, limits()).unwrap().unwrap();
-    assert_eq!(selected.holds(), [0, 1, 1, 1, 1]);
-    assert_eq!(selected.outcomes()[0].resource_totals().source_debits(), [
-        0, 1, 1, 0, 0
-    ]);
-    assert_eq!(selected.outcomes()[1].resource_totals().source_debits(), [
-        0, 1, 1, 1, 0
-    ]);
+    assert_eq!(selected.holds(), amounts(&[0, 1, 1, 1, 1]));
+    assert_eq!(
+        selected.outcomes()[0].resource_totals().source_debits(),
+        amounts(&[0, 1, 1, 0, 0])
+    );
+    assert_eq!(
+        selected.outcomes()[1].resource_totals().source_debits(),
+        amounts(&[0, 1, 1, 1, 0])
+    );
     assert_oracle(problem);
     assert_oracle(FundingFamilyOptimizationProblem {
         outcomes: &[outcomes[1], outcomes[0]],
@@ -256,9 +338,11 @@ fn family_optimizer_selects_the_approved_five_source_family() {
     });
 }
 
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the capacities [1, 1], the obligations
+// [1] and the exposure limits 1 and 2 are U256 token amounts (D1), so the literal amounts widen.
 #[test]
 fn family_optimizer_checks_every_small_two_source_fee_pattern() {
-    let capacities = [1, 1];
+    let capacities = [U256::ONE; 2];
     for mask in 0_u8..16 {
         let a = vec![vec![mask & 1 != 0], vec![mask & 2 != 0]];
         let b = vec![vec![mask & 4 != 0], vec![mask & 8 != 0]];
@@ -269,7 +353,7 @@ fn family_optimizer_checks_every_small_two_source_fee_pattern() {
                 FundingOutcomeProblem {
                     resources: FundingMinimaxProblem {
                         capacities: &capacities,
-                        obligations: &[1],
+                        obligations: &[U256::ONE],
                         eligible: &a,
                     },
                     unit_fee_eligible: Some(&fa),
@@ -277,7 +361,7 @@ fn family_optimizer_checks_every_small_two_source_fee_pattern() {
                 FundingOutcomeProblem {
                     resources: FundingMinimaxProblem {
                         capacities: &capacities,
-                        obligations: &[1],
+                        obligations: &[U256::ONE],
                         eligible: &b,
                     },
                     unit_fee_eligible: Some(&fb),
@@ -285,7 +369,7 @@ fn family_optimizer_checks_every_small_two_source_fee_pattern() {
             ];
             for resource_cursor in 0..2 {
                 for fee_cursor in 0..2 {
-                    for exposure_limit in 1..=2 {
+                    for exposure_limit in (1..=2).map(amount) {
                         assert_oracle(FundingFamilyOptimizationProblem {
                             capacities: &capacities,
                             outcomes: &outcomes,
@@ -302,77 +386,148 @@ fn family_optimizer_checks_every_small_two_source_fee_pattern() {
 
 #[test]
 fn family_optimizer_handles_zero_charges_wide_amounts_and_many_sources() {
-    for n in [1, 3, 65, 129] {
-        let capacities = vec![u64::MAX; n];
-        let eligible = vec![vec![true]; n];
-        let fee = vec![true; n];
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the capacities, the obligations, the
+    // exposure limits, the debits and the hold totals are U256 token amounts (D1). The wide amounts
+    // run at the old maximum, 2^64 - 1, and at the U256 maximum, since "wide" now means 256 bits
+    // (design section 6.6); the old `u128::from(u64::MAX)` limit and total become the maximum of
+    // each pass (design section 6.2).
+    // for n in [1, 3, 65, 129] {
+    //     let capacities = vec![u64::MAX; n];
+    //     let eligible = vec![vec![true]; n];
+    //     let fee = vec![true; n];
+    //     let outcomes = [FundingOutcomeProblem {
+    //         resources: FundingMinimaxProblem {
+    //             capacities: &capacities,
+    //             obligations: &[1],
+    //             eligible: &eligible,
+    //         },
+    //         unit_fee_eligible: Some(&fee),
+    //     }];
+    //     let problem = FundingFamilyOptimizationProblem {
+    //         capacities: &capacities,
+    //         outcomes: &outcomes,
+    //         exposure_limit: 2,
+    //         resource_cursor: n - 1,
+    //         fee_cursor: 0,
+    //     };
+    //     let selected = optimize_funding_family(problem, limits()).unwrap().unwrap();
+    //     assert_eq!(selected.total_held(), 2);
+    //     assert_eq!(
+    //         selected.outcomes()[0].resource_totals().source_debits()[n - 1],
+    //         1
+    //     );
+    // }
+    // let eligible = vec![vec![true]];
+    // let outcomes = [FundingOutcomeProblem {
+    //     resources: FundingMinimaxProblem {
+    //         capacities: &[u64::MAX],
+    //         obligations: &[u64::MAX],
+    //         eligible: &eligible,
+    //     },
+    //     unit_fee_eligible: None,
+    // }];
+    // let problem = FundingFamilyOptimizationProblem {
+    //     capacities: &[u64::MAX],
+    //     outcomes: &outcomes,
+    //     exposure_limit: u128::from(u64::MAX),
+    //     resource_cursor: 0,
+    //     fee_cursor: 0,
+    // };
+    // assert_eq!(
+    //     optimize_funding_family(problem, limits())
+    //         .unwrap()
+    //         .unwrap()
+    //         .total_held(),
+    //     u128::from(u64::MAX)
+    // );
+    // let outcomes = [FundingOutcomeProblem {
+    //     resources: FundingMinimaxProblem {
+    //         obligations: &[0],
+    //         ..outcomes[0].resources
+    //     },
+    //     unit_fee_eligible: None,
+    // }];
+    // assert_oracle(FundingFamilyOptimizationProblem {
+    //     capacities: &[1],
+    //     outcomes: &outcomes,
+    //     exposure_limit: 0,
+    //     ..problem
+    // });
+    for top in [amount(u64::MAX), U256::MAX] {
+        for n in [1, 3, 65, 129] {
+            let capacities = vec![top; n];
+            let eligible = vec![vec![true]; n];
+            let fee = vec![true; n];
+            let outcomes = [FundingOutcomeProblem {
+                resources: FundingMinimaxProblem {
+                    capacities: &capacities,
+                    obligations: &[U256::ONE],
+                    eligible: &eligible,
+                },
+                unit_fee_eligible: Some(&fee),
+            }];
+            let problem = FundingFamilyOptimizationProblem {
+                capacities: &capacities,
+                outcomes: &outcomes,
+                exposure_limit: amount(2),
+                resource_cursor: n - 1,
+                fee_cursor: 0,
+            };
+            let selected = optimize_funding_family(problem, limits()).unwrap().unwrap();
+            assert_eq!(selected.total_held(), amount(2));
+            assert_eq!(
+                selected.outcomes()[0].resource_totals().source_debits()[n - 1],
+                U256::ONE
+            );
+        }
+        let eligible = vec![vec![true]];
         let outcomes = [FundingOutcomeProblem {
             resources: FundingMinimaxProblem {
-                capacities: &capacities,
-                obligations: &[1],
+                capacities: &[top],
+                obligations: &[top],
                 eligible: &eligible,
             },
-            unit_fee_eligible: Some(&fee),
+            unit_fee_eligible: None,
         }];
         let problem = FundingFamilyOptimizationProblem {
-            capacities: &capacities,
+            capacities: &[top],
             outcomes: &outcomes,
-            exposure_limit: 2,
-            resource_cursor: n - 1,
+            exposure_limit: top,
+            resource_cursor: 0,
             fee_cursor: 0,
         };
-        let selected = optimize_funding_family(problem, limits()).unwrap().unwrap();
-        assert_eq!(selected.total_held(), 2);
         assert_eq!(
-            selected.outcomes()[0].resource_totals().source_debits()[n - 1],
-            1
+            optimize_funding_family(problem, limits())
+                .unwrap()
+                .unwrap()
+                .total_held(),
+            top
         );
+        let outcomes = [FundingOutcomeProblem {
+            resources: FundingMinimaxProblem {
+                obligations: &[U256::ZERO],
+                ..outcomes[0].resources
+            },
+            unit_fee_eligible: None,
+        }];
+        assert_oracle(FundingFamilyOptimizationProblem {
+            capacities: &[U256::ONE],
+            outcomes: &outcomes,
+            exposure_limit: U256::ZERO,
+            ..problem
+        });
     }
-    let eligible = vec![vec![true]];
-    let outcomes = [FundingOutcomeProblem {
-        resources: FundingMinimaxProblem {
-            capacities: &[u64::MAX],
-            obligations: &[u64::MAX],
-            eligible: &eligible,
-        },
-        unit_fee_eligible: None,
-    }];
-    let problem = FundingFamilyOptimizationProblem {
-        capacities: &[u64::MAX],
-        outcomes: &outcomes,
-        exposure_limit: u128::from(u64::MAX),
-        resource_cursor: 0,
-        fee_cursor: 0,
-    };
-    assert_eq!(
-        optimize_funding_family(problem, limits())
-            .unwrap()
-            .unwrap()
-            .total_held(),
-        u128::from(u64::MAX)
-    );
-    let outcomes = [FundingOutcomeProblem {
-        resources: FundingMinimaxProblem {
-            obligations: &[0],
-            ..outcomes[0].resources
-        },
-        unit_fee_eligible: None,
-    }];
-    assert_oracle(FundingFamilyOptimizationProblem {
-        capacities: &[1],
-        outcomes: &outcomes,
-        exposure_limit: 0,
-        ..problem
-    });
 }
 
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the capacities, the obligation and the
+// exposure limit are U256 token amounts (D1), so the literal amounts widen.
 #[test]
 fn family_optimizer_validates_all_inputs_before_reporting_infeasibility() {
     let eligible = vec![vec![true]];
     let valid = FundingOutcomeProblem {
         resources: FundingMinimaxProblem {
-            capacities: &[1],
-            obligations: &[1],
+            capacities: &[U256::ONE],
+            obligations: &[U256::ONE],
             eligible: &eligible,
         },
         unit_fee_eligible: None,
@@ -382,9 +537,9 @@ fn family_optimizer_validates_all_inputs_before_reporting_infeasibility() {
         ..valid
     };
     let problem = FundingFamilyOptimizationProblem {
-        capacities: &[0],
+        capacities: &[U256::ZERO],
         outcomes: &[valid, malformed],
-        exposure_limit: 0,
+        exposure_limit: U256::ZERO,
         resource_cursor: 0,
         fee_cursor: 0,
     };
@@ -406,14 +561,17 @@ fn family_optimizer_validates_all_inputs_before_reporting_infeasibility() {
     ));
 }
 
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the capacities and the obligation 2^40
+// and the exposure limit 2^40 - 1 are U256 token amounts (D1); the limit uses `U256::from_u128`
+// (design section 6.2, line 424).
 #[test]
 fn family_optimizer_reports_no_allocation_when_a_charge_exceeds_the_exposure() {
-    let capacities = [1_u64 << 40, 1_u64 << 40];
+    let capacities = [amount(1_u64 << 40), amount(1_u64 << 40)];
     let eligible = [vec![true], vec![true]];
     let outcomes = [FundingOutcomeProblem {
         resources: FundingMinimaxProblem {
             capacities: &capacities,
-            obligations: &[1_u64 << 40],
+            obligations: &[amount(1_u64 << 40)],
             eligible: &eligible,
         },
         unit_fee_eligible: None,
@@ -421,7 +579,7 @@ fn family_optimizer_reports_no_allocation_when_a_charge_exceeds_the_exposure() {
     let problem = FundingFamilyOptimizationProblem {
         capacities: &capacities,
         outcomes: &outcomes,
-        exposure_limit: (1_u128 << 40) - 1,
+        exposure_limit: U256::from_u128((1_u128 << 40) - 1),
         resource_cursor: 0,
         fee_cursor: 0,
     };
@@ -429,14 +587,17 @@ fn family_optimizer_reports_no_allocation_when_a_charge_exceeds_the_exposure() {
     assert!(matches!(result, Ok(None)), "{result:?}");
 }
 
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the capacities [2, 2], the obligation
+// [1], the exposure limit 2, the holds, the cells and the fee debits are U256 token amounts (D1),
+// so the literal amounts widen.
 #[test]
 fn family_verifier_rejects_altered_and_feasible_noncanonical_proposals() {
-    let capacities = [2, 2];
+    let capacities = amounts(&[2, 2]);
     let eligible = vec![vec![true], vec![true]];
     let outcomes = [FundingOutcomeProblem {
         resources: FundingMinimaxProblem {
             capacities: &capacities,
-            obligations: &[1],
+            obligations: &[U256::ONE],
             eligible: &eligible,
         },
         unit_fee_eligible: Some(&[false, true]),
@@ -444,7 +605,7 @@ fn family_verifier_rejects_altered_and_feasible_noncanonical_proposals() {
     let problem = FundingFamilyOptimizationProblem {
         capacities: &capacities,
         outcomes: &outcomes,
-        exposure_limit: 2,
+        exposure_limit: amount(2),
         resource_cursor: 0,
         fee_cursor: 0,
     };
@@ -461,27 +622,27 @@ fn family_verifier_rejects_altered_and_feasible_noncanonical_proposals() {
     assert!(!verify_funding_family_allocation(
         problem,
         FundingFamilyProposal {
-            holds: &[0, 2],
+            holds: &[U256::ZERO, amount(2)],
             ..proposal
         },
         limits(),
     )
     .unwrap());
     let alternative = [FundingOutcomeProposal {
-        resources: &[vec![0], vec![1]],
-        fee_debits: &[0, 1],
+        resources: &[vec![U256::ZERO], vec![U256::ONE]],
+        fee_debits: &[U256::ZERO, U256::ONE],
     }];
     assert!(!verify_funding_family_allocation(
         problem,
         FundingFamilyProposal {
             outcomes: &alternative,
-            holds: &[0, 2]
+            holds: &[U256::ZERO, amount(2)]
         },
         limits(),
     )
     .unwrap());
     let altered = [FundingOutcomeProposal {
-        fee_debits: &[1, 0],
+        fee_debits: &[U256::ONE, U256::ZERO],
         ..proposed[0]
     }];
     assert!(!verify_funding_family_allocation(
@@ -495,14 +656,19 @@ fn family_verifier_rejects_altered_and_feasible_noncanonical_proposals() {
     .unwrap());
 }
 
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the capacities [2^64 - 1, 1], the
+// obligation 2^64 - 1, the exposure limit 2^64, the debits, the fee debits and the hold total are
+// U256 token amounts (D1); the limit and the hold total use `U256::from_u128` (design section 6.2,
+// lines 519 and 537). At the U256 maximum the charge is MAX + 1, above every U256 limit, so that
+// case is family_charge_above_token_max_reports_no_allocation.
 #[test]
 fn single_outcome_family_preserves_full_width_resources_plus_unit_fee() {
-    let capacities = [u64::MAX, 1];
+    let capacities = [amount(u64::MAX), U256::ONE];
     let eligible = [vec![true], vec![true]];
     let fees = [true, false];
     let resources = FundingMinimaxProblem {
         capacities: &capacities,
-        obligations: &[u64::MAX],
+        obligations: &[amount(u64::MAX)],
         eligible: &eligible,
     };
     let existing = select_funding_with_unit_fee(resources, &fees, 0, 0, limits().search)
@@ -516,7 +682,7 @@ fn single_outcome_family_preserves_full_width_resources_plus_unit_fee() {
         FundingFamilyOptimizationProblem {
             capacities: &capacities,
             outcomes: &outcomes,
-            exposure_limit: u128::from(u64::MAX) + 1,
+            exposure_limit: U256::from_u128(u128::from(u64::MAX) + 1),
             resource_cursor: 0,
             fee_cursor: 0,
         },
@@ -529,17 +695,23 @@ fn single_outcome_family_preserves_full_width_resources_plus_unit_fee() {
         existing.resource_assignment()
     );
     assert_eq!(selected.outcomes()[0].resource_totals().source_debits(), [
-        u64::MAX - 1,
-        1
+        amount(u64::MAX - 1),
+        U256::ONE
     ]);
-    assert_eq!(selected.outcomes()[0].fee_debits(), [1, 0]);
+    assert_eq!(selected.outcomes()[0].fee_debits(), [U256::ONE, U256::ZERO]);
     assert_eq!(selected.holds(), capacities);
-    assert_eq!(selected.total_held(), u128::from(u64::MAX) + 1);
+    assert_eq!(
+        selected.total_held(),
+        U256::from_u128(u128::from(u64::MAX) + 1)
+    );
 }
 
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the capacities [1, 1, 1], the
+// obligations [1] and the exposure limit 2 are U256 token amounts (D1), so the literal amounts
+// widen.
 #[test]
 fn duplicate_outcomes_preserve_allocations_and_shared_holds() {
-    let capacities = [1, 1, 1];
+    let capacities = [U256::ONE; 3];
     let alpha = [vec![false], vec![true], vec![false]];
     let beta = [vec![true], vec![true], vec![false]];
     let fees = [false, false, true];
@@ -547,7 +719,7 @@ fn duplicate_outcomes_preserve_allocations_and_shared_holds() {
         FundingOutcomeProblem {
             resources: FundingMinimaxProblem {
                 capacities: &capacities,
-                obligations: &[1],
+                obligations: &[U256::ONE],
                 eligible: &alpha,
             },
             unit_fee_eligible: Some(&fees),
@@ -555,7 +727,7 @@ fn duplicate_outcomes_preserve_allocations_and_shared_holds() {
         FundingOutcomeProblem {
             resources: FundingMinimaxProblem {
                 capacities: &capacities,
-                obligations: &[1],
+                obligations: &[U256::ONE],
                 eligible: &beta,
             },
             unit_fee_eligible: Some(&fees),
@@ -566,7 +738,7 @@ fn duplicate_outcomes_preserve_allocations_and_shared_holds() {
             let problem = FundingFamilyOptimizationProblem {
                 capacities: &capacities,
                 outcomes: &outcomes,
-                exposure_limit: 2,
+                exposure_limit: amount(2),
                 resource_cursor,
                 fee_cursor,
             };
@@ -591,9 +763,13 @@ fn duplicate_outcomes_preserve_allocations_and_shared_holds() {
     }
 }
 
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the capacities [2, 2, 2, 1], the
+// obligations [1], the exposure limit 3, the candidate cells, draws and fees, the debits, the holds
+// and the hold total are U256 token amounts (D1), so the literal amounts widen and the candidate
+// holds are exact BigInt values instead of u64 and u128 values (design section 6.4, line 650).
 #[test]
 fn complete_family_priority_differs_from_an_unrestricted_outcome_projection() {
-    let capacities = [2, 2, 2, 1];
+    let capacities = [2, 2, 2, 1].map(amount);
     let first_edges = [vec![false], vec![true], vec![true], vec![false]];
     let second_edges = [vec![true], vec![true], vec![true], vec![true]];
     let first_fee = [false, false, false, true];
@@ -602,7 +778,7 @@ fn complete_family_priority_differs_from_an_unrestricted_outcome_projection() {
         FundingOutcomeProblem {
             resources: FundingMinimaxProblem {
                 capacities: &capacities,
-                obligations: &[1],
+                obligations: &[U256::ONE],
                 eligible: &first_edges,
             },
             unit_fee_eligible: Some(&first_fee),
@@ -610,7 +786,7 @@ fn complete_family_priority_differs_from_an_unrestricted_outcome_projection() {
         FundingOutcomeProblem {
             resources: FundingMinimaxProblem {
                 capacities: &capacities,
-                obligations: &[1],
+                obligations: &[U256::ONE],
                 eligible: &second_edges,
             },
             unit_fee_eligible: Some(&second_fee),
@@ -619,53 +795,72 @@ fn complete_family_priority_differs_from_an_unrestricted_outcome_projection() {
     let problem = FundingFamilyOptimizationProblem {
         capacities: &capacities,
         outcomes: &outcomes,
-        exposure_limit: 3,
+        exposure_limit: amount(3),
         resource_cursor: 0,
         fee_cursor: 0,
     };
     let first_candidates = candidates(outcomes[0], &capacities);
     let second_candidates = candidates(outcomes[1], &capacities);
     let first_witness = Candidate {
-        resources: vec![vec![0], vec![0], vec![1], vec![0]],
-        draws: vec![0, 0, 1, 0],
-        fee: vec![0, 0, 0, 1],
+        resources: amount_rows(&[vec![0], vec![0], vec![1], vec![0]]),
+        draws: amounts(&[0, 0, 1, 0]),
+        fee: amounts(&[0, 0, 0, 1]),
     };
     assert!(first_candidates.contains(&first_witness));
     for payer in 0..capacities.len() {
-        let mut draws = vec![0; capacities.len()];
-        draws[payer] = 1;
+        let mut draws = vec![U256::ZERO; capacities.len()];
+        draws[payer] = U256::ONE;
         let second_witness = Candidate {
             resources: draws.iter().map(|draw| vec![*draw]).collect(),
             draws,
-            fee: vec![0, 0, 1, 0],
+            fee: amounts(&[0, 0, 1, 0]),
         };
         assert!(second_candidates.contains(&second_witness));
-        let holds: Vec<_> = (0..capacities.len())
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the candidate draws and fees are
+        // U256 token amounts (D1), so the candidate holds and their sum are exact BigInt values
+        // instead of u64 and u128 values (design section 6.4, line 650).
+        // let holds: Vec<_> = (0..capacities.len())
+        //     .map(|source| {
+        //         (first_witness.draws[source] + first_witness.fee[source])
+        //             .max(second_witness.draws[source] + second_witness.fee[source])
+        //     })
+        //     .collect();
+        // assert!(holds.iter().zip(capacities).all(|(hold, cap)| *hold <= cap));
+        // assert!(holds.iter().map(|hold| u128::from(*hold)).sum::<u128>() <= 3);
+        let holds: Vec<BigInt> = (0..capacities.len())
             .map(|source| {
-                (first_witness.draws[source] + first_witness.fee[source])
-                    .max(second_witness.draws[source] + second_witness.fee[source])
+                (exact(first_witness.draws[source]) + exact(first_witness.fee[source]))
+                    .max(exact(second_witness.draws[source]) + exact(second_witness.fee[source]))
             })
             .collect();
-        assert!(holds.iter().zip(capacities).all(|(hold, cap)| *hold <= cap));
-        assert!(holds.iter().map(|hold| u128::from(*hold)).sum::<u128>() <= 3);
+        assert!(holds
+            .iter()
+            .zip(capacities)
+            .all(|(hold, cap)| *hold <= exact(cap)));
+        assert!(holds.iter().sum::<BigInt>() <= BigInt::from(3_u8));
     }
     let independent =
         select_funding_with_unit_fee(outcomes[1].resources, &second_fee, 0, 0, limits().search)
             .unwrap()
             .unwrap();
     assert!(independent.resource_unrestricted());
-    assert_eq!(independent.resource_totals().source_debits(), [1, 0, 0, 0]);
+    assert_eq!(
+        independent.resource_totals().source_debits(),
+        amounts(&[1, 0, 0, 0])
+    );
     let selected = optimize_funding_family(problem, limits()).unwrap().unwrap();
-    assert_eq!(selected.outcomes()[0].resource_totals().source_debits(), [
-        0, 1, 0, 0
-    ]);
-    assert_eq!(selected.outcomes()[1].resource_totals().source_debits(), [
-        0, 1, 0, 0
-    ]);
-    assert_eq!(selected.outcomes()[0].fee_debits(), [0, 0, 0, 1]);
-    assert_eq!(selected.outcomes()[1].fee_debits(), [0, 0, 1, 0]);
-    assert_eq!(selected.holds(), [0, 1, 1, 1]);
-    assert_eq!(selected.total_held(), 3);
+    assert_eq!(
+        selected.outcomes()[0].resource_totals().source_debits(),
+        amounts(&[0, 1, 0, 0])
+    );
+    assert_eq!(
+        selected.outcomes()[1].resource_totals().source_debits(),
+        amounts(&[0, 1, 0, 0])
+    );
+    assert_eq!(selected.outcomes()[0].fee_debits(), amounts(&[0, 0, 0, 1]));
+    assert_eq!(selected.outcomes()[1].fee_debits(), amounts(&[0, 0, 1, 0]));
+    assert_eq!(selected.holds(), amounts(&[0, 1, 1, 1]));
+    assert_eq!(selected.total_held(), amount(3));
     assert_ne!(
         selected.outcomes()[1].resource_totals().source_debits(),
         independent.resource_totals().source_debits()
@@ -673,11 +868,14 @@ fn complete_family_priority_differs_from_an_unrestricted_outcome_projection() {
     assert_oracle(problem);
 }
 
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the capacities [3, 2, 1], the debit
+// limits [2, 3, 1], the effective capacities [2, 2, 1], the obligations [2, 1], the exposure limit
+// 4 and the fee debits are U256 token amounts (D1), so the literal amounts widen.
 #[test]
 fn single_outcome_family_preserves_existing_resource_and_fee_allocations() {
-    let capacities = [3, 2, 1];
-    let debit_limits = [2, 3, 1];
-    let effective = [2, 2, 1];
+    let capacities = [3, 2, 1].map(amount);
+    let debit_limits = [2, 3, 1].map(amount);
+    let effective = [2, 2, 1].map(amount);
     let eligible = vec![vec![true, true], vec![true, true], vec![true, true]];
     let fees = [true, false, true];
     for charged in [false, true] {
@@ -685,7 +883,7 @@ fn single_outcome_family_preserves_existing_resource_and_fee_allocations() {
             for fee_cursor in 0..3 {
                 let resources = FundingMinimaxProblem {
                     capacities: &debit_limits,
-                    obligations: &[2, 1],
+                    obligations: &amounts(&[2, 1]),
                     eligible: &eligible,
                 };
                 let outcomes = [FundingOutcomeProblem {
@@ -695,7 +893,7 @@ fn single_outcome_family_preserves_existing_resource_and_fee_allocations() {
                 let problem = FundingFamilyOptimizationProblem {
                     capacities: &capacities,
                     outcomes: &outcomes,
-                    exposure_limit: 4,
+                    exposure_limit: amount(4),
                     resource_cursor,
                     fee_cursor,
                 };
@@ -729,11 +927,93 @@ fn single_outcome_family_preserves_existing_resource_and_fee_allocations() {
                         panic!("fundable outcome");
                     };
                     assert_eq!(selected.outcomes()[0].resources(), existing.assignment());
-                    assert_eq!(selected.outcomes()[0].fee_debits(), [0, 0, 0]);
+                    assert_eq!(selected.outcomes()[0].fee_debits(), [U256::ZERO; 3]);
                 }
             }
         }
     }
+}
+
+// Added by the dev merge of 2026-11-18 (DR-138 item 22): the B sites of the family optimizer at
+// the U256 maximum (design section 6.5). The outcome needs MAX at source 1, so every family holds
+// MAX there. The optimizer selects the family that holds MAX only at source 1. The two hold-box
+// roots then make the lower-bound sum and the padded sum exceed the U256 maximum, and the search
+// treats each sum as over the limit MAX, as the BigInt sum is. The roots keep the relaxed hold
+// total at MAX, so the test does not reach the checked hold total of behavior change 3 (design
+// section 7).
+#[test]
+fn exposure_sums_above_token_max_are_over_the_limit() {
+    let capacities = [U256::MAX, U256::MAX];
+    let eligible = [vec![false], vec![true]];
+    let outcomes = [FundingOutcomeProblem {
+        resources: FundingMinimaxProblem {
+            capacities: &capacities,
+            obligations: &[U256::MAX],
+            eligible: &eligible,
+        },
+        unit_fee_eligible: None,
+    }];
+    let problem = FundingFamilyOptimizationProblem {
+        capacities: &capacities,
+        outcomes: &outcomes,
+        exposure_limit: U256::MAX,
+        resource_cursor: 0,
+        fee_cursor: 0,
+    };
+    let selected = optimize_funding_family(problem, limits())
+        .expect("the wide family is valid")
+        .expect("the outcome fits under the limit at source 1");
+    assert_eq!(selected.holds(), [U256::ZERO, U256::MAX]);
+    assert_eq!(selected.total_held(), U256::MAX);
+    let lower_over = HoldBox {
+        lower: vec![U256::MAX, U256::MAX],
+        upper: vec![U256::MAX, U256::MAX],
+    };
+    assert!(
+        exact(lower_over.lower[0]) + exact(lower_over.lower[1]) > exact(problem.exposure_limit)
+    );
+    assert_eq!(
+        search_funding_family(problem, lower_over, limits()),
+        Ok(None)
+    );
+    let padded_over = HoldBox {
+        lower: vec![U256::MAX, U256::ZERO],
+        upper: vec![U256::MAX, U256::MAX],
+    };
+    assert!(exact(padded_over.lower[0]) + exact(U256::MAX) > exact(problem.exposure_limit));
+    assert_eq!(
+        search_funding_family(problem, padded_over, limits()),
+        Ok(None)
+    );
+}
+
+// Added by the dev merge of 2026-11-18 (DR-138 item 22): the largest-charge B site at the U256
+// maximum (design section 7, behavior change 6). The obligation is MAX and the outcome pays a unit
+// fee, so its charge is MAX + 1, above the U256 maximum. The optimizer reports no allocation, as
+// the BigInt comparison with the limit MAX does. This is the U256-maximum case of the full-width
+// single-outcome test with a unit fee.
+#[test]
+fn family_charge_above_token_max_reports_no_allocation() {
+    let capacities = [U256::MAX, U256::ONE];
+    let eligible = [vec![true], vec![true]];
+    let fees = [true, false];
+    let outcomes = [FundingOutcomeProblem {
+        resources: FundingMinimaxProblem {
+            capacities: &capacities,
+            obligations: &[U256::MAX],
+            eligible: &eligible,
+        },
+        unit_fee_eligible: Some(&fees),
+    }];
+    let problem = FundingFamilyOptimizationProblem {
+        capacities: &capacities,
+        outcomes: &outcomes,
+        exposure_limit: U256::MAX,
+        resource_cursor: 0,
+        fee_cursor: 0,
+    };
+    assert!(exact(U256::MAX) + 1_u32 > exact(problem.exposure_limit));
+    assert_eq!(optimize_funding_family(problem, limits()), Ok(None));
 }
 
 type SmallFamily = (
@@ -744,7 +1024,10 @@ type SmallFamily = (
     Vec<bool>,
     Vec<bool>,
     Vec<bool>,
-    u128,
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the exposure limit is a U256 token
+    // amount (D1); the small generated value widens in `with_small_family`, and the oracle compares
+    // the holds as BigInt values (design sections 6.2 and 6.4, line 747). It was: `u128,`
+    u64,
     usize,
     usize,
 );
@@ -759,7 +1042,9 @@ fn small_family() -> impl Strategy<Value = SmallFamily> {
             prop::collection::vec(any::<bool>(), k * n * m),
             prop::collection::vec(any::<bool>(), k * n),
             prop::collection::vec(any::<bool>(), k),
-            0_u128..7,
+            // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the small exposure limit
+            // widens in `with_small_family` (design section 6.2, line 762). It was: `0_u128..7,`
+            0_u64..7,
             0_usize..n,
             0_usize..n,
         )
@@ -779,6 +1064,12 @@ fn with_small_family(data: SmallFamily, check: impl FnOnce(FundingFamilyOptimiza
         resource_cursor,
         fee_cursor,
     ) = data;
+    // Added by the dev merge of 2026-11-18 (DR-138 item 22): the capacities, the obligations and
+    // the exposure limit are U256 token amounts (D1); the small generated values widen.
+    let capacities: Vec<U256> = capacities.iter().copied().map(amount).collect();
+    let outcome_caps: Vec<U256> = outcome_caps.iter().copied().map(amount).collect();
+    let amounts: Vec<U256> = amounts.iter().copied().map(amount).collect();
+    let exposure_limit = amount(exposure_limit);
     let eligibility: Vec<Vec<Vec<_>>> = (0..k)
         .map(|o| {
             (0..n)
@@ -853,13 +1144,19 @@ fn funding_search_time_at_the_protocol_size_limits() {
         },
         case_cap: NonZeroUsize::new(1).expect("one case"),
     };
-    let capacities = vec![u64::MAX; n];
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the capacities are U256 token
+    // amounts (D1); the measurement keeps its u64 scale (design section 6.2). It was: `let
+    // capacities = vec![u64::MAX; n];`
+    let capacities = vec![U256::from_u64(u64::MAX); n];
     let fee = vec![true; n];
     let mut m = 16;
     while m <= obligation_limit {
         let count = u64::try_from(m).expect("an obligation count fits in u64");
         let amount = u64::MAX / count;
-        let obligations = vec![amount; m];
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the obligations are U256 token
+        // amounts (D1); the measurement keeps its u64 scale. It was: `let obligations =
+        // vec![amount; m];`
+        let obligations = vec![U256::from_u64(amount); m];
         let eligible = vec![vec![true; m]; n];
         let outcomes = [FundingOutcomeProblem {
             resources: FundingMinimaxProblem {
@@ -869,7 +1166,15 @@ fn funding_search_time_at_the_protocol_size_limits() {
             },
             unit_fee_eligible: Some(&fee),
         }];
-        let charge = u128::from(amount) * u128::from(count) + 1;
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the charge is a U256 token
+        // amount (D1); it is the checked product of the u64-scale share and the count plus the unit
+        // fee, using `mul_u64` instead of u128 arithmetic (design section 6.2).
+        // let charge = u128::from(amount) * u128::from(count) + 1;
+        let charge = U256::from_u64(amount)
+            .mul_u64(count)
+            .expect("the resource total of the measurement is below the U256 maximum")
+            .checked_add(U256::ONE)
+            .expect("the charge of the measurement is below the U256 maximum");
         let problem = FundingFamilyOptimizationProblem {
             capacities: &capacities,
             outcomes: &outcomes,

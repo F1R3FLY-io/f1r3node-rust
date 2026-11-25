@@ -231,6 +231,27 @@ Proof.
   eapply admitted_schedule_bound_fits_signed_ceiling; eauto.
 Qed.
 
+(** Added by DR-138 item 22 (ruling of 2026-11-23): the maximum charge of an
+    admitted offer, its limit times its price plus the fixed fee, fits the
+    machine maximum. The offer price is the actual price of the schedule, at
+    most the signed price ceiling, and the charge ceiling of the signed
+    controls fits the machine maximum. With the machine maximum of dev's token
+    range, [2^256 - 1], every admitted offer charges a token amount. *)
+Theorem offered_charge_fits_machine_max :
+  forall environment minimum machine_max offer terms schedule bound,
+  admit_offered_phlo_controls environment minimum machine_max offer terms schedule bound = true ->
+  offered_phlo_limit offer * offered_phlo_price offer + 1 <= machine_max.
+Proof.
+  intros environment minimum machine_max offer terms schedule bound admitted.
+  apply offered_phlo_controls_exact in admitted.
+  destruct admitted as [limit [price admitted]].
+  apply chain_phlo_controls_exact in admitted. destruct admitted as [_ admitted].
+  apply admitted_phlo_controls_exact in admitted.
+  destruct admitted as (_ & _ & _ & _ & _ & _ & _ & _ & below_ceiling & _ & _ & fits).
+  unfold signed_charge_ceiling in fits. rewrite limit, price.
+  pose proof (Nat.mul_le_mono_l _ _ (signed_phlo_limit terms) below_ceiling). lia.
+Qed.
+
 Theorem offered_controls_need_owner_consent :
   forall environment minimum machine_max offer terms schedule bound,
   admit_offered_phlo_controls environment minimum machine_max offer terms schedule bound = true ->

@@ -20,7 +20,10 @@ use super::{InterpreterError, NativeRuntimeConfig, RuntimeBudget};
 // Changed by G3 (DR-135, S5): the owner checks of an operation resolve
 // residue seals.
 // use crate::rust::interpreter::accounting::authority::ResourceMultiset;
-use crate::rust::interpreter::accounting::authority::{ResidueContext, ResourceMultiset};
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the owner budgets are a token
+// multiset (D1).
+// use crate::rust::interpreter::accounting::authority::{ResidueContext, ResourceMultiset};
+use crate::rust::interpreter::accounting::authority::{ResidueContext, TokenMultiset};
 use crate::rust::interpreter::accounting::native_phlo_rules::NativeAttemptStage;
 // Added by G3 (DR-135, S5): the owner checks of an operation.
 use crate::rust::interpreter::accounting::owner_funding::OwnerOperationHandle;
@@ -137,7 +140,10 @@ struct PendingOperation {
     /// Added by G3 (DR-135, S4): the owner budgets S_r at the start of the
     /// operation, captured with `budget_start` (§6.1). The owner checks of
     /// the operation read them in the item tests (S5).
-    owner_snapshot: Option<Arc<ResourceMultiset<[u8; 32]>>>,
+    ///
+    /// Changed by the dev merge of 2026-11-18 (DR-138 item 22): a token multiset of U256
+    /// budgets (D1). It was a `ResourceMultiset`.
+    owner_snapshot: Option<Arc<TokenMultiset<[u8; 32]>>>,
     /// Added by G3 (DR-135, S4): the refused COMMs (R7).
     refusals: Vec<NativeRefusal>,
 }
@@ -374,7 +380,7 @@ impl NativeRuntimeConfig {
     /// Added by G3 (DR-135, S4): the owner budgets that each operation
     /// captured at its start, in row order.
     #[cfg(test)]
-    pub(super) fn operation_snapshots(&self) -> Vec<Option<Arc<ResourceMultiset<[u8; 32]>>>> {
+    pub(super) fn operation_snapshots(&self) -> Vec<Option<Arc<TokenMultiset<[u8; 32]>>>> {
         self.operations
             .rows
             .iter()
@@ -659,9 +665,7 @@ impl RuntimeBudget {
     /// Added by G3 (DR-135, S4): the owner budgets that each recorded
     /// operation captured at its start.
     #[cfg(test)]
-    pub(crate) fn native_operation_snapshots(
-        &self,
-    ) -> Vec<Option<Arc<ResourceMultiset<[u8; 32]>>>> {
+    pub(crate) fn native_operation_snapshots(&self) -> Vec<Option<Arc<TokenMultiset<[u8; 32]>>>> {
         let state = self.authority_state.lock().expect("authority state");
         state
             .native

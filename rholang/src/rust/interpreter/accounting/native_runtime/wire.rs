@@ -6,6 +6,7 @@ use models::rhoapi::{CostAuthority, CostSignature};
 use models::rust::phlo_wire::{PhloWireDecoder, PhloWireEncoder, PhloWireLimits};
 use prost::Message;
 use rspace_plus_plus::rspace::rspace_interface::RSpaceOperationCompletion;
+use shared::rust::u256::U256;
 
 use super::path_trie::{NativePathTrie, PathId};
 use super::recording::recording_error;
@@ -32,13 +33,25 @@ use crate::rust::interpreter::accounting::native_phlo_rules::{
 // Added by G3 (DR-135, S4).
 use crate::rust::interpreter::accounting::owner_funding::OwnerTableEntry;
 
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the decoder refuses budget
+// recordings of versions 1-3 (D5), so their domains serve only the tests that prove the refusal.
+#[cfg(test)]
 const BUDGET_DOMAIN: &[u8] = b"f1r3node:native-budget-recording:v1";
 const JOURNAL_DOMAIN: &[u8] = b"f1r3node:native-operation-journal:v1";
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): test-only (D5).
+#[cfg(test)]
 const BUDGET_DOMAIN_V2: &[u8] = b"f1r3node:native-budget-recording:v2";
 const JOURNAL_DOMAIN_V2: &[u8] = b"f1r3node:native-operation-journal:v2";
 /// Added by G3 (DR-135, S4): version 3 of the budget recording adds the
 /// decision byte 2 (owner refused) and the owner table after the retries.
+///
+/// Changed by the dev merge of 2026-11-18 (DR-138 item 22): test-only (D5).
+#[cfg(test)]
 const BUDGET_DOMAIN_V3: &[u8] = b"f1r3node:native-budget-recording:v3";
+/// Added by the dev merge of 2026-11-18 (DR-138 item 22): version 4 of the budget
+/// recording stores each owner budget as a 32-byte word (D1, red-team R4). Its layout is that of
+/// version 3 otherwise.
+const BUDGET_DOMAIN_V4: &[u8] = b"f1r3node:native-budget-recording:v4";
 /// Added by G3 (DR-135, S4): version 3 of the operation journal adds the
 /// refused COMMs of each row after its COMM field.
 const JOURNAL_DOMAIN_V3: &[u8] = b"f1r3node:native-operation-journal:v3";
@@ -464,6 +477,9 @@ fn owner_table_limit(limits: NativeRecordingWireLimits) -> usize { limits.budget
 
 /// Added by G3 (DR-135, S4): writes the owner table (R3): each entry is the
 /// prost bytes of its canonical signature and its budget.
+///
+/// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the budget is a U256 written as
+/// a 32-byte word (version 4). It was written with `wire.u64(entry.budget)`.
 fn write_owner_table(
     wire: &mut Writer,
     table: &[OwnerTableEntry],
@@ -476,13 +492,16 @@ fn write_owner_table(
     for entry in table {
         canonical_cost_signature(&entry.signature).map_err(|_| malformed())?;
         wire.bytes(&entry.signature.encode_to_vec())?;
-        wire.u64(entry.budget)?;
+        wire.bytes(&entry.budget.to_be_bytes())?;
     }
     Ok(())
 }
 
 /// Added by G3 (DR-135, S4): reads the owner table. Each signature must
 /// decode, encode to the same bytes, and be canonical.
+///
+/// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the budget is a 32-byte word
+/// (version 4), read as a U256. It was read with `wire.u64()`.
 fn read_owner_table(
     wire: &mut Reader<'_>,
     limits: NativeRecordingWireLimits,
@@ -498,7 +517,7 @@ fn read_owner_table(
         canonical_cost_signature(&signature).map_err(|_| malformed())?;
         entries.push(OwnerTableEntry {
             signature,
-            budget: wire.u64()?,
+            budget: U256::from_be_bytes(wire.fixed32()?),
         });
     }
     Ok(entries.into())
@@ -572,7 +591,10 @@ pub fn encode_native_budget_recording(
     // Changed by G3 (DR-135, S4): version 3 (owner refusals and the owner
     // table).
     // wire.bytes(BUDGET_DOMAIN_V2)?;
-    wire.bytes(BUDGET_DOMAIN_V3)?;
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): version 4 (32-byte owner
+    // budgets).
+    // wire.bytes(BUDGET_DOMAIN_V3)?;
+    wire.bytes(BUDGET_DOMAIN_V4)?;
     wire.bytes(&recording.session)?;
     wire.u64(recording.used)?;
     wire.u64(length(recording.attempts.len())?)?;
@@ -631,10 +653,17 @@ pub fn decode_native_budget_recording(
     //     BUDGET_DOMAIN_V2 => true,
     //     _ => return Err(malformed()),
     // };
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): only version 4 decodes (D5).
+    // Version 4 has the layout of version 3 with 32-byte owner budgets, so it is read with the
+    // version 3 layout, and `read_owner_table` reads the 32-byte budgets. The match was:
+    // let version = match wire.bytes()? {
+    //     BUDGET_DOMAIN => WireVersion::V1,
+    //     BUDGET_DOMAIN_V2 => WireVersion::V2,
+    //     BUDGET_DOMAIN_V3 => WireVersion::V3,
+    //     _ => return Err(malformed()),
+    // };
     let version = match wire.bytes()? {
-        BUDGET_DOMAIN => WireVersion::V1,
-        BUDGET_DOMAIN_V2 => WireVersion::V2,
-        BUDGET_DOMAIN_V3 => WireVersion::V3,
+        BUDGET_DOMAIN_V4 => WireVersion::V3,
         _ => return Err(malformed()),
     };
     let delta = version.delta();
@@ -1512,11 +1541,15 @@ mod tests {
         recording.owner_table = vec![
             OwnerTableEntry {
                 signature: ground(1),
-                budget: 40,
+                // Changed by the dev merge of 2026-11-18 (DR-138 item 22): token amounts are U256
+                // (D1), so the literal amounts widen. It was: `budget: 40,`
+                budget: U256::from_u64(40),
             },
             OwnerTableEntry {
                 signature: ground(2),
-                budget: 0,
+                // Changed by the dev merge of 2026-11-18 (DR-138 item 22): token amounts are U256
+                // (D1), so the literal amounts widen. It was: `budget: 0,`
+                budget: U256::ZERO,
             },
         ]
         .into();
@@ -1615,7 +1648,9 @@ mod tests {
         let mut forged = original.clone();
         forged.owner_table = vec![OwnerTableEntry {
             signature: unsorted.clone(),
-            budget: 1,
+            // Changed by the dev merge of 2026-11-18 (DR-138 item 22): token amounts are U256 (D1),
+            // so the literal amounts widen. It was: `budget: 1,`
+            budget: U256::ONE,
         }]
         .into();
         assert!(encode_native_budget_recording(&forged, limits()).is_err());
@@ -1633,7 +1668,9 @@ mod tests {
         long.owner_table = (0..=limits().budget.regions.regions)
             .map(|index| OwnerTableEntry {
                 signature: ground(index as u8),
-                budget: 1,
+                // Changed by the dev merge of 2026-11-18 (DR-138 item 22): token amounts are U256
+                // (D1), so the literal amounts widen. It was: `budget: 1,`
+                budget: U256::ONE,
             })
             .collect::<Vec<_>>()
             .into();
@@ -1685,20 +1722,66 @@ mod tests {
         assert!(encode_native_budget_recording(&many, limits()).is_err());
     }
 
-    /// Added by G3 (DR-135, S4): the recordings and journals of versions 1
-    /// and 2 still decode, with no owner table and no refusals.
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the decoder refuses budget
+    // recordings of versions 1-3 (D5), so this test of their decoding becomes a refusal test of
+    // versions 2 and 3 and a test of the version 2 journal, which still decodes (D10).
+    // /// Added by G3 (DR-135, S4): the recordings and journals of versions 1
+    // /// and 2 still decode, with no owner table and no refusals.
+    // #[test]
+    // fn v1_and_v2_recordings_still_decode() {
+    //     let original = recording();
+    //     let mut decoded = decode_native_budget_recording(&v2_recording_bytes(&original), limits())
+    //         .expect("v2 decodes");
+    //     assert_eq!(decoded.attempts.as_ref(), original.attempts.as_ref());
+    //     assert_eq!(
+    //         decoded.retries[0].occurrence,
+    //         original.retries[0].occurrence
+    //     );
+    //     assert_eq!(decoded.paths, original.paths);
+    //     assert!(decoded.owner_table.is_empty());
+    //     let rows = journal(&original);
+    //     let decoded_rows = decode_native_operation_journal(
+    //         &v2_journal_bytes(&rows, &original.paths),
+    //         &mut decoded,
+    //         limits(),
+    //     )
+    //     .expect("v2 decodes");
+    //     assert_eq!(decoded_rows.as_ref(), rows.as_ref());
+    //     assert!(decoded_rows.iter().all(|row| row.refusals.is_empty()));
+    //     assert_eq!(
+    //         encode_native_budget_recording(&decoded, limits()).expect("v3 encodes"),
+    //         encode_native_budget_recording(&original, limits()).expect("v3 encodes")
+    //     );
+    // }
+    /// Added by the dev merge of 2026-11-18 (DR-138 item 22): the decoder refuses budget
+    /// recordings of versions 2 and 3 (D5). The recording has an empty owner table, so its
+    /// version 3 bytes are its version 4 bytes with the version 3 domain, and the domain alone
+    /// makes the decoder refuse them.
     #[test]
-    fn v1_and_v2_recordings_still_decode() {
+    fn recordings_before_version_4_are_refused() {
         let original = recording();
-        let mut decoded = decode_native_budget_recording(&v2_recording_bytes(&original), limits())
-            .expect("v2 decodes");
-        assert_eq!(decoded.attempts.as_ref(), original.attempts.as_ref());
-        assert_eq!(
-            decoded.retries[0].occurrence,
-            original.retries[0].occurrence
-        );
-        assert_eq!(decoded.paths, original.paths);
-        assert!(decoded.owner_table.is_empty());
+        assert!(original.owner_table.is_empty());
+        assert!(decode_native_budget_recording(&v2_recording_bytes(&original), limits()).is_err());
+        let current = encode_native_budget_recording(&original, limits()).expect("v4 encodes");
+        assert!(decode_native_budget_recording(&current, limits()).is_ok());
+        assert_eq!(BUDGET_DOMAIN_V3.len(), BUDGET_DOMAIN_V4.len());
+        let at = current
+            .windows(BUDGET_DOMAIN_V4.len())
+            .position(|window| window == BUDGET_DOMAIN_V4)
+            .expect("the v4 domain opens the recording");
+        let mut v3 = current.clone();
+        v3[at..at + BUDGET_DOMAIN_V3.len()].copy_from_slice(BUDGET_DOMAIN_V3);
+        assert!(decode_native_budget_recording(&v3, limits()).is_err());
+    }
+
+    /// Added by the dev merge of 2026-11-18 (DR-138 item 22): the operation journal keeps its
+    /// version 3 format and its readers of versions 1 and 2 (D10), so a version 2 journal still
+    /// decodes against the current recording, with no refusals.
+    #[test]
+    fn v2_journals_still_decode() {
+        let original = recording();
+        let bytes = encode_native_budget_recording(&original, limits()).expect("v4 encodes");
+        let mut decoded = decode_native_budget_recording(&bytes, limits()).expect("v4 decodes");
         let rows = journal(&original);
         let decoded_rows = decode_native_operation_journal(
             &v2_journal_bytes(&rows, &original.paths),
@@ -1708,10 +1791,6 @@ mod tests {
         .expect("v2 decodes");
         assert_eq!(decoded_rows.as_ref(), rows.as_ref());
         assert!(decoded_rows.iter().all(|row| row.refusals.is_empty()));
-        assert_eq!(
-            encode_native_budget_recording(&decoded, limits()).expect("v3 encodes"),
-            encode_native_budget_recording(&original, limits()).expect("v3 encodes")
-        );
     }
 
     #[test]
@@ -1747,7 +1826,10 @@ mod tests {
     }
 
     #[test]
-    fn historical_recording_decodes_and_noncanonical_delta_is_rejected() {
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the decoder refuses the version 1
+    // recording (D5), so the test checks the refusal. It was: `fn
+    // historical_recording_decodes_and_noncanonical_delta_is_rejected() {`
+    fn historical_recording_is_refused_and_noncanonical_delta_is_rejected() {
         let original = recording();
         let mut writer = Writer {
             wire: PhloWireEncoder::new(limits().wire),
@@ -1778,19 +1860,22 @@ mod tests {
         write_observation(&mut writer, &retry.observation).unwrap();
         writer.u64(retry.accepted_attempt as u64).unwrap();
         writer.u64(retry.fresh_before as u64).unwrap();
-        let decoded = decode_native_budget_recording(&writer.finish(), limits()).unwrap();
-        assert_eq!(decoded.session, original.session);
-        assert_eq!(decoded.used, original.used);
-        assert_eq!(decoded.attempts.as_ref(), original.attempts.as_ref());
-        assert_eq!(
-            decoded.retries[0].occurrence,
-            original.retries[0].occurrence
-        );
-        assert_eq!(
-            decoded.retries[0].observation,
-            original.retries[0].observation
-        );
-        assert_eq!(decoded.paths, original.paths);
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the decoder refuses budget
+        // recordings of version 1 (D5).
+        // let decoded = decode_native_budget_recording(&writer.finish(), limits()).unwrap();
+        // assert_eq!(decoded.session, original.session);
+        // assert_eq!(decoded.used, original.used);
+        // assert_eq!(decoded.attempts.as_ref(), original.attempts.as_ref());
+        // assert_eq!(
+        //     decoded.retries[0].occurrence,
+        //     original.retries[0].occurrence
+        // );
+        // assert_eq!(
+        //     decoded.retries[0].observation,
+        //     original.retries[0].observation
+        // );
+        // assert_eq!(decoded.paths, original.paths);
+        assert!(decode_native_budget_recording(&writer.finish(), limits()).is_err());
 
         let mut writer = Writer {
             wire: PhloWireEncoder::new(limits().wire),

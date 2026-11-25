@@ -17,6 +17,7 @@ use models::rust::rholang::sorter::par_sort_matcher::ParSortMatcher;
 use models::rust::rholang::sorter::sortable::Sortable;
 use prost::Message;
 use serde::{Deserialize, Serialize};
+use shared::rust::u256::U256;
 use thiserror::Error;
 
 use super::Sig;
@@ -181,7 +182,9 @@ pub fn cost_region(
     Ok(CostRegion {
         instance_id: Blake2b256::hash(bytes),
         signature: Some(signature),
-        price: 0,
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): a price is 32
+        // bytes, so the zero price is 32 zero bytes (D4). It was `price: 0`.
+        price: stored_price_bytes(U256::ZERO),
         caller: None,
     })
 }
@@ -190,15 +193,32 @@ pub fn cost_region(
 /// the context that creates it (R4). The identity keeps its preimage, because
 /// one context always derives one price, so the price adds nothing to the
 /// identity.
+///
+/// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the price is a U256 and the
+/// region stores it as 32 bytes (D4). The price was a `u64` stored as it is.
 pub fn priced_cost_region(
     signature: &CostSignature,
     entropy: &[u8],
     discriminator: u32,
-    price: u64,
+    price: U256,
 ) -> Result<CostRegion, AuthorityError> {
     let mut region = cost_region(signature, entropy, discriminator)?;
-    region.price = price;
+    // region.price = price;
+    region.price = stored_price_bytes(price);
     Ok(region)
+}
+
+/// Added by the dev merge of 2026-11-18 (DR-138 item 22): the stored form of a region or
+/// caller price, exactly 32 unsigned big-endian bytes (D4, `TokenAmount::to_wire`).
+pub fn stored_price_bytes(price: U256) -> Vec<u8> { price.to_be_bytes().to_vec() }
+
+/// Added by the dev merge of 2026-11-18 (DR-138 item 22): the price that `bytes` stores.
+/// Exactly 32 unsigned big-endian bytes are a price (D4, `TokenAmount::from_wire`), and any other
+/// length is refused.
+pub fn stored_price(bytes: &[u8]) -> Result<U256, AuthorityError> {
+    <[u8; 32]>::try_from(bytes)
+        .map(U256::from_be_bytes)
+        .map_err(|_| AuthorityError::InvalidPrice)
 }
 
 /// Added by D-F1 (DR-117): an authority that canonicalization produced. Its
@@ -256,15 +276,31 @@ pub(crate) fn canonical_regions<'a>(
         //         regions.insert(region.instance_id.clone(), signature);
         //     }
         // }
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the stored price is read
+        // as a U256, so a price that is not 32 bytes is refused (D4). The terms compare the price
+        // that it stores. The match was:
+        // match regions.get(&region.instance_id) {
+        //     Some(existing) if !existing.matches(&signature, region) => {
+        //         return Err(AuthorityError::RegionIdentityConflict)
+        //     }
+        //     Some(_) => {}
+        //     None => {
+        //         regions.insert(
+        //             region.instance_id.clone(),
+        //             RegionTerms::of(signature, region),
+        //         );
+        //     }
+        // }
+        let price = stored_price(&region.price)?;
         match regions.get(&region.instance_id) {
-            Some(existing) if !existing.matches(&signature, region) => {
+            Some(existing) if !existing.matches(&signature, price, region) => {
                 return Err(AuthorityError::RegionIdentityConflict)
             }
             Some(_) => {}
             None => {
                 regions.insert(
                     region.instance_id.clone(),
-                    RegionTerms::of(signature, region),
+                    RegionTerms::of(signature, price, region),
                 );
             }
         }
@@ -290,33 +326,50 @@ pub(crate) fn canonical_regions<'a>(
 /// Added by G3 (DR-135): the terms of a region besides its identity: the
 /// canonical signature, the price and the caller. Two regions with one
 /// identity must agree on all three (SA2).
+///
+/// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the price is the U256 that the
+/// region stores as 32 bytes (D4), so `of` and `matches` take the price that the caller read
+/// with `stored_price`, and `into_region` stores it as 32 bytes. The price was the stored `u64`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct RegionTerms {
     signature: CostSignature,
-    price: u64,
+    price: U256,
     caller: Option<CostCaller>,
 }
 
 impl RegionTerms {
-    /// The terms of `region` with its canonical `signature`.
-    fn of(signature: CostSignature, region: &CostRegion) -> Self {
+    // /// The terms of `region` with its canonical `signature`.
+    // fn of(signature: CostSignature, region: &CostRegion) -> Self {
+    //     Self {
+    //         signature,
+    //         price: region.price,
+    //         caller: region.caller.clone(),
+    //     }
+    // }
+    /// The terms of `region` with its canonical `signature` and its stored `price`.
+    fn of(signature: CostSignature, price: U256, region: &CostRegion) -> Self {
         Self {
             signature,
-            price: region.price,
+            price,
             caller: region.caller.clone(),
         }
     }
 
-    /// Whether `region`, with its canonical `signature`, has these terms.
-    fn matches(&self, signature: &CostSignature, region: &CostRegion) -> bool {
-        &self.signature == signature && self.price == region.price && self.caller == region.caller
+    // /// Whether `region`, with its canonical `signature`, has these terms.
+    // fn matches(&self, signature: &CostSignature, region: &CostRegion) -> bool {
+    //     &self.signature == signature && self.price == region.price && self.caller == region.caller
+    // }
+    /// Whether `region`, with its canonical `signature` and its stored `price`, has these terms.
+    fn matches(&self, signature: &CostSignature, price: U256, region: &CostRegion) -> bool {
+        &self.signature == signature && self.price == price && self.caller == region.caller
     }
 
     fn into_region(self, instance_id: Vec<u8>) -> CostRegion {
         CostRegion {
             instance_id,
             signature: Some(self.signature),
-            price: self.price,
+            // price: self.price,
+            price: stored_price_bytes(self.price),
             caller: self.caller,
         }
     }
@@ -1025,9 +1078,11 @@ fn rekey_by(
     // }
     let mut regions = BTreeMap::<Vec<u8>, RegionTerms>::new();
     for region in witness.0.regions {
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the stored price is read
+        // as a U256, so a price that is not 32 bytes is refused (D4). It was `price: region.price`.
         let terms = RegionTerms {
             signature: region.signature.ok_or(AuthorityError::MissingSignature)?,
-            price: region.price,
+            price: stored_price(&region.price)?,
             caller: region.caller,
         };
         let instance_id = new_identity(region.instance_id)?;
@@ -1130,6 +1185,57 @@ impl<K: CanonicalAuthorityKey + Ord> ResourceMultiset<K> {
             key.write_canonical(output);
             output.extend_from_slice(&amount.to_le_bytes());
         }
+    }
+}
+
+/// Added by the dev merge of 2026-11-18 (DR-138 item 22): the multiset of the token amounts
+/// that owner funding draws, debits and keeps as remaining budgets. These amounts are REV, so they
+/// are U256 values (D1), while `ResourceMultiset` keeps its u64 authority units. The operations are
+/// those of `ResourceMultiset`, with the same errors.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TokenMultiset<K>(pub BTreeMap<K, U256>);
+
+impl<K> Default for TokenMultiset<K> {
+    fn default() -> Self { Self(BTreeMap::new()) }
+}
+
+impl<K: Ord + Clone> TokenMultiset<K> {
+    pub fn get(&self, key: &K) -> U256 { self.0.get(key).copied().unwrap_or(U256::ZERO) }
+
+    pub fn dominates(&self, other: &Self) -> bool {
+        other.0.iter().all(|(key, amount)| self.get(key) >= *amount)
+    }
+
+    pub fn checked_add(&self, other: &Self) -> Result<Self, AuthorityError> {
+        let mut result = self.clone();
+        for (key, amount) in &other.0 {
+            let next = result
+                .get(key)
+                .checked_add(*amount)
+                .ok_or(AuthorityError::ArithmeticOverflow)?;
+            if next.is_zero() {
+                result.0.remove(key);
+            } else {
+                result.0.insert(key.clone(), next);
+            }
+        }
+        Ok(result)
+    }
+
+    pub fn checked_sub(&self, other: &Self) -> Result<Self, AuthorityError> {
+        let mut result = self.clone();
+        for (key, amount) in &other.0 {
+            let next = result
+                .get(key)
+                .checked_sub(*amount)
+                .ok_or(AuthorityError::InsufficientAuthority)?;
+            if next.is_zero() {
+                result.0.remove(key);
+            } else {
+                result.0.insert(key.clone(), next);
+            }
+        }
+        Ok(result)
     }
 }
 
@@ -2415,6 +2521,10 @@ pub enum AuthorityError {
     ExhaustedStackResource,
     #[error("physical settlement does not exactly realize the event authority")]
     PhysicalAuthorityMismatch,
+    // Added by the dev merge of 2026-11-18 (DR-138 item 22): a stored region or
+    // caller price is exactly 32 bytes (D4).
+    #[error("cost authority price must be exactly 32 bytes")]
+    InvalidPrice,
 }
 
 #[cfg(test)]
@@ -2596,6 +2706,10 @@ mod tests {
             regions: vec![CostRegion {
                 instance_id: first.instance_id,
                 signature: Some(ground(b"different")),
+                // Added by the dev merge of 2026-11-18 (DR-138 item 22): the zero price is 32 zero
+                // bytes (D4). The default price is empty, and `stored_price` refuses an empty
+                // price.
+                price: stored_price_bytes(U256::ZERO),
                 // Added by G3 (DR-135): no price and no caller.
                 ..Default::default()
             }],
@@ -4668,6 +4782,10 @@ mod tests {
                                 vec![identity; 32]
                             },
                             signature,
+                            // Added by the dev merge of 2026-11-18 (DR-138 item 22): the zero price
+                            // is 32 zero bytes (D4). The default price is empty, and `stored_price`
+                            // refuses an empty price.
+                            price: stored_price_bytes(U256::ZERO),
                             // Added by G3 (DR-135): no price and no caller.
                             ..Default::default()
                         })
@@ -4709,6 +4827,10 @@ mod tests {
                 regions: vec![CostRegion {
                     instance_id: vec![identity; 32],
                     signature: Some(quoted_chain(usize::from(identity))),
+                    // Added by the dev merge of 2026-11-18 (DR-138 item 22): the zero price is 32
+                    // zero bytes (D4). The default price is empty, and `stored_price` refuses an
+                    // empty price.
+                    price: stored_price_bytes(U256::ZERO),
                     // Added by G3 (DR-135): no price and no caller.
                     ..Default::default()
                 }],
@@ -4750,6 +4872,9 @@ mod tests {
         let region = |identity: u8, signature: CostSignature| CostRegion {
             instance_id: vec![identity; 32],
             signature: Some(signature),
+            // Added by the dev merge of 2026-11-18 (DR-138 item 22): the zero price is 32 zero
+            // bytes (D4). The default price is empty, and `stored_price` refuses an empty price.
+            price: stored_price_bytes(U256::ZERO),
             // Added by G3 (DR-135): no price and no caller.
             ..Default::default()
         };
@@ -4775,12 +4900,21 @@ mod tests {
     fn canonical_merge_keeps_prices_and_rejects_a_price_conflict() {
         let caller = CostCaller {
             signature: Some(ground(b"caller")),
-            price: 9,
+            // Changed by the dev merge of 2026-11-18 (DR-138 item 22): token amounts are U256 (D1),
+            // so the literal amounts widen. It was: `price: 9,`
+            price: stored_price_bytes(U256::from_u64(9)),
         };
-        let priced = priced_cost_region(&ground(b"a"), b"redex", 0, 3).expect("a region");
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): token amounts are U256 (D1), so
+        // the literal amounts widen. It was: `let priced = priced_cost_region(&ground(b"a"),
+        // b"redex", 0, 3).expect("a region");`
+        let priced =
+            priced_cost_region(&ground(b"a"), b"redex", 0, U256::from_u64(3)).expect("a region");
         let called = CostRegion {
             caller: Some(caller.clone()),
-            ..priced_cost_region(&ground(b"b"), b"redex", 1, 0).expect("a region")
+            // Changed by the dev merge of 2026-11-18 (DR-138 item 22): token amounts are U256 (D1),
+            // so the literal amounts widen. It was: `..priced_cost_region(&ground(b"b"), b"redex",
+            // 1, 0).expect("a region")`
+            ..priced_cost_region(&ground(b"b"), b"redex", 1, U256::ZERO).expect("a region")
         };
         let plain = cost_region(&ground(b"c"), b"redex", 2).expect("a region");
         let left = CostAuthority {
@@ -4823,14 +4957,19 @@ mod tests {
             .find(|region| region.signature == priced.signature)
             .expect("the persistent region has a fresh identity");
         assert_ne!(fresh.instance_id, priced.instance_id);
-        assert_eq!(fresh.price, 3);
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the region stores its price as
+        // 32 bytes (D4).
+        // assert_eq!(fresh.price, 3);
+        assert_eq!(fresh.price, stored_price_bytes(U256::from_u64(3)));
         assert_eq!(fresh.caller, None);
         assert!(instantiated.regions.contains(&called));
         assert!(instantiated.regions.contains(&plain));
 
         for conflict in [
             CostRegion {
-                price: 4,
+                // Changed by the dev merge of 2026-11-18 (DR-138 item 22): token amounts are U256
+                // (D1), so the literal amounts widen. It was: `price: 4,`
+                price: stored_price_bytes(U256::from_u64(4)),
                 ..priced.clone()
             },
             CostRegion {
@@ -4839,7 +4978,9 @@ mod tests {
             },
             CostRegion {
                 caller: Some(CostCaller {
-                    price: 10,
+                    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): token amounts are
+                    // U256 (D1), so the literal amounts widen. It was: `price: 10,`
+                    price: stored_price_bytes(U256::from_u64(10)),
                     ..caller.clone()
                 }),
                 ..called.clone()
@@ -4864,7 +5005,10 @@ mod tests {
 
         let collide = |_: Vec<u8>| Ok(vec![9; 32]);
         let priced_at = |entropy: &[u8], price: u64| {
-            priced_cost_region(&ground(b"a"), entropy, 0, price).expect("a region")
+            // Changed by the dev merge of 2026-11-18 (DR-138 item 22): priced_cost_region takes a
+            // U256 price; the closure keeps its u64 price and widens it.
+            // priced_cost_region(&ground(b"a"), entropy, 0, price).expect("a region")
+            priced_cost_region(&ground(b"a"), entropy, 0, U256::from_u64(price)).expect("a region")
         };
         let other_prices =
             canonical_regions(&[priced_at(b"one", 1), priced_at(b"two", 2)]).expect("canonical");
@@ -4881,14 +5025,92 @@ mod tests {
         }]);
     }
 
-    /// Added by G3 (DR-135): a region without a price and a caller encodes to
-    /// the prost bytes of a region before G3, field 1 (the identity) and
-    /// field 2 (the signature), and those bytes decode to it. Prost omits a
-    /// zero price and an absent caller, so genesis and system work keep their
-    /// observation bytes. A price appends field 3 and a caller field 4. The
-    /// price is not part of the identity.
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): every region stores its price as
+    // exactly 32 bytes (D4), and cost_region stores the zero price, so a region without a price no
+    // longer encodes to the bytes of a region before G3. The test below checks the 32-byte encoding
+    // and the refusal of the legacy bytes, which hold no price (D5). It was:
+    // /// Added by G3 (DR-135): a region without a price and a caller encodes to
+    // /// the prost bytes of a region before G3, field 1 (the identity) and
+    // /// field 2 (the signature), and those bytes decode to it. Prost omits a
+    // /// zero price and an absent caller, so genesis and system work keep their
+    // /// observation bytes. A price appends field 3 and a caller field 4. The
+    // /// price is not part of the identity.
+    // #[test]
+    // fn unpriced_regions_keep_their_prost_bytes() {
+    //     fn legacy_bytes(region: &CostRegion) -> Vec<u8> {
+    //         let mut bytes = Vec::new();
+    //         prost::encoding::bytes::encode(1, &region.instance_id, &mut bytes);
+    //         if let Some(signature) = region.signature.as_ref() {
+    //             prost::encoding::message::encode(2, signature, &mut bytes);
+    //         }
+    //         bytes
+    //     }
+    //     let signatures = [
+    //         ground(b"a"),
+    //         private_name(&[7; 32]),
+    //         compound_cost_signatures(&ground(b"a"), &private_name(&[7; 32])).expect("a compound"),
+    //         CostSignature {
+    //             value: Some(CostSignatureValue::Unit(true)),
+    //         },
+    //     ];
+    //     for signature in &signatures {
+    //         for discriminator in [0, 1, u32::MAX] {
+    //             let region = cost_region(signature, b"entropy", discriminator).expect("a region");
+    //             assert_eq!(
+    //                 // Changed by the dev merge of 2026-11-18 (DR-138 item 22): token amounts are
+    //                 // U256 (D1), so the literal amounts widen. It was:
+    //                 // `priced_cost_region(signature, b"entropy", discriminator, 0).expect("a
+    //                 // region"),`
+    //                 priced_cost_region(signature, b"entropy", discriminator, U256::ZERO)
+    //                     .expect("a region"),
+    //                 region
+    //             );
+    //             let legacy = legacy_bytes(&region);
+    //             assert_eq!(region.encode_to_vec(), legacy);
+    //             assert_eq!(
+    //                 CostRegion::decode(legacy.as_slice()).expect("legacy bytes decode"),
+    //                 region
+    //             );
+    //             let mut legacy_authority = Vec::new();
+    //             prost::encoding::bytes::encode(1, &legacy, &mut legacy_authority);
+    //             assert_eq!(
+    //                 CostAuthority {
+    //                     regions: vec![region.clone()],
+    //                 }
+    //                 .encode_to_vec(),
+    //                 legacy_authority
+    //             );
+    //             for price in [1, 127, 128, u64::MAX] {
+    //                 let priced = priced_cost_region(signature, b"entropy", discriminator, price)
+    //                     .expect("a region");
+    //                 assert_eq!(priced.instance_id, region.instance_id);
+    //                 let mut expected = legacy.clone();
+    //                 prost::encoding::uint64::encode(3, &price, &mut expected);
+    //                 assert_eq!(priced.encode_to_vec(), expected);
+    //             }
+    //             let caller = CostCaller {
+    //                 signature: Some(signature.clone()),
+    //                 // Changed by the dev merge of 2026-11-18 (DR-138 item 22): token amounts are
+    //                 // U256 (D1), so the literal amounts widen. It was: `price: 5,`
+    //                 price: stored_price_bytes(U256::from_u64(5)),
+    //             };
+    //             let called = CostRegion {
+    //                 caller: Some(caller.clone()),
+    //                 ..region.clone()
+    //             };
+    //             let mut expected = legacy.clone();
+    //             prost::encoding::message::encode(4, &caller, &mut expected);
+    //             assert_eq!(called.encode_to_vec(), expected);
+    //         }
+    //     }
+    // }
+    /// Added by the dev merge of 2026-11-18 (DR-138 item 22): every region encodes field 1 (the
+    /// identity), field 2 (the signature), field 4 (the caller, when it has one) and field 5, its
+    /// price as exactly 32 unsigned big-endian bytes (D4), also for the zero price. Prost encodes
+    /// the fields in tag order. The price is not part of the identity. The bytes of a region
+    /// before G3 hold no price, and the price that they decode to is refused (D5).
     #[test]
-    fn unpriced_regions_keep_their_prost_bytes() {
+    fn region_prices_encode_as_32_bytes_outside_the_identity() {
         fn legacy_bytes(region: &CostRegion) -> Vec<u8> {
             let mut bytes = Vec::new();
             prost::encoding::bytes::encode(1, &region.instance_id, &mut bytes);
@@ -4905,46 +5127,65 @@ mod tests {
                 value: Some(CostSignatureValue::Unit(true)),
             },
         ];
+        let prices = [
+            U256::ONE,
+            U256::from_u64(127),
+            U256::from_u64(128),
+            U256::from_u64(u64::MAX),
+            U256::from_u128(1_u128 << 64),
+            U256::MAX,
+        ];
         for signature in &signatures {
             for discriminator in [0, 1, u32::MAX] {
                 let region = cost_region(signature, b"entropy", discriminator).expect("a region");
                 assert_eq!(
-                    priced_cost_region(signature, b"entropy", discriminator, 0).expect("a region"),
+                    priced_cost_region(signature, b"entropy", discriminator, U256::ZERO)
+                        .expect("a region"),
                     region
                 );
-                let legacy = legacy_bytes(&region);
-                assert_eq!(region.encode_to_vec(), legacy);
+                assert_eq!(stored_price(&region.price), Ok(U256::ZERO));
+                let mut encoded = legacy_bytes(&region);
+                prost::encoding::bytes::encode(5, &stored_price_bytes(U256::ZERO), &mut encoded);
+                assert_eq!(region.encode_to_vec(), encoded);
                 assert_eq!(
-                    CostRegion::decode(legacy.as_slice()).expect("legacy bytes decode"),
+                    CostRegion::decode(encoded.as_slice()).expect("the region bytes decode"),
                     region
                 );
-                let mut legacy_authority = Vec::new();
-                prost::encoding::bytes::encode(1, &legacy, &mut legacy_authority);
+                let legacy = CostRegion::decode(legacy_bytes(&region).as_slice())
+                    .expect("legacy bytes decode");
+                assert_eq!(
+                    stored_price(&legacy.price),
+                    Err(AuthorityError::InvalidPrice)
+                );
+                let mut authority = Vec::new();
+                prost::encoding::bytes::encode(1, &encoded, &mut authority);
                 assert_eq!(
                     CostAuthority {
                         regions: vec![region.clone()],
                     }
                     .encode_to_vec(),
-                    legacy_authority
+                    authority
                 );
-                for price in [1, 127, 128, u64::MAX] {
+                for price in prices {
                     let priced = priced_cost_region(signature, b"entropy", discriminator, price)
                         .expect("a region");
                     assert_eq!(priced.instance_id, region.instance_id);
-                    let mut expected = legacy.clone();
-                    prost::encoding::uint64::encode(3, &price, &mut expected);
+                    assert_eq!(stored_price(&priced.price), Ok(price));
+                    let mut expected = legacy_bytes(&region);
+                    prost::encoding::bytes::encode(5, &stored_price_bytes(price), &mut expected);
                     assert_eq!(priced.encode_to_vec(), expected);
                 }
                 let caller = CostCaller {
                     signature: Some(signature.clone()),
-                    price: 5,
+                    price: stored_price_bytes(U256::from_u64(5)),
                 };
                 let called = CostRegion {
                     caller: Some(caller.clone()),
                     ..region.clone()
                 };
-                let mut expected = legacy.clone();
+                let mut expected = legacy_bytes(&region);
                 prost::encoding::message::encode(4, &caller, &mut expected);
+                prost::encoding::bytes::encode(5, &stored_price_bytes(U256::ZERO), &mut expected);
                 assert_eq!(called.encode_to_vec(), expected);
             }
         }

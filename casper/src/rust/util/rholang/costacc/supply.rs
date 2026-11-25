@@ -6,6 +6,7 @@ use rholang::rust::interpreter::accounting::authority::{
 use rholang::rust::interpreter::accounting::{Sig, SignatureChannel};
 use rholang::rust::interpreter::rho_runtime::RhoRuntime;
 use rspace_plus_plus::rspace::internal::Datum;
+use shared::rust::u256::U256;
 
 use crate::rust::errors::CasperError;
 use crate::rust::rholang::runtime::RuntimeOps;
@@ -28,7 +29,10 @@ pub fn supply_channel(sig: &Sig) -> Par {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PurseInventory {
-    pub balance: Option<i64>,
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the balance is a U256 token amount,
+    // the range of dev's uint256 vault (C1). It was:
+    // pub balance: Option<i64>,
+    pub balance: Option<U256>,
     pub stacks: Vec<PurseStack>,
 }
 

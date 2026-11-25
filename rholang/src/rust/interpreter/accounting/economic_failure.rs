@@ -157,7 +157,10 @@ pub fn classify_errors(
             | ReceiveOnSameChannelsError { .. }
             | UnexpectedNameContext { .. }
             | UnexpectedReuseOfNameContextFree { .. }
-            | IllegalArgumentError(_) => (Some(PhloFailure::Unclassified), None),
+            | IllegalArgumentError(_)
+            // Added by the dev merge of 2026-11-18 (DR-138, P-LIMIT): a refusal
+            // of the normalizer, as `NormalizerError` is.
+            | DeclaredFiringLimitUnsupported { .. } => (Some(PhloFailure::Unclassified), None),
         };
         if let Some(failure) = failure {
             result = result.union(EvaluationFailureSummary::single(failure));

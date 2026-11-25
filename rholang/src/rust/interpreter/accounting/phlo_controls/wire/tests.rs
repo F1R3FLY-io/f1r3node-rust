@@ -1,12 +1,17 @@
 use models::rust::phlo_schedule::{PhloResourceClassV1, PhloScheduleV1};
 use models::rust::phlo_wire::PhloWireLimits;
 use proptest::prelude::*;
+use shared::rust::u256::U256;
 
 use super::*;
 use crate::rust::interpreter::accounting::phlo_bounds::PhloBoundsError;
 use crate::rust::interpreter::accounting::phlo_controls::{
     check_phlo_controls, check_phlo_funding_terms, PhloControlsError, PhloFundingTerms,
 };
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the price, the ceilings, the minimum
+// price and the machine maximum are U256 token amounts. The checks use the token maximum
+// 2^256 - 1 as the machine maximum, as execution does (D8); they used i64::MAX and u64::MAX.
+use crate::rust::interpreter::accounting::test_support::{amount, amounts};
 
 fn limits() -> PhloControlsLimits {
     PhloControlsLimits {
@@ -20,7 +25,13 @@ fn limits() -> PhloControlsLimits {
     }
 }
 
-fn descriptor(owners: Vec<u64>, limit: u64, ceiling: u64, price: u64) -> PhloControlsV1<'static> {
+// Added by the dev merge of 2026-11-18 (DR-138 item 22): `descriptor` with U256 amounts.
+fn descriptor_with_amounts(
+    owners: Vec<U256>,
+    limit: u64,
+    ceiling: U256,
+    price: U256,
+) -> PhloControlsV1<'static> {
     PhloControlsV1 {
         limit,
         price_ceiling: ceiling,
@@ -45,6 +56,16 @@ fn descriptor(owners: Vec<u64>, limit: u64, ceiling: u64, price: u64) -> PhloCon
     }
 }
 
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): passes the small literal amounts to
+// `descriptor_with_amounts` as U256 values. The body was the body of `descriptor_with_amounts`
+// with u64 amounts.
+fn descriptor(owners: Vec<u64>, limit: u64, ceiling: u64, price: u64) -> PhloControlsV1<'static> {
+    descriptor_with_amounts(amounts(&owners), limit, amount(ceiling), amount(price))
+}
+
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the expected owner ceilings and price
+// ceiling, the funding terms and the minimum price are U256 values, and the machine maximum is
+// the token maximum (it was i64::MAX).
 #[test]
 fn phlo_controls_wire_binding_uses_all_terms_and_full_schedule_digest() {
     let original = descriptor(vec![3, 5, 8], 10, 3, 2);
@@ -54,7 +75,8 @@ fn phlo_controls_wire_binding_uses_all_terms_and_full_schedule_digest() {
     assert_eq!(binding.descriptor(), &original);
     let view = binding.view().unwrap();
     let terms = view.terms();
-    assert_eq!(terms.required_owner_ceilings, &[3, 5, 8]);
+    let owner_ceilings = amounts(&[3, 5, 8]);
+    assert_eq!(terms.required_owner_ceilings, owner_ceilings.as_slice());
     let selected = terms.permitted_schedules[0];
     assert_eq!(selected.weights, &[3]);
     assert_eq!(
@@ -63,13 +85,20 @@ fn phlo_controls_wire_binding_uses_all_terms_and_full_schedule_digest() {
             .digest(limits().schedule(1))
             .unwrap()
     );
-    let checked =
-        check_phlo_controls(selected.environment, 0, i64::MAX as u64, terms, selected, 6).unwrap();
+    let checked = check_phlo_controls(
+        selected.environment,
+        U256::ZERO,
+        U256::MAX,
+        terms,
+        selected,
+        6,
+    )
+    .unwrap();
     assert_eq!(checked.terms().limit, 10);
-    assert_eq!(checked.terms().price_ceiling, 3);
+    assert_eq!(checked.terms().price_ceiling, amount(3));
     assert_eq!(checked.resource_bound(), 6);
     let right = PhloFundingTerms {
-        required_owner_ceilings: &[3, 5, 8],
+        required_owner_ceilings: &owner_ceilings,
         asset: b"REV",
         schedule_commitment: selected.commitment,
     };
@@ -80,7 +109,14 @@ fn phlo_controls_wire_binding_uses_all_terms_and_full_schedule_digest() {
     let mut changed = selected;
     changed.commitment[0] ^= 1;
     assert_eq!(
-        check_phlo_controls(selected.environment, 0, i64::MAX as u64, terms, changed, 6),
+        check_phlo_controls(
+            selected.environment,
+            U256::ZERO,
+            U256::MAX,
+            terms,
+            changed,
+            6
+        ),
         Err(PhloControlsError::ScheduleNotPermitted)
     );
 }
@@ -110,6 +146,11 @@ fn selected_policy_requires_the_selected_descriptor_not_any_consented_descriptor
     );
 }
 
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the machine maximum is the token
+// maximum (it was i64::MAX, and u64::MAX in the last case). The last case was
+// `descriptor(vec![u64::MAX], u64::MAX, u64::MAX, 1)`, whose charge overflowed u64; it now uses
+// the owner and price ceiling 2^256 - 1, whose charge with the limit u64::MAX overflows the token
+// range (with u64::MAX ceilings the charge, about 2^128, would be admitted).
 #[test]
 fn phlo_controls_wire_binding_does_not_turn_empty_or_insufficient_consent_into_authorization() {
     for owners in [vec![], vec![3, 1, 8]] {
@@ -126,17 +167,31 @@ fn phlo_controls_wire_binding_does_not_turn_empty_or_insufficient_consent_into_a
         let terms = view.terms();
         let selected = terms.permitted_schedules[0];
         assert_eq!(
-            check_phlo_controls(selected.environment, 0, i64::MAX as u64, terms, selected, 6),
+            check_phlo_controls(
+                selected.environment,
+                U256::ZERO,
+                U256::MAX,
+                terms,
+                selected,
+                6
+            ),
             Err(PhloControlsError::Numeric(expected))
         );
     }
-    let original = descriptor(vec![u64::MAX], u64::MAX, u64::MAX, 1);
+    let original = descriptor_with_amounts(vec![U256::MAX], u64::MAX, U256::MAX, U256::ONE);
     let binding = PhloControlsBinding::new(&original, limits()).unwrap();
     let view = binding.view().unwrap();
     let terms = view.terms();
     let selected = terms.permitted_schedules[0];
     assert!(matches!(
-        check_phlo_controls(selected.environment, 0, u64::MAX, terms, selected, 0),
+        check_phlo_controls(
+            selected.environment,
+            U256::ZERO,
+            U256::MAX,
+            terms,
+            selected,
+            0
+        ),
         Err(PhloControlsError::Numeric(_))
     ));
 }
@@ -171,6 +226,8 @@ fn phlo_controls_wire_binding_enforces_record_limits_before_materializing_schedu
 
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(256))]
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the generated amounts are U256
+    // values, and the machine maximum is the token maximum (it was u64::MAX).
     #[test]
     fn phlo_controls_wire_generated_binding_matches_original_admission(
         owners in prop::collection::vec(0u64..100, 0..130),
@@ -192,11 +249,11 @@ proptest! {
         prop_assert_eq!(original_view.terms(), decoded_view.terms());
         let terms = decoded_view.terms();
         let selected = terms.permitted_schedules[0];
-        let actual = check_phlo_controls(selected.environment, 0, u64::MAX, terms, selected, bound);
-        let expected = check_phlo_controls(selected.environment, 0, u64::MAX, original_view.terms(), selected, bound);
+        let actual = check_phlo_controls(selected.environment, U256::ZERO, U256::MAX, terms, selected, bound);
+        let expected = check_phlo_controls(selected.environment, U256::ZERO, U256::MAX, original_view.terms(), selected, bound);
         prop_assert_eq!(&actual, &expected);
         let consent = !original.required_owner_ceilings.is_empty()
-            && price <= ceiling && original.required_owner_ceilings.iter().all(|owner| price <= *owner)
+            && price <= ceiling && original.required_owner_ceilings.iter().all(|owner| amount(price) <= *owner)
             && bound <= limit;
         prop_assert_eq!(actual.is_ok(), consent);
         if let Ok(checked) = actual {

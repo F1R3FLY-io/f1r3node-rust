@@ -3,6 +3,14 @@ use models::rust::phlo_wire::PhloWireLimits;
 use proptest::prelude::*;
 
 use super::*;
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the schedule price, the ceilings, the
+// minimum price and the machine maximum are U256 token amounts.
+use crate::rust::interpreter::accounting::test_support::{amount, token_amount};
+
+// Added by the dev merge of 2026-11-18 (DR-138 item 22): the owner ceiling of the fixture terms,
+// as a constant so that a reference to it lives for `'static` (the literal `&[2]` was a promoted
+// u64 slice).
+const OWNER_CEILINGS: [U256; 1] = [U256::from_u64(2)];
 
 fn limits() -> PhloScheduleLimits {
     PhloScheduleLimits {
@@ -22,7 +30,9 @@ fn descriptor() -> PhloScheduleV1<'static> {
         settlement_asset: b"asset",
         settlement_unit: b"minor unit",
         decimal_scale: 8,
-        actual_price: 2,
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the price is U256. It was
+        // `actual_price: 2,`.
+        actual_price: U256::from_u64(2),
         compatibility_rule: [1; 32],
         classes: vec![PhloResourceClassV1 {
             identity: b"compute",
@@ -37,8 +47,10 @@ fn descriptor() -> PhloScheduleV1<'static> {
 fn terms<'a>(permitted: &'a [PhloSchedule<'a>]) -> SignedPhloControls<'a> {
     SignedPhloControls {
         limit: 10,
-        price_ceiling: 2,
-        required_owner_ceilings: &[2],
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the ceilings are U256. They were
+        // `price_ceiling: 2,` and `required_owner_ceilings: &[2],`.
+        price_ceiling: amount(2),
+        required_owner_ceilings: &OWNER_CEILINGS,
         permitted_schedules: permitted,
     }
 }
@@ -78,9 +90,15 @@ fn signer_consent_does_not_authorize_changed_resource_policy() {
         let binding = PhloScheduleBinding::new(&changed, limits()).unwrap();
         let selected = binding.schedule();
         let consent = [selected];
-        assert!(
-            check_phlo_controls(selected.environment, 0, 21, terms(&consent), selected, 10).is_ok()
-        );
+        assert!(check_phlo_controls(
+            selected.environment,
+            U256::ZERO,
+            amount(21),
+            terms(&consent),
+            selected,
+            10
+        )
+        .is_ok());
         assert_eq!(
             binding.bind_policy(required.policy()),
             Err(PhloSchedulePolicyMismatch)
@@ -90,9 +108,11 @@ fn signer_consent_does_not_authorize_changed_resource_policy() {
 
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(256))]
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the original and offered prices
+    // range over the whole token range (each was any::<u64>()).
     #[test]
     fn arbitrary_prices_preserve_policy_but_remain_separate_signed_offers(
-        original in any::<u64>(), offered in any::<u64>(),
+        original in token_amount(), offered in token_amount(),
         weights in prop::collection::vec(any::<u64>(), 1..128),
     ) {
         let identities: Vec<_> = (0..weights.len()).map(|index| index.to_be_bytes()).collect();
@@ -120,11 +140,20 @@ fn binding_preserves_the_complete_digest_and_numeric_projection() {
     assert!(std::ptr::eq(binding.descriptor(), &record));
     assert_eq!(selected.commitment, record.digest(limits()).unwrap());
     assert_eq!(selected.weights, &[3]);
-    assert_eq!(selected.actual_price, 2);
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the expected price is U256; it was
+    // the literal 2.
+    assert_eq!(selected.actual_price, amount(2));
     assert_eq!(selected.environment.decimal_scale, 8);
     let permitted = [selected];
-    let checked =
-        check_phlo_controls(selected.environment, 0, 21, terms(&permitted), selected, 10).unwrap();
+    let checked = check_phlo_controls(
+        selected.environment,
+        U256::ZERO,
+        amount(21),
+        terms(&permitted),
+        selected,
+        10,
+    )
+    .unwrap();
     assert_eq!(checked.schedule(), selected);
     let encoded = record.encode(limits()).unwrap();
     let decoded = PhloScheduleV1::decode(&encoded, limits()).unwrap();
@@ -132,8 +161,8 @@ fn binding_preserves_the_complete_digest_and_numeric_projection() {
     assert_eq!(second.schedule(), selected);
     assert!(check_phlo_controls(
         selected.environment,
-        0,
-        21,
+        U256::ZERO,
+        amount(21),
         terms(&permitted),
         second.schedule(),
         10
@@ -164,8 +193,8 @@ fn interpretation_changes_require_consent_even_when_all_numeric_fields_match() {
         assert_eq!(
             check_phlo_controls(
                 permitted[0].environment,
-                0,
-                21,
+                U256::ZERO,
+                amount(21),
                 terms(&permitted),
                 selected,
                 10
@@ -189,8 +218,8 @@ fn explicit_schedule_consent_cannot_change_the_native_unit_scale() {
         assert_eq!(
             check_phlo_controls(
                 native.schedule().environment,
-                0,
-                21,
+                U256::ZERO,
+                amount(21),
                 terms(&permitted),
                 permitted[0],
                 10
@@ -241,7 +270,7 @@ proptest! {
             let bytes = match field { 0 => &mut changed.classes[0].measurement_rule, 1 => &mut changed.classes[0].valuation_rule, _ => &mut changed.compatibility_rule };
             bytes[bit / 8] ^= 1 << (bit % 8);
             let changed_binding = PhloScheduleBinding::new(&changed, limits()).unwrap();
-            prop_assert_eq!(check_phlo_controls(permitted[0].environment, 0, 21, terms(&permitted), changed_binding.schedule(), 10), Err(PhloControlsError::ScheduleNotPermitted));
+            prop_assert_eq!(check_phlo_controls(permitted[0].environment, U256::ZERO, amount(21), terms(&permitted), changed_binding.schedule(), 10), Err(PhloControlsError::ScheduleNotPermitted));
         }
     }
 }

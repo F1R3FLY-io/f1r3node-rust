@@ -24,6 +24,13 @@ pub enum ReplayFailure {
         play_error: String,
         replay_error: String,
     },
+
+    // Added by the dev merge of 2026-11-18 (DR-138, P-TWIN): the offered replay
+    // computed another post-state than the block commits. Validation judges it
+    // as dev judges a computed post-state that differs from the block's.
+    OfferedPostStateMismatch {
+        msg: String,
+    },
 }
 
 impl ReplayFailure {
@@ -50,6 +57,11 @@ impl ReplayFailure {
             play_error,
             replay_error,
         }
+    }
+
+    // Added by the dev merge of 2026-11-18 (DR-138, P-TWIN).
+    pub fn offered_post_state_mismatch(msg: String) -> Self {
+        ReplayFailure::OfferedPostStateMismatch { msg }
     }
 }
 
@@ -91,6 +103,10 @@ impl std::fmt::Display for ReplayFailure {
                     "System deploy error mismatch:\n  Play error: {}\n  Replay error: {}",
                     play_error, replay_error
                 )
+            }
+            // Added by the dev merge of 2026-11-18 (DR-138, P-TWIN).
+            ReplayFailure::OfferedPostStateMismatch { msg } => {
+                write!(f, "Offered post-state mismatch: {}", msg)
             }
         }
     }

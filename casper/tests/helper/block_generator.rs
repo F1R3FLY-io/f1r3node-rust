@@ -38,7 +38,9 @@ use models::rust::validator::Validator;
 // (casper/tests/util/rholang/interpreter_util_test.rs), which computes the
 // offered checkpoint, so these helpers have no caller.
 // pub fn mk_casper_snapshot(dag: KeyValueDagRepresentation) -> CasperSnapshot {
-//     CasperSnapshot::new(dag)
+// Changed by the dev merge of 2026-11-18 (DR-138): dev passes the snapshot's
+// anchor hash; the helper stays disabled.
+//     CasperSnapshot::new(dag, BlockHash::new())
 // }
 //
 // pub async fn step(
@@ -206,7 +208,7 @@ pub fn create_genesis_block(
     );
 
     let modified_block = indexed_block_dag_storage
-        .insert_indexed(&genesis, &genesis, false)
+        .insert_indexed(&genesis, &genesis, None)
         .unwrap();
 
     block_store
@@ -215,6 +217,9 @@ pub fn create_genesis_block(
 
     genesis
 }
+
+/// The sibling recorded for a fixture block created invalid.
+pub fn fixture_sibling() -> BlockHash { BlockHash::from(vec![0xEE; 32]) }
 
 pub fn create_block(
     block_store: &mut KeyValueBlockStore,
@@ -275,7 +280,7 @@ pub fn create_block(
     block.body.rejected_deploys = merge_facts.rejected_deploys;
 
     let modified_block = indexed_block_dag_storage
-        .insert_indexed(&block, genesis, invalid)
+        .insert_indexed(&block, genesis, invalid.then(fixture_sibling))
         .unwrap();
 
     block_store

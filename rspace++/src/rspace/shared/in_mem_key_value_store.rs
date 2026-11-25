@@ -1,281 +1,17 @@
-// See shared/src/main/scala/coop/rchain/store/InMemoryKeyValueStore.scala
-
-use std::collections::BTreeMap;
-use std::sync::{Arc, RwLock};
-
-use dashmap::DashMap;
-use dashmap::mapref::entry::Entry;
-use shared::rust::store::key_value_store::{
-    AtomicStoreMutation, AtomicStoreOperation, KeyValueStore, KvStoreError,
-};
-use shared::rust::{ByteBuffer, ByteVector};
-
-use super::sparse_transaction::{self, Mutation, Operation};
-
-#[derive(Clone)]
-pub struct InMemoryKeyValueStore {
-    state: Arc<DashMap<ByteBuffer, ByteVector>>,
-    coordinator: Arc<RwLock<()>>,
-}
-
-impl KeyValueStore for InMemoryKeyValueStore {
-    fn as_any(&self) -> &dyn std::any::Any { self }
-
-    fn visit_entries(
-        &self,
-        reader: &mut shared::rust::store::key_value_store::EntryReader<'_>,
-    ) -> Result<(), KvStoreError> {
-        sparse_transaction::with_snapshot(self, || {
-            for entry in self.state.iter() {
-                reader(entry.key(), entry.value())?;
-            }
-            Ok(())
-        })
-    }
-
-    fn with_value(
-        &self,
-        key: &ByteBuffer,
-        reader: &mut shared::rust::store::key_value_store::ValueReader<'_>,
-    ) -> Result<(), KvStoreError> {
-        sparse_transaction::with_snapshot(self, || {
-            let value = self.state.get(key);
-            reader(value.as_ref().map(|entry| entry.value().as_slice()))
-        })
-    }
-
-    fn get(&self, keys: &Vec<ByteBuffer>) -> Result<Vec<Option<ByteBuffer>>, KvStoreError> {
-        let _guard = self.read_guard();
-        let result = keys
-            .iter()
-            .map(|key| self.state.get(key).map(|entry| entry.value().clone()))
-            .collect::<Vec<Option<ByteBuffer>>>();
-
-        Ok(result)
-    }
-
-    fn put(&self, kv_pairs: Vec<(ByteBuffer, ByteBuffer)>) -> Result<(), KvStoreError> {
-        let _guard = self.write_guard();
-        for (key, value) in kv_pairs {
-            self.state.insert(key, value);
-        }
-
-        Ok(())
-    }
-
-    fn put_one_if_absent(&self, key: ByteBuffer, value: ByteBuffer) -> Result<bool, KvStoreError> {
-        let _guard = self.write_guard();
-        match self.state.entry(key) {
-            Entry::Occupied(_) => Ok(false),
-            Entry::Vacant(entry) => {
-                entry.insert(value);
-                Ok(true)
-            }
-        }
-    }
-
-    fn put_if_absent(&self, kv_pairs: Vec<(ByteBuffer, ByteBuffer)>) -> Result<(), KvStoreError> {
-        let _guard = self.write_guard();
-        for (key, value) in kv_pairs {
-            if let Entry::Vacant(entry) = self.state.entry(key) {
-                entry.insert(value);
-            }
-        }
-        Ok(())
-    }
-
-    fn delete_if_value(
-        &self,
-        key: &ByteBuffer,
-        expected: &ByteBuffer,
-    ) -> Result<bool, KvStoreError> {
-        let _guard = self.write_guard();
-        Ok(self
-            .state
-            .remove_if(key, |_, value| value == expected)
-            .is_some())
-    }
-
-    fn delete(&self, keys: Vec<ByteBuffer>) -> Result<usize, KvStoreError> {
-        let _guard = self.write_guard();
-        Ok(keys
-            .into_iter()
-            .filter_map(|key| self.state.remove(&key).map(|(_, v)| v))
-            .count())
-    }
-
-    fn iterate(&self, _f: fn(ByteBuffer, ByteBuffer)) -> Result<(), KvStoreError> { todo!() }
-
-    fn iterate_while(
-        &self,
-        f: &mut dyn FnMut(ByteBuffer, ByteBuffer) -> Result<bool, KvStoreError>,
-    ) -> Result<(), KvStoreError> {
-        let _guard = self.read_guard();
-        for entry in self.state.iter() {
-            if !f(entry.key().to_vec(), entry.value().to_vec())? {
-                break;
-            }
-        }
-        Ok(())
-    }
-
-    fn clone_box(&self) -> Box<dyn KeyValueStore> { Box::new(self.clone()) }
-
-    fn to_map(&self) -> Result<BTreeMap<ByteBuffer, ByteBuffer>, KvStoreError> {
-        let _guard = self.read_guard();
-        let mut map = BTreeMap::new();
-
-        for entry in self.state.iter() {
-            map.insert(entry.key().to_vec(), entry.value().to_vec());
-        }
-
-        Ok(map)
-    }
-
-    fn strict_atomic_mutate(
-        &self,
-        mutations: &[AtomicStoreMutation<'_>],
-    ) -> Result<(), KvStoreError> {
-        let borrowed = mutations
-            .iter()
-            .map(|mutation| {
-                let store = mutation
-                    .store
-                    .as_any()
-                    .downcast_ref::<InMemoryKeyValueStore>()
-                    .ok_or_else(|| {
-                        KvStoreError::AtomicityUnavailable(
-                            "strict in-memory transaction includes another backend".to_string(),
-                        )
-                    })?;
-                Ok(Mutation {
-                    store,
-                    key: &mutation.key,
-                    operation: match &mutation.operation {
-                        AtomicStoreOperation::Put(value) => Operation::Put(value),
-                        AtomicStoreOperation::PutIfAbsentOrEqual(value) => {
-                            Operation::PutIfAbsentOrEqual(value)
-                        }
-                        AtomicStoreOperation::Delete => Operation::Delete,
-                        AtomicStoreOperation::CompareAndSwap {
-                            expected,
-                            replacement,
-                        } => Operation::CompareAndSwap {
-                            expected,
-                            replacement,
-                        },
-                    },
-                })
-            })
-            .collect::<Result<Vec<_>, KvStoreError>>()?;
-        sparse_transaction::apply(self, &borrowed)
-    }
-
-    fn supports_strict_atomic_mutate(&self) -> bool { true }
-
-    fn size_bytes(&self) -> usize {
-        let _guard = self.read_guard();
-        self.state
-            .iter()
-            .map(|entry| entry.key().len() + entry.value().len())
-            .sum()
-    }
-
-    fn print_store(&self) -> Result<(), KvStoreError> {
-        println!("\nIn Mem Key Value Store: {:?}", self.to_map()?);
-        Ok(())
-    }
-
-    fn non_empty(&self) -> Result<bool, KvStoreError> {
-        let _guard = self.read_guard();
-        Ok(!self.state.is_empty())
-    }
-}
-
-impl InMemoryKeyValueStore {
-    fn read_guard(&self) -> std::sync::RwLockReadGuard<'_, ()> {
-        self.coordinator
-            .read()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-    }
-
-    fn write_guard(&self) -> std::sync::RwLockWriteGuard<'_, ()> {
-        self.coordinator
-            .write()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-    }
-
-    pub fn new() -> Self {
-        InMemoryKeyValueStore {
-            state: Arc::new(DashMap::new()),
-            coordinator: Arc::new(RwLock::new(())),
-        }
-    }
-
-    pub fn new_with_coordinator(coordinator: Arc<RwLock<()>>) -> Self {
-        InMemoryKeyValueStore {
-            state: Arc::new(DashMap::new()),
-            coordinator,
-        }
-    }
-
-    pub fn clear(&self) {
-        let _guard = self.write_guard();
-        self.state.clear();
-    }
-
-    pub fn num_records(&self) -> usize {
-        let _guard = self.read_guard();
-        self.state.len()
-    }
-}
-
-impl sparse_transaction::Store for InMemoryKeyValueStore {
-    type Key = ByteBuffer;
-    type Value = ByteVector;
-    type Error = KvStoreError;
-    type ReadGuard<'a> = std::sync::RwLockReadGuard<'a, ()>;
-    type WriteGuard<'a> = std::sync::RwLockWriteGuard<'a, ()>;
-
-    fn same_manager(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.coordinator, &other.coordinator)
-    }
-
-    fn same_store(&self, other: &Self) -> bool { Arc::ptr_eq(&self.state, &other.state) }
-    fn read_guard(&self) -> Self::ReadGuard<'_> { self.read_guard() }
-    fn write_guard(&self) -> Self::WriteGuard<'_> { self.write_guard() }
-
-    fn current(&self, key: &ByteBuffer) -> Option<ByteVector> {
-        self.state.get(key).map(|entry| entry.value().clone())
-    }
-
-    fn put(&self, key: ByteBuffer, value: ByteVector) { self.state.insert(key, value); }
-
-    fn delete(&self, key: &ByteBuffer) { self.state.remove(key); }
-
-    fn manager_error() -> KvStoreError {
-        KvStoreError::AtomicityUnavailable(
-            "strict in-memory transaction spans multiple managers".to_string(),
-        )
-    }
-
-    fn conflict(key: &ByteBuffer, compare_and_swap: bool) -> KvStoreError {
-        let message = if compare_and_swap {
-            "compare-and-swap expectation failed for key"
-        } else {
-            "existing value differs for key"
-        };
-        KvStoreError::TransactionConflict(format!("{message} {}", hex::encode(key)))
-    }
-}
+pub use shared::rust::store::memory_key_value_store::MemoryKeyValueStore as InMemoryKeyValueStore;
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
+    use std::sync::Arc;
+
     use proptest::prelude::*;
     use shared::rust::store::key_value_store::{
         AtomicStoreMutation, AtomicStoreOperation, KeyValueStore, KvStoreError,
         strict_atomic_mutate,
     };
+    use shared::rust::store::memory_key_value_store::MemoryEnvironment;
+    use shared::rust::{ByteBuffer, ByteVector};
 
     use super::*;
 
@@ -359,8 +95,8 @@ mod tests {
             initial in proptest::collection::vec((0usize..16, 0u8..6, any::<u8>()), 0..32),
             operations in proptest::collection::vec((0usize..16, 0u8..6, operation_strategy()), 0..65),
         ) {
-            let coordinator = Arc::new(RwLock::new(()));
-            let stores = (0..store_count).map(|_| InMemoryKeyValueStore::new_with_coordinator(coordinator.clone())).collect::<Vec<_>>();
+            let environment = Arc::new(MemoryEnvironment::new());
+            let stores = (0..store_count).map(|_| environment.create_store()).collect::<Vec<_>>();
             for (selector, key, value) in initial {
                 stores[selector % store_count].put_one(vec![key], vec![value]).unwrap();
             }
@@ -528,53 +264,10 @@ mod tests {
     }
 
     #[test]
-    fn sparse_transactions_preserve_unrelated_allocations_on_commit_and_rollback() {
-        let coordinator = Arc::new(RwLock::new(()));
-        let stores = [
-            InMemoryKeyValueStore::new_with_coordinator(coordinator.clone()),
-            InMemoryKeyValueStore::new_with_coordinator(coordinator),
-        ];
-        let unrelated_key = vec![0];
-        for store in &stores {
-            store
-                .put_one(unrelated_key.clone(), vec![7; 1024 * 1024])
-                .unwrap();
-        }
-        let addresses = stores
-            .iter()
-            .map(|store| store.state.get(&unrelated_key).unwrap().value().as_ptr() as usize)
-            .collect::<Vec<_>>();
-        for succeeds in [true, false] {
-            let mutations = [
-                AtomicStoreMutation {
-                    store: &stores[0],
-                    key: vec![1],
-                    operation: AtomicStoreOperation::Put(vec![9]),
-                },
-                AtomicStoreMutation {
-                    store: &stores[1],
-                    key: vec![1],
-                    operation: AtomicStoreOperation::CompareAndSwap {
-                        expected: if succeeds { None } else { Some(vec![0]) },
-                        replacement: Some(vec![9]),
-                    },
-                },
-            ];
-            assert_eq!(strict_atomic_mutate(&mutations).is_ok(), succeeds);
-            for (store, address) in stores.iter().zip(&addresses) {
-                assert_eq!(
-                    store.state.get(&unrelated_key).unwrap().value().as_ptr() as usize,
-                    *address
-                );
-            }
-        }
-    }
-
-    #[test]
     fn concurrent_sparse_transactions_publish_only_the_winning_cross_store_write() {
-        let coordinator = Arc::new(RwLock::new(()));
-        let guard = InMemoryKeyValueStore::new_with_coordinator(coordinator.clone());
-        let payloads = InMemoryKeyValueStore::new_with_coordinator(coordinator);
+        let environment = Arc::new(MemoryEnvironment::new());
+        let guard = environment.create_store();
+        let payloads = environment.create_store();
         guard.put_one(vec![0], vec![0]).unwrap();
         let start = Arc::new(std::sync::Barrier::new(3));
         let threads = (1..=2u8)
@@ -615,10 +308,10 @@ mod tests {
     }
 
     #[test]
-    fn manager_coordinator_commits_and_rolls_back_across_stores() {
-        let coordinator = Arc::new(RwLock::new(()));
-        let a = InMemoryKeyValueStore::new_with_coordinator(coordinator.clone());
-        let b = InMemoryKeyValueStore::new_with_coordinator(coordinator);
+    fn shared_environment_commits_and_rolls_back_across_stores() {
+        let environment = Arc::new(MemoryEnvironment::new());
+        let a = environment.create_store();
+        let b = environment.create_store();
         a.put_one(b"guard".to_vec(), b"current".to_vec()).unwrap();
         let commit = [
             AtomicStoreMutation {
@@ -662,7 +355,7 @@ mod tests {
     }
 
     #[test]
-    fn distinct_manager_coordinators_fail_closed() {
+    fn distinct_environments_fail_closed() {
         let a = InMemoryKeyValueStore::new();
         let b = InMemoryKeyValueStore::new();
         let mutations = [
@@ -685,125 +378,14 @@ mod tests {
         assert_eq!(a.get_one(&b"a".to_vec()).unwrap(), None);
         assert_eq!(b.get_one(&b"b".to_vec()).unwrap(), None);
     }
-
-    #[test]
-    fn borrowed_read_holds_the_original_value_and_releases_its_guard_on_error() {
-        let store = InMemoryKeyValueStore::new();
-        let key = vec![1];
-        store.put(vec![(key.clone(), vec![7; 4096])]).unwrap();
-        let address = store.state.get(&key).unwrap().value().as_ptr();
-        let mut calls = 0;
-        let result = store.with_value(&key, &mut |bytes| {
-            calls += 1;
-            assert_eq!(bytes.unwrap().as_ptr(), address);
-            assert!(matches!(
-                store.coordinator.try_write(),
-                Err(std::sync::TryLockError::WouldBlock)
-            ));
-            Err(KvStoreError::InvalidArgument("injected reader error".to_string()))
-        });
-        assert_eq!(calls, 1);
-        assert!(result.is_err());
-        assert!(store.coordinator.try_write().is_ok());
-        store.put(vec![(key.clone(), vec![8])]).unwrap();
-        store
-            .with_value(&key, &mut |bytes| {
-                assert_eq!(bytes, Some([8].as_slice()));
-                Ok(())
-            })
-            .unwrap();
-        store
-            .with_value(&vec![2], &mut |bytes| {
-                assert!(bytes.is_none());
-                Ok(())
-            })
-            .unwrap();
-    }
-
-    #[test]
-    fn borrowed_scan_visits_original_rows_once_and_releases_after_error() {
-        let store = InMemoryKeyValueStore::new();
-        store
-            .put((0..8u8).map(|key| (vec![key], vec![key; 4096])).collect())
-            .unwrap();
-        let addresses = store
-            .state
-            .iter()
-            .map(|entry| {
-                (
-                    entry.key().clone(),
-                    (entry.key().as_ptr() as usize, entry.value().as_ptr() as usize),
-                )
-            })
-            .collect::<BTreeMap<_, _>>();
-        let mut visited = BTreeMap::new();
-        store
-            .visit_entries(&mut |key, value| {
-                assert_eq!(addresses[key], (key.as_ptr() as usize, value.as_ptr() as usize));
-                assert!(store.coordinator.try_write().is_err());
-                assert!(visited.insert(key.to_vec(), value.to_vec()).is_none());
-                Ok(())
-            })
-            .unwrap();
-        assert_eq!(visited, store.to_map().unwrap());
-        let mut calls = 0;
-        let error = KvStoreError::InvalidArgument("injected visitor error".to_string());
-        assert_eq!(
-            store.visit_entries(&mut |_, _| {
-                calls += 1;
-                Err(error.clone())
-            }),
-            Err(error)
-        );
-        assert_eq!(calls, 1);
-        assert!(store.coordinator.try_write().is_ok());
-        store.put(vec![(vec![9], vec![9])]).unwrap();
-        assert_eq!(store.to_map().unwrap().len(), 9);
-    }
-
-    #[test]
-    fn borrowed_scan_excludes_concurrent_replacement_until_snapshot_release() {
-        let store = InMemoryKeyValueStore::new();
-        let expected = (0..8u8)
-            .map(|key| (vec![key], vec![key]))
-            .collect::<BTreeMap<_, _>>();
-        store.put(expected.clone().into_iter().collect()).unwrap();
-        let writer = store.clone();
-        let (begin_tx, begin_rx) = std::sync::mpsc::channel();
-        let (blocked_tx, blocked_rx) = std::sync::mpsc::channel();
-        let thread = std::thread::spawn(move || {
-            begin_rx.recv().unwrap();
-            assert!(matches!(
-                writer.coordinator.try_write(),
-                Err(std::sync::TryLockError::WouldBlock)
-            ));
-            blocked_tx.send(()).unwrap();
-            writer
-                .put((0..9u8).map(|key| (vec![key], vec![9])).collect())
-                .unwrap();
-        });
-        let mut observed = BTreeMap::new();
-        store
-            .visit_entries(&mut |key, value| {
-                if observed.is_empty() {
-                    begin_tx.send(()).unwrap();
-                    blocked_rx
-                        .recv_timeout(std::time::Duration::from_secs(10))
-                        .unwrap();
-                }
-                observed.insert(key.to_vec(), value.to_vec());
-                Ok(())
-            })
-            .unwrap();
-        thread.join().unwrap();
-        assert_eq!(observed, expected);
-        assert_eq!(store.to_map().unwrap().len(), 9);
-        assert_eq!(store.get_one(&vec![0]).unwrap(), Some(vec![9]));
-    }
 }
 
 #[cfg(test)]
 mod conditional_delete_tests {
+    use std::sync::Arc;
+
+    use shared::rust::store::key_value_store::KeyValueStore;
+
     use super::*;
 
     #[test]

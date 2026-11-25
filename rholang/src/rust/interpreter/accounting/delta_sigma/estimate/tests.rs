@@ -51,7 +51,9 @@ pub(super) fn schedule(weights: [u64; 4]) -> PhloScheduleV1<'static> {
             .zip(weights)
             .map(|((dimension, identity), weight)| dimension.resource_class(identity, weight))
             .collect(),
-        actual_price: 2,
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): token amounts are U256 (D1), so
+        // the literal amounts widen. It was: `actual_price: 2,`
+        actual_price: U256::from_u64(2),
         compatibility_rule: native_resource_compatibility_rule(),
     }
 }
@@ -600,6 +602,40 @@ fn a_costly_matches_is_never_evaluated() {
     );
 }
 
+/// Added by the dev merge of 2026-11-18 (DR-138, P-EAPP): dev's lambda forms
+/// are not among the data forms with a known work limit (rule X4, DR-122),
+/// so a datum that holds one is never evaluated.
+#[test]
+fn a_datum_with_a_lambda_form_is_never_evaluated() {
+    for source in [
+        "new x in { x!(((y) => y)(1)) | for (@n <- x) { Nil } }",
+        "new x in { x!((y) => y) | for (@n <- x) { Nil } }",
+        "new x in { x!((y: Int) -> Int) | for (@n <- x) { Nil } }",
+    ] {
+        assert_eq!(
+            estimate(source).completeness,
+            Completeness::Incomplete(IncompleteReason::DataEvaluation),
+            "{source}"
+        );
+    }
+}
+
+/// Added by the dev merge of 2026-11-18 (DR-138, P-EAPP): the reducer runs
+/// only a variable or a method at the top level (`util/mod.rs:86-95`), so a
+/// top-level lambda form is inert data. Rule X8 does not apply to it, and
+/// rule X3 does.
+#[test]
+fn a_top_level_lambda_form_is_inert_data() {
+    assert_eq!(
+        estimate("new x in { x!(0) | for (@n <- x) { Nil } | ((y) => y)(1) }").completeness,
+        Completeness::Complete
+    );
+    assert_eq!(
+        estimate("new x in { x!(0) | for (@n <- x) { Nil } | ((y) => *x)(1) }").completeness,
+        Completeness::Incomplete(IncompleteReason::EscapingName)
+    );
+}
+
 /// A chain of big-integer multiplications has no known work limit.
 #[test]
 fn a_chain_of_big_integer_multiplications_is_never_evaluated() {
@@ -749,8 +785,13 @@ fn the_counted_witness_of_the_raw_counts_has_the_estimate_as_its_usage() {
     let owner_ceilings = [descriptor.actual_price];
     let controls = check_phlo_controls(
         selected.environment,
-        0,
-        u64::MAX,
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the minimum price and the
+        // machine maximum are U256 token amounts, and the machine maximum is the U256 maximum, as
+        // the u64 maximum was the maximum of the old type.
+        // 0,
+        // u64::MAX,
+        U256::ZERO,
+        U256::MAX,
         SignedPhloControls {
             limit: 1_000_000_000_000,
             price_ceiling: descriptor.actual_price,

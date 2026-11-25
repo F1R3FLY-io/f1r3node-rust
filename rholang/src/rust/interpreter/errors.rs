@@ -144,6 +144,13 @@ pub enum InterpreterError {
     },
     /// Raised during replay when we encounter a failed non-deterministic produce that we cannot replay.
     CanNotReplayFailedNonDeterministicProcess,
+    /// Added by the dev merge of 2026-11-18 (DR-138, P-LIMIT): a signed term
+    /// declares a per-firing phlo limit (`; n`, Decision 127). This node does
+    /// not enforce firing limits yet, so the normalizer refuses the term
+    /// instead of ignoring its declared bound.
+    DeclaredFiringLimitUnsupported {
+        limit: u64,
+    },
 }
 
 pub fn illegal_argument_error(method_name: &str) -> InterpreterError {
@@ -404,6 +411,14 @@ impl fmt::Display for InterpreterError {
             InterpreterError::CanNotReplayFailedNonDeterministicProcess => {
                 write!(f, "Cannot replay failed non-deterministic process")
             }
+
+            // Added by the dev merge of 2026-11-18 (DR-138, P-LIMIT).
+            InterpreterError::DeclaredFiringLimitUnsupported { limit } => write!(
+                f,
+                "Normalizer error: a signed term declares the per-firing phlo limit {}, which \
+                 this node does not enforce",
+                limit
+            ),
         }
     }
 }
@@ -602,6 +617,13 @@ mod tests {
             (
                 InterpreterError::CanNotReplayFailedNonDeterministicProcess,
                 "Cannot replay failed non-deterministic process".to_string(),
+            ),
+            // Added by the dev merge of 2026-11-18 (DR-138, P-LIMIT).
+            (
+                InterpreterError::DeclaredFiringLimitUnsupported { limit: 7 },
+                "Normalizer error: a signed term declares the per-firing phlo limit 7, which \
+                 this node does not enforce"
+                    .to_string(),
             ),
         ];
 

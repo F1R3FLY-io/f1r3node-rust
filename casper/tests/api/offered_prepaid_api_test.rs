@@ -12,9 +12,15 @@ use models::rust::cost_deploy_data::DeployData;
 use models::rust::cost_protocol_limits::offered_funded_v6_limits;
 use models::rust::native_cost_evidence::NativePrepaidDeltaV1;
 use models::rust::phlo_controls::PhloControlsV1;
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the offered path decodes only the V3
+// intent (decision 2), whose names replaced the V2 names. It was:
+// use models::rust::phlo_intent::{
+//     PhloConversionCompositionV2, PhloFundingIntentV1, PhloFundingIntentV2,
+//     PhloFundingIntentV2Limits,
+// };
 use models::rust::phlo_intent::{
-    PhloConversionCompositionV2, PhloFundingIntentV1, PhloFundingIntentV2,
-    PhloFundingIntentV2Limits,
+    PhloConversionCompositionV3, PhloFundingIntentV1, PhloFundingIntentV3,
+    PhloFundingIntentV3Limits,
 };
 use models::rust::phlo_schedule::{PhloGenesisPolicy, PhloScheduleV1};
 use models::rust::phlo_source::{PhloSourceLimits, PhloSourcePolicyV1};
@@ -30,11 +36,16 @@ use rholang::rust::interpreter::compiler::compiler::Compiler;
 use rholang::rust::interpreter::rho_type::{RhoBigInt, RhoNumber};
 use rholang::rust::interpreter::util::vault_address::VaultAddress;
 use rspace_plus_plus::rspace::history::Either;
+// Added by the dev merge of 2026-11-18 (DR-138 item 22): the token amounts of the offers, the
+// receipts and the vault balances.
+use shared::rust::u256::U256;
 
 use crate::helper::block_util::resign_block;
 use crate::helper::test_node::TestNode;
 use crate::util::genesis_builder::GenesisBuilder;
 
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the schedule price is the U256 two (it
+// was 2).
 fn schedule() -> PhloScheduleV1<'static> {
     let identities: [&[u8]; 4] = [b"compute", b"introduction", b"transfer", b"trace"];
     PhloScheduleV1 {
@@ -49,11 +60,14 @@ fn schedule() -> PhloScheduleV1<'static> {
             .zip(identities)
             .map(|(dimension, identity)| dimension.resource_class(identity, 1))
             .collect(),
-        actual_price: 2,
+        actual_price: U256::from_u64(2),
         compatibility_rule: native_resource_compatibility_rule(),
     }
 }
 
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the offer signs a V3 intent (decision 2)
+// with U256 token amounts: the source caps, the ceilings, the exposure and the price are the U256
+// of the former literals 5_000_000, 2, 5_000_000 and 2.
 fn signed_offer(
     term: &str,
     timestamp: i64,
@@ -122,8 +136,8 @@ fn signed_offer(
     let permission_count = permissions.len();
     let source = PhloSourcePolicyV1::new(
         &payer.custody_key,
-        5_000_000,
-        5_000_000,
+        U256::from_u64(5_000_000),
+        U256::from_u64(5_000_000),
         true,
         permissions,
         PhloSourceLimits {
@@ -133,22 +147,22 @@ fn signed_offer(
         },
     )
     .unwrap();
-    let intent = PhloFundingIntentV2 {
+    let intent = PhloFundingIntentV3 {
         base: PhloFundingIntentV1 {
             controls: PhloControlsV1 {
                 limit: 2_000_000,
-                price_ceiling: 2,
-                required_owner_ceilings: vec![2],
+                price_ceiling: U256::from_u64(2),
+                required_owner_ceilings: vec![U256::from_u64(2)],
                 permitted_schedules: vec![selected.clone()],
             },
             schedule_commitment: selected.digest(PhloGenesisPolicy::LIMITS).unwrap(),
-            total_exposure: 5_000_000,
+            total_exposure: U256::from_u64(5_000_000),
             sources: vec![source],
         },
         grant_uses: Vec::new(),
-        conversion: PhloConversionCompositionV2::NoConversion,
+        conversion: PhloConversionCompositionV3::NoConversion,
     }
-    .encode(PhloFundingIntentV2Limits {
+    .encode(PhloFundingIntentV3Limits {
         wire: limits.funding.wire,
         base: limits.funding,
         grant_uses: limits.funding.wire.total_bytes / 8,
@@ -166,17 +180,22 @@ fn signed_offer(
         expiration_timestamp: None,
         authority_presentations: Vec::new(),
     };
-    let payload = OfferedFundedDeploy::new(body, intent, 2_000_000, 2, limits).unwrap();
+    let payload =
+        OfferedFundedDeploy::new(body, intent, 2_000_000, U256::from_u64(2), limits).unwrap();
     let signed =
         Cosigned::create_single_envelope(payload, Box::new(Secp256k1), owner_secret).unwrap();
     OfferedFundedDeploy::to_proto(&signed).unwrap()
 }
 
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the receipt amounts, the evidence prices
+// and the balance are U256 token amounts: each charge is the checked U256 product of the evidence
+// price and the phlo plus the fee (it was a u128 product and sum), and the observed balance
+// converts to a U256 (it converted to a u64).
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn offered_retained_birth_funds_later_prepaid_draw_across_validators() {
     let mut parameters = GenesisBuilder::build_genesis_parameters_with_defaults(None, Some(3));
     parameters.2.version = 6;
-    parameters.2.proof_of_stake.min_phlo_price = 1;
+    parameters.2.proof_of_stake.min_phlo_price = 1.into();
     let policy = PhloGenesisPolicy::from_schedule(&schedule())
         .unwrap()
         .with_offered_funded_v6_active();
@@ -251,10 +270,12 @@ async fn offered_retained_birth_funds_later_prepaid_draw_across_validators() {
     );
     assert!(first_receipt.retained_phlo > 0);
     assert_eq!(
-        first_receipt.rev_spent,
-        u128::from(first_receipt.fresh_phlo + first_receipt.retained_phlo)
-            * u128::from(first_evidence.phlo_price)
-            + first_receipt.fee_rev
+        Some(first_receipt.rev_spent),
+        first_receipt
+            .fresh_phlo
+            .checked_add(first_receipt.retained_phlo)
+            .and_then(|phlo| first_evidence.phlo_price.mul_u64(phlo))
+            .and_then(|rev| rev.checked_add(first_receipt.fee_rev))
     );
     assert!(first_receipt.phlo_used + first_receipt.retained_phlo <= first_receipt.phlo_limit);
 
@@ -323,7 +344,10 @@ async fn offered_retained_birth_funds_later_prepaid_draw_across_validators() {
         Either::Left(BlockError::BlockException(error))
             if error.to_string().contains("independent prepaid delta differs from committed evidence")
     ));
-    assert!(!nodes[2].casper.dag_contains(&altered_block.block_hash));
+    assert!(!nodes[2]
+        .casper
+        .dag_contains(&altered_block.block_hash)
+        .expect("the DAG lookup succeeds"));
     assert_eq!(
         nodes[2]
             .casper
@@ -357,10 +381,12 @@ async fn offered_retained_birth_funds_later_prepaid_draw_across_validators() {
         owner_address.to_base58().as_bytes()
     );
     assert_eq!(
-        producer_receipt.rev_spent,
-        u128::from(producer_receipt.fresh_phlo + producer_receipt.retained_phlo)
-            * u128::from(second_evidence.phlo_price)
-            + producer_receipt.fee_rev
+        Some(producer_receipt.rev_spent),
+        producer_receipt
+            .fresh_phlo
+            .checked_add(producer_receipt.retained_phlo)
+            .and_then(|phlo| second_evidence.phlo_price.mul_u64(phlo))
+            .and_then(|rev| rev.checked_add(producer_receipt.fee_rev))
     );
     assert!(
         producer_receipt.phlo_used + producer_receipt.retained_phlo <= producer_receipt.phlo_limit
@@ -374,17 +400,18 @@ async fn offered_retained_birth_funds_later_prepaid_draw_across_validators() {
             &second_block.body.state.post_state_hash,
             None,
             nodes[1].adopted_policy(),
+            Vec::new(),
         )
         .await
         .unwrap();
     assert_eq!(balance.len(), 1);
     assert_eq!(
-        u64::try_from(
-            RhoBigInt::unapply(&balance[0])
+        U256::try_from(
+            &RhoBigInt::unapply(&balance[0])
                 .or_else(|| RhoNumber::unapply(&balance[0]).map(num_bigint::BigInt::from))
                 .unwrap(),
         )
-        .unwrap(),
+        .expect("the observed balance is a token amount"),
         producer_receipt.purses[0].post_balance
     );
 }

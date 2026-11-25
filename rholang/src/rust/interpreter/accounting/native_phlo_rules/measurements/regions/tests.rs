@@ -3,9 +3,15 @@ use std::sync::Arc;
 use models::rhoapi::cost_signature::Value;
 use models::rhoapi::CostSignature;
 use proptest::prelude::*;
+// Added by the dev merge of 2026-11-18 (DR-138 item 22): the zero region price is a U256 token
+// amount (D1).
+use shared::rust::u256::U256;
 
 use super::super::tests::{row, snapshot};
 use super::*;
+// Added by the dev merge of 2026-11-18 (DR-138 item 22): the stored form of the zero region price
+// (32 bytes, D4).
+use crate::rust::interpreter::accounting::authority::stored_price_bytes;
 use crate::rust::interpreter::accounting::authority::AuthorityByteEventKind;
 use crate::rust::interpreter::accounting::byte_receipts::{
     ByteObservation, ByteObservationSnapshot,
@@ -270,6 +276,9 @@ fn empty_measurements_do_not_invent_demand_and_zero_rows_do_not_hide_malformed_r
     Arc::make_mut(&mut zero).authority.regions.push(CostRegion {
         instance_id: vec![0; 32],
         signature: None,
+        // Added by the dev merge of 2026-11-18 (DR-138 item 22): the zero price is 32 zero bytes
+        // (D4). The default price is empty, and `stored_price` refuses an empty price.
+        price: stored_price_bytes(U256::ZERO),
         // Added by G3 (DR-135): no price and no caller.
         ..Default::default()
     });

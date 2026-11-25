@@ -7,6 +7,7 @@ use std::sync::Arc;
 
 use models::rhoapi::cost_signature::Value;
 use models::rhoapi::CostSignature;
+use shared::rust::u256::U256;
 use thiserror::Error;
 
 use super::{
@@ -16,7 +17,10 @@ use super::{
 // Changed by G3 (DR-135, S4): the owner ledger keeps its budgets in a
 // resource multiset.
 // use crate::rust::interpreter::accounting::authority::AuthorityError;
-use crate::rust::interpreter::accounting::authority::{AuthorityError, ResourceMultiset};
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the owner ledger keeps token
+// multisets of U256 amounts (D1).
+// use crate::rust::interpreter::accounting::authority::{AuthorityError, ResourceMultiset};
+use crate::rust::interpreter::accounting::authority::{AuthorityError, TokenMultiset};
 use crate::rust::interpreter::accounting::byte_receipts::{
     ByteObservation, ByteObservationSnapshot,
 };
@@ -131,7 +135,9 @@ pub struct NativePhloReservation {
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct ReservedRestoration {
     charge: OwnerCharge,
-    draws: ResourceMultiset<[u8; 32]>,
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the draws are REV, a token
+    // multiset (D1). It was a `ResourceMultiset`.
+    draws: TokenMultiset<[u8; 32]>,
 }
 
 /// Added by G3 (DR-135, S4): the owner part of the meter (R3, R4, R8, R9).
@@ -153,10 +159,14 @@ pub(crate) struct OwnerReservation {
     table: OwnerTable,
     /// The remaining budgets S_r. A grant replaces the multiset, so a
     /// snapshot that an operation holds never changes.
-    remaining: Arc<ResourceMultiset<[u8; 32]>>,
-    debits: ResourceMultiset<[u8; 32]>,
+    ///
+    /// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the remaining budgets,
+    /// the debits and the owner REV are U256 amounts (D1). They were `ResourceMultiset`s of `u64`
+    /// amounts and a `u128`. The owner phlo stays a `u64` (D2).
+    remaining: Arc<TokenMultiset<[u8; 32]>>,
+    debits: TokenMultiset<[u8; 32]>,
     usage: u64,
-    rev: u128,
+    rev: U256,
     // Changed by G3 (DR-135, G-4): each reservation keeps its charge and its
     // draws, in the order of the grants.
     // /// The restorations that granted peek COMMs paid for, counted by their
@@ -174,18 +184,20 @@ pub(crate) struct OwnerReservation {
 impl OwnerReservation {
     /// The ledger at the start of a run: each listed purse has its budget.
     pub(crate) fn new(table: OwnerTable) -> Self {
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the budgets are U256 (D1).
+        // The ledger was built with `entry.budget > 0`, `ResourceMultiset` and `rev: 0`.
         let mut remaining = BTreeMap::new();
         for (custody, entry) in table.entries() {
-            if entry.budget > 0 {
+            if !entry.budget.is_zero() {
                 remaining.insert(*custody, entry.budget);
             }
         }
         Self {
             table,
-            remaining: Arc::new(ResourceMultiset(remaining)),
-            debits: ResourceMultiset::default(),
+            remaining: Arc::new(TokenMultiset(remaining)),
+            debits: TokenMultiset::default(),
             usage: 0,
-            rev: 0,
+            rev: U256::ZERO,
             reserved: BTreeMap::new(),
             refused: BTreeSet::new(),
         }
@@ -195,10 +207,13 @@ impl OwnerReservation {
 
     /// The remaining budgets S_r of the listed purses. Later grants do not
     /// change the snapshot.
-    pub(crate) fn snapshot(&self) -> Arc<ResourceMultiset<[u8; 32]>> { Arc::clone(&self.remaining) }
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): a token multiset (D1).
+    pub(crate) fn snapshot(&self) -> Arc<TokenMultiset<[u8; 32]>> { Arc::clone(&self.remaining) }
 
     /// The remaining budget of a listed purse, or None for an unlisted purse.
-    pub(crate) fn remaining(&self, custody: &[u8; 32]) -> Option<u64> {
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): a U256 budget (D1). It was
+    // an `Option<u64>`.
+    pub(crate) fn remaining(&self, custody: &[u8; 32]) -> Option<U256> {
         self.table.get(custody).map(|_| self.remaining.get(custody))
     }
 
@@ -209,7 +224,7 @@ impl OwnerReservation {
         charge: &OwnerCharge,
         rule: UnlistedRule,
         notes: Option<&OwnerNotes>,
-    ) -> Result<ResourceMultiset<[u8; 32]>, OwnerShortfall> {
+    ) -> Result<TokenMultiset<[u8; 32]>, OwnerShortfall> {
         let view = |purse: &OwnerPurse| self.remaining(&purse.custody);
         allocate(charge, &view, rule, self.table.has_room(), notes)
     }
@@ -397,11 +412,13 @@ impl OwnerReservation {
     /// (SA5).
     pub(crate) fn is_refused(&self, identity: &[u8; 32]) -> bool { self.refused.contains(identity) }
 
-    pub(crate) fn debits(&self) -> &ResourceMultiset<[u8; 32]> { &self.debits }
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): a token multiset (D1).
+    pub(crate) fn debits(&self) -> &TokenMultiset<[u8; 32]> { &self.debits }
 
     pub(crate) fn usage(&self) -> u64 { self.usage }
 
-    pub(crate) fn rev(&self) -> u128 { self.rev }
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): a U256 (D1). It was a `u128`.
+    pub(crate) fn rev(&self) -> U256 { self.rev }
 }
 
 #[derive(Clone, Debug)]

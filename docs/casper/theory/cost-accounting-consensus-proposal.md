@@ -460,11 +460,11 @@ This section describes the code at HEAD on a v6 shard. Legacy shards run the sam
 ### 3.1 Proposal
 
 1. The proposer selects at most one offered envelope. Up to `ordinary_cap − 1` further envelopes become alternates. The proposer tries them in canonical order when the selected one is rejected. The rest wait for later proposals (`block_creator.rs:1847-1916`, the rule at `:1910-1916`, the retry at `:4100-4113`). [C] DR-134 replaces this rule. The proposer now selects one canonical batch of offers within the block caps, with no alternates (§4.2).
-2. `compute_deploys_checkpoint_envelopes` logs "merge parents, then run deploys" (`interpreter_util.rs:914`). It merges first (`interpreter_util.rs:932-942`) and plays afterwards (`interpreter_util.rs:997-1007`). [C]
+2. `compute_deploys_checkpoint_envelopes` logs "merge parents, then run deploys" (`interpreter_util.rs:974-999`). It merges first through `compute_parents_post_state` (`interpreter_util.rs:1017-1029`) and plays afterwards through `compute_state_with_bonds_envelopes` (`interpreter_util.rs:1084-1094`). [C]
 
 ### 3.2 Merge
 
-1. `compute_parents_post_state` (`interpreter_util.rs:1214`) dispatches on the number of parents (`interpreter_util.rs:1246-1321`). A single parent gives its post-state only when its lineage holds the derived floor. Otherwise the block re-bases through the full merge (`interpreter_util.rs:1313-1321`). [C]
+1. `compute_parents_post_state` (`interpreter_util.rs:1374`) dispatches on the number of parents (`interpreter_util.rs:1415-1488`). A single parent gives its post-state only when its lineage holds the derived floor. Otherwise the block re-bases through the full merge (`interpreter_util.rs:1454-1488`). [C]
 2. With several parents, or after a re-base, the block takes the full merge path. On a v6 shard it first tries the fast path, which composes a conflict-free scope without the rejection logic (`interpreter_util.rs:1995-2016`, `fast.rs:144`). Otherwise it calls `dag_merger::merge_with_rule` (`interpreter_util.rs:2018-2036`, `dag_merger.rs:863`). The rule is `OfferedV6` when a parent or a scope block holds an offered deploy (`v6_merge/mod.rs:81-103`). [C]
 3. On a legacy shard, the merger chooses the rejected branches by an option search after execution (`conflict_set_merger.rs:870-980`). It groups every pair of branches that share any mergeable channel (`:906-918`). With pinned branches it searches exhaustively (`:879-889`). Production pins the settled chains (`dag_merger.rs:1434`). On a v6 shard, one ordered pass in a strict total order $`K`$ on branches replaces the search (`dag_merger.rs:1870-1882`, `ordered.rs:173`, §4.4). It also runs after execution. [C]
 4. The merge results are consensus content: the pre-state root, the rejected records, the applied-from-scope set and the merge base (`CasperMessage.proto:554-575`). [C]
@@ -847,6 +847,23 @@ The pass uses these names. `unavailable(b)` is the part of branch `b` that the a
 ```
 
 A failure prefers a contributor whose diff has the failure's sign. If no such contributor exists, for example on a negative base, the pass drops a contributor of either sign. Each trim round therefore removes at least one branch, and the pass terminates. The composition folds the survivors in canonical order (`conflict_set_merger.rs:461-471`), so the result does not depend on hash-set order. [C][I]
+
+**Amendment (DR-138, 2026-11-18).** The `dev` merge of 2026-11-18 changed F7 and the slow path. [D]
+
+- `dev` deleted its datum-shape guard (`1edec8759`). F7 keeps only the folded-mixing part. The overfill predicate, the overfill check of the pass and the overfill trim are gone.
+- `dev` added a retry around its resolution and a split closure after each round (`3dc5f3686`, `ba68292de`, `258aab9d8`, `4e06ac2ad`). The v6 rule now runs the retry of `dev`, and the ordered pass is the resolution round. After each round, the split closure of `dev` runs the availability walk, the untagged split, the sibling closure and the stale-diff lineage rule. The retry forces out each chain that the split closure returns and runs the next round without these chains.
+- In the pass, the walk and the final ledger check form one joint loop. When the ledger check fails, the loop excludes the branch that the trim above would drop, for the current round only, and walks again. The lineage closure and the trim loop of the pseudocode above are gone.
+- Section Retry of `V6MergeOrderedPass.v` proves the amended rule, and 23 TLA+ configurations each refute one named invariant.
+
+The amendments of DR-120 record the details, and DR-138 item 19 lists the differences from `dev` that stay.
+
+**Amendment (DR-138 item 19, ruling of 2026-11-23).** The user ruled that the v6 rule aligns with `dev` everywhere possible for consensus. The ruling changed the slow path. [D]
+
+- The pass no longer runs the availability walk before the order. Each branch that passes the pre-check is one candidate.
+- The keep condition of the pass no longer checks folded mixing. The pass keeps a branch only when the branch conflicts with no kept branch and the purse ledger admits it.
+- After each round, the split closure of `dev` decides the walk victims and the untagged writers, as it does for the rule of `dev`.
+- The fast path is unchanged. F6 is the walk of `dev`. That walk rejects a plain change on a channel that another chain of its branch folds (`branch_mergeable`, `dag_merger.rs:183-193`). F7 checks the mix between branches. Under F6 and F7, the walk and the untagged split of `dev` remove nothing (Rocq `walk_closed_untagged_closed`). [C]
+- `V6MergeOrderedPass.v` proves the rule of the ruling, and 26 TLA+ configurations each refute one named invariant.
 
 **What it eliminates.** [I][M]
 
@@ -1663,7 +1680,7 @@ The evidence class and the penalty of each offense are question Q-2.
 
 ### 7.8 Epoch-attested validator sets and the timing of slashing
 
-**Today.** A block's bonds come from its own executed post-state (`CasperMessage.proto:603`, `block_metadata.rs:141-162`). The clique oracle reads them from the main parent (`clique_oracle.rs:202-220`). A slash zeroes a bond in the post-state of the block that executes it (slashing design, chapter 07). PoS already changes the active validator set at each epoch boundary (`PoS.rhox:558-589`). Block `bonds`, and so the finality weights, carry all bonds (`PoS.rhox:265-268`, `runtime.rs:1855-1862`). [C]
+**Today.** A block's bonds come from its own executed post-state (`CasperMessage.proto:603`, `block_metadata.rs:141-162`). The clique oracle reads them from the main parent (`clique_oracle.rs:202-220`). A slash zeroes a bond in the post-state of the block that executes it (slashing design, chapter 07). PoS already changes the active validator set at each epoch boundary (`PoS.rhox:569-600`). Block `bonds`, and so the finality weights, carry all bonds (`PoS.rhox:265-268`, `runtime.rs:1855-1862`). [C]
 
 **Under order-then-execute.** Blocks have no own post-state, so the validator set comes from attested state. P1 updates validator sets at epoch boundaries. [P]
 

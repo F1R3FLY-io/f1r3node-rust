@@ -1,6 +1,18 @@
 use proptest::prelude::*;
+use shared::rust::u256::U256;
 
 use super::*;
+
+// Added by the dev merge of 2026-11-18 (DR-138 item 22): generates U256 prices with their
+// boundaries.
+fn amount_strategy() -> impl Strategy<Value = U256> {
+    prop_oneof![
+        Just(U256::ZERO),
+        Just(U256::MAX),
+        any::<u64>().prop_map(U256::from_u64),
+        any::<[u8; 32]>().prop_map(U256::from_be_bytes),
+    ]
+}
 
 fn limits() -> PhloScheduleLimits {
     PhloScheduleLimits {
@@ -18,7 +30,9 @@ fn genesis_policy_rejects_schedule_bytes_prices_and_trailing_data() {
     let policy = PhloGenesisPolicy::from_schedule(&original).unwrap();
     let bytes = policy.encode().unwrap();
     assert_eq!(PhloGenesisPolicy::decode(&bytes).unwrap(), policy);
-    assert_eq!(policy.schedule().unwrap().actual_price, 0);
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the price is a U256; it was
+    // compared with the integer 0.
+    assert_eq!(policy.schedule().unwrap().actual_price, U256::ZERO);
     assert_eq!(
         PhloGenesisPolicy::decode(&original.encode(limits()).unwrap()),
         Err(PhloScheduleError::FormatDomain)
@@ -102,8 +116,10 @@ fn offered_funded_activation_requires_canonical_fresh_genesis_v2_policy() {
 
 proptest! {
     #[test]
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the prices are U256 amounts; they
+    // were `any::<u64>()`, and the cleared price was the integer 0.
     fn genesis_policy_preserves_every_field_except_offer(
-        first in any::<u64>(), second in any::<u64>(),
+        first in amount_strategy(), second in amount_strategy(),
         weights in prop::collection::vec(any::<u64>(), 1..128),
         network in prop::collection::vec(any::<u8>(), 1..65),
         measurement in any::<[u8; 32]>(), valuation in any::<[u8; 32]>(),
@@ -121,7 +137,7 @@ proptest! {
         let policy = PhloGenesisPolicy::from_schedule(&original).unwrap();
         original.actual_price = second;
         prop_assert_eq!(&policy, &PhloGenesisPolicy::from_schedule(&original).unwrap());
-        original.actual_price = 0;
+        original.actual_price = U256::ZERO;
         prop_assert_eq!(policy.schedule().unwrap(), original.clone());
         let bytes = policy.encode().unwrap();
         prop_assert_eq!(PhloGenesisPolicy::decode(&bytes).unwrap(), policy.clone());
@@ -154,7 +170,8 @@ fn schedule() -> PhloScheduleV1<'static> {
                 weight: 2,
             },
         ],
-        actual_price: 3,
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): was `actual_price: 3,`.
+        actual_price: U256::from_u64(3),
         compatibility_rule: [5; 32],
     }
 }
@@ -191,8 +208,10 @@ fn reference(schedule: &PhloScheduleV1<'_>) -> Vec<u8> {
             class.weight.to_be_bytes().to_vec(),
         ]));
     }
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the domain is v2 and the fixed fee is
+    // a 32-byte word; they were `b"f1r3node:phlo-schedule:v1"` and `1u64.to_be_bytes()`.
     pack(&[
-        b"f1r3node:phlo-schedule:v1".to_vec(),
+        b"f1r3node:phlo-schedule:v2".to_vec(),
         schedule.protocol_version.to_be_bytes().to_vec(),
         schedule.network.to_vec(),
         schedule.shard.to_vec(),
@@ -201,7 +220,7 @@ fn reference(schedule: &PhloScheduleV1<'_>) -> Vec<u8> {
         vec![schedule.decimal_scale],
         pack(&classes),
         schedule.actual_price.to_be_bytes().to_vec(),
-        1u64.to_be_bytes().to_vec(),
+        U256::ONE.to_be_bytes().to_vec(),
         schedule.compatibility_rule.to_vec(),
     ])
 }
@@ -234,7 +253,14 @@ fn every_schedule_component_changes_its_commitment() {
             3 => changed.settlement_asset = b"other asset",
             4 => changed.settlement_unit = b"other unit",
             5 => changed.decimal_scale += 1,
-            6 => changed.actual_price += 1,
+            // Changed by the dev merge of 2026-11-18 (DR-138 item 22): was
+            // `6 => changed.actual_price += 1,`; U256 has no addition operator.
+            6 => {
+                changed.actual_price = changed
+                    .actual_price
+                    .checked_add(U256::ONE)
+                    .expect("the test price has room for one more unit")
+            }
             7 => changed.compatibility_rule[31] ^= 1,
             _ => changed.classes.reverse(),
         }
@@ -301,14 +327,31 @@ fn every_truncated_outer_or_nested_record_is_rejected() {
 
 #[test]
 fn unsupported_formats_fees_and_noncanonical_widths_are_rejected() {
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): v2 is the supported domain, so the
+    // unsupported domains are v1 and v3 (the test refused only `b"f1r3node:phlo-schedule:v2"`); the
+    // fee words are 32 bytes (the fees were `[0u64, 2, u64::MAX]`), and the old 8-byte price and
+    // fee widths are refused.
     let fields = unpack(&schedule().encode(limits()).unwrap());
     let mut altered = fields.clone();
-    altered[0] = b"f1r3node:phlo-schedule:v2".to_vec();
-    assert_eq!(
-        PhloScheduleV1::decode(&pack(&altered), limits()),
-        Err(PhloScheduleError::FormatDomain)
-    );
-    for fee in [0u64, 2, u64::MAX] {
+    for domain in [
+        b"f1r3node:phlo-schedule:v1".as_slice(),
+        b"f1r3node:phlo-schedule:v3",
+    ] {
+        altered[0] = domain.to_vec();
+        assert_eq!(
+            PhloScheduleV1::decode(&pack(&altered), limits()),
+            Err(PhloScheduleError::FormatDomain)
+        );
+    }
+    for (index, old_width) in [(8, 3u64.to_be_bytes()), (9, 1u64.to_be_bytes())] {
+        altered = fields.clone();
+        altered[index] = old_width.to_vec();
+        assert_eq!(
+            PhloScheduleV1::decode(&pack(&altered), limits()),
+            Err(PhloScheduleError::FieldWidth)
+        );
+    }
+    for fee in [U256::ZERO, U256::from_u64(2), U256::MAX] {
         altered = fields.clone();
         altered[9] = fee.to_be_bytes().to_vec();
         assert_eq!(
@@ -459,8 +502,10 @@ proptest! {
     #![proptest_config(ProptestConfig::with_cases(256))]
 
     #[test]
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the price is a U256 amount; it was
+    // `any::<u64>()`.
     fn generated_schedules_preserve_full_width_values_and_every_class(
-        protocol in any::<u64>(), price in any::<u64>(), scale in any::<u8>(),
+        protocol in any::<u64>(), price in amount_strategy(), scale in any::<u8>(),
         network in prop::collection::vec(any::<u8>(), 1..16),
         rules in prop::collection::vec((any::<u64>(), any::<[u8; 32]>(), any::<[u8; 32]>()), 1..33),
         compatibility in any::<[u8; 32]>(),

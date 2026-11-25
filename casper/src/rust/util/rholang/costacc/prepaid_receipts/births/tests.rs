@@ -1,4 +1,7 @@
-use std::num::NonZeroUsize;
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the split of an obligation amount
+// divides it by a nonzero u64. It was:
+// use std::num::NonZeroUsize;
+use std::num::{NonZeroU64, NonZeroUsize};
 use std::sync::Arc;
 
 use models::rhoapi::cost_signature::Value;
@@ -25,6 +28,8 @@ use rspace_plus_plus::rspace::shared::in_mem_key_value_store::InMemoryKeyValueSt
 use rspace_plus_plus::rspace::shared::in_mem_store_manager::InMemoryStoreManager;
 use rspace_plus_plus::rspace::shared::key_value_store_manager::KeyValueStoreManager;
 use shared::rust::store::key_value_typed_store_impl::KeyValueTypedStoreImpl;
+// Added by the dev merge of 2026-11-18 (DR-138 item 22): the token amounts of the fixture.
+use shared::rust::u256::U256;
 
 use super::*;
 use crate::rust::util::rholang::costacc::prepaid_receipts::retained_records::{
@@ -37,6 +42,12 @@ use crate::rust::util::rholang::costacc::prepaid_receipts::{
 };
 use crate::rust::util::rholang::runtime_manager::RuntimeManager;
 
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the test keeps its u64 price and
+// amounts, and the schedule price, the ceilings, the exposure, the signed caps, the capacities and
+// the expected acquisition value take their U256. The controls check takes the U256 zero price and
+// the U256 machine maximum (it took 0 and u64::MAX, C2). An assignment cell is the U256 share of
+// its obligation amount, split with `div_rem_u64` (it was the u64 quotient plus one for the first
+// remainders). The totals are checked U256 sums.
 async fn verify_live_birth_capture(
     wallets: usize,
     price: u64,
@@ -129,7 +140,7 @@ async fn verify_live_birth_capture(
     };
     let context = crate::rust::util::rholang::costacc::genesis_resource_policy::tests::retained_record_context();
     let mut schedule = context.genesis().record().schedule().unwrap();
-    schedule.actual_price = price;
+    schedule.actual_price = U256::from_u64(price);
     let terms = schedule.encode(controls_limit.schedule(1)).unwrap();
     let resource = PhloResource {
         location: b"slot",
@@ -158,18 +169,18 @@ async fn verify_live_birth_capture(
         schedule_commitment: schedule.digest(controls_limit.schedule(1)).unwrap(),
         controls: PhloControlsV1 {
             limit: 0,
-            price_ceiling: price,
-            required_owner_ceilings: vec![price],
+            price_ceiling: U256::from_u64(price),
+            required_owner_ceilings: vec![U256::from_u64(price)],
             permitted_schedules: vec![schedule],
         },
-        total_exposure: u128::from(total),
+        total_exposure: U256::from_u64(total),
         sources: keys
             .iter()
             .map(|key| {
                 PhloSourceConsent {
                     custody: key,
-                    hold_cap: total,
-                    debit_cap: total,
+                    hold_cap: U256::from_u64(total),
+                    debit_cap: U256::from_u64(total),
                     fee_permitted: true,
                     resources: &permissions,
                 }
@@ -207,8 +218,8 @@ async fn verify_live_birth_capture(
     let schedule = view.controls().permitted_schedules[0];
     let controls = check_phlo_controls(
         schedule.environment,
-        0,
-        u64::MAX,
+        U256::ZERO,
+        U256::MAX,
         view.controls(),
         schedule,
         0,
@@ -234,9 +245,9 @@ async fn verify_live_birth_capture(
         .iter()
         .map(|key| PhloFundingSource {
             custody: key,
-            capacity: total,
-            exposure_limit: total,
-            debit_limit: total,
+            capacity: U256::from_u64(total),
+            exposure_limit: U256::from_u64(total),
+            debit_limit: U256::from_u64(total),
         })
         .collect::<Vec<_>>();
     let eligible = vec![vec![true; 3]; wallets];
@@ -246,7 +257,15 @@ async fn verify_live_birth_capture(
                 .amounts()
                 .iter()
                 .map(|amount| {
-                    amount / wallets as u64 + u64::from((i as u64) < amount % wallets as u64)
+                    let (share, rest) = amount.div_rem_u64(
+                        NonZeroU64::new(wallets as u64).expect("a test has at least one wallet"),
+                    );
+                    match (i as u64) < rest {
+                        true => share
+                            .checked_add(U256::ONE)
+                            .expect("a share of an amount stays below 2^256-1"),
+                        false => share,
+                    }
                 })
                 .collect::<Vec<_>>()
         })
@@ -257,7 +276,7 @@ async fn verify_live_birth_capture(
         assignment: &assignment,
     }];
     let family =
-        check_phlo_funding_family(&sources, &cases, u128::from(total), PhloFundingLimits {
+        check_phlo_funding_family(&sources, &cases, U256::from_u64(total), PhloFundingLimits {
             sources: cap(wallets),
             cases: cap(1),
             obligations: cap(3),
@@ -358,7 +377,7 @@ async fn verify_live_birth_capture(
         encode_retained_records(&context, &funding, pre_state_root, [7; 32], record_limits)
             .unwrap();
     assert_eq!(records.len(), 2);
-    let mut totals = std::collections::BTreeMap::<([u8; 32], Vec<u8>), u64>::new();
+    let mut totals = std::collections::BTreeMap::<([u8; 32], Vec<u8>), U256>::new();
     for (record, stack) in records.iter().zip(&expected) {
         assert_eq!(*record.stack_id(), stack.instance_id);
         assert_eq!(*record.source_hash(), stack.source_hash);
@@ -386,11 +405,17 @@ async fn verify_live_birth_capture(
             assert_eq!(cell.resource(), &expected_resource.wire_key(work).unwrap());
             assert_eq!(cell.resource().acquisition_terms, terms);
             assert_eq!(cell.resource().class, 0);
-            assert_eq!(cell.acquisition_value(), price * wallets as u64);
+            assert_eq!(
+                cell.acquisition_value(),
+                U256::from_u64(price * wallets as u64)
+            );
             for row in cell.contributions() {
-                *totals
+                let total = totals
                     .entry((row.custody, cell.resource().location.to_vec()))
-                    .or_default() += row.amount;
+                    .or_insert(U256::ZERO);
+                *total = total
+                    .checked_add(row.amount)
+                    .expect("the test contributions sum to a token amount");
             }
         }
     }
@@ -402,7 +427,7 @@ async fn verify_live_birth_capture(
                     totals
                         .get(&(key, resource.location.to_vec()))
                         .copied()
-                        .unwrap_or(0),
+                        .unwrap_or(U256::ZERO),
                     amount
                 );
             }

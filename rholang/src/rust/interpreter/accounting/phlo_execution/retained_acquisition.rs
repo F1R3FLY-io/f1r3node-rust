@@ -33,8 +33,20 @@ impl<'a> CheckedPhloExecution<'a> {
                 .ok_or(PhloExecutionError::ArithmeticOverflow)?;
         }
         let usage = weighted_usage(&counts, self.controls.schedule().weights)?;
-        let value = usage
-            .checked_mul(self.controls.schedule().actual_price)
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the value is the U256 product
+        // of the phlo and the U256 actual price, and the guard of the retained charge is a U256
+        // `checked_add` (D1). It was:
+        // let value = usage
+        //     .checked_mul(self.controls.schedule().actual_price)
+        //     .ok_or(PhloExecutionError::ArithmeticOverflow)?;
+        // self.acquisition_charge
+        //     .checked_add(value)
+        //     .ok_or(PhloExecutionError::ArithmeticOverflow)?;
+        let value = self
+            .controls
+            .schedule()
+            .actual_price
+            .mul_u64(usage)
             .ok_or(PhloExecutionError::ArithmeticOverflow)?;
         self.acquisition_charge
             .checked_add(value)

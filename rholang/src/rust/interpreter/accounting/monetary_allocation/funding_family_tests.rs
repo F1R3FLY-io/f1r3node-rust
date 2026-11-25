@@ -1,6 +1,12 @@
+// Added by the dev merge of 2026-11-18 (DR-138 item 22): the BigInt references.
+use num_bigint::BigInt;
 use proptest::prelude::*;
 
 use super::*;
+// Added by the dev merge of 2026-11-18 (DR-138 item 22): the token-amount test helpers.
+use crate::rust::interpreter::accounting::test_support::{
+    amount, amount_total, amounts, exact, exact_sum, small_amount,
+};
 
 fn limits() -> FundingFamilyLimits {
     FundingFamilyLimits {
@@ -15,7 +21,9 @@ fn limits() -> FundingFamilyLimits {
 fn assert_witness(problem: FundingFamilyProblem<'_>, witness: &FundingFamilyWitness) {
     assert_eq!(problem.cases.len(), witness.assignments().len());
     assert_eq!(problem.cases.len(), witness.totals().len());
-    let mut holds = vec![0; problem.capacities.len()];
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the holds are U256 token amounts
+    // (D1). It was: `let mut holds = vec![0; problem.capacities.len()];`
+    let mut holds = vec![U256::ZERO; problem.capacities.len()];
     for ((case, matrix), totals) in problem
         .cases
         .iter()
@@ -25,25 +33,40 @@ fn assert_witness(problem: FundingFamilyProblem<'_>, witness: &FundingFamilyWitn
         assert_eq!(matrix.len(), problem.capacities.len());
         for (i, row) in matrix.iter().enumerate() {
             assert_eq!(row.len(), case.obligations.len());
-            let draw: u64 = row.iter().sum();
+            // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the cells are U256 token
+            // amounts (D1), so the draw is their checked U256 sum. It was: `let draw: u64 =
+            // row.iter().sum();`
+            let draw = amount_total(row);
             assert!(draw >= case.lower[i]);
             assert!(draw <= case.upper[i]);
             assert!(draw <= problem.capacities[i]);
             assert_eq!(draw, totals.source_debits()[i]);
             holds[i] = holds[i].max(draw);
             for (j, amount) in row.iter().enumerate() {
-                assert!(*amount == 0 || case.eligible[i][j]);
+                // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the cells are U256 token
+                // amounts (D1). It was: `assert!(*amount == 0 || case.eligible[i][j]);`
+                assert!(amount.is_zero() || case.eligible[i][j]);
             }
         }
         for (j, required) in case.obligations.iter().enumerate() {
-            assert_eq!(matrix.iter().map(|row| row[j]).sum::<u64>(), *required);
+            // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the cells and the
+            // obligations are U256 token amounts (D1), so each column sum is an exact BigInt sum.
+            // It was: `assert_eq!(matrix.iter().map(|row| row[j]).sum::<u64>(), *required);`
+            assert_eq!(
+                matrix.iter().map(|row| exact(row[j])).sum::<BigInt>(),
+                exact(*required)
+            );
         }
     }
     assert_eq!(witness.holds(), holds);
-    assert_eq!(
-        witness.total_held(),
-        holds.iter().map(|x| u128::from(*x)).sum::<u128>()
-    );
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the hold total is a U256 token
+    // amount (D1); it is compared with the exact BigInt sum of the holds instead of the u128 sum
+    // (design section 6.4, line 45).
+    // assert_eq!(
+    //     witness.total_held(),
+    //     holds.iter().map(|x| u128::from(*x)).sum::<u128>()
+    // );
+    assert_eq!(exact(witness.total_held()), exact_sum(&holds));
     assert!(witness.total_held() <= problem.exposure_limit);
 }
 
@@ -60,11 +83,17 @@ fn case_oracle(case: FundingBoxProblem<'_>, holds: &[u64]) -> bool {
                 && draws
                     .iter()
                     .zip(case.lower)
-                    .all(|(draw, lower)| draw >= lower);
+                    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the lower bounds are
+                    // U256 token amounts (D1); the unit enumeration narrows the small test amounts.
+                    // It was: `.all(|(draw, lower)| draw >= lower);`
+                    .all(|(draw, lower)| *draw >= small_amount(*lower));
         }
         let i = cell / remaining.len();
         let j = cell % remaining.len();
-        let cap = holds[i].min(case.upper[i]);
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the upper bounds are U256 token
+        // amounts (D1); the unit enumeration narrows the small test amounts. It was: `let cap =
+        // holds[i].min(case.upper[i]);`
+        let cap = holds[i].min(small_amount(case.upper[i]));
         let upper = if case.eligible[i][j] {
             (cap - draws[i]).min(remaining[j])
         } else {
@@ -86,7 +115,15 @@ fn case_oracle(case: FundingBoxProblem<'_>, holds: &[u64]) -> bool {
         case,
         0,
         &mut vec![0; holds.len()],
-        &mut case.obligations.to_vec(),
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the obligations are U256 token
+        // amounts (D1); the unit enumeration narrows the small test amounts. It was: `&mut
+        // case.obligations.to_vec(),`
+        &mut case
+            .obligations
+            .iter()
+            .copied()
+            .map(small_amount)
+            .collect::<Vec<_>>(),
         holds,
     )
 }
@@ -94,10 +131,18 @@ fn case_oracle(case: FundingBoxProblem<'_>, holds: &[u64]) -> bool {
 fn family_oracle(problem: FundingFamilyProblem<'_>) -> bool {
     fn visit(problem: FundingFamilyProblem<'_>, i: usize, holds: &mut [u64]) -> bool {
         if i == holds.len() {
-            return holds.iter().map(|x| u128::from(*x)).sum::<u128>() <= problem.exposure_limit
+            // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the exposure limit is a U256
+            // token amount (D1); the enumerated holds are summed as a BigInt value instead of a
+            // u128 value (design section 6.4, line 97). It was: `return holds.iter().map(|x|
+            // u128::from(*x)).sum::<u128>() <= problem.exposure_limit`
+            return holds.iter().map(|x| BigInt::from(*x)).sum::<BigInt>()
+                <= exact(problem.exposure_limit)
                 && problem.cases.iter().all(|case| case_oracle(*case, holds));
         }
-        for amount in 0..=problem.capacities[i] {
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the capacities are U256 token
+        // amounts (D1); the unit enumeration narrows the small test amounts. It was: `for amount in
+        // 0..=problem.capacities[i] {`
+        for amount in 0..=small_amount(problem.capacities[i]) {
             holds[i] = amount;
             if visit(problem, i + 1, holds) {
                 return true;
@@ -108,10 +153,13 @@ fn family_oracle(problem: FundingFamilyProblem<'_>) -> bool {
     visit(problem, 0, &mut vec![0; problem.capacities.len()])
 }
 
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the capacities [2, 2, 2, 2, 1], the
+// lower bounds, the obligations [1, 1, 1] and [1, 1, 2] and the exposure limits 0 to 5 are U256
+// token amounts (D1), so the literal amounts widen.
 #[test]
 fn family_search_recovers_the_incompatible_independent_ties() {
-    let capacities = [2, 2, 2, 2, 1];
-    let lower = [0; 5];
+    let capacities = amounts(&[2, 2, 2, 2, 1]);
+    let lower = [U256::ZERO; 5];
     let alpha = vec![
         vec![false, false, false],
         vec![false, true, false],
@@ -130,13 +178,13 @@ fn family_search_recovers_the_incompatible_independent_ties() {
         FundingBoxProblem {
             lower: &lower,
             upper: &capacities,
-            obligations: &[1, 1, 1],
+            obligations: &amounts(&[1, 1, 1]),
             eligible: &alpha,
         },
         FundingBoxProblem {
             lower: &lower,
             upper: &capacities,
-            obligations: &[1, 1, 2],
+            obligations: &amounts(&[1, 1, 2]),
             eligible: &beta,
         },
     ];
@@ -144,7 +192,7 @@ fn family_search_recovers_the_incompatible_independent_ties() {
         let problem = FundingFamilyProblem {
             capacities: &capacities,
             cases: &cases,
-            exposure_limit: limit,
+            exposure_limit: amount(limit),
         };
         let selected = solve_funding_family_feasibility(problem, limits()).unwrap();
         assert_eq!(selected.is_some(), limit >= 4);
@@ -154,101 +202,184 @@ fn family_search_recovers_the_incompatible_independent_ties() {
     }
 }
 
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the capacities [1, 1], the lower bounds,
+// the obligations [1], the exposure limit 1 and the holds are U256 token amounts (D1), so the
+// literal amounts widen.
 #[test]
 fn family_search_does_not_reject_a_feasible_family_after_one_bad_witness() {
-    let capacities = [1, 1];
+    let capacities = [U256::ONE; 2];
     let flexible = vec![vec![true], vec![true]];
     let restricted = vec![vec![false], vec![true]];
     let cases = [
         FundingBoxProblem {
-            lower: &[0, 0],
+            lower: &[U256::ZERO; 2],
             upper: &capacities,
-            obligations: &[1],
+            obligations: &[U256::ONE],
             eligible: &flexible,
         },
         FundingBoxProblem {
-            lower: &[0, 0],
+            lower: &[U256::ZERO; 2],
             upper: &capacities,
-            obligations: &[1],
+            obligations: &[U256::ONE],
             eligible: &restricted,
         },
     ];
     let problem = FundingFamilyProblem {
         capacities: &capacities,
         cases: &cases,
-        exposure_limit: 1,
+        exposure_limit: U256::ONE,
     };
     let selected = solve_funding_family_feasibility(problem, limits())
         .unwrap()
         .unwrap();
-    assert_eq!(selected.holds(), [0, 1]);
+    assert_eq!(selected.holds(), [U256::ZERO, U256::ONE]);
     assert_witness(problem, &selected);
 }
 
 #[test]
 fn family_search_supports_full_width_amounts_and_large_cohorts() {
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the capacities, the lower bounds,
+    // the obligation and the exposure limit are U256 token amounts (D1). The cohorts run at the old
+    // maximum, 2^64 - 1, and at the U256 maximum (design section 6.2).
+    // for n in [1, 3, 65, 129] {
+    //     let capacities = vec![u64::MAX; n];
+    //     let lower = vec![0; n];
+    //     let eligible = vec![vec![true]; n];
+    //     let cases = [FundingBoxProblem {
+    //         lower: &lower,
+    //         upper: &capacities,
+    //         obligations: &[u64::MAX],
+    //         eligible: &eligible,
+    //     }];
+    //     let problem = FundingFamilyProblem {
+    //         capacities: &capacities,
+    //         cases: &cases,
+    //         exposure_limit: u128::from(u64::MAX),
+    //     };
+    //     let selected = solve_funding_family_feasibility(problem, limits())
+    //         .unwrap()
+    //         .unwrap();
+    //     assert_witness(problem, &selected);
+    // }
     for n in [1, 3, 65, 129] {
-        let capacities = vec![u64::MAX; n];
-        let lower = vec![0; n];
-        let eligible = vec![vec![true]; n];
-        let cases = [FundingBoxProblem {
-            lower: &lower,
-            upper: &capacities,
-            obligations: &[u64::MAX],
-            eligible: &eligible,
-        }];
-        let problem = FundingFamilyProblem {
-            capacities: &capacities,
-            cases: &cases,
-            exposure_limit: u128::from(u64::MAX),
-        };
-        let selected = solve_funding_family_feasibility(problem, limits())
-            .unwrap()
-            .unwrap();
-        assert_witness(problem, &selected);
-    }
-}
-
-#[test]
-fn family_full_width_conflict_requires_range_search_not_token_iteration() {
-    let capacities = [u64::MAX, u64::MAX];
-    let flexible = vec![vec![true], vec![true]];
-    let only_b = vec![vec![false], vec![true]];
-    let only_a = vec![vec![true], vec![false]];
-    for first in [&flexible, &only_a] {
-        let cases = [
-            FundingBoxProblem {
-                lower: &[0, 0],
+        for top in [amount(u64::MAX), U256::MAX] {
+            let capacities = vec![top; n];
+            let lower = vec![U256::ZERO; n];
+            let eligible = vec![vec![true]; n];
+            let cases = [FundingBoxProblem {
+                lower: &lower,
                 upper: &capacities,
-                obligations: &[u64::MAX],
-                eligible: first,
-            },
-            FundingBoxProblem {
-                lower: &[0, 0],
-                upper: &capacities,
-                obligations: &[u64::MAX],
-                eligible: &only_b,
-            },
-        ];
-        let problem = FundingFamilyProblem {
-            capacities: &capacities,
-            cases: &cases,
-            exposure_limit: u128::from(u64::MAX),
-        };
-        let selected = solve_funding_family_feasibility(problem, limits()).unwrap();
-        assert_eq!(selected.is_some(), first == &flexible);
-        if let Some(witness) = selected {
-            assert_eq!(witness.holds(), [0, u64::MAX]);
-            assert_witness(problem, &witness);
+                obligations: &[top],
+                eligible: &eligible,
+            }];
+            let problem = FundingFamilyProblem {
+                capacities: &capacities,
+                cases: &cases,
+                exposure_limit: top,
+            };
+            let selected = solve_funding_family_feasibility(problem, limits())
+                .unwrap()
+                .unwrap();
+            assert_witness(problem, &selected);
         }
     }
 }
 
 #[test]
+fn family_full_width_conflict_requires_range_search_not_token_iteration() {
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the capacities, the lower bounds,
+    // the obligations, the exposure limit and the holds are U256 token amounts (D1). The conflict
+    // runs at the old maximum, 2^64 - 1, and at the U256 maximum (design section 6.2). At the U256
+    // maximum the restricted first outcome holds MAX at source 0 and the second outcome holds MAX
+    // at source 1, so the relaxed holds of the root sum above the U256 maximum. The checked hold
+    // total of the relaxed witness then refuses with Overflow, where the exact BigInt decision is
+    // no family. This is observable behavior change 3 of the design (section 7). The optional
+    // alternative of design section 7.3, which computes the hold total only after the padded check,
+    // would give Ok(None) here.
+    // let capacities = [u64::MAX, u64::MAX];
+    // let flexible = vec![vec![true], vec![true]];
+    // let only_b = vec![vec![false], vec![true]];
+    // let only_a = vec![vec![true], vec![false]];
+    // for first in [&flexible, &only_a] {
+    //     let cases = [
+    //         FundingBoxProblem {
+    //             lower: &[0, 0],
+    //             upper: &capacities,
+    //             obligations: &[u64::MAX],
+    //             eligible: first,
+    //         },
+    //         FundingBoxProblem {
+    //             lower: &[0, 0],
+    //             upper: &capacities,
+    //             obligations: &[u64::MAX],
+    //             eligible: &only_b,
+    //         },
+    //     ];
+    //     let problem = FundingFamilyProblem {
+    //         capacities: &capacities,
+    //         cases: &cases,
+    //         exposure_limit: u128::from(u64::MAX),
+    //     };
+    //     let selected = solve_funding_family_feasibility(problem, limits()).unwrap();
+    //     assert_eq!(selected.is_some(), first == &flexible);
+    //     if let Some(witness) = selected {
+    //         assert_eq!(witness.holds(), [0, u64::MAX]);
+    //         assert_witness(problem, &witness);
+    //     }
+    // }
+    let flexible = vec![vec![true], vec![true]];
+    let only_b = vec![vec![false], vec![true]];
+    let only_a = vec![vec![true], vec![false]];
+    for top in [amount(u64::MAX), U256::MAX] {
+        let capacities = [top, top];
+        for first in [&flexible, &only_a] {
+            let cases = [
+                FundingBoxProblem {
+                    lower: &[U256::ZERO; 2],
+                    upper: &capacities,
+                    obligations: &[top],
+                    eligible: first,
+                },
+                FundingBoxProblem {
+                    lower: &[U256::ZERO; 2],
+                    upper: &capacities,
+                    obligations: &[top],
+                    eligible: &only_b,
+                },
+            ];
+            let problem = FundingFamilyProblem {
+                capacities: &capacities,
+                cases: &cases,
+                exposure_limit: top,
+            };
+            let result = solve_funding_family_feasibility(problem, limits());
+            if first == &only_a && top == U256::MAX {
+                assert!(exact(top) + exact(top) > exact(problem.exposure_limit));
+                assert_eq!(
+                    result,
+                    Err(FundingFamilyError::Search(FundingSearchError::Overflow))
+                );
+                continue;
+            }
+            let selected = result.unwrap();
+            assert_eq!(selected.is_some(), first == &flexible);
+            if let Some(witness) = selected {
+                assert_eq!(witness.holds(), [U256::ZERO, top]);
+                assert_witness(problem, &witness);
+            }
+        }
+    }
+}
+
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the capacities [2, 2, 2, 2, 1], the
+// alternative draws, the obligations [1, 1, 1] and [1, 1, 2] and the exposure limit 4 are U256
+// token amounts (D1), so the literal amounts widen, and the unit fee comes off the draws with a
+// checked subtraction instead of `-= 1`.
+#[test]
 fn family_feasibility_and_canonical_priority_agree_on_the_approved_alternative() {
     use crate::rust::interpreter::accounting::monetary_allocation::FundingFamilyResourcePriority;
 
-    let capacities = [2, 2, 2, 2, 1];
+    let capacities = amounts(&[2, 2, 2, 2, 1]);
     let alpha = vec![
         vec![false, false, false],
         vec![false, true, false],
@@ -265,35 +396,39 @@ fn family_feasibility_and_canonical_priority_agree_on_the_approved_alternative()
     ];
     let alternatives = [[[0, 1, 1, 0, 1], [0, 1, 1, 1, 1]], [[0, 0, 1, 1, 1], [
         1, 0, 1, 1, 1,
-    ]]];
+    ]]]
+    .map(|outcomes| outcomes.map(|draws| draws.map(amount)));
     let mut keys = Vec::new();
     for draws in alternatives {
         let cases = [
             FundingBoxProblem {
                 lower: &draws[0],
                 upper: &draws[0],
-                obligations: &[1, 1, 1],
+                obligations: &amounts(&[1, 1, 1]),
                 eligible: &alpha,
             },
             FundingBoxProblem {
                 lower: &draws[1],
                 upper: &draws[1],
-                obligations: &[1, 1, 2],
+                obligations: &amounts(&[1, 1, 2]),
                 eligible: &beta,
             },
         ];
         let problem = FundingFamilyProblem {
             capacities: &capacities,
             cases: &cases,
-            exposure_limit: 4,
+            exposure_limit: amount(4),
         };
         let witness = solve_funding_family_feasibility(problem, limits())
             .unwrap()
             .unwrap();
         assert_witness(problem, &witness);
         let mut resources = draws;
-        resources[0][4] -= 1;
-        resources[1][4] -= 1;
+        for outcome in &mut resources {
+            outcome[4] = outcome[4]
+                .checked_sub(U256::ONE)
+                .expect("each alternative draws a unit at source 4");
+        }
         keys.push(
             FundingFamilyResourcePriority::from_canonical_resource_draws(
                 &[&resources[0], &resources[1]],
@@ -306,13 +441,16 @@ fn family_feasibility_and_canonical_priority_agree_on_the_approved_alternative()
     assert_eq!(keys[0].compare(&keys[1]).unwrap(), std::cmp::Ordering::Less);
 }
 
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the lower and upper bounds, the
+// obligations, the capacities and the exposure limits are U256 token amounts (D1), so the literal
+// amounts widen.
 #[test]
 fn family_validation_precedes_infeasibility() {
     let eligible = vec![vec![true]];
     let valid = FundingBoxProblem {
-        lower: &[0],
-        upper: &[1],
-        obligations: &[1],
+        lower: &[U256::ZERO],
+        upper: &[U256::ONE],
+        obligations: &[U256::ONE],
         eligible: &eligible,
     };
     let malformed = FundingBoxProblem {
@@ -321,9 +459,9 @@ fn family_validation_precedes_infeasibility() {
     };
     let cases = [valid, malformed];
     let problem = FundingFamilyProblem {
-        capacities: &[0],
+        capacities: &[U256::ZERO],
         cases: &cases,
-        exposure_limit: 0,
+        exposure_limit: U256::ZERO,
     };
     assert!(matches!(
         solve_funding_family_feasibility(problem, limits()),
@@ -333,9 +471,9 @@ fn family_validation_precedes_infeasibility() {
     ));
     let cases = [valid];
     let problem = FundingFamilyProblem {
-        capacities: &[1],
+        capacities: &[U256::ONE],
         cases: &cases,
-        exposure_limit: 1,
+        exposure_limit: U256::ONE,
     };
     assert_eq!(
         solve_funding_family_feasibility(
@@ -376,6 +514,8 @@ fn parallel_family_searches_have_no_shared_mutable_funding_state() {
     });
 }
 
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the capacities, the lower bounds, the
+// obligations and the exposure limits are U256 token amounts (D1); the enumerated u64 values widen.
 #[test]
 fn family_exhaustive_two_source_two_outcome_domains() {
     for a in 0..=2 {
@@ -385,24 +525,24 @@ fn family_exhaustive_two_source_two_outcome_domains() {
                     for mask in 0_u8..16 {
                         let alpha = vec![vec![mask & 1 != 0], vec![mask & 2 != 0]];
                         let beta = vec![vec![mask & 4 != 0], vec![mask & 8 != 0]];
-                        let capacities = [a, b];
-                        let first_demand = [first];
-                        let second_demand = [second];
+                        let capacities = [amount(a), amount(b)];
+                        let first_demand = [amount(first)];
+                        let second_demand = [amount(second)];
                         let cases = [
                             FundingBoxProblem {
-                                lower: &[0, 0],
+                                lower: &[U256::ZERO; 2],
                                 upper: &capacities,
                                 obligations: &first_demand,
                                 eligible: &alpha,
                             },
                             FundingBoxProblem {
-                                lower: &[0, 0],
+                                lower: &[U256::ZERO; 2],
                                 upper: &capacities,
                                 obligations: &second_demand,
                                 eligible: &beta,
                             },
                         ];
-                        for exposure_limit in 0..=4 {
+                        for exposure_limit in (0..=4).map(amount) {
                             let problem = FundingFamilyProblem {
                                 capacities: &capacities,
                                 cases: &cases,
@@ -422,6 +562,43 @@ fn family_exhaustive_two_source_two_outcome_domains() {
     }
 }
 
+// Added by the dev merge of 2026-11-18 (DR-138 item 22): the lower-bound B site of the family
+// search at the U256 maximum (design section 6.5). The first outcome must draw MAX from source 0
+// and the second outcome must draw MAX from source 1, so the lower bounds of the root sum to
+// MAX + MAX, above the U256 maximum. The search treats that sum as over the limit MAX, as the
+// BigInt sum is, and returns no family before it computes a relaxed witness.
+#[test]
+fn exposure_sums_above_token_max_are_over_the_limit() {
+    let capacities = [U256::MAX, U256::MAX];
+    let eligible = vec![vec![true], vec![true]];
+    let first_lower = [U256::MAX, U256::ZERO];
+    let second_lower = [U256::ZERO, U256::MAX];
+    let cases = [
+        FundingBoxProblem {
+            lower: &first_lower,
+            upper: &capacities,
+            obligations: &[U256::MAX],
+            eligible: &eligible,
+        },
+        FundingBoxProblem {
+            lower: &second_lower,
+            upper: &capacities,
+            obligations: &[U256::MAX],
+            eligible: &eligible,
+        },
+    ];
+    let problem = FundingFamilyProblem {
+        capacities: &capacities,
+        cases: &cases,
+        exposure_limit: U256::MAX,
+    };
+    assert!(exact(first_lower[0]) + exact(second_lower[1]) > exact(problem.exposure_limit));
+    assert_eq!(
+        solve_funding_family_feasibility(problem, limits()),
+        Ok(None)
+    );
+}
+
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(256))]
     #[test]
@@ -432,16 +609,31 @@ proptest! {
             prop::collection::vec(0_u64..3, k * m),
             prop::collection::vec(any::<bool>(), k * n * m),
             prop::collection::vec((0_u64..3, 0_u64..3), k * n),
-            0_u128..10,
+            // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the exposure limit is a U256
+            // token amount (D1); the small generated value widens below. It was: `0_u128..10,`
+            0_u64..10,
         ))
     ) {
         let ((n, k, m), capacities, demands, edges, bounds, exposure_limit) = data;
+        // Added by the dev merge of 2026-11-18 (DR-138 item 22): the capacities, the obligations
+        // and the exposure limit are U256 token amounts (D1); the small generated values widen.
+        let capacities: Vec<U256> = capacities.iter().copied().map(amount).collect();
+        let demands: Vec<U256> = demands.iter().copied().map(amount).collect();
+        let exposure_limit = amount(exposure_limit);
         let mut lower = Vec::new();
         let mut upper = Vec::new();
         let mut eligible = Vec::new();
         for o in 0..k {
-            lower.push((0..n).map(|i| bounds[o*n+i].0.min(bounds[o*n+i].1)).collect::<Vec<_>>());
-            upper.push((0..n).map(|i| bounds[o*n+i].0.max(bounds[o*n+i].1)).collect::<Vec<_>>());
+            // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the lower bounds are U256
+            // token amounts (D1); the small generated values widen. It was:
+            // `lower.push((0..n).map(|i|
+            // bounds[o*n+i].0.min(bounds[o*n+i].1)).collect::<Vec<_>>());`
+            lower.push((0..n).map(|i| amount(bounds[o*n+i].0.min(bounds[o*n+i].1))).collect::<Vec<_>>());
+            // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the upper bounds are U256
+            // token amounts (D1); the small generated values widen. It was:
+            // `upper.push((0..n).map(|i|
+            // bounds[o*n+i].0.max(bounds[o*n+i].1)).collect::<Vec<_>>());`
+            upper.push((0..n).map(|i| amount(bounds[o*n+i].0.max(bounds[o*n+i].1))).collect::<Vec<_>>());
             eligible.push((0..n).map(|i| edges[(o*n+i)*m..(o*n+i+1)*m].to_vec()).collect::<Vec<_>>());
         }
         let cases: Vec<_> = (0..k).map(|o| FundingBoxProblem { lower: &lower[o], upper: &upper[o], obligations: &demands[o*m..(o+1)*m], eligible: &eligible[o] }).collect();

@@ -2,6 +2,9 @@
 
 use std::num::NonZeroUsize;
 
+// Added by the dev merge of 2026-11-18 (DR-138 item 22): dev's token amount.
+use shared::rust::u256::U256;
+
 use super::*;
 use crate::rust::interpreter::accounting::phlo_execution::{
     project_phlo_obligations, CountedPhloExecutionWitness, PhloObligationKey,
@@ -63,6 +66,10 @@ fn pooled_snapshot(rows: &[(Vec<u8>, [u64; 3])]) -> ByteObservationSnapshot {
                         .map(|instance| CostRegion {
                             instance_id: vec![*instance; 32],
                             signature: Some(pooled_signature(usize::from(*instance))),
+                            // Added by the dev merge of 2026-11-18 (DR-138 item 22): the zero price
+                            // is 32 zero bytes (D4). The default price is empty, and `stored_price`
+                            // refuses an empty price.
+                            price: stored_price_bytes(U256::ZERO),
                             // Added by G3 (DR-135): no price and no caller.
                             ..Default::default()
                         })
@@ -88,13 +95,20 @@ fn pooled_snapshot(rows: &[(Vec<u8>, [u64; 3])]) -> ByteObservationSnapshot {
 /// usage. `ceilings` holds the price.
 fn controls<'a>(
     schedules: &'a [crate::rust::interpreter::accounting::phlo_controls::PhloSchedule<'a>],
-    ceilings: &'a [u64],
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the owner ceilings are U256 token
+    // amounts (D1).
+    // ceilings: &'a [u64],
+    ceilings: &'a [U256],
 ) -> crate::rust::interpreter::accounting::phlo_controls::CheckedPhloControls<'a> {
     let limit = 1 << 40;
     check_phlo_controls(
         schedules[0].environment,
-        0,
-        u64::MAX,
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the minimum price and the
+        // machine maximum are U256 token amounts: zero and the U256 maximum (C2).
+        // 0,
+        // u64::MAX,
+        U256::ZERO,
+        U256::MAX,
         SignedPhloControls {
             limit,
             price_ceiling: schedules[0].actual_price,
@@ -119,7 +133,10 @@ fn discharge_limits(execution: PhloExecutionLimits) -> PhloDischargeLimits {
 /// key, with the total.
 fn obligation_summary(
     obligations: &crate::rust::interpreter::accounting::phlo_execution::CheckedPhloObligations<'_>,
-) -> (Vec<(Vec<u8>, u64, u64)>, u64) {
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the obligation amounts and their total
+    // are U256 token amounts (D1); the quantities stay u64.
+    // ) -> (Vec<(Vec<u8>, u64, u64)>, u64) {
+) -> (Vec<(Vec<u8>, U256, u64)>, U256) {
     let keys = obligations
         .encoded_keys(key_limits(), 20_000_000)
         .expect("keys encode");
@@ -160,7 +177,10 @@ proptest! {
         for (class, weight) in descriptor.classes.iter_mut().zip(weights) {
             class.weight = weight;
         }
-        descriptor.actual_price = price;
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the schedule price is a U256
+        // token amount (D1); the generated u64 price widens. It was: `descriptor.actual_price =
+        // price;`
+        descriptor.actual_price = U256::from_u64(price);
         let terms = descriptor.encode(PhloGenesisPolicy::LIMITS).unwrap();
         let binding = PhloScheduleBinding::new(&descriptor, PhloGenesisPolicy::LIMITS).unwrap();
         let rules = NativePhloRules::resolve(&descriptor).unwrap();

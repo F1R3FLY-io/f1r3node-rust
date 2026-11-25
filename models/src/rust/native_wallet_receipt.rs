@@ -1,8 +1,12 @@
+use shared::rust::u256::U256;
 use thiserror::Error;
 
 use super::phlo_wire::{PhloWireDecoder, PhloWireEncoder, PhloWireError, PhloWireLimits};
 
-pub const NATIVE_WALLET_RECEIPT_V1_DOMAIN: &[u8] = b"f1r3node:native-wallet-receipt:v1";
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the receipt holds dev's token amounts as
+// 32-byte words, so the format moves to v2. It was:
+// pub const NATIVE_WALLET_RECEIPT_V1_DOMAIN: &[u8] = b"f1r3node:native-wallet-receipt:v1";
+pub const NATIVE_WALLET_RECEIPT_V2_DOMAIN: &[u8] = b"f1r3node:native-wallet-receipt:v2";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct NativeWalletReceiptLimits {
@@ -13,16 +17,20 @@ pub struct NativeWalletReceiptLimits {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NativeWalletReceiptRow<'a> {
     pub address: &'a [u8],
-    pub resource_rev: u128,
-    pub fee_rev: u128,
-    pub post_balance: u64,
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): these fields were
+    // `pub resource_rev: u128,`, `pub fee_rev: u128,` and `pub post_balance: u64,`.
+    pub resource_rev: U256,
+    pub fee_rev: U256,
+    pub post_balance: U256,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NativeWalletReceiptV1<'a> {
     pub rows: Vec<NativeWalletReceiptRow<'a>>,
-    pub resource_rev: u128,
-    pub fee_rev: u128,
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): these fields were
+    // `pub resource_rev: u128,` and `pub fee_rev: u128,`.
+    pub resource_rev: U256,
+    pub fee_rev: U256,
 }
 
 #[derive(Clone, Copy, Debug, Error, PartialEq, Eq)]
@@ -51,7 +59,9 @@ impl NativeWalletReceiptLimits {
 }
 
 impl NativeWalletReceiptV1<'_> {
-    pub fn rev_spent(&self) -> Result<u128, NativeWalletReceiptError> {
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): was
+    // `pub fn rev_spent(&self) -> Result<u128, NativeWalletReceiptError> {`.
+    pub fn rev_spent(&self) -> Result<U256, NativeWalletReceiptError> {
         self.resource_rev
             .checked_add(self.fee_rev)
             .ok_or(NativeWalletReceiptError::RevConservation)
@@ -65,8 +75,10 @@ impl NativeWalletReceiptV1<'_> {
             return Err(NativeWalletReceiptError::PayerLimit);
         }
         let mut previous: Option<&[u8]> = None;
-        let mut resource_rev = 0u128;
-        let mut fee_rev = 0u128;
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): these lines were
+        // `let mut resource_rev = 0u128;` and `let mut fee_rev = 0u128;`.
+        let mut resource_rev = U256::ZERO;
+        let mut fee_rev = U256::ZERO;
         for row in &self.rows {
             if row.address.is_empty() || previous.is_some_and(|prior| prior >= row.address) {
                 return Err(NativeWalletReceiptError::PayerAddress);
@@ -114,7 +126,7 @@ impl NativeWalletReceiptV1<'_> {
         }
         let mut wire = PhloWireEncoder::new(limits.wire);
         for field in [
-            NATIVE_WALLET_RECEIPT_V1_DOMAIN,
+            NATIVE_WALLET_RECEIPT_V2_DOMAIN,
             rows.as_bytes(),
             &self.resource_rev.to_be_bytes(),
             &self.fee_rev.to_be_bytes(),
@@ -131,12 +143,14 @@ impl<'a> NativeWalletReceiptV1<'a> {
         limits: NativeWalletReceiptLimits,
     ) -> Result<Self, NativeWalletReceiptError> {
         let mut wire = PhloWireDecoder::new(input, limits.wire)?;
-        if wire.bytes()? != NATIVE_WALLET_RECEIPT_V1_DOMAIN {
+        if wire.bytes()? != NATIVE_WALLET_RECEIPT_V2_DOMAIN {
             return Err(NativeWalletReceiptError::FormatDomain);
         }
         let mut rows_wire = PhloWireDecoder::new(wire.bytes()?, limits.nested())?;
-        let resource_rev = u128::from_be_bytes(fixed_field(&mut wire)?);
-        let fee_rev = u128::from_be_bytes(fixed_field(&mut wire)?);
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the totals were read with
+        // `u128::from_be_bytes`.
+        let resource_rev = U256::from_be_bytes(fixed_field(&mut wire)?);
+        let fee_rev = U256::from_be_bytes(fixed_field(&mut wire)?);
         wire.finish()?;
         let count = u32::from_be_bytes(fixed_field(&mut rows_wire)?) as usize;
         if count == 0 || count > limits.payers {
@@ -148,9 +162,11 @@ impl<'a> NativeWalletReceiptV1<'a> {
         for _ in 0..count {
             let mut row = PhloWireDecoder::new(rows_wire.bytes()?, limits.nested())?;
             let address = row.bytes()?;
-            let resource_rev = u128::from_be_bytes(fixed_field(&mut row)?);
-            let fee_rev = u128::from_be_bytes(fixed_field(&mut row)?);
-            let post_balance = u64::from_be_bytes(fixed_field(&mut row)?);
+            // Changed by the dev merge of 2026-11-18 (DR-138 item 22): these amounts were read with
+            // `u128::from_be_bytes` (the REV amounts) and `u64::from_be_bytes` (the balance).
+            let resource_rev = U256::from_be_bytes(fixed_field(&mut row)?);
+            let fee_rev = U256::from_be_bytes(fixed_field(&mut row)?);
+            let post_balance = U256::from_be_bytes(fixed_field(&mut row)?);
             row.finish()?;
             rows.push(NativeWalletReceiptRow {
                 address,
@@ -194,30 +210,32 @@ mod tests {
 
     #[test]
     fn canonical_receipt_roundtrips_and_conserves_charges() {
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the amounts are U256 values;
+        // they were integer literals, and the spent total was compared with `13`.
         let receipt = NativeWalletReceiptV1 {
             rows: vec![
                 NativeWalletReceiptRow {
                     address: b"a",
-                    resource_rev: 7,
-                    fee_rev: 2,
-                    post_balance: 91,
+                    resource_rev: U256::from_u64(7),
+                    fee_rev: U256::from_u64(2),
+                    post_balance: U256::from_u64(91),
                 },
                 NativeWalletReceiptRow {
                     address: b"b",
-                    resource_rev: 3,
-                    fee_rev: 1,
-                    post_balance: 96,
+                    resource_rev: U256::from_u64(3),
+                    fee_rev: U256::from_u64(1),
+                    post_balance: U256::from_u64(96),
                 },
             ],
-            resource_rev: 10,
-            fee_rev: 3,
+            resource_rev: U256::from_u64(10),
+            fee_rev: U256::from_u64(3),
         };
         let encoded = receipt.encode(limits()).unwrap();
         assert_eq!(
             NativeWalletReceiptV1::decode(&encoded, limits()).unwrap(),
             receipt
         );
-        assert_eq!(receipt.rev_spent().unwrap(), 13);
+        assert_eq!(receipt.rev_spent().unwrap(), U256::from_u64(13));
         for length in 0..encoded.len() {
             assert!(NativeWalletReceiptV1::decode(&encoded[..length], limits()).is_err());
         }
@@ -225,27 +243,32 @@ mod tests {
 
     #[test]
     fn duplicate_or_unsorted_payers_and_nonconserving_totals_reject() {
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the amounts are U256 values;
+        // they were integer literals, and the total was raised with `receipt.resource_rev += 1;`.
         let mut receipt = NativeWalletReceiptV1 {
             rows: vec![
                 NativeWalletReceiptRow {
                     address: b"b",
-                    resource_rev: 7,
-                    fee_rev: 2,
-                    post_balance: 91,
+                    resource_rev: U256::from_u64(7),
+                    fee_rev: U256::from_u64(2),
+                    post_balance: U256::from_u64(91),
                 },
                 NativeWalletReceiptRow {
                     address: b"a",
-                    resource_rev: 3,
-                    fee_rev: 1,
-                    post_balance: 96,
+                    resource_rev: U256::from_u64(3),
+                    fee_rev: U256::from_u64(1),
+                    post_balance: U256::from_u64(96),
                 },
             ],
-            resource_rev: 10,
-            fee_rev: 3,
+            resource_rev: U256::from_u64(10),
+            fee_rev: U256::from_u64(3),
         };
         assert!(receipt.encode(limits()).is_err());
         receipt.rows.swap(0, 1);
-        receipt.resource_rev += 1;
+        receipt.resource_rev = receipt
+            .resource_rev
+            .checked_add(U256::ONE)
+            .expect("a small receipt total has room for one more unit");
         assert_eq!(
             receipt.encode(limits()),
             Err(NativeWalletReceiptError::RevConservation)

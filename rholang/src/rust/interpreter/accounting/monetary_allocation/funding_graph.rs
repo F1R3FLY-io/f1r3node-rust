@@ -1,11 +1,16 @@
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 
+// Added by the dev merge of 2026-11-18 (DR-138 item 22): residual capacities are dev's token
+// amounts, U256 values in [0, 2^256 - 1].
+use super::U256;
+
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub(super) struct ResidualEdge {
     pub(super) to: usize,
     pub(super) next: usize,
-    pub(super) capacity: u64,
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): was `pub(super) capacity: u64,`.
+    pub(super) capacity: U256,
 }
 
 #[cfg(verus_keep_ghost)]
@@ -39,7 +44,9 @@ verus! {
         final(edges)@[old(edges)@.len() as int + 1].to == from,
         final(edges)@[old(edges)@.len() as int + 1].next ==
             (if from == to { old(edges)@.len() as int } else { old(heads)@[to as int] as int }),
-        final(edges)@[old(edges)@.len() as int + 1].capacity == 0,
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the reverse capacity was the
+        // u64 zero, `final(edges)@[old(edges)@.len() as int + 1].capacity == 0,`.
+        final(edges)@[old(edges)@.len() as int + 1].capacity@ == 0,
         final(heads)@[to as int] == old(edges)@.len() + 1,
         from != to ==> final(heads)@[from as int] == old(edges)@.len(),
         forall |i: int| 0 <= i < old(heads)@.len() && i != from as int && i != to as int
@@ -60,7 +67,8 @@ pub(super) fn add_edge(
     heads: &mut [usize],
     from: usize,
     to: usize,
-    capacity: u64,
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): was `capacity: u64,`.
+    capacity: U256,
 ) {
     let forward = edges.len();
     #[cfg(verus_keep_ghost)]
@@ -86,7 +94,9 @@ pub(super) fn add_edge(
     edges.push(ResidualEdge {
         to: from,
         next: heads[to],
-        capacity: 0,
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the reverse edge started at the
+        // u64 zero.
+        capacity: U256::ZERO,
     });
     heads[to] = forward + 1;
 }

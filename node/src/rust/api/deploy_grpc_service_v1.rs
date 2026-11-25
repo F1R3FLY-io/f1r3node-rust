@@ -38,6 +38,7 @@ use models::servicemodelapi::ServiceError;
 use tokio::time::{sleep, Duration};
 use tracing::error;
 
+use crate::rust::api::{DeployRequestLimiter, DeployRequestPermit};
 use crate::rust::web::version_info::get_version_info_str;
 
 trait IntoServiceError {
@@ -70,12 +71,13 @@ fn find_deploy_max_attempts() -> u8 { FIND_DEPLOY_MAX_ATTEMPTS }
 /// Deploy gRPC Service V1 implementation
 #[derive(Clone)]
 pub struct DeployGrpcServiceV1Impl {
+    deploy_limiter: DeployRequestLimiter,
     api_max_blocks_limit: i32,
     trigger_propose_f: Option<Arc<ProposeFunction>>,
     dev_mode: bool,
     network_id: String,
     shard_id: String,
-    min_phlo_price: i64,
+    min_phlo_price: shared::rust::token_amount::TokenAmount,
     native_token_name: String,
     native_token_symbol: String,
     native_token_decimals: u32,
@@ -99,7 +101,7 @@ impl DeployGrpcServiceV1Impl {
         dev_mode: bool,
         network_id: String,
         shard_id: String,
-        min_phlo_price: i64,
+        min_phlo_price: shared::rust::token_amount::TokenAmount,
         native_token_name: String,
         native_token_symbol: String,
         native_token_decimals: u32,
@@ -116,6 +118,7 @@ impl DeployGrpcServiceV1Impl {
         is_ready: Arc<AtomicBool>,
     ) -> Self {
         Self {
+            deploy_limiter: DeployRequestLimiter::default(),
             api_max_blocks_limit,
             trigger_propose_f,
             dev_mode,
@@ -136,6 +139,102 @@ impl DeployGrpcServiceV1Impl {
             node_discovery,
             epoch_length,
             is_ready,
+        }
+    }
+
+    pub(crate) fn with_deploy_limiter(mut self, limiter: DeployRequestLimiter) -> Self {
+        self.deploy_limiter = limiter;
+        self
+    }
+
+    pub(crate) fn deploy_limiter(&self) -> &DeployRequestLimiter { &self.deploy_limiter }
+
+    async fn submit_deploy(
+        &self,
+        proto: DeployDataProto,
+    ) -> Result<tonic::Response<DeployResponse>, tonic::Status> {
+        // Changed by the dev merge of 2026-11-18 (DR-138, P-API): dev submits
+        // behind its request limiter here; an offered-funded authorization goes
+        // to the offered admission, as the branch's `do_deploy` did (DR-134).
+        // let signed_deploy =
+        //     match models::rust::casper::protocol::casper_message::DeployData::from_proto(proto) {
+        //         Ok(signed) => signed,
+        //         Err(error) => {
+        //             return Self::create_error_deploy_response(Self::create_service_error(error))
+        //         }
+        //     };
+        // match BlockAPI::deploy(
+        //     &self.engine_cell,
+        //     signed_deploy,
+        //     &self.trigger_propose_f,
+        //     self.is_node_read_only,
+        //     &self.shard_id,
+        // )
+        // .await
+        // {
+        let is_offered = proto
+            .authorization_v61
+            .as_ref()
+            .is_some_and(|authorization| {
+                authorization.format_version == OFFERED_FUNDED_DEPLOY_AUTHORIZATION_VERSION
+            });
+        let result = if is_offered {
+            BlockAPI::deploy_offered(
+                &self.engine_cell,
+                proto,
+                &self.trigger_propose_f,
+                self.is_node_read_only,
+                &self.shard_id,
+            )
+            .await
+        } else {
+            let signed_deploy =
+                match models::rust::casper::protocol::casper_message::DeployData::from_proto(proto)
+                {
+                    Ok(signed) => signed,
+                    Err(error) => {
+                        return Self::create_error_deploy_response(Self::create_service_error(
+                            error,
+                        ))
+                    }
+                };
+            BlockAPI::deploy(
+                &self.engine_cell,
+                signed_deploy,
+                &self.trigger_propose_f,
+                self.is_node_read_only,
+                &self.shard_id,
+            )
+            .await
+        };
+        match result {
+            Ok(result) => Self::create_success_deploy_response(result),
+            Err(e) => {
+                let is_expected_refusal = e.chain().any(|cause| {
+                    matches!(
+                        cause.downcast_ref::<DeployError>(),
+                        Some(
+                            DeployError::DuplicateDeploy(_)
+                                | DeployError::SeedReuse(_)
+                                | DeployError::PoolBusy { .. }
+                                | DeployError::AdmissionBusy
+                                | DeployError::InvalidFreshness
+                                | DeployError::RecordTooLarge { .. }
+                        )
+                    ) || cause
+                        .downcast_ref::<casper::rust::api::block_api::DeployExpiredError>()
+                        .is_some()
+                        || cause
+                            .downcast_ref::<casper::rust::api::block_api::ValidatorNotBondedError>()
+                            .is_some()
+                });
+                if is_expected_refusal {
+                    tracing::debug!("Deploy admission refused: {}", e);
+                } else {
+                    error!("Deploy service method error do_deploy: {}", e);
+                }
+                Self::create_error_deploy_response(e.into_service_error())
+            }
         }
     }
 
@@ -257,61 +356,83 @@ impl DeployService for DeployGrpcServiceV1Impl {
     #[tracing::instrument(level = "info", skip(self, request))]
     async fn do_deploy(
         &self,
-        request: tonic::Request<DeployDataProto>,
+        mut request: tonic::Request<DeployDataProto>,
     ) -> Result<tonic::Response<DeployResponse>, tonic::Status> {
-        let proto = request.into_inner();
-        let is_offered = proto
-            .authorization_v61
-            .as_ref()
-            .is_some_and(|authorization| {
-                authorization.format_version == OFFERED_FUNDED_DEPLOY_AUTHORIZATION_VERSION
-            });
-        let result = if is_offered {
-            BlockAPI::deploy_offered(
-                &self.engine_cell,
-                proto,
-                &self.trigger_propose_f,
-                self.is_node_read_only,
-                &self.shard_id,
-            )
-            .await
-        } else {
-            let signed_deploy =
-                match models::rust::casper::protocol::casper_message::DeployData::from_proto(proto)
-                {
-                    Ok(signed) => signed,
-                    Err(err_msg) => {
-                        let error = Self::create_service_error(err_msg);
-                        return Self::create_error_deploy_response(error);
-                    }
-                };
-            BlockAPI::deploy(
-                &self.engine_cell,
-                signed_deploy,
-                &self.trigger_propose_f,
-                self.is_node_read_only,
-                &self.shard_id,
-            )
-            .await
-        };
-
-        match result {
-            Ok(result) => Self::create_success_deploy_response(result),
-            Err(e) => {
-                let is_duplicate = e.chain().any(|cause| {
-                    matches!(
-                        cause.downcast_ref::<DeployError>(),
-                        Some(DeployError::DuplicateDeploy(_))
-                    )
-                });
-                if is_duplicate {
-                    tracing::debug!("Duplicate deploy rejected: {}", e);
-                } else {
-                    error!("Deploy service method error do_deploy: {}", e);
+        // Changed by the dev merge of 2026-11-18 (DR-138, P-API): the offered or
+        // legacy dispatch moved into `submit_deploy`, behind dev's request limiter.
+        // let proto = request.into_inner();
+        // let is_offered = proto
+        //     .authorization_v61
+        //     .as_ref()
+        //     .is_some_and(|authorization| {
+        //         authorization.format_version == OFFERED_FUNDED_DEPLOY_AUTHORIZATION_VERSION
+        //     });
+        // let result = if is_offered {
+        //     BlockAPI::deploy_offered(
+        //         &self.engine_cell,
+        //         proto,
+        //         &self.trigger_propose_f,
+        //         self.is_node_read_only,
+        //         &self.shard_id,
+        //     )
+        //     .await
+        // } else {
+        //     let signed_deploy =
+        //         match models::rust::casper::protocol::casper_message::DeployData::from_proto(proto)
+        //         {
+        //             Ok(signed) => signed,
+        //             Err(err_msg) => {
+        //                 let error = Self::create_service_error(err_msg);
+        //                 return Self::create_error_deploy_response(error);
+        //             }
+        //         };
+        //     BlockAPI::deploy(
+        //         &self.engine_cell,
+        //         signed_deploy,
+        //         &self.trigger_propose_f,
+        //         self.is_node_read_only,
+        //         &self.shard_id,
+        //     )
+        //     .await
+        // };
+        //
+        // match result {
+        //     Ok(result) => Self::create_success_deploy_response(result),
+        //     Err(e) => {
+        //         let is_duplicate = e.chain().any(|cause| {
+        //             matches!(
+        //                 cause.downcast_ref::<DeployError>(),
+        //                 Some(DeployError::DuplicateDeploy(_))
+        //             )
+        //         });
+        //         if is_duplicate {
+        //             tracing::debug!("Duplicate deploy rejected: {}", e);
+        //         } else {
+        //             error!("Deploy service method error do_deploy: {}", e);
+        //         }
+        //         Self::create_error_deploy_response(e.into_service_error())
+        //     }
+        let permit = match request.extensions_mut().remove::<DeployRequestPermit>() {
+            Some(permit) => permit,
+            None => match self.deploy_limiter.try_acquire() {
+                Ok(permit) => permit,
+                Err(error) => {
+                    return Self::create_error_deploy_response(Self::create_service_error(
+                        error.to_string(),
+                    ))
                 }
-                Self::create_error_deploy_response(e.into_service_error())
-            }
+            },
+        };
+        if !self.deploy_limiter.is_limited() {
+            return self.submit_deploy(request.into_inner()).await;
         }
+        let service = self.clone();
+        crate::rust::web::shared_handlers::offload(move || async move {
+            let _permit = permit;
+            Ok(service.submit_deploy(request.into_inner()).await)
+        })
+        .await
+        .map_err(|error| tonic::Status::internal(error.to_string()))?
     }
 
     /// Get a block by hash
@@ -350,6 +471,7 @@ impl DeployService for DeployGrpcServiceV1Impl {
             show_justification_lines: request.show_justification_lines,
         };
         let start_block_number = request.start_block_number;
+        let max_depth_limit = self.api_max_blocks_limit;
         let (tx, rx) = tokio::sync::mpsc::channel(128);
         let engine_cell = self.engine_cell.clone();
         let key_value_block_store = self.key_value_block_store.clone();
@@ -361,6 +483,7 @@ impl DeployService for DeployGrpcServiceV1Impl {
             match BlockAPI::visualize_dag(
                 &engine_cell,
                 depth,
+                max_depth_limit,
                 start_block_number,
                 |ts, lfb| {
                     let ser = ser.clone();
@@ -666,9 +789,24 @@ impl DeployService for DeployGrpcServiceV1Impl {
         request: tonic::Request<PrivateNamePreviewQuery>,
     ) -> Result<tonic::Response<PrivateNamePreviewResponse>, tonic::Status> {
         let request = request.into_inner();
+        let Some(valid_after_block_number) = request.valid_after_block_number else {
+            return Ok(tonic::Response::new(PrivateNamePreviewResponse {
+                message: Some(
+                    models::casper::v1::private_name_preview_response::Message::Error(
+                        ServiceError {
+                            messages: vec![
+                                "validAfterBlockNumber is required: a deploy's names derive from it"
+                                    .to_string(),
+                            ],
+                        },
+                    ),
+                ),
+            }));
+        };
         match BlockAPI::preview_private_names(
             &request.user.to_vec(),
             request.timestamp,
+            valid_after_block_number,
             request.name_qty,
         ) {
             Ok(ids) => {
@@ -929,6 +1067,7 @@ impl DeployService for DeployGrpcServiceV1Impl {
             request.use_pre_state_hash,
             self.dev_mode,
             None,
+            Vec::new(),
         )
         .await
         {
@@ -1120,18 +1259,28 @@ impl DeployService for DeployGrpcServiceV1Impl {
         };
 
         let is_ready = self.is_ready.load(Ordering::Relaxed);
-        let current_epoch = if self.epoch_length > 0 && lfb_number >= 0 {
-            lfb_number / self.epoch_length as i64
+
+        // Advertise the values admission and validity actually enforce — the
+        // chain-adopted ones; local conf only until casper is up.
+        let (min_phlo_price, epoch_length) = match self.engine_cell.get().await.with_casper() {
+            Some(casper) => (
+                casper.casper_shard_conf().min_phlo_price.clone(),
+                casper.casper_shard_conf().epoch_length,
+            ),
+            None => (self.min_phlo_price.clone(), self.epoch_length),
+        };
+        let current_epoch = if epoch_length > 0 && lfb_number >= 0 {
+            lfb_number / epoch_length as i64
         } else {
             0
         };
 
-        // Advertise the floor admission and validity actually enforce — the
-        // chain-adopted value; local conf only until casper is up.
-        let min_phlo_price = match self.engine_cell.get().await.with_casper() {
-            Some(casper) => casper.casper_shard_conf().min_phlo_price,
-            None => self.min_phlo_price,
-        };
+        let pacing = crate::rust::api::web_api::DeployPacing::read(&self.engine_cell)
+            .await
+            .map_err(|e| {
+                error!("Deploy service method error status (pacing): {}", e);
+                tonic::Status::internal(e.to_string())
+            })?;
 
         let status = Status {
             version: Some(VersionInfo {
@@ -1143,7 +1292,7 @@ impl DeployService for DeployGrpcServiceV1Impl {
             shard_id: self.shard_id.clone(),
             peers,
             nodes,
-            min_phlo_price,
+            min_phlo_price: min_phlo_price.to_string(),
             peer_list,
             native_token_name: self.native_token_name.clone(),
             native_token_symbol: self.native_token_symbol.clone(),
@@ -1153,7 +1302,11 @@ impl DeployService for DeployGrpcServiceV1Impl {
             is_read_only: self.is_node_read_only,
             is_ready,
             current_epoch,
-            epoch_length: self.epoch_length,
+            epoch_length,
+            latest_block_number: pacing.map(|p| p.latest_block_number),
+            deploy_lifespan: pacing.map(|p| p.deploy_lifespan),
+            max_user_deploys_per_block: pacing.map(|p| p.max_user_deploys_per_block),
+            max_parent_depth: pacing.map(|p| p.max_parent_depth),
         };
 
         Ok(tonic::Response::new(StatusResponse {
@@ -1219,7 +1372,7 @@ mod tests {
             false,
             "testnet".to_string(),
             "root".to_string(),
-            1,
+            (1).into(),
             "F1R3".to_string(),
             "F1R3".to_string(),
             8,
@@ -1245,6 +1398,7 @@ mod tests {
             RPConfCell::new(RPConf::new(
                 local,
                 "testnet".to_string(),
+                comm::rust::rp::chain_id::ChainIdCell::unknown(),
                 None,
                 Duration::from_secs(1),
                 8,
@@ -1262,7 +1416,7 @@ mod tests {
         let deploy_data = DeployDataMessage {
             term: "Nil".to_string(),
             time_stamp: 1,
-            phlo_price: 1,
+            phlo_price: (1).into(),
             phlo_limit: 1000,
             valid_after_block_number: 0,
             shard_id: "root".to_string(),
@@ -1273,6 +1427,245 @@ mod tests {
             crypto::rust::signatures::signed::Signed::create(deploy_data, Box::new(Secp256k1), sk)
                 .unwrap();
         DeployDataMessage::to_proto(signed)
+    }
+
+    #[tokio::test]
+    async fn block_rpc_and_http_handlers_preserve_exact_amounts_from_cached_reports() {
+        use casper::rust::casper::test_helpers::TestCasperWithSnapshot;
+        use casper::rust::engine::engine_with_casper::EngineWithCasper;
+        use models::casper::{
+            report_proto, BlockEventInfo, DeployInfoWithEventData, ReportCommProto,
+            ReportConsumeProto, ReportPhase, ReportProduceProto, ReportProto, SingleReport,
+        };
+        use models::rhoapi::{ListParWithRandom, Par};
+        use models::rust::block_metadata::BlockMetadata;
+        use num_bigint::BigInt;
+        use prost::Message;
+        use rholang::rust::interpreter::rho_type::{RhoBigInt, RhoString};
+        use rholang::rust::interpreter::util::vault_address::VaultAddress;
+        use shared::rust::shared::f1r3fly_events::F1r3flyEvents;
+        use shared::rust::store::key_value_typed_store::KeyValueTypedStore;
+        use tower::ServiceExt;
+
+        use crate::rust::api::admin_web_api::AdminWebApiImpl;
+        use crate::rust::api::web_api::WebApiImpl;
+        use crate::rust::web::shared_handlers::AppState;
+        use crate::rust::web::web_api_routes::WebApiRoutes;
+
+        let mut service = service();
+        let processed =
+            casper::rust::util::construct_deploy::basic_processed_deploy(1, None).unwrap();
+        let from = VaultAddress::from_public_key(&processed.deploy.pk)
+            .unwrap()
+            .to_base58();
+        let deploy_info = processed.clone().to_deploy_info();
+        let mut block = models::rust::block_implicits::get_random_block_default();
+        // Changed by the dev merge of 2026-11-18 (DR-138): the branch's block body
+        // holds `ProcessedUserDeploy`.
+        // block.body.deploys = vec![processed];
+        block.body.deploys = vec![processed.into()];
+        let hash = hex::encode(&block.block_hash);
+        let mut snapshot = TestCasperWithSnapshot::create_empty_snapshot();
+        snapshot.last_finalized_block = block.block_hash.clone();
+        snapshot.dag.last_finalized_block_hash = block.block_hash.clone();
+        snapshot
+            .dag
+            .fixture_mut()
+            .dag_set
+            .insert(block.block_hash.clone());
+        snapshot
+            .dag
+            .fixture_mut()
+            .finalized_blocks_set
+            .insert(block.block_hash.clone());
+        snapshot
+            .dag
+            .block_metadata_index
+            .write()
+            .add(BlockMetadata::from_block(
+                &block,
+                None,
+                Some(true),
+                Some(true),
+            ))
+            .unwrap();
+        service
+            .engine_cell
+            .set(Arc::new(EngineWithCasper::new(Arc::new(
+                TestCasperWithSnapshot::new(snapshot, block.clone()),
+            ))))
+            .await;
+
+        let amounts: Vec<BigInt> = vec![
+            BigInt::from(1),
+            (BigInt::from(1) << 53) + 1,
+            BigInt::from(i64::MAX),
+            BigInt::from(1) << 63,
+            BigInt::from(10_000_000_000_000_000_000u64),
+            BigInt::from(1) << 128,
+            (BigInt::from(1) << 256) - 1,
+        ];
+        let channel = RhoString::create_par("synthetic-transfer-channel".to_string());
+        let report = BlockEventInfo {
+            deploys: vec![DeployInfoWithEventData {
+                deploy_info: Some(deploy_info).into(),
+                // Added by the dev merge of 2026-11-18 (DR-138): a legacy deploy
+                // report (DR-134, DR-70).
+                offered: None,
+                report: vec![SingleReport {
+                    phase: ReportPhase::User as i32,
+                    events: amounts
+                        .iter()
+                        .map(|amount| ReportProto {
+                            report: Some(report_proto::Report::Comm(ReportCommProto {
+                                consume: Some(ReportConsumeProto {
+                                    channels: vec![channel.clone()],
+                                    ..Default::default()
+                                }),
+                                produces: vec![ReportProduceProto {
+                                    data: Some(ListParWithRandom {
+                                        pars: vec![
+                                            RhoString::create_par(from.clone()),
+                                            Par::default(),
+                                            RhoString::create_par(
+                                                "synthetic-recipient".to_string(),
+                                            ),
+                                            RhoBigInt::create_par(amount),
+                                            Par::default(),
+                                            Par::default(),
+                                        ],
+                                        ..Default::default()
+                                    }),
+                                    ..Default::default()
+                                }],
+                            })),
+                        })
+                        .collect(),
+                }],
+            }],
+            ..Default::default()
+        };
+        let store = ReportStore::new(Arc::new(InMemoryKeyValueStore::new()));
+        store
+            .put(vec![(block.block_hash.to_vec(), report)])
+            .unwrap();
+        service.transfer_unforgeable = channel;
+        service.block_report_api = BlockReportAPI::new(
+            casper::rust::reporting_casper::noop(),
+            store,
+            service.engine_cell.clone(),
+            service.key_value_block_store.clone(),
+            CliqueOracleImpl,
+            false,
+        );
+
+        let get_block = service
+            .get_block(tonic::Request::new(BlockQuery { hash: hash.clone() }))
+            .await
+            .unwrap()
+            .into_inner();
+        let last_finalized = service
+            .last_finalized_block(tonic::Request::new(LastFinalizedBlockQuery {}))
+            .await
+            .unwrap()
+            .into_inner();
+        for encoded in [get_block.encode_to_vec(), last_finalized.encode_to_vec()] {
+            let decoded = BlockResponse::decode(encoded.as_slice()).unwrap();
+            let Some(models::casper::v1::block_response::Message::BlockInfo(block)) =
+                decoded.message
+            else {
+                panic!("block response must carry the block");
+            };
+            assert!(block.deploys[0].transfers_available);
+            assert_eq!(block.deploys[0].transfers.len(), amounts.len());
+            for (transfer, amount) in block.deploys[0].transfers.iter().zip(&amounts) {
+                assert_eq!(transfer.amount_raw, amount.to_string());
+                assert!(transfer.success);
+            }
+        }
+
+        for decimals in [8, 18] {
+            let engine = Arc::new(service.engine_cell.clone());
+            let web_api = WebApiImpl::new(
+                10,
+                false,
+                "testnet".to_string(),
+                "root".to_string(),
+                (1).into(),
+                "F1R3".to_string(),
+                "F1R3".to_string(),
+                decimals,
+                false,
+                true,
+                service.block_report_api.clone(),
+                service.transfer_unforgeable.clone(),
+                engine.clone(),
+                service.rp_conf_cell.clone(),
+                service.connections_cell.clone(),
+                service.node_discovery.clone(),
+                None,
+                100,
+                50,
+                service.is_ready.clone(),
+            );
+            let events = F1r3flyEvents::new();
+            let app = WebApiRoutes::create_router().with_state(AppState::new(
+                Arc::new(AdminWebApiImpl::new(None, None, engine)),
+                Arc::new(web_api),
+                Arc::new(service.block_report_api.clone()),
+                service.rp_conf_cell.clone(),
+                Arc::new(service.connections_cell.clone()),
+                service.node_discovery.clone(),
+                Arc::new(events.consume()),
+                events.startup_buffer(),
+            ));
+            for path in [
+                format!("/block/{hash}?view=full"),
+                "/last-finalized-block?view=full".to_string(),
+            ] {
+                let response = app
+                    .clone()
+                    .oneshot(
+                        axum::http::Request::builder()
+                            .uri(path)
+                            .body(axum::body::Body::empty())
+                            .unwrap(),
+                    )
+                    .await
+                    .unwrap();
+                assert_eq!(response.status(), axum::http::StatusCode::OK);
+                let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+                    .await
+                    .unwrap();
+                let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
+                let transfers = json["deploys"][0]["transfers"].as_array().unwrap();
+                assert_eq!(transfers.len(), amounts.len());
+                for (transfer, amount) in transfers.iter().zip(&amounts) {
+                    assert_eq!(
+                        transfer["amount"],
+                        amount.to_string(),
+                        "decimals={decimals}"
+                    );
+                    assert_eq!(transfer["fromAddr"], from);
+                    assert_eq!(transfer["success"], true);
+                }
+            }
+            let response = app
+                .oneshot(
+                    axum::http::Request::builder()
+                        .uri(format!("/block/{hash}?view=summary"))
+                        .body(axum::body::Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(response.status(), axum::http::StatusCode::OK);
+            let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+                .await
+                .unwrap();
+            let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
+            assert!(json.get("deploys").is_none());
+        }
     }
 
     #[tokio::test]
@@ -1299,16 +1692,35 @@ mod tests {
                 user: vec![1u8; 32].into(),
                 timestamp: 1,
                 name_qty: 2,
+                valid_after_block_number: Some(9),
             }))
             .await
             .unwrap();
         match response.into_inner().message.unwrap() {
             models::casper::v1::private_name_preview_response::Message::Payload(payload) => {
-                assert_eq!(payload.ids.len(), 2);
-                assert!(!payload.ids[0].is_empty());
+                let expected = BlockAPI::preview_private_names(&vec![1u8; 32], 1, 9, 2).unwrap();
+                let ids: Vec<Vec<u8>> = payload.ids.iter().map(|id| id.to_vec()).collect();
+                assert_eq!(ids, expected);
             }
             other => panic!("expected Payload, got {:?}", other),
         }
+
+        let missing = service()
+            .preview_private_names(tonic::Request::new(PrivateNamePreviewQuery {
+                user: vec![1u8; 32].into(),
+                timestamp: 1,
+                name_qty: 2,
+                valid_after_block_number: None,
+            }))
+            .await
+            .unwrap();
+        assert!(
+            matches!(
+                missing.into_inner().message.unwrap(),
+                models::casper::v1::private_name_preview_response::Message::Error(_)
+            ),
+            "a query without validAfterBlockNumber is refused"
+        );
     }
 
     #[tokio::test]
@@ -1334,7 +1746,13 @@ mod tests {
             }),
             funding_intent: Some(vec![1, 2, 3].into()),
             phlo_limit: 7,
-            phlo_price: 11,
+            // Changed by the dev merge of 2026-11-18 (DR-138, P-PRICE): the wire price
+            // is the 32-byte `TokenAmount` of dev.
+            // phlo_price: 11,
+            phlo_price: shared::rust::token_amount::TokenAmount::from(11u64)
+                .to_wire()
+                .to_vec()
+                .into(),
             ..Default::default()
         };
         let response = service.do_deploy(tonic::Request::new(proto)).await.unwrap();
@@ -1347,6 +1765,92 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn ingress_generated_client_keeps_busy_in_the_service_envelope_and_recovers() {
+        use models::casper::v1::deploy_response;
+        use models::casper::v1::deploy_service_client::DeployServiceClient;
+        use models::casper::v1::deploy_service_server::DeployServiceServer;
+
+        use crate::rust::api::grpc_package::DeployIngressService;
+
+        let limiter = DeployRequestLimiter::new(Some(1)).unwrap();
+        let permit = limiter.try_acquire().unwrap();
+        let server = DeployIngressService::new(
+            DeployServiceServer::new(service().with_deploy_limiter(limiter.clone())),
+            limiter.clone(),
+        );
+        let mut client = DeployServiceClient::new(server);
+        let response = client.do_deploy(DeployDataProto::default()).await.unwrap();
+        let Some(deploy_response::Message::Error(error)) = response.into_inner().message else {
+            panic!("expected service error");
+        };
+        assert!(error.messages[0].starts_with("deploy_admission_busy:"));
+        drop(permit);
+        let response = client.do_deploy(DeployDataProto::default()).await.unwrap();
+        let Some(deploy_response::Message::Error(error)) = response.into_inner().message else {
+            panic!("expected validation error");
+        };
+        assert!(!error.messages[0].starts_with("deploy_admission_busy:"));
+        assert!(limiter.try_acquire().is_ok());
+    }
+
+    #[tokio::test]
+    async fn ingress_rejects_without_reading_protobuf_and_does_not_gate_status() {
+        use models::casper::v1::deploy_service_client::DeployServiceClient;
+        use models::casper::v1::deploy_service_server::DeployServiceServer;
+        use tower::ServiceExt;
+
+        use crate::rust::api::grpc_package::DeployIngressService;
+
+        let limiter = DeployRequestLimiter::new(Some(1)).unwrap();
+        let _permit = limiter.try_acquire().unwrap();
+        let server = DeployIngressService::new(
+            DeployServiceServer::new(service().with_deploy_limiter(limiter.clone())),
+            limiter,
+        );
+        let reads = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counter = reads.clone();
+        let body = axum::body::Body::from_stream(tokio_stream::once(()).map(move |()| {
+            counter.fetch_add(1, Ordering::SeqCst);
+            Ok::<_, std::convert::Infallible>(tonic::codegen::Bytes::from_static(
+                b"invalid protobuf",
+            ))
+        }));
+        let request = tonic::codegen::http::Request::builder()
+            .uri("/casper.v1.DeployService/doDeploy")
+            .header("content-type", "application/grpc")
+            .body(tonic::body::Body::new(body))
+            .unwrap();
+        let response = server.clone().oneshot(request).await.unwrap();
+        assert_eq!(response.status(), axum::http::StatusCode::OK);
+        assert_eq!(reads.load(Ordering::SeqCst), 0);
+        let mut client = DeployServiceClient::new(server);
+        assert!(client
+            .status(())
+            .await
+            .unwrap()
+            .into_inner()
+            .message
+            .is_some());
+    }
+
+    #[tokio::test]
+    async fn ingress_direct_service_calls_share_the_transport_limit() {
+        let limiter = DeployRequestLimiter::new(Some(1)).unwrap();
+        let service = service().with_deploy_limiter(limiter.clone());
+        let _permit = limiter.try_acquire().unwrap();
+        let response = service
+            .do_deploy(tonic::Request::new(DeployDataProto::default()))
+            .await
+            .unwrap();
+        let Some(models::casper::v1::deploy_response::Message::Error(error)) =
+            response.into_inner().message
+        else {
+            panic!("expected service error");
+        };
+        assert!(error.messages[0].starts_with("deploy_admission_busy:"));
+    }
+
+    #[tokio::test]
     async fn do_deploy_without_casper_answers_service_error_not_transport_error() {
         let response = service()
             .do_deploy(tonic::Request::new(signed_deploy_proto()))
@@ -1355,6 +1859,96 @@ mod tests {
         match response.into_inner().message.unwrap() {
             models::casper::v1::deploy_response::Message::Error(error) => {
                 assert!(!error.messages.is_empty());
+            }
+            other => panic!("expected Error, got {:?}", other),
+        }
+    }
+
+    #[test]
+    fn pool_busy_uses_the_existing_deploy_service_error_envelope() {
+        let error = eyre::Report::new(DeployError::PoolBusy {
+            resource: "records",
+            required: 513,
+            limit: 512,
+        });
+        let response =
+            DeployGrpcServiceV1Impl::create_error_deploy_response(error.into_service_error())
+                .unwrap()
+                .into_inner();
+        match response.message.unwrap() {
+            models::casper::v1::deploy_response::Message::Error(error) => {
+                assert!(error
+                    .messages
+                    .iter()
+                    .any(|message| message.contains("deploy_pool_busy")));
+            }
+            other => panic!("expected Error, got {:?}", other),
+        }
+    }
+
+    #[test]
+    fn oversized_record_has_a_permanent_error_prefix_in_the_service_envelope() {
+        let error = eyre::Report::new(DeployError::RecordTooLarge {
+            record_bytes: 100,
+            limit: 99,
+        });
+        let response =
+            DeployGrpcServiceV1Impl::create_error_deploy_response(error.into_service_error())
+                .unwrap();
+        let Some(models::casper::v1::deploy_response::Message::Error(error)) =
+            response.into_inner().message
+        else {
+            panic!("expected a deploy service error");
+        };
+        assert!(error.messages[0].starts_with("deploy_too_large:"));
+        assert!(!error.messages[0].starts_with("deploy_pool_busy:"));
+    }
+
+    #[test]
+    fn window_refusals_have_distinct_prefixes_in_the_service_envelope() {
+        let expired_api = casper::rust::api::block_api::DeployExpiredError {
+            message: "deploy_expired: validAfterBlockNumber 0 has expired".to_string(),
+        };
+        for (error, prefix) in [
+            (eyre::Report::new(expired_api), "deploy_expired:"),
+            (
+                eyre::Report::new(DeployError::InvalidFreshness),
+                "invalid_deploy_window:",
+            ),
+            (
+                eyre::Report::new(casper::rust::api::block_api::ValidatorNotBondedError),
+                "validator_not_bonded:",
+            ),
+        ] {
+            let response =
+                DeployGrpcServiceV1Impl::create_error_deploy_response(error.into_service_error())
+                    .unwrap();
+            let Some(models::casper::v1::deploy_response::Message::Error(error)) =
+                response.into_inner().message
+            else {
+                panic!("expected a deploy service error");
+            };
+            assert!(
+                error.messages[0].starts_with(prefix),
+                "{:?}",
+                error.messages
+            );
+        }
+    }
+
+    #[test]
+    fn admission_busy_uses_the_existing_deploy_service_error_envelope() {
+        let error = eyre::Report::new(DeployError::AdmissionBusy);
+        let response =
+            DeployGrpcServiceV1Impl::create_error_deploy_response(error.into_service_error())
+                .unwrap()
+                .into_inner();
+        match response.message.unwrap() {
+            models::casper::v1::deploy_response::Message::Error(error) => {
+                assert!(error
+                    .messages
+                    .iter()
+                    .any(|message| message.contains("deploy_admission_busy")));
             }
             other => panic!("expected Error, got {:?}", other),
         }

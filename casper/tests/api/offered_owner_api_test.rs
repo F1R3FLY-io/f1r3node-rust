@@ -76,14 +76,23 @@ const CLIENT_PRICE: u64 = 2;
 
 /// The fixed fee of an offered deploy in atomic REV (`FIXED_FEE_REV` of the
 /// acceptance relation).
-const FEE_REV: u64 = 1;
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the fixed fee is the U256 one, as
+// `FIXED_FEE_REV` is (L2). It was:
+// const FEE_REV: u64 = 1;
+const FEE_REV: U256 = U256::ONE;
 
 /// The amount that a sponsor moves into a purse that a test funds.
-const PURSE_FUNDS: u64 = 100_000;
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the funds are a U256 token amount. It
+// was:
+// const PURSE_FUNDS: u64 = 100_000;
+const PURSE_FUNDS: U256 = U256::from_u64(100_000);
 
 /// The amount that a sponsor adds to a drained owner wallet. It covers many
 /// owner shares of the small services of this module.
-const TOP_UP: u64 = 10_000_000;
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the top-up is a U256 token amount. It
+// was:
+// const TOP_UP: u64 = 10_000_000;
+const TOP_UP: U256 = U256::from_u64(10_000_000);
 
 /// The largest number of dry runs that one drain calibration takes.
 const CALIBRATION_RUNS: usize = 4;
@@ -201,14 +210,17 @@ fn row<'a>(
 /// Checks that the rows of `receipt` carry its whole REV, as the gateway test
 /// checks: the resource REV of the rows is the resource REV of the receipt,
 /// and the fees of the rows are its fee.
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the row amounts are U256 token amounts,
+// so the row sums are checked U256 folds (they were u128 sums), and the resource REV of the receipt
+// is a checked U256 difference (it was a u128 difference).
 fn assert_rows_add_up(receipt: &OfferedSettlementReceipt) {
     assert_eq!(
         receipt
             .purses
             .iter()
             .map(|purse| purse.resource_rev)
-            .sum::<u128>(),
-        receipt.rev_spent - receipt.fee_rev,
+            .try_fold(U256::ZERO, U256::checked_add),
+        receipt.rev_spent.checked_sub(receipt.fee_rev),
         "the rows carry the resource REV of the receipt"
     );
     assert_eq!(
@@ -216,14 +228,16 @@ fn assert_rows_add_up(receipt: &OfferedSettlementReceipt) {
             .purses
             .iter()
             .map(|purse| purse.fee_rev)
-            .sum::<u128>(),
-        receipt.fee_rev,
+            .try_fold(U256::ZERO, U256::checked_add),
+        Some(receipt.fee_rev),
         "the rows carry the fee of the receipt"
     );
 }
 
 /// Checks that only `client` pays in `receipt`: one row, which carries the
 /// whole REV and the fee.
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the row amounts are U256 token amounts,
+// so the client's REV is a checked U256 sum (it was a u128 sum).
 fn assert_client_only(receipt: &OfferedSettlementReceipt, client: &VaultAddress) {
     assert_eq!(
         receipt.purses.len(),
@@ -234,8 +248,8 @@ fn assert_client_only(receipt: &OfferedSettlementReceipt, client: &VaultAddress)
     let paid = row(receipt, client).expect("the client's row is the only row");
     assert_eq!(paid.fee_rev, receipt.fee_rev, "the client pays the fee");
     assert_eq!(
-        paid.resource_rev + paid.fee_rev,
-        receipt.rev_spent,
+        paid.resource_rev.checked_add(paid.fee_rev),
+        Some(receipt.rev_spent),
         "the client pays the whole REV"
     );
 }
@@ -243,13 +257,17 @@ fn assert_client_only(receipt: &OfferedSettlementReceipt, client: &VaultAddress)
 /// Checks the row of the owner purse at `address` in `receipt`. The row pays
 /// resource REV and no fee. Its post balance is the purse balance at `root`,
 /// and the purse fell by the row from `before`. Returns the resource REV.
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the balances and the row amounts are
+// U256 token amounts: the helper takes a U256 balance and returns a U256 REV (it took a u64 balance
+// and returned a u128 REV), the row is checked with `is_zero` and the U256 zero (it was compared
+// with 0), and the purse falls by a checked U256 sum (it was a u128 sum).
 async fn owner_paid(
     nodes: &[TestNode],
     root: &StateHash,
     receipt: &OfferedSettlementReceipt,
     address: &VaultAddress,
-    before: u64,
-) -> u128 {
+    before: U256,
+) -> U256 {
     // `OwnerSettlement::request` burns each owner debit with fee 0, and
     // `merge_owner_rows` gives an owner purse a row of its own unless a client
     // row holds the same purse (execution/settlement.rs). The owners of these
@@ -257,16 +275,16 @@ async fn owner_paid(
     // settlement reads the post balance of the row at its checkpoint, after
     // the owner request (`settle_checked_wallet_inner`).
     let paid = row(receipt, address).expect("the owner purse has a row of its own");
-    assert!(paid.resource_rev > 0, "the owner pays for its share");
-    assert_eq!(paid.fee_rev, 0, "an owner row pays no fee");
+    assert!(!paid.resource_rev.is_zero(), "the owner pays for its share");
+    assert_eq!(paid.fee_rev, U256::ZERO, "an owner row pays no fee");
     let after = super::vault_balance(nodes, root, address).await;
     assert_eq!(
         paid.post_balance, after,
         "the row reports the purse balance after the block"
     );
     assert_eq!(
-        u128::from(after) + paid.resource_rev,
-        u128::from(before),
+        after.checked_add(paid.resource_rev),
+        Some(before),
         "the purse falls by its row"
     );
     paid.resource_rev
@@ -274,17 +292,25 @@ async fn owner_paid(
 
 /// The REV of `receipt` when every payer pays at the client's price: the fresh
 /// and retained phlo at `phlo_price`, plus the fee.
-fn rev_at_client_price(receipt: &OfferedSettlementReceipt) -> u128 {
-    (u128::from(receipt.fresh_phlo) + u128::from(receipt.retained_phlo))
-        * u128::from(receipt.phlo_price)
-        + receipt.fee_rev
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the REV is the checked U256 product of
+// the price and the phlo plus the fee (it was a u128 product and sum); the phlo stays a checked u64
+// sum (D2).
+fn rev_at_client_price(receipt: &OfferedSettlementReceipt) -> U256 {
+    receipt
+        .fresh_phlo
+        .checked_add(receipt.retained_phlo)
+        .and_then(|phlo| receipt.phlo_price.mul_u64(phlo))
+        .and_then(|rev| rev.checked_add(receipt.fee_rev))
+        .expect("the REV of a test receipt is a token amount")
 }
 
 /// A `transferBatch` from the sponsor's vault at `from` to each target, in the
 /// form of the funding offer of the gateway tests. The batch creates each
 /// target vault that does not exist yet (`depositTransferBatch` calls
 /// `findOrCreate`).
-fn transfer_batch(from: &VaultAddress, targets: &[(&VaultAddress, u64)]) -> String {
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the amounts are U256 token amounts (they
+// were u64).
+fn transfer_batch(from: &VaultAddress, targets: &[(&VaultAddress, U256)]) -> String {
     let batch = targets
         .iter()
         .map(|(address, amount)| format!("(\"{}\", {amount})", address.to_base58()))
@@ -309,12 +335,14 @@ fn transfer_batch(from: &VaultAddress, targets: &[(&VaultAddress, u64)]) -> Stri
 
 /// The sponsor funds each target purse in one block. At the root of that
 /// block each target holds its amount more than at `root`. Returns the block.
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the amounts and the balances are U256
+// token amounts (they were u64), so each funded balance is a checked U256 sum.
 async fn fund(
     nodes: &mut [TestNode],
     sponsor: &(PrivateKey, PublicKey),
     time_stamp: i64,
     root: &StateHash,
-    targets: &[(&VaultAddress, u64)],
+    targets: &[(&VaultAddress, U256)],
 ) -> BlockMessage {
     let mut before = Vec::with_capacity(targets.len());
     for (address, _) in targets {
@@ -332,8 +360,8 @@ async fn fund(
     let funded = post_state(&block);
     for ((address, amount), before) in targets.iter().zip(before) {
         assert_eq!(
-            super::vault_balance(nodes, &funded, address).await,
-            before + amount,
+            Some(super::vault_balance(nodes, &funded, address).await),
+            before.checked_add(*amount),
             "the sponsor funds the purse"
         );
     }
@@ -350,13 +378,17 @@ async fn fund(
 /// loop stops at a fixed point after a few runs. The run then leaves exactly
 /// `keep` plus its charge, so the held-capacity guard holds, and the
 /// settlement leaves `keep`.
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the balance, the kept amount, the
+// transfer amount and the charge are U256 token amounts (they were u64); the charge is the checked
+// U256 product of the client price and the measured phlo plus the fee (it was a u64 product and
+// sum), and the receipt compares with it directly (it compared with its u128).
 async fn drain_wallet_to(
     nodes: &mut [TestNode],
     owner: &(PrivateKey, PublicKey),
     time_stamp: i64,
     root: &StateHash,
     sink: &VaultAddress,
-    keep: u64,
+    keep: U256,
 ) -> BlockMessage {
     let wallet = vault_of(owner);
     let balance = super::vault_balance(nodes, root, &wallet).await;
@@ -381,13 +413,14 @@ async fn drain_wallet_to(
                 root,
                 Some(owner.1.clone()),
                 nodes[0].adopted_policy(),
+                Vec::new(),
             )
             .await
             .expect("the dry run measures the drain");
-        let charge = phlo
-            .checked_mul(CLIENT_PRICE)
+        let charge = U256::from_u64(CLIENT_PRICE)
+            .mul_u64(phlo)
             .and_then(|rev| rev.checked_add(FEE_REV))
-            .expect("the charge of a transfer fits u64");
+            .expect("the charge of a transfer is a token amount");
         let next = rest
             .checked_sub(charge)
             .expect("the wallet covers the drain and its charge");
@@ -408,8 +441,7 @@ async fn drain_wallet_to(
     )
     .await;
     assert_eq!(
-        receipt.rev_spent,
-        u128::from(charge),
+        receipt.rev_spent, charge,
         "the calibration predicts the charge of the drain"
     );
     assert_eq!(
@@ -445,11 +477,16 @@ struct RefusedService {
     /// C's receipt of the refused send.
     receipt: OfferedSettlementReceipt,
     /// C's balance before the refused send.
-    client_before: u64,
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the balance is a U256 token amount.
+    // It was:
+    // client_before: u64,
+    client_before: U256,
 }
 
 /// The steps of T5: W stores `INT_SERVICE`, W drains its wallet to 1 atomic
 /// REV, and C sends a matching integer.
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the wallet keeps the U256 one (it kept
+// the u64 1).
 async fn refused_int_service(
     nodes: &mut [TestNode],
     owner: &(PrivateKey, PublicKey),
@@ -459,7 +496,7 @@ async fn refused_int_service(
     let (installed, receipt) =
         settle(nodes, owner_direct_offer(owner, 1, INT_SERVICE.to_string())).await;
     assert_eq!(receipt.purses.len(), 1, "W pays for its own service alone");
-    let drained = drain_wallet_to(nodes, owner, 2, &post_state(&installed), sink, 1).await;
+    let drained = drain_wallet_to(nodes, owner, 2, &post_state(&installed), sink, U256::ONE).await;
     let client_before = super::vault_balance(nodes, &post_state(&drained), &vault_of(client)).await;
     let (refused, receipt) = settle(
         nodes,
@@ -477,6 +514,9 @@ async fn refused_int_service(
 /// wallet to 1 atomic REV. C's matching send does not fire, because W cannot
 /// pay its share of the COMM. C's run settles with one row, W pays nothing,
 /// and the service and C's datum both stay stored.
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the price, the balances and the charge
+// are U256 token amounts: the price compares with the U256 of the client price, C's wallet falls by
+// a checked U256 sum (it was a u128 sum), and W keeps the U256 one (it was compared with 1).
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn an_unfunded_owner_interaction_does_not_fire_and_the_run_settles() {
     let [owner, client, sponsor] = [party(0x41), party(0x42), party(0x43)];
@@ -484,21 +524,22 @@ async fn an_unfunded_owner_interaction_does_not_fire_and_the_run_settles() {
     let refused = refused_int_service(&mut nodes, &owner, &client, &vault_of(&sponsor)).await;
     let root = &refused.root;
     assert_client_only(&refused.receipt, &vault_of(&client));
-    assert_eq!(refused.receipt.phlo_price, CLIENT_PRICE);
+    assert_eq!(refused.receipt.phlo_price, U256::from_u64(CLIENT_PRICE));
     assert_eq!(
         refused.receipt.rev_spent,
         rev_at_client_price(&refused.receipt),
         "C pays only its own work, at its own price"
     );
     assert_eq!(
-        u128::from(super::vault_balance(&nodes, root, &vault_of(&client)).await)
-            + refused.receipt.rev_spent,
-        u128::from(refused.client_before),
+        super::vault_balance(&nodes, root, &vault_of(&client))
+            .await
+            .checked_add(refused.receipt.rev_spent),
+        Some(refused.client_before),
         "C's wallet pays C's receipt"
     );
     assert_eq!(
         super::vault_balance(&nodes, root, &vault_of(&owner)).await,
-        1,
+        U256::ONE,
         "the refused COMM draws nothing from W"
     );
     assert_eq!(
@@ -522,6 +563,8 @@ async fn an_unfunded_owner_interaction_does_not_fire_and_the_run_settles() {
 /// produce keeps its own datum and C's refused datum does not wake. E's
 /// matching send fires with E's own datum, and W pays its share. C's datum
 /// stays stored.
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the balance and the top-up are U256
+// token amounts, so the funded balance is a checked U256 sum (it was a u64 sum).
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_refused_pair_fires_only_with_a_new_arrival() {
     let [owner, client, sponsor, second, third] = [
@@ -552,7 +595,11 @@ async fn a_refused_pair_fires_only_with_a_new_arrival() {
     )
     .await;
     let funded = super::vault_balance(&nodes, &post_state(&topped), &owner_vault).await;
-    assert_eq!(funded, 1 + TOP_UP, "the top-up gives W a budget again");
+    assert_eq!(
+        Some(funded),
+        TOP_UP.checked_add(U256::ONE),
+        "the top-up gives W a budget again"
+    );
 
     let (other, receipt) = settle(
         &mut nodes,
@@ -722,6 +769,8 @@ const LOLLIPOP_INSTALL: &str = r#"@"lollipop-install"!(true)"#;
 /// empty slot, C's call does not fire, and the entry pays nothing. After a
 /// sponsor funds the slot, C's next call fires. The entry pays its side of the
 /// COMM, and the slot pays for the body.
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the slot balance is a U256 token amount,
+// compared with the U256 zero (it was compared with 0).
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_lollipop_transferee_pays() {
     let [installer, client, sponsor] = [party(0x4b), party(0x4c), party(0x4d)];
@@ -767,7 +816,7 @@ async fn the_lollipop_transferee_pays() {
     );
     assert_eq!(
         super::vault_balance(&nodes, &root, &slot).await,
-        0,
+        U256::ZERO,
         "the slot stays empty"
     );
     assert!(
@@ -896,6 +945,8 @@ fn name_signature(published: &Par) -> CostSignature {
 /// its introduction. C's call then fires, and each atom pays half of the
 /// owner share. With the compound's lane vault funded, the vault pays the
 /// whole share, and the atoms pay nothing.
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the shares are U256 token amounts, so
+// the whole share is a checked U256 sum (it was a u128 sum).
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_compound_owner_pays_by_its_vault_or_equal_shares() {
     let [installer, client, sponsor] = [party(0x4e), party(0x4f), party(0x50)];
@@ -1037,8 +1088,8 @@ async fn a_compound_owner_pays_by_its_vault_or_equal_shares() {
     // datum of one encoded size. The meter counts only COMMs and stored bytes
     // (DR-131), so it gives both calls one owner share.
     assert_eq!(
-        vault_share,
-        a_share + b_share,
+        Some(vault_share),
+        a_share.checked_add(b_share),
         "the vault pays the whole share that a and b split"
     );
     assert_eq!(
@@ -1167,7 +1218,9 @@ fn spending_contract(owner: &VaultAddress, sink: &VaultAddress) -> String {
 
 /// The call of T11. It asks W's contract to move `amount`, and it publishes
 /// the transfer result.
-fn spending_call(amount: u64) -> String {
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the amount is a U256 token amount (it
+// was a u64), because the test derives it from a balance.
+fn spending_call(amount: U256) -> String {
     format!(
         r#"new ret in {{
           @"spend-owner-funds"!({amount}, *ret) |
@@ -1181,6 +1234,9 @@ fn spending_call(amount: u64) -> String {
 /// wallet, so the held-capacity guard fails, and the run rolls back as a
 /// charged user failure. W pays its row from the restored balance, and the
 /// transfer moves nothing (plan §7 "Guard").
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the balances and the row amounts are
+// U256 token amounts: the drain amount is a checked U256 difference (it was a u64 difference), and
+// C pays its row by a checked U256 sum (it was a u128 sum).
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn an_owner_drain_fails_the_guard_and_charges_restored_balances() {
     let [owner, client, sink] = [party(0x54), party(0x55), party(0x56)];
@@ -1201,7 +1257,15 @@ async fn an_owner_drain_fails_the_guard_and_charges_restored_balances() {
     let (called, id) = super::offered_block(
         &mut nodes,
         0,
-        owner_direct_offer(&client, 2, spending_call(owner_before - 1)),
+        owner_direct_offer(
+            &client,
+            2,
+            spending_call(
+                owner_before
+                    .checked_sub(U256::ONE)
+                    .expect("the owner holds funds"),
+            ),
+        ),
     )
     .await;
     assert!(
@@ -1220,10 +1284,11 @@ async fn an_owner_drain_fails_the_guard_and_charges_restored_balances() {
     owner_paid(&nodes, &root, &receipt, &owner_vault, owner_before).await;
     let client_row = row(&receipt, &client_vault).expect("C pays its own side");
     assert_eq!(
-        u128::from(super::vault_balance(&nodes, &root, &client_vault).await)
-            + client_row.resource_rev
-            + client_row.fee_rev,
-        u128::from(client_before),
+        super::vault_balance(&nodes, &root, &client_vault)
+            .await
+            .checked_add(client_row.resource_rev)
+            .and_then(|sum| sum.checked_add(client_row.fee_rev)),
+        Some(client_before),
         "C pays its row from its restored balance"
     );
     assert_eq!(
@@ -1254,6 +1319,8 @@ fn peek_term(channel: &str) -> String {
 /// REV below that share, C's peek of W's equal second datum does not fire.
 /// That datum also remains, because the COMM reserves the whole share,
 /// restoration included.
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the kept amount is the U256 share less
+// one (it was the u64 of a u128 difference; item 22 converts no amount to a u64).
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_peek_on_owner_data_restores_the_datum() {
     let [owner, client, sponsor] = [party(0x57), party(0x58), party(0x59)];
@@ -1282,7 +1349,9 @@ async fn a_peek_on_owner_data_restores_the_datum() {
     let peek_share = owner_paid(&nodes, &root, &receipt, &owner_vault, before).await;
     assert_rows_add_up(&receipt);
 
-    let keep = u64::try_from(peek_share - 1).expect("an owner share fits u64");
+    let keep = peek_share
+        .checked_sub(U256::ONE)
+        .expect("the owner pays a positive share");
     drain_wallet_to(&mut nodes, &owner, 3, &root, &vault_of(&sponsor), keep).await;
     // The two peeks have one shape on W's side: equal datums on channels of
     // equal length. C's own body makes the copy, so the copy is not part of
@@ -1331,6 +1400,11 @@ const OWNER_PRICE: u64 = 3;
 /// of W's service records price 3, so W's row is a multiple of 3. The REV of
 /// the receipt is the client part at price 2 plus W's part at price 3, and
 /// not `(fresh + retained) * 2 + fee`.
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the prices, the REV amounts and the
+// balances are U256 token amounts: the prices compare with the U256 of the signed prices; the
+// divisibility checks and W's phlo use `div_rem_u64` by the nonzero u64 prices (they used u128
+// remainders and quotients); and the expected REV is a checked U256 difference and sum (it was u128
+// arithmetic).
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn owners_pay_at_their_own_signed_price() {
     let [owner, client] = [party(0x5b), party(0x5c)];
@@ -1341,7 +1415,11 @@ async fn owners_pay_at_their_own_signed_price() {
         owner_offer_priced(&owner, 1, PRICED_SERVICE.to_string(), OWNER_PRICE),
     )
     .await;
-    assert_eq!(receipt.phlo_price, OWNER_PRICE, "W signs its own price");
+    assert_eq!(
+        receipt.phlo_price,
+        U256::from_u64(OWNER_PRICE),
+        "W signs its own price"
+    );
     let before = super::vault_balance(&nodes, &post_state(&installed), &owner_vault).await;
 
     let (called, receipt) = settle(
@@ -1355,17 +1433,24 @@ async fn owners_pay_at_their_own_signed_price() {
         vec![1],
         "the body runs"
     );
-    assert_eq!(receipt.phlo_price, CLIENT_PRICE, "C signs its own price");
+    assert_eq!(
+        receipt.phlo_price,
+        U256::from_u64(CLIENT_PRICE),
+        "C signs its own price"
+    );
     assert_eq!(receipt.purses.len(), 2, "C and W pay");
     let owner_rev = owner_paid(&nodes, &root, &receipt, &owner_vault, before).await;
+    let owner_price = std::num::NonZeroU64::new(OWNER_PRICE).expect("the owner price is positive");
+    let client_price =
+        std::num::NonZeroU64::new(CLIENT_PRICE).expect("the client price is positive");
     assert_eq!(
-        owner_rev % u128::from(OWNER_PRICE),
+        owner_rev.div_rem_u64(owner_price).1,
         0,
         "W pays its phlo at price 3"
     );
     let client_row = row(&receipt, &vault_of(&client)).expect("C pays its own side");
     assert_eq!(
-        client_row.resource_rev % u128::from(CLIENT_PRICE),
+        client_row.resource_rev.div_rem_u64(client_price).1,
         0,
         "C pays its phlo at price 2"
     );
@@ -1380,10 +1465,13 @@ async fn owners_pay_at_their_own_signed_price() {
     // execution/producer.rs), and the evidence prices `resource_rev = (fresh -
     // owner_phlo + retained) * price + owner_rev`
     // (`NativeCostEvidenceV1::resource_rev`, models native_cost_evidence.rs).
-    let owner_phlo = owner_rev / u128::from(OWNER_PRICE);
+    let (owner_phlo, _) = owner_rev.div_rem_u64(owner_price);
     assert_eq!(
-        receipt.rev_spent,
-        at_client_price - owner_phlo * u128::from(CLIENT_PRICE) + owner_rev,
+        Some(receipt.rev_spent),
+        owner_phlo
+            .mul_u64(CLIENT_PRICE)
+            .and_then(|owner_at_client_price| at_client_price.checked_sub(owner_at_client_price))
+            .and_then(|rest| rest.checked_add(owner_rev)),
         "W's phlo is priced at W's price, and C's phlo at C's price"
     );
 }
@@ -1494,6 +1582,9 @@ const RACING_JOINS: &str = r#"@"race-own-a"!(3) | @"race-own-b"!(4) |
 /// own, with 8 seeds. Each block replays on every node with equal receipts
 /// and equal outputs. Only C and the two owners pay, and the wallet of each
 /// owner falls by exactly its row.
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the balances and the row amounts are
+// U256 token amounts: an owner row pays the U256 zero fee and an absent row pays the U256 zero
+// (they were 0), and the wallet falls by a checked U256 sum (it was a u128 sum).
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_racing_join_seal_replays_on_every_node() {
     let [first_owner, second_owner, client] = [party(0x60), party(0x64), party(0x65)];
@@ -1548,15 +1639,19 @@ async fn a_racing_join_seal_replays_on_every_node() {
             let after = super::vault_balance(&nodes, &root, owner).await;
             let paid = match row(&receipt, owner) {
                 Some(paid) => {
-                    assert_eq!(paid.fee_rev, 0, "seed {seed}: an owner row pays no fee");
+                    assert_eq!(
+                        paid.fee_rev,
+                        U256::ZERO,
+                        "seed {seed}: an owner row pays no fee"
+                    );
                     assert_eq!(paid.post_balance, after, "seed {seed}: the row is current");
                     paid.resource_rev
                 }
-                None => 0,
+                None => U256::ZERO,
             };
             assert_eq!(
-                u128::from(after) + paid,
-                u128::from(*before),
+                after.checked_add(paid),
+                Some(*before),
                 "seed {seed}: the owner wallet falls by exactly its row"
             );
         }
@@ -1586,6 +1681,9 @@ const KEPT_SERVICE: &str = r#"for (@x <= @"kept-svc") { @"kept-ran"!(x) }"#;
 /// for exactly that firing. The other value does not fire and stays stored.
 /// W's persistent receive stays stored, because its re-issue has no owner
 /// share.
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the owner share and the balance are U256
+// token amounts: the share is no longer converted to a u64, and the comparisons use the U256 share
+// and the U256 zero (they used the u128 of the share and 0).
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn an_owner_out_of_budget_keeps_its_persistent_receive() {
     let [owner, client, sponsor] = [party(0x66), party(0x67), party(0x68)];
@@ -1604,7 +1702,9 @@ async fn an_owner_out_of_budget_keeps_its_persistent_receive() {
     .await;
     let root = post_state(&fired);
     let one_firing = owner_paid(&nodes, &root, &receipt, &owner_vault, before).await;
-    let one_firing = u64::try_from(one_firing).expect("an owner share fits u64");
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the share stays the U256 that
+    // `owner_paid` returns (item 22 converts no amount to a u64). It was:
+    // let one_firing = u64::try_from(one_firing).expect("an owner share fits u64");
 
     drain_wallet_to(
         &mut nodes,
@@ -1631,14 +1731,10 @@ async fn an_owner_out_of_budget_keeps_its_persistent_receive() {
     .await;
     let root = post_state(&raced);
     let paid = owner_paid(&nodes, &root, &receipt, &owner_vault, one_firing).await;
-    assert_eq!(
-        paid,
-        u128::from(one_firing),
-        "W pays for exactly one firing"
-    );
+    assert_eq!(paid, one_firing, "W pays for exactly one firing");
     assert_eq!(
         super::vault_balance(&nodes, &root, &owner_vault).await,
-        0,
+        U256::ZERO,
         "W has no budget left"
     );
     assert_eq!(
@@ -1786,7 +1882,13 @@ async fn a_tampered_owner_table_is_rejected() {
         "the run lists the writer's purse"
     );
     let mut entries = recording.owner_table.to_vec();
-    entries[0].budget += 1;
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the owner budget is a U256 token
+    // amount (D1), which has no operators, so the tampering adds one with a checked addition. It
+    // was: `entries[0].budget += 1;`
+    entries[0].budget = entries[0]
+        .budget
+        .checked_add(U256::ONE)
+        .expect("the tampered owner budget is below the U256 maximum");
     recording.owner_table = entries.into();
     let budget_recording = encode_native_budget_recording(&recording, recording_limits)
         .expect("the tampered recording encodes");
@@ -1826,7 +1928,10 @@ async fn a_tampered_owner_table_is_rejected() {
             ),
             "the validator rejects the raised budget: {verdict:?}"
         );
-        assert!(!node.casper.dag_contains(&altered.block_hash));
+        assert!(!node
+            .casper
+            .dag_contains(&altered.block_hash)
+            .expect("the DAG lookup succeeds"));
     }
     super::accepted_everywhere_with_one_receipt(&mut nodes, &block, &id).await;
 }
@@ -1846,6 +1951,8 @@ const SKIPPING_SERVICE: &str = r#"new slot, slotAddressCh, VaultAddress(`rho:vau
 /// owner of its signed send is the empty slot, which cannot pay for the
 /// datum. That introduction stores nothing, and the rest of the body runs.
 /// C's run settles, C and W pay, and the slot pays nothing.
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the slot balance is a U256 token amount,
+// compared with the U256 zero (it was compared with 0).
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn an_owner_body_introduction_is_skipped_when_its_owner_cannot_pay() {
     let [owner, client] = [party(0x6b), party(0x6c)];
@@ -1880,7 +1987,7 @@ async fn an_owner_body_introduction_is_skipped_when_its_owner_cannot_pay() {
     assert!(row(&receipt, &slot).is_none(), "the slot pays nothing");
     assert_eq!(
         super::vault_balance(&nodes, &root, &slot).await,
-        0,
+        U256::ZERO,
         "the slot stays empty"
     );
     assert_rows_add_up(&receipt);
@@ -1936,6 +2043,9 @@ fn block_evidence(block: &BlockMessage) -> (u64, u64, u64, u64) {
 /// that part at the client price plus the fee, signs that part as its limit
 /// and calls. The run uses more than the user's limit, the owners pay their
 /// shares, and every node accepts the block with an equal receipt.
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the funded amount is the checked U256
+// product of the client price and the client's phlo plus the U256 fee (it was a u64 product and
+// sum).
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_fee_only_caller_triggers_a_sponsor_funded_slot() {
     let [installer, sponsor, caller] = [party(0x6d), party(0x6e), party(0x6f)];
@@ -1987,7 +2097,10 @@ async fn a_fee_only_caller_triggers_a_sponsor_funded_slot() {
     let user_vault = vault_of(&user);
     fund(&mut nodes, &sponsor, 2, &root, &[(
         &user_vault,
-        client_part * CLIENT_PRICE + FEE_REV,
+        U256::from_u64(CLIENT_PRICE)
+            .mul_u64(client_part)
+            .and_then(|rev| rev.checked_add(FEE_REV))
+            .expect("the caller's part is a token amount"),
     )])
     .await;
     let (called, receipt) = settle(
@@ -2036,6 +2149,8 @@ async fn a_fee_only_caller_triggers_a_sponsor_funded_slot() {
 /// decision pass of a proposer does, and the URN map of the offered replay
 /// runtime otherwise, as the witness replay of a validator does. Both read
 /// the wallet snapshot at `root`.
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the candidate takes the V3 intent limits
+// (decision 2), whose name replaced the V2 name.
 async fn check_on(
     node: &TestNode,
     genesis: &GenesisContext,
@@ -2063,7 +2178,7 @@ async fn check_on(
         original,
         original,
         OfferedCandidateLimits {
-            funding: PhloFundingIntentV2Limits {
+            funding: PhloFundingIntentV3Limits {
                 wire: funding.wire,
                 base: funding,
                 grant_uses: funding.wire.total_bytes / 8,

@@ -33,13 +33,25 @@ async fn the_dry_run_estimate_equals_the_measured_phlo_of_the_funded_offer() {
 
     let (_, estimate) = nodes[0]
         .runtime_manager
-        .play_exploratory_dry_run(TERM.to_string(), &root, Some(owner.1.clone()), &policy)
+        .play_exploratory_dry_run(
+            TERM.to_string(),
+            &root,
+            Some(owner.1.clone()),
+            &policy,
+            Vec::new(),
+        )
         .await
         .expect("the dry run measures the term");
     assert!(estimate > 0, "the term communicates and introduces data");
     let (_, again) = nodes[0]
         .runtime_manager
-        .play_exploratory_dry_run(TERM.to_string(), &root, Some(owner.1.clone()), &policy)
+        .play_exploratory_dry_run(
+            TERM.to_string(),
+            &root,
+            Some(owner.1.clone()),
+            &policy,
+            Vec::new(),
+        )
         .await
         .expect("a second dry run at the same root");
     assert_eq!(again, estimate, "the dry run leaves the root unchanged");

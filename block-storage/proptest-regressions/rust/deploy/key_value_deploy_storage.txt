@@ -1,0 +1,8 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 89157cffe785bc66ce184ee0b485705c7aa22481c0123856d06521f3c4797abe # shrinks to max_records = 1, byte_slots = 1, operations = [Buffer([0])]
+cc 2e75054850a7d5610fef03e3424c16264cba52265c4f227b7285b3d7c6cd45e8 # shrinks to max_records = 1, byte_slots = 1, operations = [Admit(1), Admit(0)]

@@ -62,13 +62,24 @@ pub fn dismantle_terms(pars: Vec<Par>) {
                     Some(ConnectiveInstance::ConnAndBody(body))
                     | Some(ConnectiveInstance::ConnOrBody(body)) => pars.extend(body.ps),
                     Some(ConnectiveInstance::ConnNotBody(body)) => pars.push(body),
+                    Some(ConnectiveInstance::ConnFixedPointBody(body)) => pars.extend(body.scale),
                     Some(
                         ConnectiveInstance::VarRefBody(_)
                         | ConnectiveInstance::ConnBool(_)
                         | ConnectiveInstance::ConnInt(_)
                         | ConnectiveInstance::ConnString(_)
                         | ConnectiveInstance::ConnUri(_)
-                        | ConnectiveInstance::ConnByteArray(_),
+                        | ConnectiveInstance::ConnByteArray(_)
+                        | ConnectiveInstance::ConnInt32(_)
+                        | ConnectiveInstance::ConnUint64(_)
+                        | ConnectiveInstance::ConnUint32(_)
+                        | ConnectiveInstance::ConnUint16(_)
+                        | ConnectiveInstance::ConnUint8(_)
+                        | ConnectiveInstance::ConnFloat64(_)
+                        | ConnectiveInstance::ConnFloat32(_)
+                        | ConnectiveInstance::ConnBigInt(_)
+                        | ConnectiveInstance::ConnBigRat(_)
+                        | ConnectiveInstance::ConnType(_),
                     )
                     | None => {}
                 }
@@ -145,6 +156,15 @@ fn take_expr_pars(expr: Expr, pars: &mut Vec<Par>) {
         Some(ExprInstance::EMethodBody(method)) => {
             pars.extend(method.target);
             pars.extend(method.arguments);
+        }
+        Some(ExprInstance::ELambdaBody(lambda)) => pars.extend(lambda.body),
+        Some(ExprInstance::EAppBody(app)) => {
+            pars.extend(app.fun);
+            pars.extend(app.args);
+        }
+        Some(ExprInstance::EPiBody(pi)) => {
+            pars.extend(pi.param_types);
+            pars.extend(pi.codomain);
         }
         Some(ExprInstance::EPathmapBody(pathmap)) => pars.extend(pathmap.ps),
         Some(ExprInstance::EZipperBody(zipper)) => {

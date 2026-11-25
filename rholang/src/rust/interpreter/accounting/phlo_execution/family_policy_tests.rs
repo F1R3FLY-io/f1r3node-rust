@@ -1,6 +1,8 @@
 use std::num::NonZeroUsize;
 
 use models::rust::phlo_obligation::PhloObligationKeyLimits;
+// Added by the dev merge of 2026-11-18 (DR-138 item 22): the BigInt oracle of the U256 sums.
+use num_bigint::BigInt;
 use proptest::prelude::*;
 
 proptest! {
@@ -39,6 +41,11 @@ use super::*;
 use crate::rust::interpreter::accounting::phlo_controls::{
     check_phlo_controls, PhloEnvironment, PhloSchedule, SignedPhloControls,
 };
+// Added by the dev merge of 2026-11-18 (DR-138 item 22): the U256 helpers and the BigInt oracle of
+// the token-amount tests.
+use crate::rust::interpreter::accounting::test_support::{
+    amount_rows, amount_total, amounts, exact,
+};
 
 const ENVIRONMENT: PhloEnvironment<'static> = PhloEnvironment {
     decimal_scale: 8,
@@ -52,7 +59,9 @@ const SCHEDULES: [PhloSchedule<'static>; 1] = [PhloSchedule {
     commitment: [1; 32],
     environment: ENVIRONMENT,
     weights: &[1, 2, 0],
-    actual_price: 1,
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): token amounts are U256 (D1), so the
+    // literal amounts widen. It was: `actual_price: 1,`
+    actual_price: U256::ONE,
 }];
 
 fn cap(value: usize) -> NonZeroUsize { NonZeroUsize::new(value).unwrap() }
@@ -95,12 +104,21 @@ fn obligations<'a>(
 ) -> CheckedPhloObligations<'a> {
     let controls = check_phlo_controls(
         ENVIRONMENT,
-        0,
-        u64::MAX,
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the minimum price and the
+        // machine maximum are U256 token amounts: zero and the U256 maximum (C2).
+        // 0,
+        // u64::MAX,
+        U256::ZERO,
+        U256::MAX,
         SignedPhloControls {
             limit: signed_limit,
-            price_ceiling: 1,
-            required_owner_ceilings: &[u64::MAX],
+            // Changed by the dev merge of 2026-11-18 (DR-138 item 22): token amounts are U256 (D1),
+            // so the literal amounts widen. It was: `price_ceiling: 1,`
+            price_ceiling: U256::ONE,
+            // Changed by the dev merge of 2026-11-18 (DR-138 item 22): owner ceilings are U256
+            // token amounts, and the U256 maximum sets no bound.
+            // required_owner_ceilings: &[u64::MAX],
+            required_owner_ceilings: &[U256::MAX],
             permitted_schedules: &SCHEDULES,
         },
         SCHEDULES[0],
@@ -129,9 +147,14 @@ fn obligations<'a>(
 fn source(custody: &[u8], capacity: u64) -> PhloFundingSource<'_> {
     PhloFundingSource {
         custody,
-        capacity,
-        exposure_limit: capacity,
-        debit_limit: capacity,
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the source amounts are U256
+        // token amounts; the helper keeps its u64 capacity and widens it.
+        // capacity,
+        // exposure_limit: capacity,
+        // debit_limit: capacity,
+        capacity: U256::from_u64(capacity),
+        exposure_limit: U256::from_u64(capacity),
+        debit_limit: U256::from_u64(capacity),
     }
 }
 
@@ -143,7 +166,10 @@ fn input<'a>(
     PhloFamilyFundingInput {
         sources,
         outcomes,
-        total_exposure_limit,
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the exposure limit is a U256
+        // token amount; the helper keeps its u128 limit and widens it.
+        // total_exposure_limit,
+        total_exposure_limit: U256::from_u128(total_exposure_limit),
         canonical_resource_cursor: 0,
         canonical_fee_cursor: 0,
     }
@@ -207,16 +233,35 @@ fn complete_family_fits_exposure_when_independent_preferred_allocations_do_not()
         .unwrap()
         .unwrap();
     assert_eq!(selected.canonical_outcome_positions(), &[1, 0]);
-    assert_eq!(selected.source_holds(), &[0, 1, 1, 1, 1]);
-    assert_eq!(selected.total_held(), 4);
-    let resource_debits: Vec<Vec<u64>> = selected
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): holds, assignments and native
+    // amounts are U256 token amounts (D1), so the literal amounts widen.
+    // assert_eq!(selected.source_holds(), &[0, 1, 1, 1, 1]);
+    assert_eq!(
+        selected.source_holds(),
+        amounts(&[0, 1, 1, 1, 1]).as_slice()
+    );
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): token amounts are U256 (D1), so the
+    // literal amounts widen. It was: `assert_eq!(selected.total_held(), 4);`
+    assert_eq!(selected.total_held(), U256::from_u64(4));
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): assignments are U256 token amounts
+    // (D1), which have no `+`, so `amount_total` sums the resource debits.
+    // let resource_debits: Vec<Vec<u64>> = selected
+    //     .assignments()
+    //     .iter()
+    //     .map(|case| case.iter().map(|row| row[1..].iter().sum()).collect())
+    //     .collect();
+    // assert_eq!(resource_debits, vec![vec![0, 1, 1, 1, 0], vec![
+    //     0, 1, 1, 0, 0
+    // ]]);
+    let resource_debits: Vec<Vec<U256>> = selected
         .assignments()
         .iter()
-        .map(|case| case.iter().map(|row| row[1..].iter().sum()).collect())
+        .map(|case| case.iter().map(|row| amount_total(&row[1..])).collect())
         .collect();
-    assert_eq!(resource_debits, vec![vec![0, 1, 1, 1, 0], vec![
-        0, 1, 1, 0, 0
-    ]]);
+    assert_eq!(
+        resource_debits,
+        amount_rows(&[vec![0, 1, 1, 1, 0], vec![0, 1, 1, 0, 0]])
+    );
     let cases: Vec<_> = requirements
         .iter()
         .zip(selected.assignments())
@@ -226,20 +271,45 @@ fn complete_family_fits_exposure_when_independent_preferred_allocations_do_not()
             assignment,
         })
         .collect();
-    let checked = check_phlo_funding_family(&sources, &cases, 4, limits().funding).unwrap();
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): token amounts are U256 (D1), so the
+    // literal amounts widen. It was: `let checked = check_phlo_funding_family(&sources, &cases, 4,
+    // limits().funding).unwrap();`
+    let checked =
+        check_phlo_funding_family(&sources, &cases, U256::from_u64(4), limits().funding).unwrap();
     assert_eq!(checked.source_holds(), selected.source_holds());
     for (case, expected) in [(0, (3, 1, 0)), (1, (2, 1, 1))] {
         let native = checked.native_amounts(case).unwrap();
-        let actual = native
-            .iter()
-            .fold((0, 0, 0), |(acquisition, fee, refund), source| {
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): native amounts are U256 token
+        // amounts (D1), which have no `+`, so the BigInt oracle (`exact`) sums them.
+        // let actual = native
+        //     .iter()
+        //     .fold((0, 0, 0), |(acquisition, fee, refund), source| {
+        //         (
+        //             acquisition + source.acquisition(),
+        //             fee + source.fee(),
+        //             refund + source.refund(),
+        //         )
+        //     });
+        // assert_eq!(actual, expected);
+        let actual = native.iter().fold(
+            (BigInt::from(0), BigInt::from(0), BigInt::from(0)),
+            |(acquisition, fee, refund), source| {
                 (
-                    acquisition + source.acquisition(),
-                    fee + source.fee(),
-                    refund + source.refund(),
+                    acquisition + exact(source.acquisition()),
+                    fee + exact(source.fee()),
+                    refund + exact(source.refund()),
                 )
-            });
-        assert_eq!(actual, expected);
+            },
+        );
+        let (acquisition, fee, refund) = expected;
+        assert_eq!(
+            actual,
+            (
+                BigInt::from(acquisition),
+                BigInt::from(fee),
+                BigInt::from(refund)
+            )
+        );
     }
 }
 
@@ -291,12 +361,20 @@ fn canonical_outcome_priority_couples_payers_despite_a_complete_later_projection
         },
     ];
     for second_payer in 0..sources.len() {
-        let mut first_assignment = vec![vec![0; 2]; sources.len()];
-        let mut second_assignment = vec![vec![0; 2]; sources.len()];
-        first_assignment[3][0] = 1;
-        first_assignment[if second_payer == 1 { 1 } else { 2 }][1] = 1;
-        second_assignment[2][0] = 1;
-        second_assignment[second_payer][1] = 1;
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): assignments are U256 token
+        // amounts (D1).
+        // let mut first_assignment = vec![vec![0; 2]; sources.len()];
+        // let mut second_assignment = vec![vec![0; 2]; sources.len()];
+        // first_assignment[3][0] = 1;
+        // first_assignment[if second_payer == 1 { 1 } else { 2 }][1] = 1;
+        // second_assignment[2][0] = 1;
+        // second_assignment[second_payer][1] = 1;
+        let mut first_assignment = vec![vec![U256::ZERO; 2]; sources.len()];
+        let mut second_assignment = vec![vec![U256::ZERO; 2]; sources.len()];
+        first_assignment[3][0] = U256::ONE;
+        first_assignment[if second_payer == 1 { 1 } else { 2 }][1] = U256::ONE;
+        second_assignment[2][0] = U256::ONE;
+        second_assignment[second_payer][1] = U256::ONE;
         let cases = [
             PhloFundingCase {
                 obligations: &first,
@@ -309,29 +387,50 @@ fn canonical_outcome_priority_couples_payers_despite_a_complete_later_projection
                 assignment: &second_assignment,
             },
         ];
-        assert!(check_phlo_funding_family(&sources, &cases, 3, limits().funding).is_ok());
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): token amounts are U256 (D1), so
+        // the literal amounts widen. It was: `assert!(check_phlo_funding_family(&sources, &cases,
+        // 3, limits().funding).is_ok());`
+        assert!(
+            check_phlo_funding_family(&sources, &cases, U256::from_u64(3), limits().funding)
+                .is_ok()
+        );
     }
     let standalone = [requirements[1]];
     let independently_selected =
         select_phlo_funding_family(input(&sources, &standalone, 3), limits())
             .unwrap()
             .unwrap();
-    assert_eq!(independently_selected.assignments()[0], vec![
-        vec![0, 1],
-        vec![0, 0],
-        vec![1, 0],
-        vec![0, 0]
-    ]);
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): holds, assignments and native
+    // amounts are U256 token amounts (D1), so the literal amounts widen.
+    // assert_eq!(independently_selected.assignments()[0], vec![
+    //     vec![0, 1],
+    //     vec![0, 0],
+    //     vec![1, 0],
+    //     vec![0, 0]
+    // ]);
+    assert_eq!(
+        independently_selected.assignments()[0],
+        amount_rows(&[vec![0, 1], vec![0, 0], vec![1, 0], vec![0, 0]])
+    );
     let selected = select_phlo_funding_family(input(&sources, &requirements, 3), limits())
         .unwrap()
         .unwrap();
     assert_eq!(selected.canonical_outcome_positions(), &[0, 1]);
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): holds, assignments and native
+    // amounts are U256 token amounts (D1), so the literal amounts widen.
+    // assert_eq!(selected.assignments(), &[
+    //     vec![vec![0, 0], vec![0, 1], vec![0, 0], vec![1, 0]],
+    //     vec![vec![0, 0], vec![0, 1], vec![1, 0], vec![0, 0]],
+    // ]);
+    // assert_eq!(selected.source_holds(), &[0, 1, 1, 1]);
     assert_eq!(selected.assignments(), &[
-        vec![vec![0, 0], vec![0, 1], vec![0, 0], vec![1, 0]],
-        vec![vec![0, 0], vec![0, 1], vec![1, 0], vec![0, 0]],
+        amount_rows(&[vec![0, 0], vec![0, 1], vec![0, 0], vec![1, 0]]),
+        amount_rows(&[vec![0, 0], vec![0, 1], vec![1, 0], vec![0, 0]]),
     ]);
-    assert_eq!(selected.source_holds(), &[0, 1, 1, 1]);
-    assert_eq!(selected.total_held(), 3);
+    assert_eq!(selected.source_holds(), amounts(&[0, 1, 1, 1]).as_slice());
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): token amounts are U256 (D1), so the
+    // literal amounts widen. It was: `assert_eq!(selected.total_held(), 3);`
+    assert_eq!(selected.total_held(), U256::from_u64(3));
     let cases: Vec<_> = requirements
         .iter()
         .zip(selected.assignments())
@@ -341,22 +440,54 @@ fn canonical_outcome_priority_couples_payers_despite_a_complete_later_projection
             assignment,
         })
         .collect();
-    let checked = check_phlo_funding_family(&sources, &cases, 3, limits().funding).unwrap();
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): token amounts are U256 (D1), so the
+    // literal amounts widen. It was: `let checked = check_phlo_funding_family(&sources, &cases, 3,
+    // limits().funding).unwrap();`
+    let checked =
+        check_phlo_funding_family(&sources, &cases, U256::from_u64(3), limits().funding).unwrap();
     for case in 0..2 {
         let native = checked.native_amounts(case).unwrap();
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): holds, assignments and native
+        // amounts are U256 token amounts (D1), so the literal amounts widen.
+        // assert_eq!(
+        //     native
+        //         .iter()
+        //         .map(|amount| amount.acquisition())
+        //         .collect::<Vec<_>>(),
+        //     vec![0, 1, 0, 0]
+        // );
+        // assert_eq!(
+        //     native.iter().map(|amount| amount.fee()).collect::<Vec<_>>(),
+        //     if case == 0 {
+        //         vec![0, 0, 0, 1]
+        //     } else {
+        //         vec![0, 0, 1, 0]
+        //     }
+        // );
+        // assert_eq!(
+        //     native
+        //         .iter()
+        //         .map(|amount| amount.refund())
+        //         .collect::<Vec<_>>(),
+        //     if case == 0 {
+        //         vec![0, 0, 1, 0]
+        //     } else {
+        //         vec![0, 0, 0, 1]
+        //     }
+        // );
         assert_eq!(
             native
                 .iter()
                 .map(|amount| amount.acquisition())
                 .collect::<Vec<_>>(),
-            vec![0, 1, 0, 0]
+            amounts(&[0, 1, 0, 0])
         );
         assert_eq!(
             native.iter().map(|amount| amount.fee()).collect::<Vec<_>>(),
             if case == 0 {
-                vec![0, 0, 0, 1]
+                amounts(&[0, 0, 0, 1])
             } else {
-                vec![0, 0, 1, 0]
+                amounts(&[0, 0, 1, 0])
             }
         );
         assert_eq!(
@@ -365,9 +496,9 @@ fn canonical_outcome_priority_couples_payers_despite_a_complete_later_projection
                 .map(|amount| amount.refund())
                 .collect::<Vec<_>>(),
             if case == 0 {
-                vec![0, 0, 1, 0]
+                amounts(&[0, 0, 1, 0])
             } else {
-                vec![0, 0, 0, 1]
+                amounts(&[0, 0, 0, 1])
             }
         );
     }
@@ -399,7 +530,9 @@ fn family_coupling_changes_the_first_resource_draws_from_the_standalone_cursor_b
         .select_funding(
             PhloObligationFundingInput {
                 source_keys: &[b"A", b"B", b"C"],
-                capacities: &[3, 3, 3],
+                // Changed by the dev merge of 2026-11-18 (DR-138 item 22): token amounts are U256
+                // (D1), so the literal amounts widen. It was: `capacities: &[3, 3, 3],`
+                capacities: &amounts(&[3, 3, 3]),
                 eligible: &first_edges,
                 canonical_resource_cursor: 0,
                 canonical_fee_cursor: 0,
@@ -415,17 +548,31 @@ fn family_coupling_changes_the_first_resource_draws_from_the_standalone_cursor_b
         )
         .unwrap()
         .unwrap();
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): assignments are U256 token amounts
+    // (D1), which have no `+`, so `amount_total` sums the resource debits.
+    // assert_eq!(
+    //     standalone
+    //         .assignment()
+    //         .iter()
+    //         .map(|row| row[1..].iter().sum::<u64>())
+    //         .collect::<Vec<_>>(),
+    //     vec![1, 1, 0]
+    // );
     assert_eq!(
         standalone
             .assignment()
             .iter()
-            .map(|row| row[1..].iter().sum::<u64>())
+            .map(|row| amount_total(&row[1..]))
             .collect::<Vec<_>>(),
-        vec![1, 1, 0]
+        amounts(&[1, 1, 0])
     );
     assert_eq!(standalone.resource_next_cursor(), Some(2));
-    let first_concentrated = [vec![1, 2], vec![0, 0], vec![0, 0]];
-    let second_concentrated = [vec![0, 3], vec![1, 0], vec![0, 0]];
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): assignments are U256 token amounts
+    // (D1); amount_rows widens the u64 rows.
+    // let first_concentrated = [vec![1, 2], vec![0, 0], vec![0, 0]];
+    // let second_concentrated = [vec![0, 3], vec![1, 0], vec![0, 0]];
+    let first_concentrated = amount_rows(&[vec![1, 2], vec![0, 0], vec![0, 0]]);
+    let second_concentrated = amount_rows(&[vec![0, 3], vec![1, 0], vec![0, 0]]);
     let marginal_witness = [
         PhloFundingCase {
             obligations: &first,
@@ -439,10 +586,22 @@ fn family_coupling_changes_the_first_resource_draws_from_the_standalone_cursor_b
         },
     ];
     assert_eq!(
-        check_phlo_funding_family(&sources, &marginal_witness, 4, limits().funding)
-            .unwrap()
-            .source_holds(),
-        &[3, 1, 0]
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): token amounts are U256 (D1), so
+        // the literal amounts widen. It was: `check_phlo_funding_family(&sources,
+        // &marginal_witness, 4, limits().funding)`
+        check_phlo_funding_family(
+            &sources,
+            &marginal_witness,
+            U256::from_u64(4),
+            limits().funding
+        )
+        .unwrap()
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): holds, assignments and native
+        // amounts are U256 token amounts (D1), so the literal amounts widen.
+        // .source_holds(),
+        // &[3, 1, 0]
+        .source_holds(),
+        amounts(&[3, 1, 0]).as_slice()
     );
     let requirements = [
         PhloFundingRequirement {
@@ -458,8 +617,13 @@ fn family_coupling_changes_the_first_resource_draws_from_the_standalone_cursor_b
         .unwrap()
         .unwrap();
     assert_eq!(selected.canonical_outcome_positions(), &[0, 1]);
-    assert_eq!(selected.source_holds(), &[1, 2, 1]);
-    assert_eq!(selected.total_held(), 4);
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): holds, assignments and native
+    // amounts are U256 token amounts (D1), so the literal amounts widen.
+    // assert_eq!(selected.source_holds(), &[1, 2, 1]);
+    assert_eq!(selected.source_holds(), amounts(&[1, 2, 1]).as_slice());
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): token amounts are U256 (D1), so the
+    // literal amounts widen. It was: `assert_eq!(selected.total_held(), 4);`
+    assert_eq!(selected.total_held(), U256::from_u64(4));
     assert!(!selected.cursor_transitions()[0].resource_unrestricted());
     assert_eq!(
         selected.cursor_transitions()[0].resource_next_cursor(),
@@ -478,25 +642,51 @@ fn family_coupling_changes_the_first_resource_draws_from_the_standalone_cursor_b
     assert_eq!(selected.cursor_transitions()[1].possible_fee_payers(), &[
         false, true, false
     ]);
-    let resource_debits: Vec<Vec<u64>> = selected
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): assignments are U256 token amounts
+    // (D1), which have no `+`, so `amount_total` sums the resource debits.
+    // let resource_debits: Vec<Vec<u64>> = selected
+    //     .assignments()
+    //     .iter()
+    //     .map(|assignment| assignment.iter().map(|row| row[1..].iter().sum()).collect())
+    //     .collect();
+    // assert_eq!(resource_debits, vec![vec![0, 1, 1], vec![1, 1, 1]]);
+    let resource_debits: Vec<Vec<U256>> = selected
         .assignments()
         .iter()
-        .map(|assignment| assignment.iter().map(|row| row[1..].iter().sum()).collect())
+        .map(|assignment| {
+            assignment
+                .iter()
+                .map(|row| amount_total(&row[1..]))
+                .collect()
+        })
         .collect();
-    assert_eq!(resource_debits, vec![vec![0, 1, 1], vec![1, 1, 1]]);
+    assert_eq!(
+        resource_debits,
+        amount_rows(&[vec![0, 1, 1], vec![1, 1, 1]])
+    );
     assert_eq!(
         selected.assignments()[0]
             .iter()
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): holds, assignments and native
+        // amounts are U256 token amounts (D1), so the literal amounts widen.
+        //     .map(|row| row[0])
+        //     .collect::<Vec<_>>(),
+        // vec![1, 0, 0]
             .map(|row| row[0])
             .collect::<Vec<_>>(),
-        vec![1, 0, 0]
+        amounts(&[1, 0, 0])
     );
     assert_eq!(
         selected.assignments()[1]
             .iter()
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): holds, assignments and native
+        // amounts are U256 token amounts (D1), so the literal amounts widen.
+        //     .map(|row| row[0])
+        //     .collect::<Vec<_>>(),
+        // vec![0, 1, 0]
             .map(|row| row[0])
             .collect::<Vec<_>>(),
-        vec![0, 1, 0]
+        amounts(&[0, 1, 0])
     );
     let cases: Vec<_> = requirements
         .iter()
@@ -507,24 +697,38 @@ fn family_coupling_changes_the_first_resource_draws_from_the_standalone_cursor_b
             assignment,
         })
         .collect();
-    let checked = check_phlo_funding_family(&sources, &cases, 4, limits().funding).unwrap();
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): token amounts are U256 (D1), so the
+    // literal amounts widen. It was: `let checked = check_phlo_funding_family(&sources, &cases, 4,
+    // limits().funding).unwrap();`
+    let checked =
+        check_phlo_funding_family(&sources, &cases, U256::from_u64(4), limits().funding).unwrap();
     assert_eq!(
         checked
             .native_amounts(0)
             .unwrap()
             .iter()
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): holds, assignments and native
+        // amounts are U256 token amounts (D1), so the literal amounts widen.
+        //     .map(|amount| amount.refund())
+        //     .collect::<Vec<_>>(),
+        // vec![0, 1, 0]
             .map(|amount| amount.refund())
             .collect::<Vec<_>>(),
-        vec![0, 1, 0]
+        amounts(&[0, 1, 0])
     );
     assert_eq!(
         checked
             .native_amounts(1)
             .unwrap()
             .iter()
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): holds, assignments and native
+        // amounts are U256 token amounts (D1), so the literal amounts widen.
+        //     .map(|amount| amount.refund())
+        //     .collect::<Vec<_>>(),
+        // vec![0, 0, 0]
             .map(|amount| amount.refund())
             .collect::<Vec<_>>(),
-        vec![0, 0, 0]
+        amounts(&[0, 0, 0])
     );
 }
 
@@ -547,10 +751,15 @@ fn duplicate_occurrences_and_duplicate_outcomes_are_retained_without_duplicate_h
     let three = select_phlo_funding_family(input(&sources, &repeated, 4), limits())
         .unwrap()
         .unwrap();
-    assert_eq!(one.assignments(), &[vec![vec![1, 3]]]);
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): holds, assignments and native
+    // amounts are U256 token amounts (D1), so the literal amounts widen.
+    // assert_eq!(one.assignments(), &[vec![vec![1, 3]]]);
+    assert_eq!(one.assignments(), &[amount_rows(&[vec![1, 3]])]);
     assert_eq!(three.assignments(), &vec![one.assignments()[0].clone(); 3]);
     assert_eq!(three.source_holds(), one.source_holds());
-    assert_eq!(three.total_held(), 4);
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): token amounts are U256 (D1), so the
+    // literal amounts widen. It was: `assert_eq!(three.total_held(), 4);`
+    assert_eq!(three.total_held(), U256::from_u64(4));
     assert_eq!(three.cursor_transitions(), &vec![
         one.cursor_transitions()[0]
             .clone();
@@ -647,12 +856,20 @@ fn fee_only_and_nonbillable_outcomes_have_exact_separate_charges() {
     let selected = select_phlo_funding_family(input(&sources, &requirements, 1), limits())
         .unwrap()
         .unwrap();
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): holds, assignments and native
+    // amounts are U256 token amounts (D1), so the literal amounts widen.
+    // assert_eq!(selected.assignments(), &[
+    //     vec![vec![0], vec![1]],
+    //     vec![vec![0, 0], vec![0, 0]],
+    //     vec![vec![0, 0], vec![0, 0]]
+    // ]);
+    // assert_eq!(selected.source_holds(), &[0, 1]);
     assert_eq!(selected.assignments(), &[
-        vec![vec![0], vec![1]],
-        vec![vec![0, 0], vec![0, 0]],
-        vec![vec![0, 0], vec![0, 0]]
+        amount_rows(&[vec![0], vec![1]]),
+        amount_rows(&[vec![0, 0], vec![0, 0]]),
+        amount_rows(&[vec![0, 0], vec![0, 0]])
     ]);
-    assert_eq!(selected.source_holds(), &[0, 1]);
+    assert_eq!(selected.source_holds(), amounts(&[0, 1]).as_slice());
     let success_transition = &selected.cursor_transitions()[0];
     assert!(success_transition.resource_unrestricted());
     assert_eq!(success_transition.resource_next_cursor(), None);
@@ -773,11 +990,15 @@ fn exposure_and_debit_caps_apply_to_resource_plus_fee_not_resources_alone() {
     }];
     for source in [
         PhloFundingSource {
-            debit_limit: 2,
+            // Changed by the dev merge of 2026-11-18 (DR-138 item 22): token amounts are U256 (D1),
+            // so the literal amounts widen. It was: `debit_limit: 2,`
+            debit_limit: U256::from_u64(2),
             ..source(b"A", 3)
         },
         PhloFundingSource {
-            exposure_limit: 2,
+            // Changed by the dev merge of 2026-11-18 (DR-138 item 22): token amounts are U256 (D1),
+            // so the literal amounts widen. It was: `exposure_limit: 2,`
+            exposure_limit: U256::from_u64(2),
             ..source(b"A", 3)
         },
     ] {
@@ -792,8 +1013,12 @@ fn exposure_and_debit_caps_apply_to_resource_plus_fee_not_resources_alone() {
         select_phlo_funding_family(input(&sources, &requirements, 3), limits())
             .unwrap()
             .unwrap()
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): holds, assignments and native
+        // amounts are U256 token amounts (D1), so the literal amounts widen.
+        //     .source_holds(),
+        // &[3]
             .source_holds(),
-        &[3]
+        &[U256::from_u64(3)]
     );
 }
 
@@ -873,9 +1098,17 @@ fn funding_supports_more_than_two_wallets_without_fixed_width_identity_masks() {
         .unwrap()
         .unwrap();
     assert_eq!(selected.source_holds().len(), 129);
-    assert_eq!(&selected.source_holds()[..128], &[0; 128]);
-    assert_eq!(selected.source_holds()[128], 2);
-    assert_eq!(selected.assignments()[0][128], vec![1, 1]);
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): holds, assignments and native
+    // amounts are U256 token amounts (D1), so the literal amounts widen.
+    // assert_eq!(&selected.source_holds()[..128], &[0; 128]);
+    assert_eq!(&selected.source_holds()[..128], &[U256::ZERO; 128]);
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): token amounts are U256 (D1), so the
+    // literal amounts widen. It was: `assert_eq!(selected.source_holds()[128], 2);`
+    assert_eq!(selected.source_holds()[128], U256::from_u64(2));
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): holds, assignments and native
+    // amounts are U256 token amounts (D1), so the literal amounts widen.
+    // assert_eq!(selected.assignments()[0][128], vec![1, 1]);
+    assert_eq!(selected.assignments()[0][128], vec![U256::ONE; 2]);
 }
 
 #[test]
@@ -952,7 +1185,12 @@ fn recomputation_accepts_only_the_canonical_complete_family_and_exact_holds() {
     let selected = select_phlo_funding_family(funding_input, limits())
         .unwrap()
         .unwrap();
-    assert_eq!(selected.assignments(), &[vec![vec![1, 1], vec![0, 0]]]);
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): holds, assignments and native
+    // amounts are U256 token amounts (D1), so the literal amounts widen.
+    // assert_eq!(selected.assignments(), &[vec![vec![1, 1], vec![0, 0]]]);
+    assert_eq!(selected.assignments(), &[amount_rows(&[vec![1, 1], vec![
+        0, 0
+    ]])]);
     assert!(verify_phlo_funding_family(
         funding_input,
         PhloFamilyFundingProposal {
@@ -966,19 +1204,31 @@ fn recomputation_accepts_only_the_canonical_complete_family_and_exact_holds() {
         funding_input,
         PhloFamilyFundingProposal {
             assignments: selected.assignments(),
-            source_holds: &[2, 1],
+            // Changed by the dev merge of 2026-11-18 (DR-138 item 22): token amounts are U256 (D1),
+            // so the literal amounts widen. It was: `source_holds: &[2, 1],`
+            source_holds: &[U256::from_u64(2), U256::ONE],
         },
         limits()
     )
     .unwrap());
-    let alternative = [vec![vec![0, 0], vec![1, 1]]];
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): holds, assignments and native
+    // amounts are U256 token amounts (D1), so the literal amounts widen.
+    // let alternative = [vec![vec![0, 0], vec![1, 1]]];
+    let alternative = [amount_rows(&[vec![0, 0], vec![1, 1]])];
     let cases = [PhloFundingCase {
         obligations: &bill,
         eligible: &edges,
         assignment: &alternative[0],
     }];
-    let checked = check_phlo_funding_family(&sources, &cases, 4, limits().funding).unwrap();
-    assert_eq!(checked.source_holds(), &[0, 2]);
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): token amounts are U256 (D1), so the
+    // literal amounts widen. It was: `let checked = check_phlo_funding_family(&sources, &cases, 4,
+    // limits().funding).unwrap();`
+    let checked =
+        check_phlo_funding_family(&sources, &cases, U256::from_u64(4), limits().funding).unwrap();
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): holds, assignments and native
+    // amounts are U256 token amounts (D1), so the literal amounts widen.
+    // assert_eq!(checked.source_holds(), &[0, 2]);
+    assert_eq!(checked.source_holds(), amounts(&[0, 2]).as_slice());
     assert!(!verify_phlo_funding_family(
         funding_input,
         PhloFamilyFundingProposal {
@@ -1076,7 +1326,10 @@ proptest! {
             }
             let cases: Vec<_> = requirements.iter().zip(original.assignments()).map(|(requirement, assignment)|
                 PhloFundingCase { obligations: requirement.obligations, eligible: requirement.eligible, assignment }).collect();
-            prop_assert!(check_phlo_funding_family(&sources, &cases, exposure, limits().funding).is_ok());
+            // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the exposure limit is a U256
+            // token amount; the generated u128 sum widens.
+            // prop_assert!(check_phlo_funding_family(&sources, &cases, exposure, limits().funding).is_ok());
+            prop_assert!(check_phlo_funding_family(&sources, &cases, U256::from_u128(exposure), limits().funding).is_ok());
         }
     }
 }

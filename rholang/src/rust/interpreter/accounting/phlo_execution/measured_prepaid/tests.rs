@@ -1,4 +1,6 @@
 use proptest::prelude::*;
+// Added by the dev merge of 2026-11-18 (DR-138 item 22): dev's token amount.
+use shared::rust::u256::U256;
 
 use super::*;
 use crate::rust::interpreter::accounting::phlo_controls::{
@@ -248,17 +250,40 @@ proptest! {
             commitment: [1; 32],
             environment: PhloEnvironment { protocol_version: 6, network: b"test", shard: b"root", asset: b"REV", unit: b"phlo", decimal_scale: 8 },
             weights: &weights,
-            actual_price: price,
+            // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the price, the owner
+            // ceilings, the minimum price and the machine maximum are U256 token amounts (D1, C2);
+            // the generated u64 price widens. `retained_charge` returns a checked U256 charge,
+            // because the U256 sum is checked. It was: `actual_price: price,`
+            actual_price: U256::from_u64(price),
         };
         let schedules = [schedule];
-        let ceilings = [price];
-        let controls = check_phlo_controls(schedule.environment, 0, u64::MAX, SignedPhloControls {
-            limit: total, price_ceiling: price, required_owner_ceilings: &ceilings, permitted_schedules: &schedules,
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the price, the owner ceilings,
+        // the minimum price and the machine maximum are U256 token amounts (D1, C2); the generated
+        // u64 price widens. `retained_charge` returns a checked U256 charge, because the U256 sum
+        // is checked. It was: `let ceilings = [price];`
+        let ceilings = [U256::from_u64(price)];
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the price, the owner ceilings,
+        // the minimum price and the machine maximum are U256 token amounts (D1, C2); the generated
+        // u64 price widens. `retained_charge` returns a checked U256 charge, because the U256 sum
+        // is checked.
+        // let controls = check_phlo_controls(schedule.environment, 0, u64::MAX, SignedPhloControls {
+        //     limit: total, price_ceiling: price, required_owner_ceilings: &ceilings, permitted_schedules: &schedules,
+        // }, schedule, total).unwrap();
+        let controls = check_phlo_controls(schedule.environment, U256::ZERO, U256::MAX, SignedPhloControls {
+            limit: total, price_ceiling: U256::from_u64(price), required_owner_ceilings: &ceilings, permitted_schedules: &schedules,
         }, schedule, total).unwrap();
         let checked = check_counted_phlo_execution(controls, witness, limits()).unwrap();
         prop_assert_eq!(checked.usage(), total);
         prop_assert_eq!(checked.prepaid_usage(), prepaid);
         prop_assert_eq!(checked.fresh_usage(), total - prepaid);
-        prop_assert_eq!(checked.retained_charge(PhloOutcome::Accepted(&[])), 1 + (total - prepaid) * price);
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the price, the owner ceilings,
+        // the minimum price and the machine maximum are U256 token amounts (D1, C2); the generated
+        // u64 price widens. `retained_charge` returns a checked U256 charge, because the U256 sum
+        // is checked. It was: `prop_assert_eq!(checked.retained_charge(PhloOutcome::Accepted(&[])),
+        // 1 + (total - prepaid) * price);`
+        prop_assert_eq!(
+            checked.retained_charge(PhloOutcome::Accepted(&[])),
+            Ok(U256::from_u64(1 + (total - prepaid) * price))
+        );
     }
 }

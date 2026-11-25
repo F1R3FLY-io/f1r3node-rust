@@ -25,7 +25,7 @@ pub struct TransferInfoSerde {
     pub from_addr: String,
     #[serde(rename = "toAddr")]
     pub to_addr: String,
-    pub amount: i64,
+    pub amount: String,
     pub success: bool,
     #[serde(rename = "failReason")]
     pub fail_reason: String,
@@ -36,7 +36,7 @@ impl From<TransferInfo> for TransferInfoSerde {
         Self {
             from_addr: t.from_addr,
             to_addr: t.to_addr,
-            amount: t.amount,
+            amount: t.amount_raw,
             success: t.success,
             fail_reason: t.fail_reason,
         }
@@ -48,7 +48,7 @@ impl From<TransferInfoSerde> for TransferInfo {
         TransferInfo {
             from_addr: t.from_addr,
             to_addr: t.to_addr,
-            amount: t.amount,
+            amount_raw: t.amount,
             success: t.success,
             fail_reason: t.fail_reason,
         }
@@ -64,7 +64,7 @@ pub struct DeployInfoSerde {
     #[serde(rename = "sigAlgorithm")]
     pub sig_algorithm: String,
     #[serde(rename = "phloPrice")]
-    pub phlo_price: i64,
+    pub phlo_price: String,
     #[serde(rename = "phloLimit")]
     pub phlo_limit: i64,
     #[serde(rename = "validAfterBlockNumber")]
@@ -150,7 +150,7 @@ impl Default for DeployInfoSerde {
             timestamp: 0,
             sig: String::new(),
             sig_algorithm: String::new(),
-            phlo_price: 0,
+            phlo_price: (0).to_string(),
             phlo_limit: 0,
             valid_after_block_number: 0,
             cost: 0,
@@ -165,6 +165,8 @@ impl Default for DeployInfoSerde {
 /// Added by DR-134 (DR-70): one purse row of the settlement receipt of an
 /// offered deploy. The REV amounts are decimal strings, because they are
 /// 128-bit values.
+/// (DR-138 item 22 corrected this text: every amount is dev's token amount, up to
+/// 2^256 - 1, so the balance is a decimal string too.)
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 pub struct OfferedPurseReportSerde {
     #[serde(with = "base64_bytes")]
@@ -174,7 +176,10 @@ pub struct OfferedPurseReportSerde {
     #[serde(rename = "feeRev")]
     pub fee_rev: String,
     #[serde(rename = "postBalance")]
-    pub post_balance: u64,
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the balance is dev's token amount, a
+    // decimal string as in the proto (it was a u64).
+    // pub post_balance: u64,
+    pub post_balance: String,
 }
 
 /// Added by DR-134 (DR-70): the settlement receipt of an offered deploy.
@@ -189,7 +194,10 @@ pub struct OfferedSettlementReportSerde {
     #[serde(rename = "phloLimit")]
     pub phlo_limit: u64,
     #[serde(rename = "phloPrice")]
-    pub phlo_price: u64,
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the price is dev's token amount, a
+    // decimal string as in the proto (it was a u64).
+    // pub phlo_price: u64,
+    pub phlo_price: String,
     #[serde(rename = "feeRev")]
     pub fee_rev: String,
     #[serde(rename = "revSpent")]
@@ -323,7 +331,7 @@ mod tests {
         let deploy = DeployData {
             term: "Nil".into(),
             time_stamp: 1,
-            phlo_price: 1,
+            phlo_price: (1).into(),
             phlo_limit: 100_000,
             valid_after_block_number: 0,
             shard_id: "root".into(),
@@ -480,6 +488,23 @@ mod tests {
         let json = serde_json::to_vec(&deploy).unwrap();
         let restored: DeployInfoSerde = serde_json::from_slice(&json).unwrap();
         assert_eq!(restored.parameters, parameters);
+    }
+
+    #[test]
+    fn deploy_info_phlo_price_is_a_decimal_string() {
+        for price in [
+            "0".to_string(),
+            "1".to_string(),
+            ((1u64 << 53) + 1).to_string(),
+            u64::MAX.to_string(),
+            shared::rust::token_amount::TokenAmount::max().to_string(),
+        ] {
+            let mut info = deploy_info(Vec::new());
+            info.phlo_price = price.clone();
+            let deploy = DeployInfoSerde::try_from(info).unwrap();
+            let json = serde_json::to_value(&deploy).unwrap();
+            assert_eq!(json["phloPrice"], price);
+        }
     }
 
     #[test]

@@ -3,8 +3,12 @@ use super::*;
 
 #[derive(Clone, Copy, Debug)]
 pub struct FundingFeeProposal<'a> {
-    pub resource_assignment: &'a [Vec<u64>],
-    pub fee_debits: &'a [u64],
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the resource assignment cells and
+    // the fee debits are U256 token amounts (D1).
+    // pub resource_assignment: &'a [Vec<u64>],
+    // pub fee_debits: &'a [u64],
+    pub resource_assignment: &'a [Vec<U256>],
+    pub fee_debits: &'a [U256],
     pub resource_next_cursor: Option<usize>,
     pub fee_next_cursor: usize,
 }

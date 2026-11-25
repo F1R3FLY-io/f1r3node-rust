@@ -1,5 +1,12 @@
-use std::num::NonZeroUsize;
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the midpoint helpers divide by the
+// nonzero two.
+// use std::num::NonZeroUsize;
+use std::num::{NonZeroU64, NonZeroUsize};
 
+// Added by the dev merge of 2026-11-18 (DR-138 item 22): the verified funding kernels name
+// dev's token amount through this module, so their Verus entry crates can supply the same
+// type from the U256 core.
+use shared::rust::u256::U256;
 use thiserror::Error;
 
 mod cohort;
@@ -104,7 +111,10 @@ pub use funding_witness::{
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MonetaryAllocation {
-    pub debits: Vec<u64>,
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the debits of an allocation are U256
+    // token amounts (D1).
+    // pub debits: Vec<u64>,
+    pub debits: Vec<U256>,
     pub next_cursor: usize,
 }
 
@@ -122,17 +132,49 @@ pub enum MonetaryAllocationError {
     Overflow,
 }
 
-fn capped_sum(capacities: &[u64], level: u64) -> Result<u128, MonetaryAllocationError> {
-    capacities.iter().try_fold(0_u128, |total, capacity| {
-        total
-            .checked_add(u128::from((*capacity).min(level)))
-            .ok_or(MonetaryAllocationError::Overflow)
+// Added by the dev merge of 2026-11-18 (DR-138 item 22): checked U256 helpers of the solver. A
+// sum of nonnegative terms that overflows exceeds every bound that is at most U256::MAX, so a
+// comparison of `checked_amount_sum` with such a bound is exact. The midpoints return None only
+// when `low > high`.
+const TWO: NonZeroU64 = NonZeroU64::new(2).expect("two is nonzero");
+
+fn checked_amount_sum(values: &[U256]) -> Option<U256> {
+    values
+        .iter()
+        .try_fold(U256::ZERO, |total, value| total.checked_add(*value))
+}
+
+fn floor_midpoint(low: U256, high: U256) -> Option<U256> {
+    low.checked_add(high.checked_sub(low)?.div_rem_u64(TWO).0)
+}
+
+fn ceil_midpoint(low: U256, high: U256) -> Option<U256> {
+    high.checked_sub(high.checked_sub(low)?.div_rem_u64(TWO).0)
+}
+
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the capacities and the level are U256
+// token amounts (D1). The sum is a checked U256 sum, and None means that the exact sum exceeds
+// U256::MAX. The u128 sum of u64 terms could not overflow, so its Overflow error could not occur.
+// fn capped_sum(capacities: &[u64], level: u64) -> Result<u128, MonetaryAllocationError> {
+//     capacities.iter().try_fold(0_u128, |total, capacity| {
+//         total
+//             .checked_add(u128::from((*capacity).min(level)))
+//             .ok_or(MonetaryAllocationError::Overflow)
+//     })
+// }
+fn capped_sum(capacities: &[U256], level: U256) -> Option<U256> {
+    capacities.iter().try_fold(U256::ZERO, |total, capacity| {
+        total.checked_add((*capacity).min(level))
     })
 }
 
 pub fn allocate_capped_max_min(
-    capacities: &[u64],
-    obligation: u64,
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the capacities and the obligation
+    // are U256 token amounts (D1).
+    // capacities: &[u64],
+    // obligation: u64,
+    capacities: &[U256],
+    obligation: U256,
     cursor: usize,
     payer_cap: NonZeroUsize,
 ) -> Result<MonetaryAllocation, MonetaryAllocationError> {
@@ -146,19 +188,39 @@ pub fn allocate_capped_max_min(
     if cursor >= count {
         return Err(MonetaryAllocationError::InvalidCursor);
     }
-    let target = u128::from(obligation);
-    if capped_sum(capacities, obligation)? < target {
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the search runs on U256 token
+    // amounts (D1). A capped sum that is None exceeds U256::MAX, so it exceeds the obligation. The
+    // midpoint and the decrement are checked; their guards (lower < upper, and middle > lower) make
+    // the checks unreachable. The search takes at most bit_length(obligation) <= 256 iterations.
+    // let target = u128::from(obligation);
+    // if capped_sum(capacities, obligation)? < target {
+    //     return Err(MonetaryAllocationError::InsufficientCapacity);
+    // }
+    //
+    // let mut lower = 0_u64;
+    // let mut upper = obligation;
+    // while lower < upper {
+    //     let middle = lower + (upper - lower).div_ceil(2);
+    //     if capped_sum(capacities, middle)? <= target {
+    //         lower = middle;
+    //     } else {
+    //         upper = middle - 1;
+    //     }
+    // }
+    if capped_sum(capacities, obligation).is_some_and(|sum| sum < obligation) {
         return Err(MonetaryAllocationError::InsufficientCapacity);
     }
 
-    let mut lower = 0_u64;
+    let mut lower = U256::ZERO;
     let mut upper = obligation;
     while lower < upper {
-        let middle = lower + (upper - lower).div_ceil(2);
-        if capped_sum(capacities, middle)? <= target {
+        let middle = ceil_midpoint(lower, upper).ok_or(MonetaryAllocationError::Overflow)?;
+        if capped_sum(capacities, middle).is_some_and(|sum| sum <= obligation) {
             lower = middle;
         } else {
-            upper = middle - 1;
+            upper = middle
+                .checked_sub(U256::ONE)
+                .ok_or(MonetaryAllocationError::Overflow)?;
         }
     }
 
@@ -166,24 +228,45 @@ pub fn allocate_capped_max_min(
         .iter()
         .map(|capacity| (*capacity).min(lower))
         .collect();
-    let mut residual = target - capped_sum(capacities, lower)?;
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the residual is a checked U256
+    // difference (D1). The capped sum at `lower` is at most the obligation, so the check is
+    // unreachable.
+    // let mut residual = target - capped_sum(capacities, lower)?;
+    let mut residual = capped_sum(capacities, lower)
+        .and_then(|sum| obligation.checked_sub(sum))
+        .ok_or(MonetaryAllocationError::Overflow)?;
     let mut next_cursor = cursor;
     let mut payer = cursor;
     for _ in 0..count {
-        if residual == 0 {
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the residual is a U256 token
+        // amount (D1).
+        // if residual == 0 {
+        if residual.is_zero() {
             break;
         }
         let following = if payer == count - 1 { 0 } else { payer + 1 };
         if capacities[payer] > lower {
+            // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the debit and the residual
+            // are U256 token amounts (D1). The decrement is checked; its guard (residual is not
+            // zero) makes the check unreachable.
+            // debits[payer] = debits[payer]
+            //     .checked_add(1)
+            //     .ok_or(MonetaryAllocationError::Overflow)?;
+            // residual -= 1;
             debits[payer] = debits[payer]
-                .checked_add(1)
+                .checked_add(U256::ONE)
                 .ok_or(MonetaryAllocationError::Overflow)?;
-            residual -= 1;
+            residual = residual
+                .checked_sub(U256::ONE)
+                .ok_or(MonetaryAllocationError::Overflow)?;
             next_cursor = following;
         }
         payer = following;
     }
-    if residual != 0 {
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the residual is a U256 token amount
+    // (D1).
+    // if residual != 0 {
+    if !residual.is_zero() {
         return Err(MonetaryAllocationError::InsufficientCapacity);
     }
     Ok(MonetaryAllocation {

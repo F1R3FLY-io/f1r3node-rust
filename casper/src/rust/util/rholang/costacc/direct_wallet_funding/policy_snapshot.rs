@@ -12,6 +12,7 @@ use rholang::rust::interpreter::accounting::phlo_execution::{
     PhloFamilyCursorSnapshot, PhloFamilyFundingLimits, PhloFundingIntentView,
     PhloPolicyCaptureError, PhloScopedCursorSnapshot, SignedPhloConsentLimits,
 };
+use shared::rust::u256::U256;
 
 use super::*;
 use crate::rust::casper::CasperShardConf;
@@ -78,8 +79,13 @@ fn check_adopted_chain_context(
     controls: CheckedPhloControls<'_>,
     shard: &CasperShardConf,
 ) -> Result<(), DirectWalletPolicySnapshotError> {
-    let minimum = u64::try_from(shard.min_phlo_price)
-        .map_err(|_| DirectWalletPolicySnapshotError::InvalidChainContext)?;
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the minimum price is dev's
+    // `TokenAmount`, held as a U256 token amount with no conversion, so every minimum of dev's
+    // range is compared and none is refused as an invalid chain context (C7). The pre-merge code
+    // was:
+    // let minimum = u64::try_from(shard.min_phlo_price)
+    //     .map_err(|_| DirectWalletPolicySnapshotError::InvalidChainContext)?;
+    let minimum = U256::from(shard.min_phlo_price.clone());
     let version = u64::try_from(shard.casper_version)
         .map_err(|_| DirectWalletPolicySnapshotError::InvalidChainContext)?;
     if shard.shard_name.is_empty() {
@@ -98,12 +104,21 @@ fn check_adopted_chain_context(
     Ok(())
 }
 
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the genesis minimum is a U256 token
+// amount. It was:
+// fn check_genesis_minimum(
+//     genesis_minimum: u64,
 fn check_genesis_minimum(
-    genesis_minimum: u64,
+    genesis_minimum: U256,
     adopted: &CasperShardConf,
 ) -> Result<(), DirectWalletPolicySnapshotError> {
-    let minimum = u64::try_from(adopted.min_phlo_price)
-        .map_err(|_| DirectWalletPolicySnapshotError::InvalidChainContext)?;
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the minimum price is dev's
+    // `TokenAmount`, held as a U256 token amount with no conversion, so every minimum of dev's
+    // range is compared and none is refused as an invalid chain context (C7). The pre-merge code
+    // was:
+    // let minimum = u64::try_from(adopted.min_phlo_price)
+    //     .map_err(|_| DirectWalletPolicySnapshotError::InvalidChainContext)?;
+    let minimum = U256::from(adopted.min_phlo_price.clone());
     if minimum != genesis_minimum {
         return Err(DirectWalletPolicySnapshotError::ChainMinimumMismatch);
     }
@@ -233,7 +248,10 @@ impl<'a, A> DirectWalletPolicySnapshot<'a, A> {
     /// Added by DR-134 (DR-65 item 5, design §8.4, option B): the settlement
     /// snapshot of a batch member. Each source capacity is capped by the later
     /// holds on its custody (`DirectWalletSnapshot::cap_by_later_holds`).
-    pub(crate) fn capped_by_later_holds(mut self, later: &BTreeMap<[u8; 32], u128>) -> Self {
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the later holds are U256 token
+    // amounts (C7). It was:
+    // pub(crate) fn capped_by_later_holds(mut self, later: &BTreeMap<[u8; 32], u128>) -> Self {
+    pub(crate) fn capped_by_later_holds(mut self, later: &BTreeMap<[u8; 32], U256>) -> Self {
         self.wallets.cap_by_later_holds(later);
         self
     }

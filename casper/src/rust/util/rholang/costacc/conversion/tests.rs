@@ -43,29 +43,48 @@ fn quote_bytes(id: u8, use_policy: PhloQuoteUseV2) -> Vec<u8> {
     .unwrap()
 }
 
-fn intent<'a>(bytes: &'a [u8]) -> PhloFundingIntentV2<'a> {
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the intent is the V3 intent (it was V2),
+// and its price ceiling, owner ceilings, exposure, source caps and four conversion caps are U256
+// token amounts of the same literals. The quote evidence keeps its u128 caps.
+fn intent<'a>(bytes: &'a [u8]) -> PhloFundingIntentV3<'a> {
     let source_limits = PhloSourceLimits {
         wire: limits(),
         resource_permissions: 0,
         authority_nodes: 0,
     };
-    PhloFundingIntentV2 {
+    PhloFundingIntentV3 {
         base: PhloFundingIntentV1 {
             controls: PhloControlsV1 {
                 limit: 10,
-                price_ceiling: 2,
-                required_owner_ceilings: vec![2],
+                price_ceiling: U256::from_u64(2),
+                required_owner_ceilings: vec![U256::from_u64(2)],
                 permitted_schedules: vec![],
             },
             schedule_commitment: [7; 32],
-            total_exposure: 50,
+            total_exposure: U256::from_u64(50),
             sources: vec![
-                PhloSourcePolicyV1::new(b"purse-a", 50, 50, true, vec![], source_limits).unwrap(),
-                PhloSourcePolicyV1::new(b"purse-b", 50, 50, true, vec![], source_limits).unwrap(),
+                PhloSourcePolicyV1::new(
+                    b"purse-a",
+                    U256::from_u64(50),
+                    U256::from_u64(50),
+                    true,
+                    vec![],
+                    source_limits,
+                )
+                .unwrap(),
+                PhloSourcePolicyV1::new(
+                    b"purse-b",
+                    U256::from_u64(50),
+                    U256::from_u64(50),
+                    true,
+                    vec![],
+                    source_limits,
+                )
+                .unwrap(),
             ],
         },
         grant_uses: vec![],
-        conversion: PhloConversionCompositionV2::AtomicQuote {
+        conversion: PhloConversionCompositionV3::AtomicQuote {
             quote_commitment: quote_evidence_commitment(bytes),
             quote_evidence: bytes,
             output_source_index: 1,
@@ -73,10 +92,10 @@ fn intent<'a>(bytes: &'a [u8]) -> PhloFundingIntentV2<'a> {
             input_asset: b"INPUT",
             provider_custody: b"provider-purse",
             output_asset: b"REV",
-            max_input_debit: 20,
-            max_output_debit: 10,
-            input_hold_cap: 30,
-            provider_hold_cap: 15,
+            max_input_debit: U256::from_u64(20),
+            max_output_debit: U256::from_u64(10),
+            input_hold_cap: U256::from_u64(30),
+            provider_hold_cap: U256::from_u64(15),
         },
     }
 }
@@ -129,8 +148,10 @@ fn snapshots(
     )
 }
 
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the request reads the V3 intent
+// (it was V2).
 fn request<'a>(
-    intent: &'a PhloFundingIntentV2<'a>,
+    intent: &'a PhloFundingIntentV3<'a>,
     input: &'a RootedInputPermission,
     provider: &'a RootedQuoteEscrow,
     operation_id: u8,
@@ -282,11 +303,13 @@ fn same_quote_cannot_reopen_once_use_or_change_physical_source_identity() {
     );
 }
 
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the composition is the V3 one (it
+// was V2).
 #[test]
 fn separate_prior_requires_rooted_receipt_and_current_output_backing() {
     let bytes = quote_bytes(1, PhloQuoteUseV2::Once);
     let mut intent = intent(&bytes);
-    intent.conversion = PhloConversionCompositionV2::SeparatePrior {
+    intent.conversion = PhloConversionCompositionV3::SeparatePrior {
         accepted_trade: [9; 32],
         output_source_index: 1,
         output_asset: b"REV",

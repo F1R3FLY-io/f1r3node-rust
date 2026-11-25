@@ -11,6 +11,7 @@ use rholang::rust::interpreter::accounting::phlo_controls::{
     CheckedPhloControls, PhloScheduleBinding,
 };
 use rholang::rust::interpreter::accounting::phlo_execution::PhloFundingIntentView;
+use shared::rust::u256::U256;
 
 use crate::rust::casper::CasperShardConf;
 use crate::rust::errors::CasperError;
@@ -24,7 +25,10 @@ const GENESIS_POLICY_COMMITMENT_DOMAIN: &[u8] = b"f1r3node:genesis-resource-poli
 pub struct GenesisResourcePolicy {
     genesis_root: StateHash,
     record: PhloGenesisPolicy,
-    minimum_price: u64,
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the minimum price is a U256 token
+    // amount, the range of dev's consensus parameters (C6). It was:
+    // minimum_price: u64,
+    minimum_price: U256,
 }
 
 #[derive(Clone, Debug)]
@@ -288,15 +292,26 @@ impl GenesisResourcePolicy {
         }
         let genesis_root = approved_genesis.body.state.post_state_hash.clone();
         let record = manager.get_genesis_resource_policy(sealed_state).await?;
-        let (_, _, minimum) =
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): dev's consensus parameters are a
+        // struct, and the minimum price is dev's `TokenAmount`, held as a U256 token amount with no
+        // conversion, so every minimum of dev's range is read (C6, CE-3). The pre-merge code was:
+        // let (_, _, minimum) =
+        //     crate::rust::util::token_metadata_check::read_on_chain_consensus_parameters(
+        //         manager,
+        //         sealed_state,
+        //     )
+        //     .await?;
+        // let minimum_price = u64::try_from(minimum).map_err(|_| {
+        //     CasperError::RuntimeError("genesis phlo minimum must be nonnegative".to_string())
+        // })?;
+        let minimum_price = U256::from(
             crate::rust::util::token_metadata_check::read_on_chain_consensus_parameters(
                 manager,
                 sealed_state,
             )
-            .await?;
-        let minimum_price = u64::try_from(minimum).map_err(|_| {
-            CasperError::RuntimeError("genesis phlo minimum must be nonnegative".to_string())
-        })?;
+            .await?
+            .min_phlo_price,
+        );
         let (_, _, decimals) =
             crate::rust::util::token_metadata_check::read_on_chain_token_metadata(
                 manager,
@@ -333,14 +348,21 @@ impl GenesisResourcePolicy {
         )
     }
 
-    pub fn minimum_price(&self) -> u64 { self.minimum_price }
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the minimum price is a U256 token
+    // amount. It was:
+    // pub fn minimum_price(&self) -> u64 { self.minimum_price }
+    pub fn minimum_price(&self) -> U256 { self.minimum_price }
 
     pub fn adopt(self, adopted: &CasperShardConf) -> Result<AdoptedResourcePolicy, CasperError> {
         let schedule = self
             .record
             .schedule()
             .map_err(|error| CasperError::RuntimeError(error.to_string()))?;
-        if u64::try_from(adopted.min_phlo_price).ok() != Some(self.minimum_price)
+        // Changed by the dev merge of 2026-11-18 (DR-138, P-PRICE): the adopted
+        // minimum price is dev's `TokenAmount`, compared without a conversion.
+        // if u64::try_from(adopted.min_phlo_price).ok() != Some(self.minimum_price)
+        if adopted.min_phlo_price
+            != shared::rust::token_amount::TokenAmount::from(self.minimum_price)
             || u64::try_from(adopted.casper_version).ok() != Some(schedule.protocol_version)
             || adopted.shard_name.as_bytes() != schedule.shard
         {

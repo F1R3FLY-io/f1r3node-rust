@@ -121,7 +121,7 @@ impl DeployRuntime {
     pub async fn deploy_file_program<S: DeployService>(
         svc: &mut S,
         phlo_limit: i64,
-        phlo_price: i64,
+        phlo_price: shared::rust::token_amount::TokenAmount,
         valid_after_block: i64,
         private_key: &PrivateKey,
         file: &str,
@@ -164,9 +164,13 @@ impl DeployRuntime {
             let Ok(phlo_limit) = u64::try_from(phlo_limit) else {
                 return Err(vec!["The phlo limit must be nonnegative".to_string()]);
             };
-            let Ok(phlo_price) = u64::try_from(phlo_price) else {
-                return Err(vec!["The phlo price must be nonnegative".to_string()]);
-            };
+            // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the price is dev's
+            // `TokenAmount`, held as a U256 token amount with no conversion, so every price of
+            // dev's range is signed (C16). The pre-merge code was:
+            // let Ok(phlo_price) = u64::try_from(phlo_price) else {
+            //     return Err(vec!["The phlo price must be nonnegative".to_string()]);
+            // };
+            let phlo_price = shared::rust::u256::U256::from(phlo_price);
             let genesis_policy = match resource_policy {
                 Some(encoded) => {
                     let bytes = hex::decode(encoded)
@@ -194,6 +198,11 @@ impl DeployRuntime {
                 authority_presentations: Vec::new(),
                 parameters: Vec::new(),
             };
+            // Changed by the dev merge of 2026-11-18 (DR-138 item 22): dev checks
+            // `d.validate_amounts()` before it signs a body-only deploy: the limit is nonnegative
+            // and the limit times the price is a `TokenAmount`. The limit conversion above checks
+            // the first bound, and `owner_direct_offer` refuses a REV ceiling, the limit times the
+            // price plus the fixed fee, above 2^256-1 (D8), which implies the second.
             let signed =
                 match owner_direct_offer(private_key, body, phlo_limit, phlo_price, &schedule) {
                     Ok(signed) => signed,

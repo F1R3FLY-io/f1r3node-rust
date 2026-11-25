@@ -95,6 +95,17 @@ impl<A: Clone> Env<A> {
         }
     }
 
+    /// Push every `a` from `bindings` as if `put` had been called in order.
+    /// Avoids the per-step accumulator rewrap that a `fold(env.clone(), ..)`
+    /// pays for large match free-counts or long `new` lists.
+    pub fn extended<I: IntoIterator<Item = A>>(&self, bindings: I) -> Env<A> {
+        let mut out = self.clone();
+        for a in bindings {
+            out.push(a).expect("environment depth fits in i32");
+        }
+        out
+    }
+
     pub fn get(&self, k: &i32) -> Option<A> {
         let position = self
             .level()

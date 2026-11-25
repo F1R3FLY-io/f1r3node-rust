@@ -1,3 +1,4 @@
+use shared::rust::u256::U256;
 use thiserror::Error;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -69,6 +70,12 @@ impl PhloWireEncoder {
         self.append(&value.to_be_bytes(), &[])
     }
 
+    // Added by the dev merge of 2026-11-18 (DR-138 item 22): a token amount is a 32-byte
+    // big-endian word, the encoding of TokenAmount::to_wire.
+    pub fn u256(&mut self, value: U256) -> Result<(), PhloWireError> {
+        self.append(&value.to_be_bytes(), &[])
+    }
+
     pub fn bytes(&mut self, value: &[u8]) -> Result<(), PhloWireError> {
         if value.len() > self.limits.field_bytes {
             return Err(PhloWireError::LimitExceeded);
@@ -128,6 +135,10 @@ impl<'a> PhloWireDecoder<'a> {
     pub fn u64(&mut self) -> Result<u64, PhloWireError> { self.word().map(u64::from_be_bytes) }
 
     pub fn u128(&mut self) -> Result<u128, PhloWireError> { self.word().map(u128::from_be_bytes) }
+
+    // Added by the dev merge of 2026-11-18 (DR-138 item 22): reads a 32-byte big-endian token
+    // amount.
+    pub fn u256(&mut self) -> Result<U256, PhloWireError> { self.word().map(U256::from_be_bytes) }
 
     pub fn bytes(&mut self) -> Result<&'a [u8], PhloWireError> {
         let suffix = self.remaining();

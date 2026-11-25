@@ -28,9 +28,15 @@ use models::rust::cost_deploy_data::DeployData;
 use models::rust::cost_protocol_limits::offered_funded_v6_limits;
 use models::rust::native_wallet_receipt::{NativeWalletReceiptLimits, NativeWalletReceiptV1};
 use models::rust::phlo_controls::PhloControlsV1;
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the offered path decodes only the V3
+// intent (decision 2), whose names replaced the V2 names. It was:
+// use models::rust::phlo_intent::{
+//     PhloConversionCompositionV2, PhloFundingIntentV1, PhloFundingIntentV2,
+//     PhloFundingIntentV2Limits,
+// };
 use models::rust::phlo_intent::{
-    PhloConversionCompositionV2, PhloFundingIntentV1, PhloFundingIntentV2,
-    PhloFundingIntentV2Limits,
+    PhloConversionCompositionV3, PhloFundingIntentV1, PhloFundingIntentV3,
+    PhloFundingIntentV3Limits,
 };
 // Changed by DR-116 (gap G6): unused after the port to offered envelopes.
 // use models::rust::phlo_schedule::{PhloGenesisPolicy, PhloScheduleV1};
@@ -53,8 +59,16 @@ use rholang::rust::interpreter::util::vault_address::VaultAddress;
 use rspace_plus_plus::rspace::hashing::blake2b256_hash::Blake2b256Hash;
 use rspace_plus_plus::rspace::history::Either;
 use rspace_plus_plus::rspace::shared::in_mem_key_value_store::InMemoryKeyValueStore;
+// Added by the dev merge of 2026-11-18 (DR-138 item 22): the token amounts of the offers, the
+// receipts and the vault balances.
+use shared::rust::u256::U256;
 
 use crate::helper::block_util::resign_block;
+// Added by the dev merge of 2026-11-18 (DR-138): the cost-cursor signer search
+// moved to the shared helper module.
+use crate::helper::cursor_signers::{
+    offered_v6_genesis_with_signers, owner_cursor_buckets, searched_signer,
+};
 // Added by DR-116 (gap G6): the offer builder and the schedule moved to the
 // shared offered test module.
 use crate::helper::offered_deploy::{owner_direct_offer, selected_schedule};
@@ -96,7 +110,7 @@ fn offered_grpc_service(node: &TestNode) -> DeployGrpcServiceV1Impl {
         false,
         "test".to_string(),
         "root".to_string(),
-        1,
+        1.into(),
         "F1R3".to_string(),
         "F1R3".to_string(),
         8,
@@ -123,7 +137,7 @@ fn offered_web_api(node: &TestNode) -> WebApiImpl {
         false,
         "test".to_string(),
         "root".to_string(),
-        1,
+        1.into(),
         "F1R3".to_string(),
         "F1R3".to_string(),
         8,
@@ -149,6 +163,9 @@ fn signed_offer(
     signed_offer_at(owner_secret, owner_public, 1)
 }
 
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the offer signs a V3 intent (decision 2)
+// with U256 token amounts: the source caps, the ceilings, the exposure and the price are the U256
+// of the former literals 5_000_000, 2, 5_000_000 and 2.
 fn signed_offer_at(
     owner_secret: crypto::rust::private_key::PrivateKey,
     owner_public: &crypto::rust::public_key::PublicKey,
@@ -181,8 +198,8 @@ fn signed_offer_at(
         .collect();
     let source = PhloSourcePolicyV1::new(
         &payer.custody_key,
-        5_000_000,
-        5_000_000,
+        U256::from_u64(5_000_000),
+        U256::from_u64(5_000_000),
         true,
         permissions,
         PhloSourceLimits {
@@ -192,22 +209,22 @@ fn signed_offer_at(
         },
     )
     .unwrap();
-    let funding = PhloFundingIntentV2 {
+    let funding = PhloFundingIntentV3 {
         base: PhloFundingIntentV1 {
             controls: PhloControlsV1 {
                 limit: 2_000_000,
-                price_ceiling: 2,
-                required_owner_ceilings: vec![2],
+                price_ceiling: U256::from_u64(2),
+                required_owner_ceilings: vec![U256::from_u64(2)],
                 permitted_schedules: vec![schedule.clone()],
             },
             schedule_commitment: schedule.digest(PhloGenesisPolicy::LIMITS).unwrap(),
-            total_exposure: 5_000_000,
+            total_exposure: U256::from_u64(5_000_000),
             sources: vec![source],
         },
         grant_uses: Vec::new(),
-        conversion: PhloConversionCompositionV2::NoConversion,
+        conversion: PhloConversionCompositionV3::NoConversion,
     }
-    .encode(PhloFundingIntentV2Limits {
+    .encode(PhloFundingIntentV3Limits {
         wire: limits.funding.wire,
         base: limits.funding,
         grant_uses: limits.funding.wire.total_bytes / 8,
@@ -225,7 +242,8 @@ fn signed_offer_at(
         expiration_timestamp: None,
         authority_presentations: Vec::new(),
     };
-    let payload = OfferedFundedDeploy::new(body, funding, 2_000_000, 2, limits).unwrap();
+    let payload =
+        OfferedFundedDeploy::new(body, funding, 2_000_000, U256::from_u64(2), limits).unwrap();
     let signed =
         Cosigned::create_single_envelope(payload, Box::new(Secp256k1), owner_secret).unwrap();
     OfferedFundedDeploy::to_proto(&signed).unwrap()
@@ -349,9 +367,18 @@ async fn active_validator_rejects_a_block_with_a_body_only_deploy() {
         ),
         "unexpected status {status:?}"
     );
-    assert!(!nodes[1].casper.dag_contains(&forged.block_hash));
+    assert!(!nodes[1]
+        .casper
+        .dag_contains(&forged.block_hash)
+        .expect("the DAG lookup succeeds"));
 }
 
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the signed price and the receipt amounts
+// are U256 token amounts, compared with the U256 two (they were compared with 2); the tampered
+// receipt balance is a checked U256 sum (it was `+= 1`); the charge is a checked U256 product and
+// sum (it was a u128 product and sum); the observed balance converts to a U256 (it converted to a
+// u64); the public receipt shows the price as a decimal string (it was the u64, P-API). The V1
+// intent check expects the constructor to refuse the intent (see the note at the check).
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn offered_direct_rev_api_proposal_validator_replay_and_receipt() {
     let genesis = offered_v6_genesis(3).await;
@@ -377,13 +404,13 @@ async fn offered_direct_rev_api_proposal_validator_replay_and_receipt() {
     let limits = offered_funded_v6_limits().envelope;
     let checked = OfferedFundedDeploy::from_proto(offer.clone(), limits.payload).unwrap();
     assert_eq!(checked.data.phlo_limit(), 2_000_000);
-    assert_eq!(checked.data.phlo_price(), 2);
+    assert_eq!(checked.data.phlo_price(), U256::from_u64(2));
     let body_only = Signed::create(
         models::rust::casper::protocol::casper_message::DeployData {
             parameters: Vec::new(),
             term: checked.data.body().term.clone(),
             time_stamp: checked.data.body().time_stamp,
-            phlo_price: 2,
+            phlo_price: 2.into(),
             phlo_limit: 2_000_000,
             valid_after_block_number: checked.data.body().valid_after_block_number,
             shard_id: checked.data.body().shard_id.clone(),
@@ -411,7 +438,13 @@ async fn offered_direct_rev_api_proposal_validator_replay_and_receipt() {
     assert_eq!(wallet.payers().len(), 1);
     let service = offered_grpc_service(&nodes[0]);
     let mut changed_price = offer.clone();
-    changed_price.phlo_price = 3;
+    // Changed by the dev merge of 2026-11-18 (DR-138, P-WIRE): the price is
+    // dev's 32-byte big-endian TokenAmount on the wire.
+    // changed_price.phlo_price = 3;
+    changed_price.phlo_price = shared::rust::token_amount::TokenAmount::from(3u64)
+        .to_wire()
+        .to_vec()
+        .into();
     assert!(OfferedFundedDeploy::from_proto(changed_price.clone(), limits.payload).is_err());
     let changed_price_result = service
         .do_deploy(tonic::Request::new(changed_price))
@@ -447,7 +480,7 @@ async fn offered_direct_rev_api_proposal_validator_replay_and_receipt() {
         matches!(accepted.message, Some(DeployResponseMessage::Result(result)) if result.contains("DeployId is:"))
     );
     let v1_funding =
-        PhloFundingIntentV2::decode(checked.data.funding_intent(), PhloFundingIntentV2Limits {
+        PhloFundingIntentV3::decode(checked.data.funding_intent(), PhloFundingIntentV3Limits {
             wire: limits.payload.funding.wire,
             base: limits.payload.funding,
             grant_uses: limits.payload.funding.wire.total_bytes / 8,
@@ -458,28 +491,39 @@ async fn offered_direct_rev_api_proposal_validator_replay_and_receipt() {
         .base
         .encode(limits.payload.funding)
         .unwrap();
-    let v1_offer = OfferedFundedDeploy::new(
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the offered path decodes only the V3
+    // intent (decision 2, D5). The constructor refuses the V1 intent, and the proto decoder of
+    // every API path runs the constructor, so no V1 offer can be signed for the API. It was:
+    // let v1_offer = OfferedFundedDeploy::new(
+    //     checked.data.body().clone(),
+    //     v1_funding,
+    //     2_000_000,
+    //     2,
+    //     limits.payload,
+    // )
+    // .unwrap();
+    // let v1_offer = Cosigned::create_single_envelope(
+    //     v1_offer,
+    //     Box::new(Secp256k1),
+    //     genesis.genesis_vaults[0].0.clone(),
+    // )
+    // .unwrap();
+    // assert!(BlockAPI::deploy_offered(
+    //     &nodes[0].engine_cell,
+    //     OfferedFundedDeploy::to_proto(&v1_offer).unwrap(),
+    //     &None,
+    //     false,
+    //     "root",
+    // )
+    // .await
+    // .is_err());
+    assert!(OfferedFundedDeploy::new(
         checked.data.body().clone(),
         v1_funding,
         2_000_000,
-        2,
+        U256::from_u64(2),
         limits.payload,
     )
-    .unwrap();
-    let v1_offer = Cosigned::create_single_envelope(
-        v1_offer,
-        Box::new(Secp256k1),
-        genesis.genesis_vaults[0].0.clone(),
-    )
-    .unwrap();
-    assert!(BlockAPI::deploy_offered(
-        &nodes[0].engine_cell,
-        OfferedFundedDeploy::to_proto(&v1_offer).unwrap(),
-        &None,
-        false,
-        "root",
-    )
-    .await
     .is_err());
     // Disabled: legacy accounting forbidden under v6 (epic 8946, D3). Offered deploys no
     // longer alternate block turns with legacy deploys, so block 1 carries the offer.
@@ -507,7 +551,10 @@ async fn offered_direct_rev_api_proposal_validator_replay_and_receipt() {
     };
     let mut altered_receipt =
         NativeWalletReceiptV1::decode(evidence.wallet_settlement, receipt_limits).unwrap();
-    altered_receipt.rows[0].post_balance += 1;
+    altered_receipt.rows[0].post_balance = altered_receipt.rows[0]
+        .post_balance
+        .checked_add(U256::ONE)
+        .expect("a test balance stays below 2^256-1");
     let altered_receipt = altered_receipt.encode(receipt_limits).unwrap();
     let mut altered_evidence = evidence.clone();
     altered_evidence.wallet_settlement = &altered_receipt;
@@ -533,7 +580,10 @@ async fn offered_direct_rev_api_proposal_validator_replay_and_receipt() {
         Either::Left(BlockError::BlockException(error))
             if error.to_string().contains("independent wallet receipt differs from committed cost evidence")
     ));
-    assert!(!nodes[2].casper.dag_contains(&altered_block.block_hash));
+    assert!(!nodes[2]
+        .casper
+        .dag_contains(&altered_block.block_hash)
+        .expect("the DAG lookup succeeds"));
     assert_eq!(
         nodes[2]
             .casper
@@ -581,7 +631,10 @@ async fn offered_direct_rev_api_proposal_validator_replay_and_receipt() {
         validator_receipt.rev_ceiling.to_string()
     );
     assert_eq!(public_receipt.phlo_limit, validator_receipt.phlo_limit);
-    assert_eq!(public_receipt.phlo_price, validator_receipt.phlo_price);
+    assert_eq!(
+        public_receipt.phlo_price,
+        validator_receipt.phlo_price.to_string()
+    );
     assert_eq!(
         public_receipt.purses[0].post_balance,
         validator_receipt.purses[0].post_balance.to_string()
@@ -601,11 +654,13 @@ async fn offered_direct_rev_api_proposal_validator_replay_and_receipt() {
         block.block_hash.as_ref()
     );
     assert_eq!(producer_receipt.phlo_limit, 2_000_000);
-    assert_eq!(producer_receipt.phlo_price, 2);
+    assert_eq!(producer_receipt.phlo_price, U256::from_u64(2));
     assert!(producer_receipt.phlo_used <= producer_receipt.phlo_limit);
     assert_eq!(
-        producer_receipt.rev_spent,
-        u128::from(producer_receipt.phlo_used) * 2 + producer_receipt.fee_rev
+        Some(producer_receipt.rev_spent),
+        U256::from_u64(2)
+            .mul_u64(producer_receipt.phlo_used)
+            .and_then(|work| work.checked_add(producer_receipt.fee_rev))
     );
     assert!(producer_receipt.rev_spent <= producer_receipt.rev_ceiling);
     let payer_address = VaultAddress::from_public_key(&genesis.genesis_vaults[0].1).unwrap();
@@ -621,17 +676,18 @@ async fn offered_direct_rev_api_proposal_validator_replay_and_receipt() {
             &block.body.state.post_state_hash,
             None,
             nodes[1].adopted_policy(),
+            Vec::new(),
         )
         .await
         .unwrap();
     assert_eq!(observed.len(), 1);
     assert_eq!(
-        u64::try_from(
-            RhoBigInt::unapply(&observed[0])
+        U256::try_from(
+            &RhoBigInt::unapply(&observed[0])
                 .or_else(|| RhoNumber::unapply(&observed[0]).map(num_bigint::BigInt::from))
                 .unwrap(),
         )
-        .unwrap(),
+        .expect("the observed balance is a token amount"),
         producer_receipt.purses[0].post_balance
     );
 }
@@ -722,7 +778,10 @@ async fn a_node_restored_from_a_post_genesis_anchor_adopts_the_genesis_resource_
 
     let deploy_storage = nodes[0].deploy_storage.as_ref().clone();
     let joined = hash_set_casper(
-        nodes[0].casper.block_retriever.clone(),
+        // Changed by the dev merge of 2026-11-18 (DR-138): dev's ingest handle
+        // replaces the block retriever and the Casper buffer.
+        // nodes[0].casper.block_retriever.clone(),
+        nodes[0].casper.ingest.clone(),
         nodes[0].casper.event_publisher.clone(),
         Arc::new(runtime_manager.clone()),
         nodes[0].casper.estimator.clone(),
@@ -730,7 +789,7 @@ async fn a_node_restored_from_a_post_genesis_anchor_adopts_the_genesis_resource_
         nodes[0].block_dag_storage.clone(),
         deploy_storage,
         nodes[0].rejected_deploy_buffer.clone(),
-        nodes[0].casper.casper_buffer_storage.clone(),
+        // nodes[0].casper.casper_buffer_storage.clone(),
         None,
         shard_conf.clone(),
         anchor.clone(),
@@ -1138,6 +1197,9 @@ async fn a_registry_lookup_costs_the_same_whoever_wrote_the_registry_last() {
 /// in `receipt`. The row pays resource REV and no fee, and its post balance
 /// is the purse balance at `after`. The purse fell by the row from its
 /// balance at `before`.
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the receipt amounts and the vault
+// balance are U256 token amounts: the row is checked with `is_zero` and the U256 zero (it was
+// compared with 0), and the purse falls by a checked U256 sum (it was a u128 sum).
 async fn assert_owner_row(
     nodes: &[TestNode],
     receipt: &casper::rust::api::block_api::OfferedSettlementReceipt,
@@ -1151,13 +1213,13 @@ async fn assert_owner_row(
         .iter()
         .find(|purse| purse.address == encoded.as_bytes())
         .expect("the owner purse has a row");
-    assert!(row.resource_rev > 0, "the owner pays its share");
-    assert_eq!(row.fee_rev, 0, "an owner row pays no fee");
+    assert!(!row.resource_rev.is_zero(), "the owner pays its share");
+    assert_eq!(row.fee_rev, U256::ZERO, "an owner row pays no fee");
     let balance_after = vault_balance(nodes, after, address).await;
     assert_eq!(row.post_balance, balance_after);
     assert_eq!(
-        u128::from(balance_after) + row.resource_rev,
-        u128::from(vault_balance(nodes, before, address).await),
+        balance_after.checked_add(row.resource_rev),
+        Some(vault_balance(nodes, before, address).await),
         "the owner purse falls by its row"
     );
 }
@@ -1283,7 +1345,9 @@ async fn the_leftover_receive_charges_its_caller() {
 
 /// A term that moves `amount` from the signer's vault at `from` to the vault at
 /// `to`, and publishes the transfer result.
-fn vault_transfer(from: &VaultAddress, to: &VaultAddress, amount: u64) -> String {
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the amount is a U256 token amount (it
+// was a u64), because the callers derive amounts from U256 balances.
+fn vault_transfer(from: &VaultAddress, to: &VaultAddress, amount: U256) -> String {
     format!(
         r#"new rl(`rho:registry:lookup`), systemVaultCh, vaultCh, authKeyCh, resultCh,
           deployerId(`rho:system:deployerId`) in {{
@@ -1302,11 +1366,14 @@ fn vault_transfer(from: &VaultAddress, to: &VaultAddress, amount: u64) -> String
     )
 }
 
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): a vault balance is dev's token amount,
+// up to 2^256-1, so the helper returns its U256 (it returned the u64 of the balance; item 22
+// converts no balance to a u64).
 async fn vault_balance(
     nodes: &[TestNode],
     root: &models::rust::block::state_hash::StateHash,
     address: &VaultAddress,
-) -> u64 {
+) -> U256 {
     let (observed, _) = nodes[0]
         .runtime_manager
         .play_exploratory_deploy(
@@ -1314,20 +1381,24 @@ async fn vault_balance(
             root,
             None,
             nodes[0].adopted_policy(),
+            Vec::new(),
         )
         .await
         .unwrap();
     assert_eq!(observed.len(), 1);
-    u64::try_from(
-        RhoBigInt::unapply(&observed[0])
+    U256::try_from(
+        &RhoBigInt::unapply(&observed[0])
             .or_else(|| RhoNumber::unapply(&observed[0]).map(num_bigint::BigInt::from))
             .unwrap(),
     )
-    .unwrap()
+    .expect("a vault balance is a token amount")
 }
 
 /// DR-101: a deposit into a vault is system residue of the deployment that
 /// made it, so the owner of the vault spends it with its own token alone.
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the balances are U256 token amounts, so
+// the deposit and the spend are checked U256 sums (they were u64 and u128 sums), and the transfer
+// amounts are the U256 of 1_000 and 500 (they were the integers).
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_signer_spends_a_deposit_that_another_signer_made() {
     let genesis = offered_v6_genesis(3).await;
@@ -1349,38 +1420,55 @@ async fn a_signer_spends_a_deposit_that_another_signer_made() {
         owner_direct_offer(
             &depositor,
             1,
-            vault_transfer(&depositor_vault, &owner_vault, 1_000),
+            vault_transfer(&depositor_vault, &owner_vault, U256::from_u64(1_000)),
         ),
     )
     .await
     .expect("the depositor's transfer is funded");
     let deposited = vault_balance(&nodes, &deposit.body.state.post_state_hash, &owner_vault).await;
-    assert_eq!(deposited, initial + 1_000);
+    assert_eq!(Some(deposited), initial.checked_add(U256::from_u64(1_000)));
     let (spend, receipt) = propose_offer(
         &mut nodes,
         owner_direct_offer(
             &owner,
             2,
-            vault_transfer(&owner_vault, &depositor_vault, 500),
+            vault_transfer(&owner_vault, &depositor_vault, U256::from_u64(500)),
         ),
     )
     .await
     .expect("the owner spends the deposit with its own token");
     let remaining = vault_balance(&nodes, &spend.body.state.post_state_hash, &owner_vault).await;
     assert_eq!(
-        u128::from(remaining) + 500 + receipt.rev_spent,
-        u128::from(deposited)
+        remaining
+            .checked_add(U256::from_u64(500))
+            .and_then(|sum| sum.checked_add(receipt.rev_spent)),
+        Some(deposited)
     );
 }
 
 /// A term that inserts version 1.0.0 of `project` through the public
 /// `rho:registry:1.0.0` entry point, and publishes the result.
+// Changed by the dev merge of 2026-11-18 (DR-138, D6): dev's page-confinement
+// fix (5be725254) gives `insertVersion` the caller's `deployerId` unforgeable
+// before `ret`, bound through `rho:system:deployerId`.
+// fn version_insert(project: &str) -> String {
+//     format!(
+//         r#"new getReg(`rho:registry:1.0.0`), notify, regCh, ret in {{
+//           getReg!(*regCh, *notify) |
+//           for (@reg <- regCh) {{
+//             @reg!("insertVersion", "serve", "{project}", "1.0.0", "code", *ret) |
+//             for (@inserted <- ret) {{ @"version-inserted-{project}"!(inserted) }}
+//           }}
+//         }}"#
+//     )
+// }
 fn version_insert(project: &str) -> String {
     format!(
-        r#"new getReg(`rho:registry:1.0.0`), notify, regCh, ret in {{
+        r#"new getReg(`rho:registry:1.0.0`), deployerId(`rho:system:deployerId`),
+            notify, regCh, ret in {{
           getReg!(*regCh, *notify) |
           for (@reg <- regCh) {{
-            @reg!("insertVersion", "serve", "{project}", "1.0.0", "code", *ret) |
+            @reg!("insertVersion", "serve", "{project}", "1.0.0", "code", *deployerId, *ret) |
             for (@inserted <- ret) {{ @"version-inserted-{project}"!(inserted) }}
           }}
         }}"#
@@ -1679,6 +1767,10 @@ fn produced_channels(
 /// DR-115 (bug 10986): block A holds a failed offered deploy, and block B is
 /// an empty sibling with more stake. The merge block M takes B as its base
 /// and merges A from scope. M's pre-state must keep A's payer debit and fee.
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the balances and the receipt amounts are
+// U256 token amounts: the fee vault starts at the U256 zero (it was compared with 0), the charge is
+// checked with `is_zero` (it was compared with 0), the payer's debit is a checked U256 sum (it was
+// a u128 sum), and the fee compares as a U256 (it was widened to a u128).
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_failed_offered_deploy_keeps_its_charge_when_its_block_is_a_merged_branch() {
     let genesis = offered_v6_genesis(3).await;
@@ -1692,7 +1784,10 @@ async fn a_failed_offered_deploy_keeps_its_charge_when_its_block_is_a_merged_bra
     let fee_vault = VaultAddress::from_public_key(&genesis.validator_key_pairs[0].1).unwrap();
     let genesis_root = genesis.genesis_block.body.state.post_state_hash.clone();
     let initial = vault_balance(&nodes, &genesis_root, &payer_vault).await;
-    assert_eq!(vault_balance(&nodes, &genesis_root, &fee_vault).await, 0);
+    assert_eq!(
+        vault_balance(&nodes, &genesis_root, &fee_vault).await,
+        U256::ZERO
+    );
 
     let (failed, id) = offered_block(
         &mut nodes,
@@ -1790,21 +1885,17 @@ async fn a_failed_offered_deploy_keeps_its_charge_when_its_block_is_a_merged_bra
         .await
         .unwrap()
         .expect("the failed deploy carries a settlement receipt");
-    assert!(receipt.rev_spent > 0);
+    assert!(!receipt.rev_spent.is_zero());
     let merged_root = merge.body.state.pre_state_hash.clone();
     let charged = vault_balance(&nodes, &merged_root, &payer_vault).await;
     assert_eq!(
-        u128::from(charged) + receipt.rev_spent,
-        u128::from(initial),
+        charged.checked_add(receipt.rev_spent),
+        Some(initial),
         "the merged state keeps the payer debit"
     );
     assert_eq!(charged, receipt.purses[0].post_balance);
     let fee = vault_balance(&nodes, &merged_root, &fee_vault).await;
-    assert_eq!(
-        u128::from(fee),
-        receipt.fee_rev,
-        "the merged state keeps the fee"
-    );
+    assert_eq!(fee, receipt.fee_rev, "the merged state keeps the fee");
     assert_eq!(
         fee,
         vault_balance(&nodes, &failed.body.state.post_state_hash, &fee_vault).await
@@ -1851,6 +1942,9 @@ async fn a_failed_offered_deploy_keeps_its_charge_when_its_block_is_a_merged_bra
 /// Changed by DR-119 (bug 11004): before DR-119 the sibling paid for another
 /// payer, and the global cost-cursor lock made the two settlements conflict.
 /// Now the two settlements of one cohort conflict on its cost cursor.
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the balances and the receipt amounts are
+// U256 token amounts, so the balance after the sibling's charge is a checked U256 difference, and
+// the comparisons use checked U256 sums (they used u128 arithmetic).
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_failed_offered_deploy_in_a_conflicting_merged_branch_is_rejected_not_dropped() {
     let genesis = offered_v6_genesis(3).await;
@@ -1953,9 +2047,11 @@ async fn a_failed_offered_deploy_in_a_conflicting_merged_branch_is_rejected_not_
             .await
             .unwrap()
             .expect("the sibling carries a settlement receipt");
-    let after_sibling = u128::from(initial) - sibling_receipt.rev_spent;
-    let charged = u128::from(balance) + receipt.rev_spent == after_sibling;
-    let untouched = u128::from(balance) == after_sibling;
+    let after_sibling = initial
+        .checked_sub(sibling_receipt.rev_spent)
+        .expect("the sibling's charge fits the payer's balance");
+    let charged = balance.checked_add(receipt.rev_spent) == Some(after_sibling);
+    let untouched = balance == after_sibling;
     let rejected = merged
         .rejected_user
         .iter()
@@ -1974,6 +2070,8 @@ async fn a_failed_offered_deploy_in_a_conflicting_merged_branch_is_rejected_not_
 /// DR-115 (bug 10986): two validators include the same failed offer in sibling
 /// blocks. Both copies settle on the payer's cursor, so their settlements
 /// conflict and the merged state charges the payer exactly once.
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the balances and the receipt amounts are
+// U256 token amounts, so the payer's debit is a checked U256 sum (it was a u128 sum).
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_failed_offered_deploy_in_two_sibling_blocks_is_charged_once() {
     let genesis = offered_v6_genesis(3).await;
@@ -2038,8 +2136,8 @@ async fn a_failed_offered_deploy_in_two_sibling_blocks_is_charged_once() {
         .expect("the failed deploy carries a settlement receipt");
     let balance = vault_balance(&nodes[2..], &merged.state, &payer_vault).await;
     assert_eq!(
-        u128::from(balance) + receipt.rev_spent,
-        u128::from(initial),
+        balance.checked_add(receipt.rev_spent),
+        Some(initial),
         "the merged state charges the payer exactly once"
     );
     assert_eq!(
@@ -2160,12 +2258,14 @@ async fn an_owner_accepts_a_merge_that_rejects_its_own_offer() {
 /// settlements of one cohort conflict on its cost cursor, so B pays for the same
 /// payer, and the helper returns the balance after B's charge instead of the
 /// genesis balance.
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the helper returns the U256 balance
+// after the sibling's charge, a checked U256 difference (it returned the u64 of a u128 difference).
 async fn rejected_failed_offer_merge() -> (
     Vec<TestNode>,
     models::rust::casper::protocol::casper_message::BlockMessage,
     Vec<u8>,
     models::rust::casper::protocol::casper_message::BlockMessage,
-    u64,
+    U256,
 ) {
     let genesis = offered_v6_genesis(3).await;
     let mut nodes = TestNode::create_network(genesis.clone(), 3, None, None, None, None)
@@ -2230,7 +2330,8 @@ async fn rejected_failed_offer_merge() -> (
             .await
             .expect("the receipt query succeeds")
             .expect("the sibling carries a settlement receipt");
-    let after_sibling = u64::try_from(u128::from(initial) - sibling_receipt.rev_spent)
+    let after_sibling = initial
+        .checked_sub(sibling_receipt.rev_spent)
         .expect("the sibling's charge fits the payer's balance");
     // Changed by DR-119 (bug 11004): the balance after B's charge replaces the
     // genesis balance.
@@ -2305,6 +2406,9 @@ async fn a_rejected_failed_offered_copy_removes_the_buffered_entry() {
 /// and the fee, and every validator accepts the block with the same receipt.
 /// Before DR-113 the exhaustion was a certificate failure, and the proposer
 /// rejected the offer.
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the charge is checked with `is_zero` (it
+// was compared with 0), and the payer's debit is a checked U256 sum of the balance and the charge
+// (it was a u128 sum).
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn signed_limit_exhaustion_is_published_as_a_charged_user_failure() {
     const ENDLESS_LOOP: &str = "new loop in { contract loop(@n) = { loop!(n + 1) } | loop!(0) }";
@@ -2353,11 +2457,11 @@ async fn signed_limit_exhaustion_is_published_as_a_charged_user_failure() {
     assert_eq!(receipt.phlo_limit, limit);
     assert!(receipt.phlo_used > 0 && receipt.phlo_used <= receipt.phlo_limit);
     assert_eq!(receipt.retained_phlo, 0);
-    assert!(receipt.rev_spent > 0 && receipt.rev_spent <= receipt.rev_ceiling);
+    assert!(!receipt.rev_spent.is_zero() && receipt.rev_spent <= receipt.rev_ceiling);
     let balance = vault_balance(&nodes, &block.body.state.post_state_hash, &payer_vault).await;
     assert_eq!(
-        u128::from(balance) + receipt.rev_spent,
-        u128::from(initial),
+        balance.checked_add(receipt.rev_spent),
+        Some(initial),
         "the payer pays the granted work and the fee"
     );
 }
@@ -2367,6 +2471,10 @@ async fn signed_limit_exhaustion_is_published_as_a_charged_user_failure() {
 /// published as failed and charged, every validator holds the same receipt,
 /// and the user's write rolls back. The cases call the method at the top
 /// level and after a COMM.
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the receipt amounts and the balances are
+// U256 token amounts: the charge is checked with `is_zero` (it was compared with 0), the billable
+// work is the checked U256 product of the price and the fresh phlo plus the fee (it was a u128
+// product and sum), and the payer's debit is a checked U256 sum (it was a u128 sum).
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn an_unknown_method_is_published_as_a_charged_user_failure() {
     const WRITTEN: &str = "unknown-method-written";
@@ -2395,19 +2503,22 @@ async fn an_unknown_method_is_published_as_a_charged_user_failure() {
         );
         let receipt = accepted_everywhere_with_one_receipt(&mut nodes, &block, &id).await;
         assert!(
-            receipt.rev_spent > 0,
+            !receipt.rev_spent.is_zero(),
             "case {index}: the failure is charged"
         );
         assert_eq!(
-            receipt.rev_spent,
-            u128::from(receipt.fresh_phlo) * u128::from(receipt.phlo_price) + receipt.fee_rev,
+            Some(receipt.rev_spent),
+            receipt
+                .phlo_price
+                .mul_u64(receipt.fresh_phlo)
+                .and_then(|work| work.checked_add(receipt.fee_rev)),
             "case {index}: the charge is the billable work and the fee"
         );
         root = block.body.state.post_state_hash.clone();
         let balance = vault_balance(&nodes, &root, &payer_vault).await;
         assert_eq!(
-            u128::from(balance) + receipt.rev_spent,
-            u128::from(initial),
+            balance.checked_add(receipt.rev_spent),
+            Some(initial),
             "case {index}: the payer pays rev_spent"
         );
         let (written, _) = nodes[0]
@@ -2417,6 +2528,7 @@ async fn an_unknown_method_is_published_as_a_charged_user_failure() {
                 &root,
                 None,
                 nodes[0].adopted_policy(),
+                Vec::new(),
             )
             .await
             .expect("the exploratory read runs");
@@ -2471,6 +2583,10 @@ async fn offered_block_or_rejection(
 ///
 /// The probe runs every case, and then it reports each case that the
 /// producer quarantined.
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the receipt amounts and the balances are
+// U256 token amounts: the charge is checked with `is_zero` (it was compared with 0), the billable
+// work is the checked U256 product of the price and the fresh phlo plus the fee (it was a u128
+// product and sum), and the payer's debit is a checked U256 sum (it was a u128 sum).
 async fn assert_charged_user_failures(written: &str, cases: &[String]) {
     let genesis = offered_v6_genesis(3).await;
     let mut nodes = TestNode::create_network(genesis.clone(), 3, None, None, None, None)
@@ -2500,19 +2616,22 @@ async fn assert_charged_user_failures(written: &str, cases: &[String]) {
         );
         let receipt = accepted_everywhere_with_one_receipt(&mut nodes, &block, &id).await;
         assert!(
-            receipt.rev_spent > 0,
+            !receipt.rev_spent.is_zero(),
             "case {index}: the failure is charged"
         );
         assert_eq!(
-            receipt.rev_spent,
-            u128::from(receipt.fresh_phlo) * u128::from(receipt.phlo_price) + receipt.fee_rev,
+            Some(receipt.rev_spent),
+            receipt
+                .phlo_price
+                .mul_u64(receipt.fresh_phlo)
+                .and_then(|work| work.checked_add(receipt.fee_rev)),
             "case {index}: the charge is the billable work and the fee"
         );
         root = block.body.state.post_state_hash.clone();
         let balance = vault_balance(&nodes, &root, &payer_vault).await;
         assert_eq!(
-            u128::from(balance) + receipt.rev_spent,
-            u128::from(initial),
+            balance.checked_add(receipt.rev_spent),
+            Some(initial),
             "case {index}: the payer pays rev_spent"
         );
         let (read, _) = nodes[0]
@@ -2522,6 +2641,7 @@ async fn assert_charged_user_failures(written: &str, cases: &[String]) {
                 &root,
                 None,
                 nodes[0].adopted_policy(),
+                Vec::new(),
             )
             .await
             .expect("the exploratory read runs");
@@ -2792,6 +2912,8 @@ async fn accepted_everywhere_with_one_receipt(
 /// the reply in the block, and every validator replays the block from the
 /// record. A validator's own service answers differently, so a replay that
 /// asked it would reject the block.
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the charge is checked with `is_zero` (it
+// was compared with 0).
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn offered_deploy_records_an_external_reply_and_validators_replay_it() {
     use rholang::rust::interpreter::openai_service::{OpenAIMockConfig, OpenAIService};
@@ -2844,7 +2966,7 @@ async fn offered_deploy_records_an_external_reply_and_validators_replay_it() {
     )]);
     let receipt = accepted_everywhere_with_one_receipt(&mut nodes, &block, &id).await;
     assert!(receipt.phlo_used > 0 && receipt.phlo_used <= receipt.phlo_limit);
-    assert!(receipt.rev_spent > 0 && receipt.rev_spent <= receipt.rev_ceiling);
+    assert!(!receipt.rev_spent.is_zero() && receipt.rev_spent <= receipt.rev_ceiling);
     let answer = models::rust::utils::new_gstring_par("answer".to_string(), Vec::new(), false);
     for node in nodes.iter().skip(1) {
         assert_eq!(
@@ -2917,6 +3039,9 @@ async fn racing_offered_deploys_agree_on_every_validator() {
 /// The datum that the deploy produced before the call is rolled back. Before
 /// DR-114 the error was not a user failure, and the proposer rejected the
 /// offer.
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the charge is checked with `is_zero` (it
+// was compared with 0), and the payer's debit is a checked U256 sum of the balance and the charge
+// (it was a u128 sum).
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_malformed_system_call_is_published_as_a_charged_user_failure() {
     const MALFORMED: &str = r#"new hash(`rho:crypto:sha256Hash`), ack, done in {
@@ -2943,11 +3068,11 @@ async fn a_malformed_system_call_is_published_as_a_charged_user_failure() {
     let receipt = accepted_everywhere_with_one_receipt(&mut nodes, &block, &id).await;
     assert!(receipt.phlo_used > 0 && receipt.phlo_used <= receipt.phlo_limit);
     assert_eq!(receipt.retained_phlo, 0);
-    assert!(receipt.rev_spent > 0 && receipt.rev_spent <= receipt.rev_ceiling);
+    assert!(!receipt.rev_spent.is_zero() && receipt.rev_spent <= receipt.rev_ceiling);
     let balance = vault_balance(&nodes, &block.body.state.post_state_hash, &payer_vault).await;
     assert_eq!(
-        u128::from(balance) + receipt.rev_spent,
-        u128::from(initial),
+        balance.checked_add(receipt.rev_spent),
+        Some(initial),
         "the payer pays the granted work and the fee"
     );
     let rolled_back =
@@ -3073,6 +3198,157 @@ async fn two_signers_on_one_registry_key_keep_one_by_k() {
     );
     assert_eq!(records[0].carrier, cheap_block.block_hash);
     assert!(!records[0].duplicate);
+}
+
+/// Added by the dev merge of 2026-11-18 (DR-138, M-SIB): the merge chains of
+/// `block`, as `node` indexes them.
+fn block_merge_chains(
+    node: &TestNode,
+    block: &models::rust::casper::protocol::casper_message::BlockMessage,
+) -> Vec<casper::rust::merging::deploy_chain_index::DeployChainIndex> {
+    use rspace_plus_plus::rspace::hashing::blake2b256_hash::Blake2b256Hash;
+    let runtime_manager = &node.runtime_manager;
+    let mergeable = runtime_manager
+        .load_mergeable_channels(
+            &block.body.state.post_state_hash,
+            block.sender.clone(),
+            block.seq_num,
+        )
+        .expect("the block's mergeable channels are stored");
+    casper::rust::merging::block_index::new(
+        &block.block_hash,
+        block.body.state.block_number,
+        &block.body.deploys,
+        &block.body.system_deploys,
+        &Blake2b256Hash::from_bytes_prost(&block.body.state.pre_state_hash),
+        &Blake2b256Hash::from_bytes_prost(&block.body.state.post_state_hash),
+        &runtime_manager.history_repo,
+        &mergeable,
+    )
+    .expect("the block indexes")
+    .deploy_chains
+}
+
+/// Added by the dev merge of 2026-11-18 (DR-138, M-SIB): the guard against an
+/// amplified sibling rule (arbiter Q2). Block A holds two offers of different
+/// signers: an independent send and a version insert. Block B, a sibling,
+/// holds a costlier version insert of a third signer, which conflicts with
+/// A's insert on the one store datum of the versioned registry. Above a
+/// neutral base the order K keeps B's insert and rejects A's. Dev's sibling
+/// rule then keeps A's send, because the send carries no channel of the
+/// rejected insert that it does not fold: the purses and the fee vault are
+/// folded, and the three signers' cursor scopes fall in six distinct creation
+/// buckets.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_independent_offer_survives_the_rejection_of_its_block_mate() {
+    let first = searched_signer("dr-138-guard-first", |buckets| buckets[0] != buckets[1]);
+    let first_buckets = owner_cursor_buckets(&first.1);
+    let second = searched_signer("dr-138-guard-second", |buckets| {
+        buckets[0] != buckets[1] && buckets.iter().all(|bucket| !first_buckets.contains(bucket))
+    });
+    let second_buckets = owner_cursor_buckets(&second.1);
+    let third = searched_signer("dr-138-guard-third", |buckets| {
+        buckets[0] != buckets[1]
+            && buckets
+                .iter()
+                .all(|bucket| !first_buckets.contains(bucket) && !second_buckets.contains(bucket))
+    });
+    let buckets: std::collections::BTreeSet<u8> = first_buckets
+        .into_iter()
+        .chain(second_buckets)
+        .chain(owner_cursor_buckets(&third.1))
+        .collect();
+    assert_eq!(
+        buckets.len(),
+        6,
+        "staging precondition: six distinct buckets"
+    );
+    let genesis =
+        offered_v6_genesis_with_signers(3, &[first.clone(), second.clone(), third.clone()]).await;
+    let mut nodes = TestNode::create_network(genesis.clone(), 3, None, None, None, None)
+        .await
+        .expect("the test network starts");
+    for node in nodes.iter_mut() {
+        node.allow_empty_blocks = true;
+    }
+    let independent = owner_direct_offer(&first, 1, "@\"dr-138-guard\"!(1)".to_string());
+    let loser = owner_direct_offer(&second, 2, version_insert("dr-138-loser"));
+    for offer in [&independent, &loser] {
+        BlockAPI::deploy_offered(&nodes[0].engine_cell, offer.clone(), &None, false, "root")
+            .await
+            .expect("a well-formed offer is admitted");
+    }
+    let block_a = nodes[0]
+        .create_block_unsafe(&[])
+        .await
+        .expect("node 0 proposes both offers");
+    assert_eq!(
+        block_a.body.deploys.len(),
+        2,
+        "staging precondition: one block holds both offers"
+    );
+    let padding: Vec<String> = (0..8).map(|i| format!("@\"dr-138-pad\"!({i})")).collect();
+    let (block_b, winner_id) = offered_block(
+        &mut nodes,
+        1,
+        owner_direct_offer(
+            &third,
+            3,
+            format!(
+                "{} | {}",
+                version_insert("dr-138-winner"),
+                padding.join(" | ")
+            ),
+        ),
+    )
+    .await;
+    let cost_of = |block: &models::rust::casper::protocol::casper_message::BlockMessage,
+                   id: &[u8]| {
+        block
+            .body
+            .deploys
+            .iter()
+            .find(|deploy| deploy.identity_bytes() == id)
+            .expect("the block holds the offer")
+            .cost()
+            .cost
+    };
+    assert!(
+        cost_of(&block_b, &winner_id) > cost_of(&block_a, &loser.deploy_id),
+        "staging precondition: B's insert costs more, so K puts it first"
+    );
+    let merge = neutral_base_merge(&mut nodes, [&block_a, &block_b]).await;
+    let chains = block_merge_chains(&nodes[2], &block_a);
+    let chain_of = |id: &[u8]| {
+        chains
+            .iter()
+            .position(|chain| {
+                chain
+                    .deploys_with_cost
+                    .0
+                    .iter()
+                    .any(|deploy| deploy.deploy_id.as_ref() == id)
+            })
+            .expect("the offer has a merge chain")
+    };
+    assert_ne!(
+        chain_of(&independent.deploy_id),
+        chain_of(&loser.deploy_id),
+        "staging precondition: the two offers of block A form separate merge chains"
+    );
+    let records = records_for(&merge, &[
+        independent.deploy_id.as_ref(),
+        loser.deploy_id.as_ref(),
+        winner_id.as_slice(),
+    ]);
+    assert_eq!(
+        records
+            .iter()
+            .map(|record| record.sig.to_vec())
+            .collect::<Vec<_>>(),
+        vec![loser.deploy_id.to_vec()],
+        "the merge rejects A's insert and keeps A's independent send"
+    );
 }
 
 /// DR-120 (gap G9), same-signer siblings: two offers of one signer conflict
@@ -3260,6 +3536,8 @@ async fn merge_on(
 /// set keeps one of them (deploy_chain_index.rs:163-171), and the merge
 /// applies the offer once. The merged state charges the payer exactly once,
 /// and no record defers the offer.
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the balances and the receipt amounts are
+// U256 token amounts, so the payer's debit is a checked U256 sum (it was a u128 sum).
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn duplicate_offer_in_two_siblings_is_charged_once() {
     let genesis = offered_v6_genesis(3).await;
@@ -3312,8 +3590,8 @@ async fn duplicate_offer_in_two_siblings_is_charged_once() {
         .expect("the offer carries a settlement receipt");
     let balance = vault_balance(&nodes[2..], &merged.state, &payer_vault).await;
     assert_eq!(
-        u128::from(balance) + receipt.rev_spent,
-        u128::from(initial),
+        balance.checked_add(receipt.rev_spent),
+        Some(initial),
         "the merged state charges the payer exactly once"
     );
 }
@@ -3326,6 +3604,8 @@ async fn duplicate_offer_in_two_siblings_is_charged_once() {
 /// path would apply every scope chain. The slow path drops the copy, so the
 /// merge does not apply the offer from its scope, and the merged state
 /// charges the payer exactly once.
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the balances and the receipt amounts are
+// U256 token amounts, so the payer's debit is a checked U256 sum (it was a u128 sum).
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn scope_copy_of_a_base_offer_takes_the_slow_path() {
     let genesis = offered_v6_genesis(3).await;
@@ -3370,117 +3650,121 @@ async fn scope_copy_of_a_base_offer_takes_the_slow_path() {
         .expect("the offer carries a settlement receipt");
     let balance = vault_balance(&nodes[2..], &merged.state, &payer_vault).await;
     assert_eq!(
-        u128::from(balance) + receipt.rev_spent,
-        u128::from(initial),
+        balance.checked_add(receipt.rev_spent),
+        Some(initial),
         "the merged state charges the payer exactly once"
     );
 }
 
-/// DR-119 (bug 11004): the SystemVault creation bucket of a cursor scope: the
-/// first byte of keccak256 over the protobuf encoding of the scope's ByteArray
-/// (`SystemVault.rho` `ensureCostCursor`, `reduce.rs:3707-3754`).
-fn cost_cursor_bucket(scope: &[u8; 32]) -> u8 {
-    let encoded = rholang::rust::interpreter::rho_type::RhoByteArray::create_par(scope.to_vec())
-        .encode_to_vec();
-    crypto::rust::hash::keccak256::Keccak256::hash(encoded)[0]
-}
-
-/// DR-119 (bug 11004): the resource scope and the fee scope of an owner's
-/// owner-direct cohort. The two policy contexts are the hashes of
-/// `policy_snapshot.rs:131-147`. A drift there breaks the staging
-/// preconditions below.
-fn owner_cursor_scopes(owner: &crypto::rust::public_key::PublicKey) -> [[u8; 32]; 2] {
-    use crypto::rust::hash::blake2b256::Blake2b256;
-    use rholang::rust::interpreter::accounting::monetary_allocation::monetary_scope_for_custodies;
-
-    let signature = CostSignature {
-        value: Some(Value::Ground(principal_ground_v61(&owner.bytes))),
-    };
-    let custody = vault_payer(&signature)
-        .expect("a principal signature has a vault payer")
-        .custody_key;
-    let context = |label: &[u8]| -> [u8; 32] {
-        Blake2b256::hash(label.to_vec())
-            .try_into()
-            .expect("a Blake2b-256 digest has 32 bytes")
-    };
-    [
-        context(
-            b"f1r3node:monetary-resource:canonical-family-lexicographic-minimax:v1:SystemVault:General",
-        ),
-        context(b"f1r3node:monetary-fee:rotating-capped-max-min:v1:SystemVault:General"),
-    ]
-    .map(|policy| monetary_scope_for_custodies(&policy, std::iter::once(&custody)))
-}
-
-fn owner_cursor_buckets(owner: &crypto::rust::public_key::PublicKey) -> [u8; 2] {
-    owner_cursor_scopes(owner).map(|scope| cost_cursor_bucket(&scope))
-}
-
-/// DR-119 (bug 11004): the first key of the chain
-/// Blake2b256("{label}-{counter}") whose cohort buckets satisfy `accept`. The
-/// chain does not depend on the run, so the bucket relation that a test needs
-/// holds in every run. The genesis keys do not give this: DEFAULT_SEC2 is the
-/// Registry's system key, so the API refuses its offers, and the extra vault
-/// keys are random per run.
-fn searched_signer(
-    label: &str,
-    accept: impl Fn(&[u8; 2]) -> bool,
-) -> (
-    crypto::rust::private_key::PrivateKey,
-    crypto::rust::public_key::PublicKey,
-) {
-    use crypto::rust::hash::blake2b256::Blake2b256;
-    use crypto::rust::signatures::signatures_alg::SignaturesAlg;
-
-    (0u32..65_536)
-        .map(|counter| {
-            let secret = crypto::rust::private_key::PrivateKey::from_bytes(&Blake2b256::hash(
-                format!("{label}-{counter}").into_bytes(),
-            ));
-            let public = Secp256k1.to_public(&secret);
-            (secret, public)
-        })
-        .find(|(_, public)| accept(&owner_cursor_buckets(public)))
-        .expect("the key chain holds a key with the wanted buckets")
-}
-
-/// DR-119 (bug 11004): the genesis of `offered_v6_genesis` with a genesis vault
-/// for each signer in `signers`. `GenesisBuilder::offered_v6` raises each of
-/// these vaults to `OFFERED_TEST_VAULT_BALANCE`, 10^12 (step F0 of gap G1).
-/// The signers follow the default keys in `genesis_vaults`. A genesis vault
-/// avoids a funding deploy.
-async fn offered_v6_genesis_with_signers(
-    validators: usize,
-    signers: &[(
-        crypto::rust::private_key::PrivateKey,
-        crypto::rust::public_key::PublicKey,
-    )],
-) -> crate::util::genesis_builder::GenesisContext {
-    let mut parameters =
-        GenesisBuilder::build_genesis_parameters_with_defaults(None, Some(validators));
-    for signer in signers {
-        parameters
-            .2
-            .vaults
-            .push(casper::rust::genesis::contracts::vault::Vault {
-                vault_address: VaultAddress::from_public_key(&signer.1)
-                    .expect("a signer key forms a vault address"),
-                initial_balance: 9_000_000,
-            });
-        parameters.1.push(signer.clone());
-    }
-    GenesisBuilder::offered_v6()
-        .build_genesis_with_parameters(Some(parameters))
-        .await
-        .expect("offered v6 genesis builds")
-}
+// Moved by the dev merge of 2026-11-18 (DR-138) to helper/cursor_signers.rs,
+// which the merge specs share; the functions are unchanged.
+// /// DR-119 (bug 11004): the SystemVault creation bucket of a cursor scope: the
+// /// first byte of keccak256 over the protobuf encoding of the scope's ByteArray
+// /// (`SystemVault.rho` `ensureCostCursor`, `reduce.rs:3707-3754`).
+// fn cost_cursor_bucket(scope: &[u8; 32]) -> u8 {
+//     let encoded = rholang::rust::interpreter::rho_type::RhoByteArray::create_par(scope.to_vec())
+//         .encode_to_vec();
+//     crypto::rust::hash::keccak256::Keccak256::hash(encoded)[0]
+// }
+//
+// /// DR-119 (bug 11004): the resource scope and the fee scope of an owner's
+// /// owner-direct cohort. The two policy contexts are the hashes of
+// /// `policy_snapshot.rs:131-147`. A drift there breaks the staging
+// /// preconditions below.
+// fn owner_cursor_scopes(owner: &crypto::rust::public_key::PublicKey) -> [[u8; 32]; 2] {
+//     use crypto::rust::hash::blake2b256::Blake2b256;
+//     use rholang::rust::interpreter::accounting::monetary_allocation::monetary_scope_for_custodies;
+//
+//     let signature = CostSignature {
+//         value: Some(Value::Ground(principal_ground_v61(&owner.bytes))),
+//     };
+//     let custody = vault_payer(&signature)
+//         .expect("a principal signature has a vault payer")
+//         .custody_key;
+//     let context = |label: &[u8]| -> [u8; 32] {
+//         Blake2b256::hash(label.to_vec())
+//             .try_into()
+//             .expect("a Blake2b-256 digest has 32 bytes")
+//     };
+//     [
+//         context(
+//             b"f1r3node:monetary-resource:canonical-family-lexicographic-minimax:v1:SystemVault:General",
+//         ),
+//         context(b"f1r3node:monetary-fee:rotating-capped-max-min:v1:SystemVault:General"),
+//     ]
+//     .map(|policy| monetary_scope_for_custodies(&policy, std::iter::once(&custody)))
+// }
+//
+// fn owner_cursor_buckets(owner: &crypto::rust::public_key::PublicKey) -> [u8; 2] {
+//     owner_cursor_scopes(owner).map(|scope| cost_cursor_bucket(&scope))
+// }
+//
+// /// DR-119 (bug 11004): the first key of the chain
+// /// Blake2b256("{label}-{counter}") whose cohort buckets satisfy `accept`. The
+// /// chain does not depend on the run, so the bucket relation that a test needs
+// /// holds in every run. The genesis keys do not give this: DEFAULT_SEC2 is the
+// /// Registry's system key, so the API refuses its offers, and the extra vault
+// /// keys are random per run.
+// fn searched_signer(
+//     label: &str,
+//     accept: impl Fn(&[u8; 2]) -> bool,
+// ) -> (
+//     crypto::rust::private_key::PrivateKey,
+//     crypto::rust::public_key::PublicKey,
+// ) {
+//     use crypto::rust::hash::blake2b256::Blake2b256;
+//     use crypto::rust::signatures::signatures_alg::SignaturesAlg;
+//
+//     (0u32..65_536)
+//         .map(|counter| {
+//             let secret = crypto::rust::private_key::PrivateKey::from_bytes(&Blake2b256::hash(
+//                 format!("{label}-{counter}").into_bytes(),
+//             ));
+//             let public = Secp256k1.to_public(&secret);
+//             (secret, public)
+//         })
+//         .find(|(_, public)| accept(&owner_cursor_buckets(public)))
+//         .expect("the key chain holds a key with the wanted buckets")
+// }
+//
+// /// DR-119 (bug 11004): the genesis of `offered_v6_genesis` with a genesis vault
+// /// for each signer in `signers`. `GenesisBuilder::offered_v6` raises each of
+// /// these vaults to `OFFERED_TEST_VAULT_BALANCE`, 10^12 (step F0 of gap G1).
+// /// The signers follow the default keys in `genesis_vaults`. A genesis vault
+// /// avoids a funding deploy.
+// async fn offered_v6_genesis_with_signers(
+//     validators: usize,
+//     signers: &[(
+//         crypto::rust::private_key::PrivateKey,
+//         crypto::rust::public_key::PublicKey,
+//     )],
+// ) -> crate::util::genesis_builder::GenesisContext {
+//     let mut parameters =
+//         GenesisBuilder::build_genesis_parameters_with_defaults(None, Some(validators));
+//     for signer in signers {
+//         parameters
+//             .2
+//             .vaults
+//             .push(casper::rust::genesis::contracts::vault::Vault {
+//                 vault_address: VaultAddress::from_public_key(&signer.1)
+//                     .expect("a signer key forms a vault address"),
+//                 initial_balance: 9_000_000.into(),
+//             });
+//         parameters.1.push(signer.clone());
+//     }
+//     GenesisBuilder::offered_v6()
+//         .build_genesis_with_parameters(Some(parameters))
+//         .await
+//         .expect("offered v6 genesis builds")
+// }
 
 /// DR-119 (bug 11004): the first offers of two cohorts in sibling blocks. Both
 /// settlements create their cursors, and their four scopes fall in four
 /// distinct creation buckets, so the merge keeps both siblings. Before DR-119
 /// the global cost-cursor lock made them conflict. The two signers are
 /// searched keys with genesis vaults.
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the balances and the receipt amounts are
+// U256 token amounts, so the payer's debit is a checked U256 sum (it was a u128 sum).
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn first_use_cursors_in_distinct_buckets_compose() {
     let first = searched_signer("dr-119-distinct-first", |buckets| buckets[0] != buckets[1]);
@@ -3546,8 +3830,8 @@ async fn first_use_cursors_in_distinct_buckets_compose() {
             .expect("the offer carries a settlement receipt");
         let balance = vault_balance(&nodes[2..], &merged.state, &vault).await;
         assert_eq!(
-            u128::from(balance) + receipt.rev_spent,
-            u128::from(initial),
+            balance.checked_add(receipt.rev_spent),
+            Some(initial),
             "the merged state charges each payer once"
         );
     }
@@ -3619,6 +3903,8 @@ async fn first_use_cursors_in_one_bucket_keep_one() {
 /// the same state, and the unit tests check the path itself. The third signer
 /// is a searched key with a genesis vault. The proposer selects one offered
 /// deploy for each block, so each warm-up offer has its own block.
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the balances and the receipt amounts are
+// U256 token amounts, so the payer's debit is a checked U256 sum (it was a u128 sum).
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn three_signers_compose_on_the_v6_fast_path() {
     let searched = searched_signer("dr-119-third-signer", |_| true);
@@ -3703,8 +3989,8 @@ async fn three_signers_compose_on_the_v6_fast_path() {
             .expect("the offer carries a settlement receipt");
         let after = vault_balance(&nodes, &merged.state, &vault).await;
         assert_eq!(
-            u128::from(after) + receipt.rev_spent,
-            u128::from(before),
+            after.checked_add(receipt.rev_spent),
+            Some(before),
             "the merged state charges each signer once"
         );
     }
@@ -3717,6 +4003,8 @@ async fn three_signers_compose_on_the_v6_fast_path() {
 /// settlements do not conflict, and the failed deploy's charge survives in the
 /// merged state. Before DR-119 the global cost-cursor lock made the two
 /// settlements conflict.
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the balances and the receipt amounts are
+// U256 token amounts, so the payer's debit is a checked U256 sum (it was a u128 sum).
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_failed_offer_charge_survives_beside_another_signer() {
     let default_buckets = owner_cursor_buckets(&casper::rust::util::construct_deploy::DEFAULT_PUB);
@@ -3772,8 +4060,8 @@ async fn a_failed_offer_charge_survives_beside_another_signer() {
         .expect("the failed deploy carries a settlement receipt");
     let balance = vault_balance(&nodes[2..], &merged.state, &payer_vault).await;
     assert_eq!(
-        u128::from(balance) + receipt.rev_spent,
-        u128::from(initial),
+        balance.checked_add(receipt.rev_spent),
+        Some(initial),
         "the merged state keeps the failed deploy's charge"
     );
 }
@@ -3783,6 +4071,10 @@ async fn a_failed_offer_charge_survives_beside_another_signer() {
 // genesis. The node admits the offer through gRPC doDeploy, a block includes
 // it, a validator replays it, and the receipt has the signed limit, price and
 // REV ceiling.
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the CLI signs a U256 price (it signed
+// the integer 1); the receipt's ceiling is the checked U256 product of the price and the limit plus
+// the one-unit fee (it was a u128 product and sum), and the fee is the U256 one (it was compared
+// with 1).
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_cli_owner_direct_offer_is_admitted_proposed_and_replayed() {
     use casper::rust::util::rholang::costacc::owner_offer::{
@@ -3801,7 +4093,7 @@ async fn a_cli_owner_direct_offer_is_admitted_proposed_and_replayed() {
         .expect("a two-node network starts");
     let owner_secret = genesis.genesis_vaults[0].0.clone();
     let phlo_limit = 100_000_000;
-    let phlo_price = 1;
+    let phlo_price = U256::ONE;
     let offer = cli_owner_direct_offer(
         &owner_secret,
         DeployData {
@@ -3849,10 +4141,12 @@ async fn a_cli_owner_direct_offer_is_admitted_proposed_and_replayed() {
     assert_eq!(receipt.phlo_limit, phlo_limit);
     assert_eq!(receipt.phlo_price, phlo_price);
     assert_eq!(
-        receipt.rev_ceiling,
-        u128::from(phlo_limit) * u128::from(phlo_price) + 1
+        Some(receipt.rev_ceiling),
+        phlo_price
+            .mul_u64(phlo_limit)
+            .and_then(|charge| charge.checked_add(U256::ONE))
     );
-    assert_eq!(receipt.fee_rev, 1);
+    assert_eq!(receipt.fee_rev, U256::ONE);
     assert!(receipt.rev_spent <= receipt.rev_ceiling);
     assert_eq!(receipt.purses.len(), 1);
 }

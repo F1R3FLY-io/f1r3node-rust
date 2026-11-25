@@ -112,7 +112,10 @@ TRACE_DIGEST_IDENTITY_FIELDS = [
 ]
 
 I64_MAX = 2**63 - 1
-U64_MAX = 2**64 - 1
+# Changed by DR-138 item 22 (ruling of 2026-11-23): settlement amounts are dev's token amounts, so
+# vault_settlement bounds them by the token maximum, and U64_MAX has no other use. It was:
+# U64_MAX = 2**64 - 1
+TOKEN_MAX = 2**256 - 1
 CONSENSUS_EVENT_KINDS = {
     "source": 0,
     "comm": 0,
@@ -236,9 +239,14 @@ def vault_settlement(
     byte_cost = int(realized_quantitative_byte_cost)
     values = [available, physical_bound, byte_bound, fee_value, physical_cost, byte_cost]
     nonnegative = all(value >= 0 for value in values)
-    in_range = all(value <= U64_MAX for value in values)
-    reservation_overflow = not in_range or physical_bound > U64_MAX - byte_bound or physical_bound + byte_bound > U64_MAX - fee_value
-    debit_overflow = not in_range or physical_cost > U64_MAX - byte_cost or physical_cost + byte_cost > U64_MAX - fee_value
+    # Changed by DR-138 item 22 (ruling of 2026-11-23): the bound is dev's token maximum. These
+    # lines were:
+    # in_range = all(value <= U64_MAX for value in values)
+    # reservation_overflow = not in_range or physical_bound > U64_MAX - byte_bound or physical_bound + byte_bound > U64_MAX - fee_value
+    # debit_overflow = not in_range or physical_cost > U64_MAX - byte_cost or physical_cost + byte_cost > U64_MAX - fee_value
+    in_range = all(value <= TOKEN_MAX for value in values)
+    reservation_overflow = not in_range or physical_bound > TOKEN_MAX - byte_bound or physical_bound + byte_bound > TOKEN_MAX - fee_value
+    debit_overflow = not in_range or physical_cost > TOKEN_MAX - byte_cost or physical_cost + byte_cost > TOKEN_MAX - fee_value
     reserved_max = None if reservation_overflow else physical_bound + byte_bound + fee_value
     realized_debit = None if debit_overflow else physical_cost + byte_cost + fee_value
     arithmetic_admissible = (
@@ -258,21 +266,37 @@ def vault_settlement(
     post_balance = available - realized_debit if admitted else available
     burned_cost = physical_cost + byte_cost if admitted else 0
     proposer_credit = fee_value if admitted else 0
+    # Changed by DR-138 item 22 (ruling of 2026-11-23, decision L5): the amounts are canonical
+    # decimal strings, because the Rust fixtures read token amounts up to 2^256 - 1 and serde_json
+    # has no arbitrary-precision numbers. An overflowing reservation keeps reserved_max None. The
+    # amount entries were:
+    #     "available_supply": available,
+    #     "physical_authority_bound": physical_bound,
+    #     "quantitative_byte_bound": byte_bound,
+    #     "fee": fee_value,
+    #     "realized_physical_authority_cost": physical_cost,
+    #     "realized_quantitative_byte_cost": byte_cost,
+    #     "reserved_max": reserved_max,
+    #     "expected_debit": debit,
+    #     "expected_refund": refund,
+    #     "expected_post_balance": post_balance,
+    #     "expected_burned_cost": burned_cost,
+    #     "expected_proposer_credit": proposer_credit,
     result = {
         "authority": str(authority),
         "kind": str(kind),
-        "available_supply": available,
-        "physical_authority_bound": physical_bound,
-        "quantitative_byte_bound": byte_bound,
-        "fee": fee_value,
-        "realized_physical_authority_cost": physical_cost,
-        "realized_quantitative_byte_cost": byte_cost,
-        "reserved_max": reserved_max,
-        "expected_debit": debit,
-        "expected_refund": refund,
-        "expected_post_balance": post_balance,
-        "expected_burned_cost": burned_cost,
-        "expected_proposer_credit": proposer_credit,
+        "available_supply": str(available),
+        "physical_authority_bound": str(physical_bound),
+        "quantitative_byte_bound": str(byte_bound),
+        "fee": str(fee_value),
+        "realized_physical_authority_cost": str(physical_cost),
+        "realized_quantitative_byte_cost": str(byte_cost),
+        "reserved_max": None if reserved_max is None else str(reserved_max),
+        "expected_debit": str(debit),
+        "expected_refund": str(refund),
+        "expected_post_balance": str(post_balance),
+        "expected_burned_cost": str(burned_cost),
+        "expected_proposer_credit": str(proposer_credit),
         "expected_admitted": admitted,
         "arithmetic_admissible": arithmetic_admissible,
         "reservation_overflow": reservation_overflow,

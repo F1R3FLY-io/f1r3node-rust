@@ -1,3 +1,8 @@
+// Added by the dev merge of 2026-11-18 (DR-138 item 22): dev's token amount.
+use shared::rust::u256::U256;
+
+// Added by the dev merge of 2026-11-18 (DR-138 item 22): the checked U256 midpoint.
+use super::ceil_midpoint;
 use super::funding_feasibility::filled_vec;
 use super::{
     check_lower_funding_cut, solve_box_funding_feasibility, FundingAssignmentTotals,
@@ -22,18 +27,26 @@ impl FundingCyclicTieCertificate {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FundingCyclicTieSelection {
-    pub assignment: Vec<Vec<u64>>,
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the assignment cells are U256 token
+    // amounts (D1). It was: `pub assignment: Vec<Vec<u64>>,`
+    pub assignment: Vec<Vec<U256>>,
     pub totals: FundingAssignmentTotals,
     pub certificate: FundingCyclicTieCertificate,
 }
 
 fn copied_bounds(
     domain: &FundingOptimalDomain,
-) -> Result<(Vec<u64>, Vec<u64>), FundingSearchError> {
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the bounds are U256 token amounts (D1).
+    // It was: `) -> Result<(Vec<u64>, Vec<u64>), FundingSearchError> {`
+) -> Result<(Vec<U256>, Vec<U256>), FundingSearchError> {
     let problem = domain.problem();
     let count = problem.upper.len();
-    let mut lower = filled_vec(count, 0_u64)?;
-    let mut upper = filled_vec(count, 0_u64)?;
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the bounds are U256 token amounts
+    // (D1).
+    // let mut lower = filled_vec(count, 0_u64)?;
+    // let mut upper = filled_vec(count, 0_u64)?;
+    let mut lower = filled_vec(count, U256::ZERO)?;
+    let mut upper = filled_vec(count, U256::ZERO)?;
     lower.copy_from_slice(problem.lower);
     upper.copy_from_slice(problem.upper);
     Ok((lower, upper))
@@ -41,7 +54,9 @@ fn copied_bounds(
 
 pub fn check_funding_cyclic_tie_certificate(
     domain: &FundingOptimalDomain,
-    assignment: &[Vec<u64>],
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the assignment cells are U256 token
+    // amounts (D1). It was: `assignment: &[Vec<u64>],`
+    assignment: &[Vec<U256>],
     cursor: usize,
     exclusions: &[FundingPrefixExclusion],
     limits: FundingSearchLimits,
@@ -69,7 +84,9 @@ pub fn check_funding_cyclic_tie_certificate(
                     return Ok(false);
                 }
                 lower[position] = selected
-                    .checked_add(1)
+                    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the bound is a U256
+                    // token amount (D1). It was: `.checked_add(1)`
+                    .checked_add(U256::ONE)
                     .ok_or(FundingSearchError::Overflow)?;
                 let probe = FundingBoxProblem {
                     lower: &lower,
@@ -119,7 +136,11 @@ pub fn select_funding_cyclic_tie(
         let mut low = totals.source_debits()[position];
         let mut high = upper[position].min(totals.total());
         while low < high {
-            let middle = low + (high - low).div_ceil(2);
+            // Changed by the dev merge of 2026-11-18 (DR-138 item 22): a checked U256 midpoint
+            // (D1). Its guard (low < high) makes the check unreachable. A position takes at most
+            // bit_length(high - low) <= 256 iterations. It was: `let middle = low + (high -
+            // low).div_ceil(2);`
+            let middle = ceil_midpoint(low, high).ok_or(FundingSearchError::InvalidResult)?;
             lower[position] = middle;
             match solve_box_funding_feasibility(
                 FundingBoxProblem {
@@ -141,7 +162,14 @@ pub fn select_funding_cyclic_tie(
                     assignment = next;
                     totals = next_totals;
                 }
-                FundingBoxFeasibility::LowerDeficit { .. } => high = middle - 1,
+                // Changed by the dev merge of 2026-11-18 (DR-138 item 22): a checked U256 decrement
+                // (D1). The midpoint exceeds `low`, so the check is unreachable. It was:
+                // `FundingBoxFeasibility::LowerDeficit { .. } => high = middle - 1,`
+                FundingBoxFeasibility::LowerDeficit { .. } => {
+                    high = middle
+                        .checked_sub(U256::ONE)
+                        .ok_or(FundingSearchError::InvalidResult)?
+                }
                 FundingBoxFeasibility::UpperDeficit { .. } => {
                     return Err(FundingSearchError::InvalidResult)
                 }
@@ -153,7 +181,12 @@ pub fn select_funding_cyclic_tie(
         let exclusion = if low == upper[position] {
             FundingPrefixExclusion::Capacity
         } else {
-            lower[position] = low.checked_add(1).ok_or(FundingSearchError::Overflow)?;
+            // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the bound is a U256 token
+            // amount (D1). It was: `lower[position] =
+            // low.checked_add(1).ok_or(FundingSearchError::Overflow)?;`
+            lower[position] = low
+                .checked_add(U256::ONE)
+                .ok_or(FundingSearchError::Overflow)?;
             match solve_box_funding_feasibility(
                 FundingBoxProblem {
                     lower: &lower,

@@ -8,13 +8,19 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use shared::rust::u256::U256;
+
 /// One draw of a candidate on a grant (O-8): the grant, the hold that the
 /// candidate places on it, and the remaining ceiling of the grant at R0.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct GrantDraw {
     pub(crate) grant: Vec<u8>,
-    pub(crate) hold: u128,
-    pub(crate) remaining: u128,
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the hold and the remaining ceiling
+    // are U256 token amounts. They were:
+    // pub(crate) hold: u128,
+    // pub(crate) remaining: u128,
+    pub(crate) hold: U256,
+    pub(crate) remaining: U256,
 }
 
 /// One candidate of a batch, as the decision pass at R0 sees it.
@@ -25,9 +31,15 @@ pub(crate) struct BatchCandidate {
     pub(crate) custodies: Vec<[u8; 32]>,
     /// The hold of the candidate on each purse, from its check before
     /// execution (`OfferedGate::holds`).
-    pub(crate) holds: Vec<([u8; 32], u128)>,
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the holds are U256 token amounts. It
+    // was:
+    // pub(crate) holds: Vec<([u8; 32], u128)>,
+    pub(crate) holds: Vec<([u8; 32], U256)>,
     /// The supply of each purse of the candidate at R0, its balance there.
-    pub(crate) supply: Vec<([u8; 32], u128)>,
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the supplies are U256 token amounts.
+    // It was:
+    // pub(crate) supply: Vec<([u8; 32], u128)>,
+    pub(crate) supply: Vec<([u8; 32], U256)>,
     pub(crate) grants: Vec<GrantDraw>,
 }
 
@@ -38,16 +50,24 @@ pub(crate) enum GroupRejection {
     #[error("insufficient phlogiston: the holds {holds} of the group on a purse exceed its supply {supply}")]
     Purse {
         purse: [u8; 32],
-        holds: u128,
-        supply: u128,
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the holds and the supply are
+        // U256 token amounts. They were:
+        // holds: u128,
+        // supply: u128,
+        holds: U256,
+        supply: U256,
     },
     #[error(
         "insufficient phlogiston: the holds {holds} of the group on a grant exceed its remaining ceiling {remaining}"
     )]
     Grant {
         grant: Vec<u8>,
-        holds: u128,
-        remaining: u128,
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the holds and the remaining
+        // ceiling are U256 token amounts. They were:
+        // holds: u128,
+        // remaining: u128,
+        holds: U256,
+        remaining: U256,
     },
     #[error("insufficient phlogiston: the holds of the group overflow")]
     Overflow,
@@ -180,13 +200,21 @@ fn check_group(
     candidates: &[BatchCandidate],
     members: &[usize],
 ) -> Result<Option<GroupRejection>, FundingGroupError> {
-    let mut holds: BTreeMap<[u8; 32], u128> = BTreeMap::new();
-    let mut supply: BTreeMap<[u8; 32], u128> = BTreeMap::new();
-    let mut grants: BTreeMap<&[u8], (usize, u128, u128)> = BTreeMap::new();
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the holds, the supplies and the
+    // grant totals are U256 token amounts. They were:
+    // let mut holds: BTreeMap<[u8; 32], u128> = BTreeMap::new();
+    // let mut supply: BTreeMap<[u8; 32], u128> = BTreeMap::new();
+    // let mut grants: BTreeMap<&[u8], (usize, u128, u128)> = BTreeMap::new();
+    let mut holds: BTreeMap<[u8; 32], U256> = BTreeMap::new();
+    let mut supply: BTreeMap<[u8; 32], U256> = BTreeMap::new();
+    let mut grants: BTreeMap<&[u8], (usize, U256, U256)> = BTreeMap::new();
     for member in members {
         let candidate = &candidates[*member];
         for (purse, hold) in &candidate.holds {
-            let total = holds.entry(*purse).or_insert(0);
+            // Changed by the dev merge of 2026-11-18 (DR-138 item 22): an absent group hold is the
+            // U256 zero. It was:
+            // let total = holds.entry(*purse).or_insert(0);
+            let total = holds.entry(*purse).or_insert(U256::ZERO);
             match total.checked_add(*hold) {
                 Some(sum) => *total = sum,
                 None => return Ok(Some(GroupRejection::Overflow)),
@@ -201,9 +229,14 @@ fn check_group(
             }
         }
         for draw in &candidate.grants {
+            // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the remaining ceiling starts
+            // at the sentinel U256::MAX (C13, R7), and the total at the U256 zero. It was:
+            // let entry = grants
+            //     .entry(draw.grant.as_slice())
+            //     .or_insert((0, 0, u128::MAX));
             let entry = grants
                 .entry(draw.grant.as_slice())
-                .or_insert((0, 0, u128::MAX));
+                .or_insert((0, U256::ZERO, U256::MAX));
             entry.0 += 1;
             match entry.1.checked_add(draw.hold) {
                 Some(sum) => entry.1 = sum,
@@ -213,7 +246,10 @@ fn check_group(
         }
     }
     for (purse, total) in &holds {
-        let available = supply.get(purse).copied().unwrap_or(0);
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): an unlisted purse has the U256
+        // supply zero. It was:
+        // let available = supply.get(purse).copied().unwrap_or(0);
+        let available = supply.get(purse).copied().unwrap_or(U256::ZERO);
         if *total > available {
             return Ok(Some(GroupRejection::Purse {
                 purse: *purse,
@@ -275,19 +311,31 @@ pub(crate) fn decide_groups(
 pub(crate) fn later_holds(
     candidates: &[BatchCandidate],
     members: &[usize],
-) -> Result<Vec<BTreeMap<[u8; 32], u128>>, FundingGroupError> {
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the later holds are U256 token amounts.
+    // It was:
+    // ) -> Result<Vec<BTreeMap<[u8; 32], u128>>, FundingGroupError> {
+) -> Result<Vec<BTreeMap<[u8; 32], U256>>, FundingGroupError> {
     if members.iter().any(|member| *member >= candidates.len()) {
         return Err(FundingGroupError::MemberOutOfRange);
     }
     let mut later = vec![BTreeMap::new(); members.len()];
-    let mut running: BTreeMap<[u8; 32], u128> = BTreeMap::new();
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the running sums are U256 token
+    // amounts. It was:
+    // let mut running: BTreeMap<[u8; 32], u128> = BTreeMap::new();
+    let mut running: BTreeMap<[u8; 32], U256> = BTreeMap::new();
     for (index, member) in members.iter().enumerate().rev() {
         later[index] = running.clone();
         for (purse, hold) in &candidates[*member].holds {
-            if *hold == 0 {
+            // Changed by the dev merge of 2026-11-18 (DR-138 item 22): a zero hold is the U256
+            // zero. It was:
+            // if *hold == 0 {
+            //     continue;
+            // }
+            // let total = running.entry(*purse).or_insert(0);
+            if hold.is_zero() {
                 continue;
             }
-            let total = running.entry(*purse).or_insert(0);
+            let total = running.entry(*purse).or_insert(U256::ZERO);
             *total = total
                 .checked_add(*hold)
                 .ok_or(FundingGroupError::LaterOverflow)?;
@@ -349,10 +397,17 @@ pub(crate) fn rerun_after_truncation(
         let candidate = candidates
             .get(*member)
             .ok_or(FundingGroupError::MemberOutOfRange)?;
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): a positive hold is a nonzero
+        // U256 token amount. It was:
+        // if candidate
+        //     .holds
+        //     .iter()
+        //     .any(|(purse, hold)| *hold > 0 && owner_purses.binary_search(purse).is_ok())
+        // {
         if candidate
             .holds
             .iter()
-            .any(|(purse, hold)| *hold > 0 && owner_purses.binary_search(purse).is_ok())
+            .any(|(purse, hold)| !hold.is_zero() && owner_purses.binary_search(purse).is_ok())
         {
             holds_owner_purse = true;
             break;

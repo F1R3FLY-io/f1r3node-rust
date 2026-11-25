@@ -11,8 +11,10 @@
 //! (`e5102e945:models/src/rust/rholang/bincode_decoder.rs`). The adaptations
 //! for this branch:
 //!
-//! 1. The variant indices are this branch's: 42 `ExprInstance` arms, with the
-//!    five numeric arms `GUint64`, `GInt32`, `GUint32`, `GUint16` and `GUint8`.
+//! 1. The variant indices are this branch's: 45 `ExprInstance` arms, with the
+//!    five numeric arms `GUint64`, `GInt32`, `GUint32`, `GUint16` and `GUint8`,
+//!    and dev's `ELambdaBody`, `EAppBody` and `EPiBody` (42 to 44, from the dev
+//!    merge of 2026-11-18). `ConnectiveInstance` has 20 arms.
 //!    `GFloat32` is index 37 here (36 on that line). The indices are written
 //!    here, and [`expr_instance_variant_index`] maps every arm to its index
 //!    with an exhaustive `match`, so a new arm fails to compile. The tests pin
@@ -64,14 +66,19 @@
 //!
 //! 1. `New.injections` is a `BTreeMap<String, Par>`: a count, then key and
 //!    value pairs. A duplicate key overwrites, as `BTreeMap::insert` does.
-//! 2. The 13 `locally_free` fields are written as empty bytes by
+//! 2. The 16 `locally_free` fields are written as empty bytes by
 //!    `serialize_as_empty_bytes`, but read back at their real length. The
 //!    decoder reads the real length.
 //! 3. `ConnNotBody` holds a bare `Par` with no `Option` tag.
 //! 4. `ETuple` has no `remainder` field, unlike `EList`, `ESet` and `EMap`.
-//! 5. Added by G3 (DR-135): `CostRegion` holds its `price` (`u64`) and the
+//! 5. Added by G3 (DR-135): `CostRegion` holds its `price` and the
 //!    `Option` of its `caller` after its signature. The caller's signature
 //!    can quote a `Par`, so the caller is a machine type (SA3).
+//!    (DR-138 item 22 corrected this text, which said the price is a `u64`: the
+//!    price of a region, a caller and a held term is a byte sequence, the
+//!    32-byte token amount that the runtime writes. The decoder accepts any
+//!    length, as the derived decoder does; the 32-byte rule is enforced where
+//!    the price is read.)
 //!
 //! ## The rejection set
 //!
@@ -104,15 +111,22 @@ use crate::rhoapi::var::{VarInstance, WildcardMsg};
 // Changed by G3 (DR-135): the machine also builds the caller of a region.
 // use crate::rhoapi::{
 //     BindPattern, Bundle, Connective, ConnectiveBody, CostAuthority, CostRegion, CostSignature,
+// Changed by the dev merge of 2026-11-18 (DR-138): the machine also builds
+// dev's `ELambda`, `EApp`, `EPi` and `ConnFixedPointBody`.
+// use crate::rhoapi::{
+//     BindPattern, Bundle, Connective, ConnectiveBody, CostAuthority, CostCaller, CostRegion,
+//     CostSignature, CostSignatureCompound, CostSignedTerm, CostStack, EAnd, EDiv, EEq, EGt, EGte,
+//     EList, ELt, ELte, EMap, EMatches, EMethod, EMinus, EMinusMinus, EMod, EMult, ENeg, ENeq, ENot,
+//     EOr, EPathMap, EPercentPercent, EPlus, EPlusPlus, ESet, ETuple, EVar, EZipper, Expr,
 use crate::rhoapi::{
-    BindPattern, Bundle, Connective, ConnectiveBody, CostAuthority, CostCaller, CostRegion,
-    CostSignature, CostSignatureCompound, CostSignedTerm, CostStack, EAnd, EDiv, EEq, EGt, EGte,
-    EList, ELt, ELte, EMap, EMatches, EMethod, EMinus, EMinusMinus, EMod, EMult, ENeg, ENeq, ENot,
-    EOr, EPathMap, EPercentPercent, EPlus, EPlusPlus, ESet, ETuple, EVar, EZipper, Expr,
-    GAuthorityId, GBigRational, GDeployId, GDeployerId, GFixedPoint, GPrincipalId, GPrivate,
-    GSysAuthToken, GUnforgeable, If, KeyValuePair, ListBindPatterns, ListParWithRandom, Match,
-    MatchCase, New, Par, ParWithRandom, Receive, ReceiveBind, Send, TaggedContinuation, Var,
-    VarRef,
+    BindPattern, Bundle, ConnFixedPointBody, Connective, ConnectiveBody, CostAuthority, CostCaller,
+    CostRegion, CostSignature, CostSignatureCompound, CostSignedTerm, CostStack, EAnd, EApp, EDiv,
+    EEq, EGt, EGte, ELambda, EList, ELt, ELte, EMap, EMatches, EMethod, EMinus, EMinusMinus, EMod,
+    EMult, ENeg, ENeq, ENot, EOr, EPathMap, EPercentPercent, EPi, EPlus, EPlusPlus, ESet, ETuple,
+    EVar, EZipper, Expr, GAuthorityId, GBigRational, GDeployId, GDeployerId, GFixedPoint,
+    GPrincipalId, GPrivate, GSysAuthToken, GUnforgeable, If, KeyValuePair, ListBindPatterns,
+    ListParWithRandom, Match, MatchCase, New, Par, ParWithRandom, Receive, ReceiveBind, Send,
+    TaggedContinuation, Var, VarRef,
 };
 use crate::rust::rholang::dismantle::dismantle_terms;
 
@@ -166,7 +180,13 @@ pub const EX_G_INT32: u32 = 38;
 pub const EX_G_UINT32: u32 = 39;
 pub const EX_G_UINT16: u32 = 40;
 pub const EX_G_UINT8: u32 = 41;
-pub const EXPR_INSTANCE_VARIANT_COUNT: u32 = 42;
+pub const EX_E_LAMBDA_BODY: u32 = 42;
+pub const EX_E_APP_BODY: u32 = 43;
+pub const EX_E_PI_BODY: u32 = 44;
+// Changed by the dev merge of 2026-11-18 (DR-138): dev adds `ELambdaBody`,
+// `EAppBody` and `EPiBody`.
+// pub const EXPR_INSTANCE_VARIANT_COUNT: u32 = 42;
+pub const EXPR_INSTANCE_VARIANT_COUNT: u32 = 45;
 
 /// The `ConnectiveInstance` arms in declaration order.
 pub const CN_CONN_AND_BODY: u32 = 0;
@@ -178,7 +198,21 @@ pub const CN_CONN_INT: u32 = 5;
 pub const CN_CONN_STRING: u32 = 6;
 pub const CN_CONN_URI: u32 = 7;
 pub const CN_CONN_BYTE_ARRAY: u32 = 8;
-pub const CONNECTIVE_INSTANCE_VARIANT_COUNT: u32 = 9;
+pub const CN_CONN_INT32: u32 = 9;
+pub const CN_CONN_UINT64: u32 = 10;
+pub const CN_CONN_UINT32: u32 = 11;
+pub const CN_CONN_UINT16: u32 = 12;
+pub const CN_CONN_UINT8: u32 = 13;
+pub const CN_CONN_FLOAT64: u32 = 14;
+pub const CN_CONN_FLOAT32: u32 = 15;
+pub const CN_CONN_BIG_INT: u32 = 16;
+pub const CN_CONN_BIG_RAT: u32 = 17;
+pub const CN_CONN_FIXED_POINT_BODY: u32 = 18;
+pub const CN_CONN_TYPE: u32 = 19;
+// Changed by the dev merge of 2026-11-18 (DR-138): dev adds the numeric type
+// connectives, `ConnFixedPointBody` and `ConnType`.
+// pub const CONNECTIVE_INSTANCE_VARIANT_COUNT: u32 = 9;
+pub const CONNECTIVE_INSTANCE_VARIANT_COUNT: u32 = 20;
 
 /// The `CostSignature.Value` arms in declaration order.
 pub const CS_GROUND: u32 = 0;
@@ -244,6 +278,9 @@ pub fn expr_instance_variant_index(instance: &ExprInstance) -> u32 {
         ExprInstance::GUint32(_) => EX_G_UINT32,
         ExprInstance::GUint16(_) => EX_G_UINT16,
         ExprInstance::GUint8(_) => EX_G_UINT8,
+        ExprInstance::ELambdaBody(_) => EX_E_LAMBDA_BODY,
+        ExprInstance::EAppBody(_) => EX_E_APP_BODY,
+        ExprInstance::EPiBody(_) => EX_E_PI_BODY,
     }
 }
 
@@ -261,6 +298,17 @@ pub fn connective_instance_variant_index(instance: &ConnectiveInstance) -> u32 {
         ConnectiveInstance::ConnString(_) => CN_CONN_STRING,
         ConnectiveInstance::ConnUri(_) => CN_CONN_URI,
         ConnectiveInstance::ConnByteArray(_) => CN_CONN_BYTE_ARRAY,
+        ConnectiveInstance::ConnInt32(_) => CN_CONN_INT32,
+        ConnectiveInstance::ConnUint64(_) => CN_CONN_UINT64,
+        ConnectiveInstance::ConnUint32(_) => CN_CONN_UINT32,
+        ConnectiveInstance::ConnUint16(_) => CN_CONN_UINT16,
+        ConnectiveInstance::ConnUint8(_) => CN_CONN_UINT8,
+        ConnectiveInstance::ConnFloat64(_) => CN_CONN_FLOAT64,
+        ConnectiveInstance::ConnFloat32(_) => CN_CONN_FLOAT32,
+        ConnectiveInstance::ConnBigInt(_) => CN_CONN_BIG_INT,
+        ConnectiveInstance::ConnBigRat(_) => CN_CONN_BIG_RAT,
+        ConnectiveInstance::ConnFixedPointBody(_) => CN_CONN_FIXED_POINT_BODY,
+        ConnectiveInstance::ConnType(_) => CN_CONN_TYPE,
     }
 }
 
@@ -655,6 +703,8 @@ enum Op {
     },
     // Added by G3 (DR-135, S3b): after its signature, a signed term reads its
     // held price, an Option tag and then a u64.
+    // (DR-138 item 22 corrected this text: the price after the tag is now a byte
+    // sequence, not a u64.)
     CostSignedTermBuild {
         has_body: bool,
         has_signature: bool,
@@ -785,6 +835,26 @@ enum Op {
     ExprZipperBuild {
         has_pathmap: bool,
     },
+    ExprLambdaBuild {
+        bind_count: i32,
+        has_body: bool,
+    },
+    ExprAppArgs {
+        has_fun: bool,
+    },
+    ExprAppBuild {
+        has_fun: bool,
+        n_args: usize,
+    },
+    ExprPiCodomain {
+        bind_count: i32,
+        n_params: usize,
+    },
+    ExprPiBuild {
+        bind_count: i32,
+        n_params: usize,
+        has_codomain: bool,
+    },
 
     // ---- EPathMap: ps, locally_free, connective_used, remainder
     PathmapStart,
@@ -809,6 +879,9 @@ enum Op {
         n: usize,
     },
     ConnNotBuild,
+    ConnFixedPointBuild {
+        has_scale: bool,
+    },
 
     // ---- TaggedContinuation: guard, cost_authority, tagged_cont
     TaggedContinuationStart,
@@ -947,7 +1020,8 @@ struct Machine<'a> {
     region_ids: Vec<Vec<u8>>,
     /// Added by G3 (DR-135): the price of a region whose caller is still in
     /// decode.
-    region_prices: Vec<u64>,
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): was `region_prices: Vec<u64>,`.
+    region_prices: Vec<Vec<u8>>,
     receive_tails: Vec<ReceiveTail>,
     new_frames: Vec<NewFrame>,
     method_names: Vec<String>,
@@ -1508,8 +1582,10 @@ impl<'a> Machine<'a> {
                 has_body,
                 has_signature,
             } => {
+                // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the held price is a byte
+                // sequence. The line was `Some(self.r.u64()?)`.
                 let held_price = if self.r.option_tag()? {
-                    Some(self.r.u64()?)
+                    Some(self.r.byte_seq()?)
                 } else {
                     None
                 };
@@ -1564,7 +1640,9 @@ impl<'a> Machine<'a> {
             //     });
             // }
             Op::CostRegionBuild { has_signature } => {
-                let price = self.r.u64()?;
+                // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the price is a byte
+                // sequence. The line was `let price = self.r.u64()?;`.
+                let price = self.r.byte_seq()?;
                 if self.r.option_tag()? {
                     self.region_prices.push(price);
                     self.ops.push(Op::CostRegionFinish { has_signature });
@@ -1589,7 +1667,9 @@ impl<'a> Machine<'a> {
                 // The price is read before the signature leaves its stack, so
                 // a truncated input never drops a deep signature through the
                 // recursive derived `Drop`.
-                let price = self.r.u64()?;
+                // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the price is a byte
+                // sequence. The line was `let price = self.r.u64()?;`.
+                let price = self.r.byte_seq()?;
                 let signature = if has_signature {
                     Some(take_one(&mut self.cost_signatures, "CostCaller.signature")?)
                 } else {
@@ -1934,6 +2014,30 @@ impl<'a> Machine<'a> {
                         }
                     }
 
+                    EX_E_LAMBDA_BODY => {
+                        let bind_count = self.r.i32()?;
+                        let has_body = self.r.option_tag()?;
+                        self.ops.push(Op::ExprLambdaBuild {
+                            bind_count,
+                            has_body,
+                        });
+                        self.opt_par_child(has_body);
+                    }
+                    EX_E_APP_BODY => {
+                        let has_fun = self.r.option_tag()?;
+                        self.ops.push(Op::ExprAppArgs { has_fun });
+                        self.opt_par_child(has_fun);
+                    }
+                    EX_E_PI_BODY => {
+                        let bind_count = self.r.i32()?;
+                        let n_params = self.r.len()?;
+                        self.ops.push(Op::ExprPiCodomain {
+                            bind_count,
+                            n_params,
+                        });
+                        self.repeat(Kind::Par, n_params);
+                    }
+
                     // ---- the seventeen `(Option<Par>, Option<Par>)` arms
                     _ => {
                         if !BINARY_EXPR_VARIANTS.contains(&variant) {
@@ -2062,6 +2166,66 @@ impl<'a> Machine<'a> {
                     connective_used,
                 }));
             }
+            Op::ExprLambdaBuild {
+                bind_count,
+                has_body,
+            } => {
+                let locally_free = self.r.byte_seq()?;
+                let connective_used = self.r.bool()?;
+                let body = take_opt_par(&mut self.pars, has_body, "ELambda.body")?;
+                self.push_expr(ExprInstance::ELambdaBody(ELambda {
+                    bind_count,
+                    body,
+                    locally_free,
+                    connective_used,
+                }));
+            }
+            Op::ExprAppArgs { has_fun } => {
+                let n_args = self.r.len()?;
+                self.ops.push(Op::ExprAppBuild { has_fun, n_args });
+                self.repeat(Kind::Par, n_args);
+            }
+            Op::ExprAppBuild { has_fun, n_args } => {
+                let locally_free = self.r.byte_seq()?;
+                let connective_used = self.r.bool()?;
+                let args = take_n(&mut self.pars, n_args, "EApp.args")?;
+                let fun = take_opt_par(&mut self.pars, has_fun, "EApp.fun")?;
+                self.push_expr(ExprInstance::EAppBody(EApp {
+                    fun,
+                    args,
+                    locally_free,
+                    connective_used,
+                }));
+            }
+            Op::ExprPiCodomain {
+                bind_count,
+                n_params,
+            } => {
+                let has_codomain = self.r.option_tag()?;
+                self.ops.push(Op::ExprPiBuild {
+                    bind_count,
+                    n_params,
+                    has_codomain,
+                });
+                self.opt_par_child(has_codomain);
+            }
+            Op::ExprPiBuild {
+                bind_count,
+                n_params,
+                has_codomain,
+            } => {
+                let locally_free = self.r.byte_seq()?;
+                let connective_used = self.r.bool()?;
+                let codomain = take_opt_par(&mut self.pars, has_codomain, "EPi.codomain")?;
+                let param_types = take_n(&mut self.pars, n_params, "EPi.param_types")?;
+                self.push_expr(ExprInstance::EPiBody(EPi {
+                    bind_count,
+                    param_types,
+                    codomain,
+                    locally_free,
+                    connective_used,
+                }));
+            }
 
             // ---------------------------------------------------------------
             // EPathMap
@@ -2138,6 +2302,11 @@ impl<'a> Machine<'a> {
                             })),
                         });
                     }
+                    CN_CONN_FIXED_POINT_BODY => {
+                        let has_scale = self.r.option_tag()?;
+                        self.ops.push(Op::ConnFixedPointBuild { has_scale });
+                        self.opt_par_child(has_scale);
+                    }
                     _ => {
                         let flag = self.r.bool()?;
                         let instance = match variant {
@@ -2146,6 +2315,16 @@ impl<'a> Machine<'a> {
                             CN_CONN_STRING => ConnectiveInstance::ConnString(flag),
                             CN_CONN_URI => ConnectiveInstance::ConnUri(flag),
                             CN_CONN_BYTE_ARRAY => ConnectiveInstance::ConnByteArray(flag),
+                            CN_CONN_INT32 => ConnectiveInstance::ConnInt32(flag),
+                            CN_CONN_UINT64 => ConnectiveInstance::ConnUint64(flag),
+                            CN_CONN_UINT32 => ConnectiveInstance::ConnUint32(flag),
+                            CN_CONN_UINT16 => ConnectiveInstance::ConnUint16(flag),
+                            CN_CONN_UINT8 => ConnectiveInstance::ConnUint8(flag),
+                            CN_CONN_FLOAT64 => ConnectiveInstance::ConnFloat64(flag),
+                            CN_CONN_FLOAT32 => ConnectiveInstance::ConnFloat32(flag),
+                            CN_CONN_BIG_INT => ConnectiveInstance::ConnBigInt(flag),
+                            CN_CONN_BIG_RAT => ConnectiveInstance::ConnBigRat(flag),
+                            CN_CONN_TYPE => ConnectiveInstance::ConnType(flag),
                             _ => {
                                 return Err(ColdStoreDecodeError::MachineInvariant(
                                     "ConnectiveInstance arm not covered by the decoder",
@@ -2174,6 +2353,14 @@ impl<'a> Machine<'a> {
                 let p = take_one(&mut self.pars, "ConnNotBody")?;
                 self.connectives.push(Connective {
                     connective_instance: Some(ConnectiveInstance::ConnNotBody(p)),
+                });
+            }
+            Op::ConnFixedPointBuild { has_scale } => {
+                let scale = take_opt_par(&mut self.pars, has_scale, "ConnFixedPointBody.scale")?;
+                self.connectives.push(Connective {
+                    connective_instance: Some(ConnectiveInstance::ConnFixedPointBody(
+                        ConnFixedPointBody { scale },
+                    )),
                 });
             }
 
@@ -2366,7 +2553,8 @@ impl<'a> Machine<'a> {
     fn push_region(
         &mut self,
         has_signature: bool,
-        price: u64,
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): was `price: u64,`.
+        price: Vec<u8>,
         caller: Option<CostCaller>,
     ) -> Res<()> {
         let signature = if has_signature {

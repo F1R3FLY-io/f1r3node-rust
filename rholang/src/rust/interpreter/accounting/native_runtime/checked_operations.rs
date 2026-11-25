@@ -127,6 +127,10 @@ impl CheckedNativeOperationJournal {
     /// member with owner funding rebuilt (G-4), or `None` for a journal
     /// checked without owner funding. Play and replay read them from the same
     /// fold of the recording.
+    ///
+    /// Unchanged by the dev merge of 2026-11-18 (DR-138 item 22): the debits and the owner
+    /// REV of the ledger are U256 (D1), so `OwnerTotals` holds U256 values; they were `u64` and
+    /// `u128`. The copy keeps no arithmetic.
     pub fn owner_totals(&self) -> Option<OwnerTotals> {
         let ledger = self.budget.owner()?.ledger();
         Some(OwnerTotals {

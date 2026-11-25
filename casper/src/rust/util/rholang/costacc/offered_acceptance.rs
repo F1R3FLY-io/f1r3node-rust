@@ -75,7 +75,10 @@ mod recorder {
             resource_bound: u64,
             bound_source:
                 rholang::rust::interpreter::accounting::native_phlo_rules::NativeBoundSource,
-            total_hold: u128,
+            // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the total hold is a U256
+            // token amount. It was:
+            // total_hold: u128,
+            total_hold: shared::rust::u256::U256,
         },
         Rejected,
     }

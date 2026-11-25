@@ -4,10 +4,19 @@ use super::super::{
     check_funding_domain_counterexample, classify_fixed_funding_domain, FundingDomainClassification,
 };
 use super::*;
+// Added by the dev merge of 2026-11-18 (DR-138 item 22): the token-amount test helpers.
+use crate::rust::interpreter::accounting::test_support::{
+    amount, amounts, exact, exact_sum, small_amount,
+};
 
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the capacities and the demands are U256
+// token amounts (D1).
+// fn feasible(
+//     capacity: &[u64],
+//     demand: &[u64],
 fn feasible(
-    capacity: &[u64],
-    demand: &[u64],
+    capacity: &[U256],
+    demand: &[U256],
     eligible: &[Vec<bool>],
 ) -> Result<bool, FundingSearchError> {
     let limits = FundingSearchLimits {
@@ -20,9 +29,14 @@ fn feasible(
     ))
 }
 
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the capacities and the demands are U256
+// token amounts (D1).
+// fn transposed_classification(
+//     capacity: &[u64],
+//     demand: &[u64],
 fn transposed_classification(
-    capacity: &[u64],
-    demand: &[u64],
+    capacity: &[U256],
+    demand: &[U256],
     eligible: &[Vec<bool>],
 ) -> Result<Option<bool>, FundingSearchError> {
     let limits = FundingSearchLimits {
@@ -115,11 +129,21 @@ fn unit_assignment_oracle(
     false
 }
 
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the capacities and the demands are U256
+// token amounts (D1). The complete enumeration still counts units in u64, so it narrows the small
+// test amounts on entry (design section 6.2).
+// fn all_contribution_vectors(
+//     capacity: &[u64],
+//     demand: &[u64],
+//     eligible: &[Vec<bool>],
+// ) -> Option<bool> {
 fn all_contribution_vectors(
-    capacity: &[u64],
-    demand: &[u64],
+    capacity: &[U256],
+    demand: &[U256],
     eligible: &[Vec<bool>],
 ) -> Option<bool> {
+    let capacity: Vec<u64> = capacity.iter().copied().map(small_amount).collect();
+    let demand: Vec<u64> = demand.iter().copied().map(small_amount).collect();
     if !unit_assignment_oracle(&mut capacity.to_vec(), &mut demand.to_vec(), eligible) {
         return None;
     }
@@ -143,6 +167,9 @@ fn all_contribution_vectors(
     }
 }
 
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the capacities [3, 6] and the demands
+// [2, 2, 2] are U256 token amounts (D1). The scalar checks and the unit oracle keep the u64 values;
+// the classifier and the enumeration get them widened.
 #[test]
 fn transposed_reduction_catches_combined_restrictions_missed_by_scalar_checks() {
     let capacity = [3, 6];
@@ -158,11 +185,11 @@ fn transposed_reduction_catches_combined_restrictions_missed_by_scalar_checks() 
         assert!(excluded <= 6 - demand[j]);
     }
     assert_eq!(
-        transposed_classification(&capacity, &demand, &eligible),
+        transposed_classification(&amounts(&capacity), &amounts(&demand), &eligible),
         Ok(Some(false))
     );
     assert_eq!(
-        all_contribution_vectors(&capacity, &demand, &eligible),
+        all_contribution_vectors(&amounts(&capacity), &amounts(&demand), &eligible),
         Some(false)
     );
     assert!(!unit_assignment_oracle(
@@ -172,10 +199,12 @@ fn transposed_reduction_catches_combined_restrictions_missed_by_scalar_checks() 
     ));
 }
 
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the capacities [1, 1] and the demands
+// [1, 1] are U256 token amounts (D1).
 #[test]
 fn redundant_missing_edges_do_not_select_the_restricted_policy() {
-    let capacity = [1, 1];
-    let demand = [1, 1];
+    let capacity = amounts(&[1, 1]);
+    let demand = amounts(&[1, 1]);
     let eligible = [vec![true, false], vec![true, true]];
     assert_eq!(
         all_contribution_vectors(&capacity, &demand, &eligible),
@@ -187,6 +216,8 @@ fn redundant_missing_edges_do_not_select_the_restricted_policy() {
     );
 }
 
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the capacities and the demands are U256
+// token amounts (D1); the enumerated u64 values widen at the calls.
 #[test]
 fn exhaustive_two_by_two_domains_match_all_integer_contribution_vectors() {
     let mut cases = 0;
@@ -199,9 +230,17 @@ fn exhaustive_two_by_two_domains_match_all_integer_contribution_vectors() {
                             bits & 4 != 0,
                             bits & 8 != 0,
                         ]];
-                        let expected = all_contribution_vectors(&[a, b], &[x, y], &eligible);
+                        let expected = all_contribution_vectors(
+                            &amounts(&[a, b]),
+                            &amounts(&[x, y]),
+                            &eligible,
+                        );
                         assert_eq!(
-                            transposed_classification(&[a, b], &[x, y], &eligible),
+                            transposed_classification(
+                                &amounts(&[a, b]),
+                                &amounts(&[x, y]),
+                                &eligible
+                            ),
                             Ok(expected),
                             "capacity={:?}, demand={:?}, edges={eligible:?}",
                             [a, b],
@@ -218,23 +257,48 @@ fn exhaustive_two_by_two_domains_match_all_integer_contribution_vectors() {
 
 #[test]
 fn transposed_reduction_handles_wide_capacities_zero_demands_and_large_cohorts() {
-    for count in [1, 2, 3, 64, 65, 129] {
-        let capacity = vec![u64::MAX; count];
-        assert_eq!(
-            transposed_classification(&capacity, &[], &vec![vec![]; count]),
-            Ok(Some(true))
-        );
-        assert_eq!(
-            transposed_classification(&capacity, &[u64::MAX], &vec![vec![true]; count]),
-            Ok(Some(true))
-        );
-        if count > 1 {
-            let mut eligible = vec![vec![true, true]; count];
-            eligible[0][0] = false;
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the capacities and the demands are
+    // U256 token amounts (D1). The wide cases run at the old maximum, 2^64 - 1, and at the U256
+    // maximum (design section 6.2).
+    // for count in [1, 2, 3, 64, 65, 129] {
+    //     let capacity = vec![u64::MAX; count];
+    //     assert_eq!(
+    //         transposed_classification(&capacity, &[], &vec![vec![]; count]),
+    //         Ok(Some(true))
+    //     );
+    //     assert_eq!(
+    //         transposed_classification(&capacity, &[u64::MAX], &vec![vec![true]; count]),
+    //         Ok(Some(true))
+    //     );
+    //     if count > 1 {
+    //         let mut eligible = vec![vec![true, true]; count];
+    //         eligible[0][0] = false;
+    //         assert_eq!(
+    //             transposed_classification(&capacity, &[1, u64::MAX - 1], &eligible),
+    //             Ok(Some(false))
+    //         );
+    //     }
+    // }
+    for top in [U256::from_u64(u64::MAX), U256::MAX] {
+        let below = top.checked_sub(U256::ONE).expect("the top is positive");
+        for count in [1, 2, 3, 64, 65, 129] {
+            let capacity = vec![top; count];
             assert_eq!(
-                transposed_classification(&capacity, &[1, u64::MAX - 1], &eligible),
-                Ok(Some(false))
+                transposed_classification(&capacity, &[], &vec![vec![]; count]),
+                Ok(Some(true))
             );
+            assert_eq!(
+                transposed_classification(&capacity, &[top], &vec![vec![true]; count]),
+                Ok(Some(true))
+            );
+            if count > 1 {
+                let mut eligible = vec![vec![true, true]; count];
+                eligible[0][0] = false;
+                assert_eq!(
+                    transposed_classification(&capacity, &[U256::ONE, below], &eligible),
+                    Ok(Some(false))
+                );
+            }
         }
     }
 }
@@ -249,21 +313,72 @@ fn classifier_preserves_dimension_overflow_and_source_limit_errors() {
         classify_fixed_funding_domain(&[], &[], &[], limits),
         Err(FundingAssignmentError::EmptySources.into())
     );
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the capacities and the demands are
+    // U256 token amounts (D1), so the literal amounts widen and the overflow case moves to the U256
+    // maximum (design section 6.3). At the old maximum, 2^64 - 1, the demands [2^64 - 1, 1] sum to
+    // 2^64, an ordinary value, and the problem is infeasible.
+    // assert_eq!(
+    //     classify_fixed_funding_domain(&[1, 1], &[1], &[vec![true], vec![true]], limits),
+    //     Err(FundingAssignmentError::TooManySources.into())
+    // );
+    // assert_eq!(
+    //     classify_fixed_funding_domain(&[1], &[1, 1, 1], &[vec![true; 3]], limits),
+    //     Err(FundingAssignmentError::TooManyObligations.into())
+    // );
+    // assert_eq!(
+    //     classify_fixed_funding_domain(&[1], &[1], &[vec![]], limits),
+    //     Err(FundingAssignmentError::InvalidDimensions.into())
+    // );
+    // assert_eq!(
+    //     classify_fixed_funding_domain(&[u64::MAX], &[u64::MAX, 1], &[vec![true; 2]], limits),
+    //     Err(FundingAssignmentError::Overflow.into())
+    // );
+    let one = [U256::ONE];
     assert_eq!(
-        classify_fixed_funding_domain(&[1, 1], &[1], &[vec![true], vec![true]], limits),
+        classify_fixed_funding_domain(&amounts(&[1, 1]), &one, &[vec![true], vec![true]], limits),
         Err(FundingAssignmentError::TooManySources.into())
     );
     assert_eq!(
-        classify_fixed_funding_domain(&[1], &[1, 1, 1], &[vec![true; 3]], limits),
+        classify_fixed_funding_domain(&one, &amounts(&[1, 1, 1]), &[vec![true; 3]], limits),
         Err(FundingAssignmentError::TooManyObligations.into())
     );
     assert_eq!(
-        classify_fixed_funding_domain(&[1], &[1], &[vec![]], limits),
+        classify_fixed_funding_domain(&one, &one, &[vec![]], limits),
         Err(FundingAssignmentError::InvalidDimensions.into())
     );
     assert_eq!(
-        classify_fixed_funding_domain(&[u64::MAX], &[u64::MAX, 1], &[vec![true; 2]], limits),
+        classify_fixed_funding_domain(
+            &[U256::MAX],
+            &[U256::MAX, U256::ONE],
+            &[vec![true; 2]],
+            limits
+        ),
         Err(FundingAssignmentError::Overflow.into())
+    );
+    assert!(matches!(
+        classify_fixed_funding_domain(
+            &[amount(u64::MAX)],
+            &[amount(u64::MAX), U256::ONE],
+            &[vec![true; 2]],
+            limits
+        ),
+        Ok(FundingDomainClassification::Infeasible { .. })
+    ));
+}
+
+// Added by the dev merge of 2026-11-18 (DR-138 item 22): the excluded capacities [MAX, MAX] sum
+// above the U256 maximum, so they exceed every remainder. The classifier then selects the
+// restricted policy without the transposed check, as the exact BigInt comparison does (design
+// section 6.5).
+#[test]
+fn excluded_capacity_above_token_max_selects_the_restricted_policy() {
+    let capacity = [U256::MAX, U256::MAX, U256::ONE];
+    let demand = [U256::ONE];
+    let eligible = [vec![false], vec![false], vec![true]];
+    assert!(exact_sum(&capacity[..2]) > exact(U256::MAX));
+    assert_eq!(
+        transposed_classification(&capacity, &demand, &eligible),
+        Ok(Some(false))
     );
 }
 
@@ -278,6 +393,11 @@ proptest! {
     ) {
         let eligible: Vec<Vec<bool>> = (0..capacity.len())
             .map(|i| (0..demand.len()).map(|j| bits[i * 3 + j]).collect()).collect();
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the capacities and the demands
+        // are U256 token amounts (D1); the small generated u64 values widen.
+        // let expected = all_contribution_vectors(&capacity, &demand, &eligible);
+        let capacity = amounts(&capacity);
+        let demand = amounts(&demand);
         let expected = all_contribution_vectors(&capacity, &demand, &eligible);
         prop_assert_eq!(transposed_classification(&capacity, &demand, &eligible), Ok(expected));
         let reversed_capacity: Vec<_> = capacity.iter().rev().copied().collect();

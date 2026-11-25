@@ -46,7 +46,7 @@ COPY rust-toolchain.toml ./
 
 # Create directory structure and copy only Cargo.toml files from all workspace members
 # This allows us to cache dependencies separately from source code
-RUN mkdir -p models crypto rholang rholang/src/main/tree_sitter shared casper comm rspace++ rspace++/libs/rspace_rhotypes block-storage graphz node
+RUN mkdir -p models crypto rholang rholang/src/main/tree_sitter shared casper comm rspace++ rspace++/libs/rspace_rhotypes block-storage graphz node deploy-queue
 
 # Now copy all source code (this layer invalidates when source changes)
 # Copy in dependency order to maximize cache hits - base dependencies first
@@ -61,9 +61,14 @@ COPY comm/ ./comm/
 COPY rho-pure-eval/ ./rho-pure-eval/
 COPY rholang/ ./rholang/
 COPY node/ ./node/
+COPY deploy-queue/ ./deploy-queue/
 COPY scripts/supply-chain/ ./scripts/supply-chain/
 COPY scripts/casper-soak/ ./scripts/casper-soak/
 COPY scripts/file-read-service/ ./scripts/file-read-service/
+# Added by the dev merge of 2026-11-18 (DR-138): cargo fetch reads the manifest
+# of every workspace member, including the loom models of the branch
+# (.github/scripts/check-dockerfile-workspace.sh).
+COPY formal/loom/cost_accounting/ ./formal/loom/cost_accounting/
 
 # Configure pkg-config for cross-compilation to find target OpenSSL libraries
 # xx-apt installs target libs in the xx sysroot, we need to tell pkg-config where they are
@@ -77,7 +82,9 @@ COPY scripts/file-read-service/ ./scripts/file-read-service/
 ARG PROFILING_BUILD=0
 
 RUN xx-cargo --setup-target-triple && \
-    cargo fetch --locked --target "$(xx-cargo --print-target-triple)"
+    cargo fetch --locked
+
+ARG VERSION
 
 RUN --network=none \
     TARGET_TRIPLE="$(xx-cargo --print-target-triple)" && \
@@ -91,10 +98,12 @@ RUN --network=none \
         *) export RUSTFLAGS="-C target-feature=+aes,+sse2" ;; \
     esac && \
     if [ "${PROFILING_BUILD}" = "1" ]; then export RUSTFLAGS="${RUSTFLAGS} -C force-frame-pointers=yes"; fi && \
-    xx-cargo build --frozen --release -p node --target-dir ./build && \
+    F1R3NODE_BUILD_ID="${VERSION}" xx-cargo build --frozen --release -p node -p deploy-queue --target-dir ./build && \
     xx-verify "./build/${TARGET_TRIPLE}/release/node" && \
+    xx-verify "./build/${TARGET_TRIPLE}/release/deploy-queue" && \
     cp "./build/${TARGET_TRIPLE}/release/node" /build/node_binary && \
-    chmod +x /build/node_binary
+    cp "./build/${TARGET_TRIPLE}/release/deploy-queue" /build/deploy_queue_binary && \
+    chmod +x /build/node_binary /build/deploy_queue_binary
 
 # ============================================================================
 # Stage 2: Runtime base - Install runtime dependencies (cached independently)
@@ -156,6 +165,7 @@ RUN mkdir -p /opt/docker/bin
 # resource files need to be staged into the runtime image.
 
 COPY --from=builder --chmod=755 /build/node_binary /opt/docker/bin/node
+COPY --from=builder --chmod=755 /build/deploy_queue_binary /opt/docker/bin/deploy-queue
 
 # Create entrypoint script for Rust (adapted from docker-entrypoint.sh)
 # Copy the Rust-specific entrypoint script from node directory

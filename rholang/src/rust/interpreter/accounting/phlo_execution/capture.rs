@@ -1,4 +1,5 @@
 use models::rust::phlo_obligation::PhloObligationKeyLimits;
+use shared::rust::u256::U256;
 use thiserror::Error;
 
 use super::{CheckedPhloFundingIntent, PhloFundingSource, PhloObligationError, PhloObligationKey};
@@ -15,22 +16,43 @@ pub struct PhloCaptureLimits {
     pub aggregate_key_bytes: usize,
 }
 
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the amounts are U256 REV amounts
+// (D1). U256 has no `-`, so the acquisition is a field computed with `checked_sub` where the
+// capture checks `fee > debit`, as the refund is. It was:
+// #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+// pub struct CapturedPhloSource<'a> {
+//     source: PhloFundingSource<'a>,
+//     hold: u64,
+//     debit: u64,
+//     fee: u64,
+//     refund: u64,
+// }
+//
+// impl<'a> CapturedPhloSource<'a> {
+//     pub fn source(self) -> PhloFundingSource<'a> { self.source }
+//     pub fn hold(self) -> u64 { self.hold }
+//     pub fn debit(self) -> u64 { self.debit }
+//     pub fn fee(self) -> u64 { self.fee }
+//     pub fn acquisition(self) -> u64 { self.debit - self.fee }
+//     pub fn refund(self) -> u64 { self.refund }
+// }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CapturedPhloSource<'a> {
     source: PhloFundingSource<'a>,
-    hold: u64,
-    debit: u64,
-    fee: u64,
-    refund: u64,
+    hold: U256,
+    debit: U256,
+    fee: U256,
+    acquisition: U256,
+    refund: U256,
 }
 
 impl<'a> CapturedPhloSource<'a> {
     pub fn source(self) -> PhloFundingSource<'a> { self.source }
-    pub fn hold(self) -> u64 { self.hold }
-    pub fn debit(self) -> u64 { self.debit }
-    pub fn fee(self) -> u64 { self.fee }
-    pub fn acquisition(self) -> u64 { self.debit - self.fee }
-    pub fn refund(self) -> u64 { self.refund }
+    pub fn hold(self) -> U256 { self.hold }
+    pub fn debit(self) -> U256 { self.debit }
+    pub fn fee(self) -> U256 { self.fee }
+    pub fn acquisition(self) -> U256 { self.acquisition }
+    pub fn refund(self) -> U256 { self.refund }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -40,10 +62,12 @@ pub struct CanonicalPhloFundingCapture<'a> {
     original_source_positions: Vec<usize>,
     sources: Vec<CapturedPhloSource<'a>>,
     obligation_keys: Vec<Vec<u8>>,
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the amounts and the
+    // assignment cells are U256 (D1). They were `u64`.
     original_obligation_positions: Vec<usize>,
-    amounts: Vec<u64>,
+    amounts: Vec<U256>,
     eligible: Vec<Vec<bool>>,
-    assignment: Vec<Vec<u64>>,
+    assignment: Vec<Vec<U256>>,
 }
 
 impl<'a> CanonicalPhloFundingCapture<'a> {
@@ -52,9 +76,10 @@ impl<'a> CanonicalPhloFundingCapture<'a> {
     pub fn original_source_positions(&self) -> &[usize] { &self.original_source_positions }
     pub fn sources(&self) -> &[CapturedPhloSource<'a>] { &self.sources }
     pub fn obligation_keys(&self) -> &[Vec<u8>] { &self.obligation_keys }
-    pub fn amounts(&self) -> &[u64] { &self.amounts }
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): U256 amounts and cells (D1).
+    pub fn amounts(&self) -> &[U256] { &self.amounts }
     pub fn eligible(&self) -> &[Vec<bool>] { &self.eligible }
-    pub fn assignment(&self) -> &[Vec<u64>] { &self.assignment }
+    pub fn assignment(&self) -> &[Vec<U256>] { &self.assignment }
 
     pub fn obligations(&self) -> impl ExactSizeIterator<Item = CapturedPhloObligation<'_, 'a>> {
         (0..self.original_obligation_positions.len()).map(|position| CapturedPhloObligation {
@@ -85,11 +110,13 @@ impl<'c, 'a> CapturedPhloObligation<'c, 'a> {
 
     pub fn encoded_key(self) -> &'c [u8] { &self.capture.obligation_keys[self.position] }
 
-    pub fn amount(self) -> u64 { self.capture.amounts[self.position] }
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): a U256 amount (D1).
+    pub fn amount(self) -> U256 { self.capture.amounts[self.position] }
 
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): U256 contributions (D1).
     pub fn contributions(
         self,
-    ) -> impl ExactSizeIterator<Item = (CapturedPhloSource<'a>, u64)> + 'c {
+    ) -> impl ExactSizeIterator<Item = (CapturedPhloSource<'a>, U256)> + 'c {
         self.capture
             .sources
             .iter()
@@ -136,7 +163,9 @@ impl<'a> CheckedPhloFundingIntent<'a> {
             .obligations
             .encoded_keys(limits.key, limits.aggregate_key_bytes)?;
         let mut source_keys = filled_vec(n, &[][..])?;
-        let mut capacity = filled_vec(n, 0_u64)?;
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): U256 capacities (D1). They
+        // started at the `u64` 0.
+        let mut capacity = filled_vec(n, U256::ZERO)?;
         let mut key_refs = filled_vec(m, &[][..])?;
         for (i, source) in family.sources().iter().enumerate() {
             source_keys[i] = source.custody;
@@ -160,7 +189,9 @@ impl<'a> CheckedPhloFundingIntent<'a> {
             .try_reserve_exact(n)
             .map_err(|_| FundingSearchError::AllocationFailed)?;
         let mut obligation_keys = filled_vec(m, Vec::new())?;
-        let mut amounts = filled_vec(m, 0_u64)?;
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): U256 amounts (D1). They started
+        // at the `u64` 0.
+        let mut amounts = filled_vec(m, U256::ZERO)?;
         let mut original_obligation_positions = filled_vec(m, 0_usize)?;
         let mut eligible = filled_vec(n, Vec::new())?;
         let mut assignment = filled_vec(n, Vec::new())?;
@@ -177,6 +208,24 @@ impl<'a> CheckedPhloFundingIntent<'a> {
             if fee > debit {
                 return Err(FundingSearchError::InvalidResult.into());
             }
+            // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the acquisition is
+            // `debit - fee`, computed here with `checked_sub` beside the refund, and the cells are
+            // U256 (D1). The code was:
+            // let refund = hold
+            //     .checked_sub(debit)
+            //     .ok_or(FundingSearchError::InvalidResult)?;
+            // sources.push(CapturedPhloSource {
+            //     source: family.sources()[original],
+            //     hold,
+            //     debit,
+            //     fee,
+            //     refund,
+            // });
+            // eligible[i] = filled_vec(m, false)?;
+            // assignment[i] = filled_vec(m, 0_u64)?;
+            let acquisition = debit
+                .checked_sub(fee)
+                .ok_or(FundingSearchError::InvalidResult)?;
             let refund = hold
                 .checked_sub(debit)
                 .ok_or(FundingSearchError::InvalidResult)?;
@@ -185,10 +234,11 @@ impl<'a> CheckedPhloFundingIntent<'a> {
                 hold,
                 debit,
                 fee,
+                acquisition,
                 refund,
             });
             eligible[i] = filled_vec(m, false)?;
-            assignment[i] = filled_vec(m, 0_u64)?;
+            assignment[i] = filled_vec(m, U256::ZERO)?;
             for (j, column) in canonical
                 .original_obligation_positions()
                 .iter()

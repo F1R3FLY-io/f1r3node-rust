@@ -5,6 +5,7 @@ use models::rust::phlo_obligation::{
     PhloObligationKeyError, PhloObligationKeyLimits, PhloObligationKeyV1,
 };
 use models::rust::phlo_wire::PhloWireError;
+use shared::rust::u256::U256;
 use thiserror::Error;
 
 use super::{
@@ -28,14 +29,16 @@ pub enum PhloObligationKey<'a> {
     RetainedResource(PhloResource<'a>),
 }
 
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the amounts and the total are
+// U256 REV amounts (D1); they were `u64`. The quantities stay `u64`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CheckedPhloObligations<'a> {
     execution: CheckedPhloExecution<'a>,
     outcome: PhloOutcome<'a>,
     keys: Vec<PhloObligationKey<'a>>,
-    amounts: Vec<u64>,
+    amounts: Vec<U256>,
     quantities: Vec<u64>,
-    total: u64,
+    total: U256,
 }
 
 impl<'a> CheckedPhloObligations<'a> {
@@ -45,11 +48,13 @@ impl<'a> CheckedPhloObligations<'a> {
 
     pub fn keys(&self) -> &[PhloObligationKey<'a>] { &self.keys }
 
-    pub fn amounts(&self) -> &[u64] { &self.amounts }
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): U256 amounts (D1).
+    pub fn amounts(&self) -> &[U256] { &self.amounts }
 
     pub fn quantities(&self) -> &[u64] { &self.quantities }
 
-    pub fn total(&self) -> u64 { self.total }
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): a U256 total (D1).
+    pub fn total(&self) -> U256 { self.total }
 
     pub fn encoded_keys(
         &self,
@@ -91,11 +96,13 @@ impl<'a> CheckedPhloObligations<'a> {
         Ok(output)
     }
 
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the capacities and the
+    // assignment cells are U256 REV amounts (D1, R7). They were `u64`.
     pub fn check_assignment(
         &self,
-        capacities: &[u64],
+        capacities: &[U256],
         eligible: &[Vec<bool>],
-        assignment: &[Vec<u64>],
+        assignment: &[Vec<U256>],
         source_cap: NonZeroUsize,
         obligation_cap: NonZeroUsize,
     ) -> Result<FundingAssignmentTotals, FundingAssignmentError> {
@@ -161,10 +168,16 @@ pub fn project_phlo_obligations<'a>(
         .and_then(|n| n.checked_add(1))
         .ok_or(PhloObligationError::TooManyObligations)?
         .min(obligation_cap.get());
-    let charge = execution.retained_charge(outcome);
-    let billable = charge != 0;
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the retained charge is a U256
+    // Result and the amounts are U256 (D1). It was:
+    // let charge = execution.retained_charge(outcome);
+    // let billable = charge != 0;
+    // let mut keys = Vec::new();
+    // let mut amounts: Vec<u64> = Vec::new();
+    let charge = execution.retained_charge(outcome)?;
+    let billable = !charge.is_zero();
     let mut keys = Vec::new();
-    let mut amounts: Vec<u64> = Vec::new();
+    let mut amounts: Vec<U256> = Vec::new();
     let mut quantities: Vec<u64> = Vec::new();
     keys.try_reserve_exact(count)
         .map_err(|_| PhloExecutionError::AllocationFailed)?;
@@ -176,9 +189,11 @@ pub fn project_phlo_obligations<'a>(
         .map_err(|_| PhloExecutionError::AllocationFailed)?;
     let mut indices: BTreeMap<_, usize> = BTreeMap::new();
     keys.push(PhloObligationKey::Fee);
-    amounts.push(u64::from(billable));
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the fee amount is the U256 0 or
+    // 1. It was `u64::from(billable)`.
+    amounts.push(U256::from_u64(u64::from(billable)));
     quantities.push(1);
-    let mut total = u64::from(billable);
+    let mut total = U256::from_u64(u64::from(billable));
     let mut budget = WorkBudget {
         remaining_nodes: execution.limits.authority_nodes,
         remaining_bytes: execution.limits.key_bytes,
@@ -191,13 +206,24 @@ pub fn project_phlo_obligations<'a>(
     {
         let resource = entry.resource;
         let key = resource_key(resource, &mut budget)?;
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the phlo `weight * quantity`
+        // stays u64-checked, and the amount is that phlo times the U256 actual price (D1, D2).
+        // It was:
+        // let amount = if billable {
+        //     resource_weight(&key, schedule.weights)?
+        //         .checked_mul(entry.quantity)
+        //         .and_then(|amount| amount.checked_mul(schedule.actual_price))
+        //         .ok_or(PhloObligationError::ArithmeticOverflow)?
+        // } else {
+        //     0
+        // };
         let amount = if billable {
             resource_weight(&key, schedule.weights)?
                 .checked_mul(entry.quantity)
-                .and_then(|amount| amount.checked_mul(schedule.actual_price))
+                .and_then(|phlo| schedule.actual_price.mul_u64(phlo))
                 .ok_or(PhloObligationError::ArithmeticOverflow)?
         } else {
-            0
+            U256::ZERO
         };
         total = total
             .checked_add(amount)

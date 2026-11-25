@@ -16,6 +16,7 @@ pub mod env;
 pub mod errors;
 pub mod execution_space;
 pub mod external_services;
+pub mod garbage;
 pub mod grpc_client_service;
 pub mod host_work;
 pub mod interpreter;
@@ -36,6 +37,7 @@ pub mod storage;
 pub mod substitute;
 pub mod system_processes;
 pub mod test_utils;
+pub mod typechecker;
 pub mod util;
 
 pub fn unwrap_option_safe<A>(opt: Option<A>) -> Result<A, InterpreterError> {

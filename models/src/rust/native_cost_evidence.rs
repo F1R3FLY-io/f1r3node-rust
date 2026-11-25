@@ -1,3 +1,4 @@
+use shared::rust::u256::U256;
 use thiserror::Error;
 
 use super::phlo_wire::{PhloWireDecoder, PhloWireEncoder, PhloWireError, PhloWireLimits};
@@ -9,11 +10,17 @@ pub use sections::{
     NativePrepaidReplacement, NativeSectionError,
 };
 
-pub const NATIVE_COST_EVIDENCE_V1_DOMAIN: &[u8] = b"f1r3node:native-cost-evidence:v1";
-/// Added by G3 (DR-135, S7): the evidence of owner funding. After `fee_rev`
-/// it holds `owner_phlo` (u64) and `owner_rev` (u128). A v1 record decodes
-/// with both owner terms 0. Every record encodes as v2.
-pub const NATIVE_COST_EVIDENCE_V2_DOMAIN: &[u8] = b"f1r3node:native-cost-evidence:v2";
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the price, the fee and the owner REV
+// are dev's token amounts, 32-byte words, so the evidence moves to v3, and the decoder refuses
+// v1 and v2 records (decision 2: old formats are refused). The replaced domains follow.
+// pub const NATIVE_COST_EVIDENCE_V1_DOMAIN: &[u8] = b"f1r3node:native-cost-evidence:v1";
+// /// Added by G3 (DR-135, S7): the evidence of owner funding. After `fee_rev`
+// /// it holds `owner_phlo` (u64) and `owner_rev` (u128). A v1 record decodes
+// /// with both owner terms 0. Every record encodes as v2.
+// pub const NATIVE_COST_EVIDENCE_V2_DOMAIN: &[u8] = b"f1r3node:native-cost-evidence:v2";
+/// Added by the dev merge of 2026-11-18 (DR-138 item 22): after `fee_rev` the record holds
+/// `owner_phlo` (u64) and `owner_rev`; the price, the fee and the owner REV are 32-byte words.
+pub const NATIVE_COST_EVIDENCE_V3_DOMAIN: &[u8] = b"f1r3node:native-cost-evidence:v3";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NativeCostFailureClass {
@@ -50,13 +57,16 @@ pub struct NativeCostEvidenceV1<'a> {
     pub fresh_phlo: u64,
     pub retained_phlo: u64,
     pub phlo_limit: u64,
-    pub phlo_price: u64,
-    pub fee_rev: u128,
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): these fields were
+    // `pub phlo_price: u64,` and `pub fee_rev: u128,`.
+    pub phlo_price: U256,
+    pub fee_rev: U256,
     /// Added by G3 (DR-135, S7): the phlo of `fresh_phlo` that owners paid
     /// at their own prices (R4, G-4).
     pub owner_phlo: u64,
     /// Added by G3 (DR-135, S7): the REV that owners paid for `owner_phlo`.
-    pub owner_rev: u128,
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): was `pub owner_rev: u128,`.
+    pub owner_rev: U256,
     pub failure_class: NativeCostFailureClass,
     pub wallet_settlement_log_events: u64,
     pub budget_recording: &'a [u8],
@@ -98,10 +108,17 @@ impl NativeCostEvidenceV1<'_> {
         //     .and_then(|bytes| bytes.checked_add(NATIVE_COST_EVIDENCE_V1_DOMAIN.len()))
         //     .and_then(|bytes| bytes.checked_add(6 * 32 + 6 * 8 + 16 + 1))
         //     .ok_or(PhloWireError::LimitExceeded)?;
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): v3 widens the price, the fee and
+        // the owner REV to 32 bytes. The v2 size follows.
+        // let fixed = 22usize
+        //     .checked_mul(8)
+        //     .and_then(|bytes| bytes.checked_add(NATIVE_COST_EVIDENCE_V2_DOMAIN.len()))
+        //     .and_then(|bytes| bytes.checked_add(6 * 32 + 7 * 8 + 2 * 16 + 1))
+        //     .ok_or(PhloWireError::LimitExceeded)?;
         let fixed = 22usize
             .checked_mul(8)
-            .and_then(|bytes| bytes.checked_add(NATIVE_COST_EVIDENCE_V2_DOMAIN.len()))
-            .and_then(|bytes| bytes.checked_add(6 * 32 + 7 * 8 + 2 * 16 + 1))
+            .and_then(|bytes| bytes.checked_add(NATIVE_COST_EVIDENCE_V3_DOMAIN.len()))
+            .and_then(|bytes| bytes.checked_add(9 * 32 + 6 * 8 + 1))
             .ok_or(PhloWireError::LimitExceeded)?;
         let size = [
             self.budget_recording,
@@ -124,14 +141,24 @@ impl NativeCostEvidenceV1<'_> {
         Ok(size)
     }
 
-    pub fn rev_ceiling(&self) -> Result<u128, NativeCostEvidenceError> {
-        u128::from(self.phlo_limit)
-            .checked_mul(u128::from(self.phlo_price))
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the ceiling is a U256 token amount.
+    // The u128 version follows.
+    // pub fn rev_ceiling(&self) -> Result<u128, NativeCostEvidenceError> {
+    //     u128::from(self.phlo_limit)
+    //         .checked_mul(u128::from(self.phlo_price))
+    //         .and_then(|amount| amount.checked_add(self.fee_rev))
+    //         .ok_or(NativeCostEvidenceError::RevOverflow)
+    // }
+    pub fn rev_ceiling(&self) -> Result<U256, NativeCostEvidenceError> {
+        self.phlo_price
+            .mul_u64(self.phlo_limit)
             .and_then(|amount| amount.checked_add(self.fee_rev))
             .ok_or(NativeCostEvidenceError::RevOverflow)
     }
 
-    pub fn resource_rev(&self) -> Result<u128, NativeCostEvidenceError> {
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): was
+    // `pub fn resource_rev(&self) -> Result<u128, NativeCostEvidenceError> {`.
+    pub fn resource_rev(&self) -> Result<U256, NativeCostEvidenceError> {
         if self.fresh_phlo > self.phlo_used {
             return Err(NativeCostEvidenceError::PhloBreakdown);
         }
@@ -167,14 +194,24 @@ impl NativeCostEvidenceV1<'_> {
             .fresh_phlo
             .checked_sub(self.owner_phlo)
             .ok_or(NativeCostEvidenceError::OwnerPhlo)?;
-        u128::from(client_fresh)
-            .checked_add(u128::from(self.retained_phlo))
-            .and_then(|used| used.checked_mul(u128::from(self.phlo_price)))
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the price and the owner REV are
+        // U256 token amounts. The check above bounds client_fresh + retained_phlo by the u64 limit.
+        // The u128 version follows.
+        // u128::from(client_fresh)
+        //     .checked_add(u128::from(self.retained_phlo))
+        //     .and_then(|used| used.checked_mul(u128::from(self.phlo_price)))
+        //     .and_then(|client| client.checked_add(self.owner_rev))
+        //     .ok_or(NativeCostEvidenceError::RevOverflow)
+        client_fresh
+            .checked_add(self.retained_phlo)
+            .and_then(|used| self.phlo_price.mul_u64(used))
             .and_then(|client| client.checked_add(self.owner_rev))
             .ok_or(NativeCostEvidenceError::RevOverflow)
     }
 
-    pub fn rev_spent(&self) -> Result<u128, NativeCostEvidenceError> {
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): was
+    // `pub fn rev_spent(&self) -> Result<u128, NativeCostEvidenceError> {`.
+    pub fn rev_spent(&self) -> Result<U256, NativeCostEvidenceError> {
         self.resource_rev()?
             .checked_add(self.fee_rev)
             .ok_or(NativeCostEvidenceError::RevOverflow)
@@ -188,8 +225,10 @@ impl NativeCostEvidenceV1<'_> {
         // REV after the fee.
         // for field in [
         //     NATIVE_COST_EVIDENCE_V1_DOMAIN,
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): v3 writes the price, the fee and
+        // the owner REV as 32-byte words. The first field was `NATIVE_COST_EVIDENCE_V2_DOMAIN,`.
         for field in [
-            NATIVE_COST_EVIDENCE_V2_DOMAIN,
+            NATIVE_COST_EVIDENCE_V3_DOMAIN,
             &self.envelope_commitment,
             &self.genesis_policy_commitment,
             &self.schedule_commitment,
@@ -241,11 +280,16 @@ impl<'a> NativeCostEvidenceV1<'a> {
         // if wire.bytes()? != NATIVE_COST_EVIDENCE_V1_DOMAIN {
         //     return Err(NativeCostEvidenceError::FormatDomain);
         // }
-        let owner_terms = match wire.bytes()? {
-            NATIVE_COST_EVIDENCE_V1_DOMAIN => false,
-            NATIVE_COST_EVIDENCE_V2_DOMAIN => true,
-            _ => return Err(NativeCostEvidenceError::FormatDomain),
-        };
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): only v3 decodes (decision 2: old
+        // formats are refused, never misdecoded). The v1/v2 dispatch follows.
+        // let owner_terms = match wire.bytes()? {
+        //     NATIVE_COST_EVIDENCE_V1_DOMAIN => false,
+        //     NATIVE_COST_EVIDENCE_V2_DOMAIN => true,
+        //     _ => return Err(NativeCostEvidenceError::FormatDomain),
+        // };
+        if wire.bytes()? != NATIVE_COST_EVIDENCE_V3_DOMAIN {
+            return Err(NativeCostEvidenceError::FormatDomain);
+        }
         let record = Self {
             envelope_commitment: fixed_field(&mut wire)?,
             genesis_policy_commitment: fixed_field(&mut wire)?,
@@ -257,17 +301,23 @@ impl<'a> NativeCostEvidenceV1<'a> {
             fresh_phlo: u64::from_be_bytes(fixed_field(&mut wire)?),
             retained_phlo: u64::from_be_bytes(fixed_field(&mut wire)?),
             phlo_limit: u64::from_be_bytes(fixed_field(&mut wire)?),
-            phlo_price: u64::from_be_bytes(fixed_field(&mut wire)?),
-            fee_rev: u128::from_be_bytes(fixed_field(&mut wire)?),
-            // Added by G3 (DR-135, S7).
-            owner_phlo: match owner_terms {
-                true => u64::from_be_bytes(fixed_field(&mut wire)?),
-                false => 0,
-            },
-            owner_rev: match owner_terms {
-                true => u128::from_be_bytes(fixed_field(&mut wire)?),
-                false => 0,
-            },
+            // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the price, the fee and the
+            // owner REV are 32-byte words, and the owner terms are always present. These fields were:
+            // phlo_price: u64::from_be_bytes(fixed_field(&mut wire)?),
+            // fee_rev: u128::from_be_bytes(fixed_field(&mut wire)?),
+            // // Added by G3 (DR-135, S7).
+            // owner_phlo: match owner_terms {
+            //     true => u64::from_be_bytes(fixed_field(&mut wire)?),
+            //     false => 0,
+            // },
+            // owner_rev: match owner_terms {
+            //     true => u128::from_be_bytes(fixed_field(&mut wire)?),
+            //     false => 0,
+            // },
+            phlo_price: U256::from_be_bytes(fixed_field(&mut wire)?),
+            fee_rev: U256::from_be_bytes(fixed_field(&mut wire)?),
+            owner_phlo: u64::from_be_bytes(fixed_field(&mut wire)?),
+            owner_rev: U256::from_be_bytes(fixed_field(&mut wire)?),
             failure_class: NativeCostFailureClass::from_byte(fixed_field::<1>(&mut wire)?[0])?,
             wallet_settlement_log_events: u64::from_be_bytes(fixed_field(&mut wire)?),
             budget_recording: wire.bytes()?,

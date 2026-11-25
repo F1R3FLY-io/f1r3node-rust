@@ -549,6 +549,13 @@ The global lock violates `IndependentScopesSurviveRefined`.
 No creation lock, and buckets that split a leaf, violate `MapLeafUnique`.
 The empty-cell control now runs without a creation lock, because a bucket lock also orders two first uses of one scope.
 
+[DR-138](../cost-accounting-decision-records.md) (the `dev` merge of 2026-11-18) removes the numeric-cell guard, because `dev` deleted its datum-shape guard (`1edec8759`).
+The safe configuration and the five other controls therefore set `GuardEmptyCells = FALSE`.
+In bucket mode, `CursorCellUnique` still holds: the race rule orders two settlements on an existing cursor, and the creation lock of a bucket orders two first uses of one scope.
+So the creation lock, not the numeric-cell guard, now meets the native requirement of `CursorCellUnique`.
+The empty-cell control removes both the guard and the creation lock, and it still violates `CursorCellUnique`.
+The gate passes all 7 configurations, with 6 expected refutations.
+
 `FeeCursorCells.tla` adds the lock-free lookup as the `Peek` action, enabled by `FastPath`.
 A creation after a lookup that found no cursor must check again under the lock.
 The control `FeeCursorCellsCreateOnStaleReadUnsafe` skips that check and violates `ExactlyOnePairPerInitializedScope`.

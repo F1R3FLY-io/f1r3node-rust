@@ -243,7 +243,10 @@ pub(super) fn estimator_levels(
         // Changed by G3 (DR-135): the estimator takes the price of the
         // regions. The levels of pass 1 do not depend on it.
         // let mut estimator = Estimator::new(funding, &core)?;
-        let mut estimator = Estimator::new(funding, 0, &core)?;
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): token amounts are U256 (D1), so
+        // the literal amounts widen. It was: `let mut estimator = Estimator::new(funding, 0,
+        // &core)?;`
+        let mut estimator = Estimator::new(funding, U256::ZERO, &core)?;
         estimator.measure(program)?;
         estimator.walk(program)?;
         Ok(estimator.levels)
@@ -305,12 +308,28 @@ fn par_holds_variable(par: &Par) -> bool {
                 | Some(ConnectiveInstance::ConnOrBody(body)) => pars_hold_variable(&body.ps),
                 Some(ConnectiveInstance::ConnNotBody(body)) => par_holds_variable(body),
                 Some(ConnectiveInstance::VarRefBody(_)) => true,
+                // Added by the dev merge of 2026-11-18 (DR-138, P-EAPP): dev's
+                // fixed-point connective holds its scale as a process.
+                Some(ConnectiveInstance::ConnFixedPointBody(body)) => {
+                    pars_hold_variable(&body.scale)
+                }
                 Some(
                     ConnectiveInstance::ConnBool(_)
                     | ConnectiveInstance::ConnInt(_)
                     | ConnectiveInstance::ConnString(_)
                     | ConnectiveInstance::ConnUri(_)
-                    | ConnectiveInstance::ConnByteArray(_),
+                    | ConnectiveInstance::ConnByteArray(_)
+                    // Added by the dev merge of 2026-11-18 (DR-138, P-EAPP).
+                    | ConnectiveInstance::ConnInt32(_)
+                    | ConnectiveInstance::ConnUint64(_)
+                    | ConnectiveInstance::ConnUint32(_)
+                    | ConnectiveInstance::ConnUint16(_)
+                    | ConnectiveInstance::ConnUint8(_)
+                    | ConnectiveInstance::ConnFloat64(_)
+                    | ConnectiveInstance::ConnFloat32(_)
+                    | ConnectiveInstance::ConnBigInt(_)
+                    | ConnectiveInstance::ConnBigRat(_)
+                    | ConnectiveInstance::ConnType(_),
                 )
                 | None => false,
             })
@@ -378,6 +397,13 @@ fn expr_holds_variable(expr: &Expr) -> bool {
             .pathmap
             .as_ref()
             .is_some_and(|pathmap| pathmap.remainder.is_some() || pars_hold_variable(&pathmap.ps)),
+        // Added by the dev merge of 2026-11-18 (DR-138, P-EAPP): dev's lambda
+        // forms, with the operands that `expr_operands` lists.
+        Some(ExprInstance::ELambdaBody(lambda)) => pars_hold_variable(&lambda.body),
+        Some(ExprInstance::EAppBody(app)) => pars_hold_variable(app.fun.iter().chain(&app.args)),
+        Some(ExprInstance::EPiBody(pi)) => {
+            pars_hold_variable(pi.param_types.iter().chain(&pi.codomain))
+        }
         Some(
             ExprInstance::GBool(_)
             | ExprInstance::GInt(_)
@@ -412,7 +438,10 @@ pub(super) fn peak_binders(
         // Changed by G3 (DR-135): the estimator takes the price of the
         // regions. The binder counts do not depend on it.
         // let mut estimator = Estimator::new(funding, &core)?;
-        let mut estimator = Estimator::new(funding, 0, &core)?;
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): token amounts are U256 (D1), so
+        // the literal amounts widen. It was: `let mut estimator = Estimator::new(funding, 0,
+        // &core)?;`
+        let mut estimator = Estimator::new(funding, U256::ZERO, &core)?;
         let counts = estimator.measure(program)?;
         estimator.walk(program)?;
         Ok((counts.peak_binders, estimator.observed_peak))

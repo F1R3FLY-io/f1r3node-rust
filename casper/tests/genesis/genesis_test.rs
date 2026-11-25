@@ -122,6 +122,7 @@ fn mk_casper_snapshot(dag: KeyValueDagRepresentation) -> CasperSnapshot {
         invalid_blocks: HashMap::new(),
         deploys_in_scope: Default::default(),
         rejected_in_scope: Default::default(),
+        seeds_in_scope: Default::default(),
         max_block_num: 0,
         max_seq_nums: Default::default(),
         on_chain_state: OnChainCasperState {
@@ -129,6 +130,7 @@ fn mk_casper_snapshot(dag: KeyValueDagRepresentation) -> CasperSnapshot {
             bonds_map: HashMap::new(),
             active_validators: Vec::new(),
         },
+        chain_id: Bytes::new(),
     }
 }
 
@@ -136,11 +138,11 @@ fn validators() -> Vec<(String, usize)> {
     vec![
         (
             "299670c52849f1aa82e8dfe5be872c16b600bf09cc8983e04b903411358f2de6".to_string(),
-            0,
+            1,
         ),
         (
             "6bf1b2753501d02d386789506a6d93681d2299c6edfd4455f596b97bc5725968".to_string(),
-            1,
+            2,
         ),
     ]
 }
@@ -160,8 +162,8 @@ struct FromInputFilesParams<'a> {
     maybe_bonds_path: Option<&'a str>,
     autogen_shard_size: usize,
     maybe_vaults_path: Option<&'a str>,
-    minimum_bond: i64,
-    maximum_bond: i64,
+    minimum_bond: u64,
+    maximum_bond: u64,
     epoch_length: i32,
     quarantine_length: i32,
     number_of_active_validators: u32,
@@ -177,7 +179,7 @@ impl Default for FromInputFilesParams<'_> {
             autogen_shard_size: AUTOGEN_SHARD_SIZE,
             maybe_vaults_path: None,
             minimum_bond: 1,
-            maximum_bond: i64::MAX,
+            maximum_bond: i64::MAX as u64,
             epoch_length: 10000,
             quarantine_length: 50000,
             number_of_active_validators: 100,
@@ -235,7 +237,7 @@ async fn from_input_files(
         .iter()
         .map(|(pk, stake)| Validator {
             pk: pk.clone(),
-            stake: *stake,
+            stake: stake.clone(),
         })
         .collect();
 
@@ -243,8 +245,8 @@ async fn from_input_files(
         shard_id: params.shard_id,
         timestamp,
         proof_of_stake: ProofOfStake {
-            minimum_bond: params.minimum_bond,
-            maximum_bond: params.maximum_bond,
+            minimum_bond: params.minimum_bond.into(),
+            maximum_bond: params.maximum_bond.into(),
             epoch_length: params.epoch_length,
             quarantine_length: params.quarantine_length,
             number_of_active_validators: params.number_of_active_validators,
@@ -254,13 +256,16 @@ async fn from_input_files(
             // Changed by DR-134 (DR-66 item 5): a protocol-6 genesis has minimum phlo
             // price 1, as the offered genesis builder sets.
             // min_phlo_price: 0,
-            min_phlo_price: 1,
+            // Changed by the dev merge of 2026-11-18 (DR-138, P-PRICE): the price is
+            // dev's `TokenAmount`.
+            // min_phlo_price: 1,
+            min_phlo_price: (1).into(),
             validators,
             pos_multi_sig_public_keys: DEFAULT_POS_MULTI_SIG_PUBLIC_KEYS.to_vec(),
             pos_multi_sig_quorum: DEFAULT_POS_MULTI_SIG_PUBLIC_KEYS.len() as u32 - 1,
         },
         vaults,
-        supply: i64::MAX,
+        supply: (i64::MAX as u64).into(),
         block_number: params.block_number,
         // Changed by DR-134 (DR-66 item 5): the genesis version is the protocol
         // version of its resource policy, as approve_block_protocol.rs derives it.
@@ -393,7 +398,7 @@ async fn genesis_from_input_files_should_create_a_genesis_block_with_the_right_b
                     let pk_bytes = StringOps::decode_hex(v.clone()).expect("Failed to decode hex");
                     Bond {
                         validator: pk_bytes.into(),
-                        stake: *i as i64,
+                        stake: (*i as u64).into(),
                     }
                 })
                 .collect();
@@ -497,7 +502,7 @@ async fn genesis_from_input_files_should_detect_an_existing_bonds_file_in_the_de
                     let pk_bytes = StringOps::decode_hex(v.clone()).expect("Failed to decode hex");
                     Bond {
                         validator: pk_bytes.into(),
-                        stake: *i as i64,
+                        stake: (*i as u64).into(),
                     }
                 })
                 .collect();
@@ -543,6 +548,10 @@ new ret, rl(`rho:registry:lookup`), RevVaultCh, vaultCh, balanceCh in {
 const BALANCE_QUERY_PHLO_LIMIT: i64 = 4_000_000;
 
 // Reconstructs the unforgeable id of the first `new`-bound name of a deploy signed by DEFAULT_SEC.
+// Unchanged by the dev merge of 2026-11-18 (DR-138, P-SEED): dev derives a
+// body-only deploy's names with `Tools::deploy_name_rng` (its name seed, PR
+// #1025). An offered deploy seeds its names from its identity, so this
+// derivation stays.
 // Changed by DR-134 (DR-66 item 1): an offered deploy seeds its names from its
 // identity (`Tools::user_envelope_rng`).
 // fn calculate_unforgeable_name(timestamp: i64) -> String {
@@ -653,10 +662,17 @@ async fn genesis_from_input_files_should_parse_the_wallets_file_and_create_corre
         .vaults
         .iter()
         .map(
-            |vault| match (parsed_vaults.contains(vault), vault.initial_balance) {
-                (false, balance) if balance > 0 => Vault {
+            // Changed by the dev merge of 2026-11-18 (DR-138): a vault balance is
+            // dev's TokenAmount.
+            // |vault| match (parsed_vaults.contains(vault), vault.initial_balance) {
+            //     (false, balance) if balance > 0 => Vault {
+            //         vault_address: vault.vault_address.clone(),
+            //         initial_balance: u128::from(OFFERED_TEST_VAULT_BALANCE),
+            //     },
+            |vault| match (parsed_vaults.contains(vault), &vault.initial_balance) {
+                (false, balance) if !balance.is_zero() => Vault {
                     vault_address: vault.vault_address.clone(),
-                    initial_balance: u128::from(OFFERED_TEST_VAULT_BALANCE),
+                    initial_balance: OFFERED_TEST_VAULT_BALANCE.into(),
                 },
                 _ => vault.clone(),
             },

@@ -108,7 +108,7 @@ where
                                 a.persistent == e.persistent
                         })
                 }) {
-                    return Ok(comm.clone());
+                    return Ok(COMM::clone(comm));
                 }
             }
         }

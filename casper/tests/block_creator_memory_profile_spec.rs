@@ -71,7 +71,12 @@ const OFFERED_VAULT_BALANCE: u64 = 1_000_000_000_000;
 /// price that the offered genesis policy of the seam requires, as
 /// `GenesisBuilder::offered_v6` sets them.
 const OFFERED_PROTOCOL_VERSION: i64 = 6;
-const OFFERED_MIN_PHLO_PRICE: i64 = 1;
+// Changed by the dev merge of 2026-11-18 (DR-138, P-PRICE): the minimum price is
+// dev's `TokenAmount`, which a const cannot hold.
+// const OFFERED_MIN_PHLO_PRICE: i64 = 1;
+fn offered_min_phlo_price() -> shared::rust::token_amount::TokenAmount {
+    shared::rust::token_amount::TokenAmount::from(1)
+}
 
 fn vm_rss_kb() -> Option<usize> {
     let status = std::fs::read_to_string("/proc/self/status").ok()?;
@@ -134,7 +139,10 @@ fn create_deploy(
         format!("new x in {{ x!({}) | for (_ <- x) {{ Nil }} }}", iteration),
         timestamp,
         Some(100000),
-        Some(1),
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the offered helper takes a U256
+        // price, the token amount of dev's builder (it was an integer).
+        // Some(1),
+        Some(shared::rust::u256::U256::ONE),
         Some(validator_sk.clone()),
         Some(0),
         Some(shard_id.to_string()),
@@ -148,7 +156,7 @@ fn create_snapshot_with_parent(
     validator: Validator,
     shard_name: String,
 ) -> CasperSnapshot {
-    let mut snapshot = CasperSnapshot::new(dag);
+    let mut snapshot = CasperSnapshot::new(dag, prost::bytes::Bytes::new());
     snapshot.max_block_num = parent.body.state.block_number;
     snapshot.parents = vec![parent.clone()];
     snapshot.justifications.insert(Justification {
@@ -168,13 +176,15 @@ fn create_snapshot_with_parent(
     // policy, which requires protocol 6 and its minimum phlo price.
     // shard_conf.casper_version = 1;
     shard_conf.casper_version = OFFERED_PROTOCOL_VERSION;
-    shard_conf.min_phlo_price = OFFERED_MIN_PHLO_PRICE;
-    shard_conf.bond_minimum = 0;
-    shard_conf.bond_maximum = i64::MAX;
+    // Changed by the dev merge of 2026-11-18 (DR-138, P-PRICE): dev's `TokenAmount`.
+    // shard_conf.min_phlo_price = OFFERED_MIN_PHLO_PRICE;
+    shard_conf.min_phlo_price = offered_min_phlo_price();
+    shard_conf.bond_minimum = 0.into();
+    shard_conf.bond_maximum = (i64::MAX as u64).into();
     shard_conf.disable_validator_progress_check = false;
 
     let mut bonds_map = HashMap::new();
-    bonds_map.insert(validator.clone(), 100);
+    bonds_map.insert(validator.clone(), 100.into());
     snapshot.on_chain_state = OnChainCasperState {
         shard_conf,
         bonds_map,
@@ -259,11 +269,11 @@ async fn run_block_creator_create_memory_profile() {
         timestamp: 0,
         block_number: 0,
         proof_of_stake: ProofOfStake {
-            minimum_bond: 1,
-            maximum_bond: i64::MAX,
+            minimum_bond: 1.into(),
+            maximum_bond: (i64::MAX as u64).into(),
             validators: vec![GenesisValidator {
                 pk: validator_pk.clone(),
-                stake: 100,
+                stake: 100.into(),
             }],
             epoch_length: 1000,
             quarantine_length: 50000,
@@ -273,7 +283,9 @@ async fn run_block_creator_create_memory_profile() {
             deploy_lifespan: 50,
             // Changed by DR-134 (DR-66 item 1): the offered genesis minimum.
             // min_phlo_price: 0,
-            min_phlo_price: OFFERED_MIN_PHLO_PRICE,
+            // Changed by the dev merge of 2026-11-18 (DR-138, P-PRICE): dev's `TokenAmount`.
+            // min_phlo_price: OFFERED_MIN_PHLO_PRICE,
+            min_phlo_price: offered_min_phlo_price(),
             pos_multi_sig_public_keys: vec![
                 "04db91a53a2b72fcdcb201031772da86edad1e4979eb6742928d27731b1771e0bc40c9e9c9fa6554bdec041a87cee423d6f2e09e9dfb408b78e85a4aa611aad20c".to_string(),
                 "042a736b30fffcc7d5a58bb9416f7e46180818c82b15542d0a7819d1a437aa7f4b6940c50db73a67bfc5f5ec5b5fa555d24ef8339b03edaa09c096de4ded6eae14".to_string(),
@@ -287,9 +299,11 @@ async fn run_block_creator_create_memory_profile() {
         vaults: vec![Vault {
             vault_address: VaultAddress::from_public_key(&validator_pk)
                 .expect("Failed to create the deploy signer's vault address"),
-            initial_balance: u128::from(OFFERED_VAULT_BALANCE),
+            // Changed by the dev merge of 2026-11-18 (DR-138, P-PRICE): dev's `TokenAmount`.
+            // initial_balance: u128::from(OFFERED_VAULT_BALANCE),
+            initial_balance: OFFERED_VAULT_BALANCE.into(),
         }],
-        supply: i64::MAX,
+        supply: (i64::MAX as u64).into(),
         // Changed by DR-134 (DR-66 item 1): test genesis uses protocol 6.
         // version: 1,
         version: OFFERED_PROTOCOL_VERSION,
@@ -572,11 +586,11 @@ async fn run_block_creator_phase_split_memory_profile() {
         timestamp: 0,
         block_number: 0,
         proof_of_stake: ProofOfStake {
-            minimum_bond: 1,
-            maximum_bond: i64::MAX,
+            minimum_bond: 1.into(),
+            maximum_bond: (i64::MAX as u64).into(),
             validators: vec![GenesisValidator {
                 pk: validator_pk.clone(),
-                stake: 100,
+                stake: 100.into(),
             }],
             epoch_length: 1000,
             quarantine_length: 50000,
@@ -586,7 +600,9 @@ async fn run_block_creator_phase_split_memory_profile() {
             deploy_lifespan: 50,
             // Changed by DR-134 (DR-66 item 1): the offered genesis minimum.
             // min_phlo_price: 0,
-            min_phlo_price: OFFERED_MIN_PHLO_PRICE,
+            // Changed by the dev merge of 2026-11-18 (DR-138, P-PRICE): dev's `TokenAmount`.
+            // min_phlo_price: OFFERED_MIN_PHLO_PRICE,
+            min_phlo_price: offered_min_phlo_price(),
             pos_multi_sig_public_keys: vec![
                 "04db91a53a2b72fcdcb201031772da86edad1e4979eb6742928d27731b1771e0bc40c9e9c9fa6554bdec041a87cee423d6f2e09e9dfb408b78e85a4aa611aad20c".to_string(),
                 "042a736b30fffcc7d5a58bb9416f7e46180818c82b15542d0a7819d1a437aa7f4b6940c50db73a67bfc5f5ec5b5fa555d24ef8339b03edaa09c096de4ded6eae14".to_string(),
@@ -600,9 +616,11 @@ async fn run_block_creator_phase_split_memory_profile() {
         vaults: vec![Vault {
             vault_address: VaultAddress::from_public_key(&validator_pk)
                 .expect("Failed to create the deploy signer's vault address"),
-            initial_balance: u128::from(OFFERED_VAULT_BALANCE),
+            // Changed by the dev merge of 2026-11-18 (DR-138, P-PRICE): dev's `TokenAmount`.
+            // initial_balance: u128::from(OFFERED_VAULT_BALANCE),
+            initial_balance: OFFERED_VAULT_BALANCE.into(),
         }],
-        supply: i64::MAX,
+        supply: (i64::MAX as u64).into(),
         // Changed by DR-134 (DR-66 item 1): test genesis uses protocol 6.
         // version: 1,
         version: OFFERED_PROTOCOL_VERSION,

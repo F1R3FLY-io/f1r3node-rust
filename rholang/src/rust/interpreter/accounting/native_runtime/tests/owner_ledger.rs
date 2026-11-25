@@ -11,6 +11,8 @@
 // Changed by G3 (DR-135, S4 review): the fold keeps no restoration map.
 // use std::collections::{BTreeMap, BTreeSet};
 use std::collections::BTreeSet;
+// Added by the dev merge of 2026-11-18 (DR-138 item 22): the divisor of the U256 rev.
+use std::num::NonZeroU64;
 
 use futures::FutureExt;
 use models::rhoapi::expr::ExprInstance;
@@ -34,6 +36,8 @@ use crate::rust::interpreter::accounting::native_phlo_rules::OwnerFoldInput;
 use crate::rust::interpreter::accounting::owner_funding::{
     OwnerCommExtras, OwnerFundingBinding, OwnerPurse, OwnerPurseSet, OwnerTable, OwnerTableEntry,
 };
+// Added by the dev merge of 2026-11-18 (DR-138 item 22): the BigInt oracle value of a U256 amount.
+use crate::rust::interpreter::accounting::test_support::exact;
 
 /// The price of every owner region of these tests.
 const OWNER_PRICE: u64 = 3;
@@ -70,7 +74,10 @@ fn binding(
         .map(|(signature, budget)| {
             (custody(signature), OwnerTableEntry {
                 signature: signature.clone(),
-                budget: *budget,
+                // Changed by the dev merge of 2026-11-18 (DR-138 item 22): a table budget is a U256
+                // token amount (D1); the helper keeps its u64 budgets and widens them. It was:
+                // `budget: *budget,`
+                budget: U256::from_u64(*budget),
             })
         })
         .collect();
@@ -97,7 +104,11 @@ fn start_run(budget: &RuntimeBudget, binding: &Arc<OwnerFundingBinding>, limit: 
 fn owned(signature: &CostSignature, entropy: &[u8]) -> CostAuthority {
     CostAuthority {
         regions: vec![
-            priced_cost_region(signature, entropy, 0, OWNER_PRICE).expect("a priced owner region")
+            // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the region price is a U256
+            // token amount (D1); the u64 owner price widens. It was: `priced_cost_region(signature,
+            // entropy, 0, OWNER_PRICE).expect("a priced owner region")`
+            priced_cost_region(signature, entropy, 0, U256::from_u64(OWNER_PRICE))
+                .expect("a priced owner region"),
         ],
     }
 }
@@ -135,7 +146,11 @@ fn client_binding(
 fn owned_at(signature: &CostSignature, entropy: &[u8], price: u64) -> CostAuthority {
     CostAuthority {
         regions: vec![
-            priced_cost_region(signature, entropy, 0, price).expect("a priced owner region")
+            // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the region price is a U256
+            // token amount (D1); the helper keeps its u64 price and widens it. It was:
+            // `priced_cost_region(signature, entropy, 0, price).expect("a priced owner region")`
+            priced_cost_region(signature, entropy, 0, U256::from_u64(price))
+                .expect("a priced owner region"),
         ],
     }
 }
@@ -146,8 +161,16 @@ fn owned_at(signature: &CostSignature, entropy: &[u8], price: u64) -> CostAuthor
 fn mixed(signature: &CostSignature, entropy: &[u8]) -> CostAuthority {
     canonical_regions(
         [
-            priced_cost_region(signature, entropy, 0, OWNER_PRICE).expect("a priced owner region"),
-            priced_cost_region(&client(), entropy, 1, OWNER_PRICE).expect("a priced client region"),
+            // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the region price is a U256
+            // token amount (D1); the u64 owner price widens. It was: `priced_cost_region(signature,
+            // entropy, 0, OWNER_PRICE).expect("a priced owner region"),`
+            priced_cost_region(signature, entropy, 0, U256::from_u64(OWNER_PRICE))
+                .expect("a priced owner region"),
+            // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the region price is a U256
+            // token amount (D1); the u64 owner price widens. It was: `priced_cost_region(&client(),
+            // entropy, 1, OWNER_PRICE).expect("a priced client region"),`
+            priced_cost_region(&client(), entropy, 1, U256::from_u64(OWNER_PRICE))
+                .expect("a priced client region"),
         ]
         .iter(),
     )
@@ -329,9 +352,15 @@ fn introduction_refused_records_owner_refused_and_a_rejected_row() {
     let ledger = budget
         .native_owner_ledger()
         .expect("the run has an owner ledger");
-    assert_eq!(ledger.remaining(&custody(&funded)), Some(2));
-    assert_eq!(ledger.debits().get(&custody(&funded)), 3);
-    assert_eq!((ledger.usage(), ledger.rev()), (1, 3));
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): token amounts are U256 (D1), so the
+    // literal amounts widen. It was: `assert_eq!(ledger.remaining(&custody(&funded)), Some(2));`
+    assert_eq!(ledger.remaining(&custody(&funded)), Some(U256::from_u64(2)));
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): token amounts are U256 (D1), so the
+    // literal amounts widen. It was: `assert_eq!(ledger.debits().get(&custody(&funded)), 3);`
+    assert_eq!(ledger.debits().get(&custody(&funded)), U256::from_u64(3));
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): token amounts are U256 (D1), so the
+    // literal amounts widen. It was: `assert_eq!((ledger.usage(), ledger.rev()), (1, 3));`
+    assert_eq!((ledger.usage(), ledger.rev()), (1, U256::from_u64(3)));
 
     let recording = budget
         .native_budget_recording()
@@ -577,21 +606,61 @@ fn peek_comm_reserves_restorations_and_the_restoration_consumes_them() {
     }
     // The budget of the writer paid its datum, its COMM share and the
     // reserved restoration.
-    assert_eq!(after_comm.remaining(&custody(&writer)), Some(100 - 9));
-    assert_eq!(after_comm.remaining(&custody(&reader)), Some(100 - 6));
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): token amounts are U256 (D1), so the
+    // literal amounts widen. It was: `assert_eq!(after_comm.remaining(&custody(&writer)), Some(100
+    // - 9));`
+    assert_eq!(
+        after_comm.remaining(&custody(&writer)),
+        Some(U256::from_u64(100 - 9))
+    );
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): token amounts are U256 (D1), so the
+    // literal amounts widen. It was: `assert_eq!(after_comm.remaining(&custody(&reader)), Some(100
+    // - 6));`
+    assert_eq!(
+        after_comm.remaining(&custody(&reader)),
+        Some(U256::from_u64(100 - 6))
+    );
     // The COMM bills the datum and the COMM share of the writer only.
-    assert_eq!(after_comm.debits().get(&custody(&writer)), 3 + 3);
-    assert_eq!(after_comm.debits().get(&custody(&reader)), 3 + 3);
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): token amounts are U256 (D1), so the
+    // literal amounts widen. It was: `assert_eq!(after_comm.debits().get(&custody(&writer)), 3 +
+    // 3);`
+    assert_eq!(
+        after_comm.debits().get(&custody(&writer)),
+        U256::from_u64(3 + 3)
+    );
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): token amounts are U256 (D1), so the
+    // literal amounts widen. It was: `assert_eq!(after_comm.debits().get(&custody(&reader)), 3 +
+    // 3);`
+    assert_eq!(
+        after_comm.debits().get(&custody(&reader)),
+        U256::from_u64(3 + 3)
+    );
     assert_eq!(
         (after_comm.usage(), after_comm.rev()),
-        (4, 4 * OWNER_PRICE as u128)
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): token amounts are U256 (D1), so
+        // the literal amounts widen. It was: `(4, 4 * OWNER_PRICE as u128)`
+        (4, U256::from_u64(4 * OWNER_PRICE))
     );
     // The granted restoration bills its reservation.
-    assert_eq!(after_restoration.debits().get(&custody(&writer)), 3 + 3 + 3);
-    assert_eq!(after_restoration.debits().get(&custody(&reader)), 3 + 3);
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): token amounts are U256 (D1), so the
+    // literal amounts widen. It was: `assert_eq!(after_restoration.debits().get(&custody(&writer)),
+    // 3 + 3 + 3);`
+    assert_eq!(
+        after_restoration.debits().get(&custody(&writer)),
+        U256::from_u64(3 + 3 + 3)
+    );
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): token amounts are U256 (D1), so the
+    // literal amounts widen. It was: `assert_eq!(after_restoration.debits().get(&custody(&reader)),
+    // 3 + 3);`
+    assert_eq!(
+        after_restoration.debits().get(&custody(&reader)),
+        U256::from_u64(3 + 3)
+    );
     assert_eq!(
         (after_restoration.usage(), after_restoration.rev()),
-        (5, 5 * OWNER_PRICE as u128)
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): token amounts are U256 (D1), so
+        // the literal amounts widen. It was: `(5, 5 * OWNER_PRICE as u128)`
+        (5, U256::from_u64(5 * OWNER_PRICE))
     );
     // Every region of the run is an owner region, so the owners bill the
     // whole usage of the run.
@@ -643,9 +712,21 @@ fn peek_comm_reserves_restorations_and_the_restoration_consumes_them() {
         // The COMM (attempt 2) reserves the restoration, so the budget of the
         // writer before the restoration (attempt 3) is already 100 - 9, and
         // the restoration draws nothing again.
-        assert_eq!(fold.remaining_at(&custody(&writer), 3), Some(100 - 9));
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): token amounts are U256 (D1), so
+        // the literal amounts widen. It was: `assert_eq!(fold.remaining_at(&custody(&writer), 3),
+        // Some(100 - 9));`
+        assert_eq!(
+            fold.remaining_at(&custody(&writer), 3),
+            Some(U256::from_u64(100 - 9))
+        );
         // Added by G3 (DR-135, G-4).
-        assert_eq!(fold.remaining_at(&custody(&writer), 4), Some(100 - 9));
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): token amounts are U256 (D1), so
+        // the literal amounts widen. It was: `assert_eq!(fold.remaining_at(&custody(&writer), 4),
+        // Some(100 - 9));`
+        assert_eq!(
+            fold.remaining_at(&custody(&writer), 4),
+            Some(U256::from_u64(100 - 9))
+        );
         // Changed by G3 (DR-135, S4 review): the fold has no restoration map
         // any more, so the fold that charged the restoration at its own
         // attempt is gone. The COMM attempt records the restoration.
@@ -826,13 +907,25 @@ fn an_unrun_restoration_stays_reserved_unbilled_and_a_later_refusal_folds() {
         ))
     ));
     let play = budget.native_owner_ledger().expect("an owner ledger");
-    assert_eq!(play.remaining(&custody(&writer)), Some(0));
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): token amounts are U256 (D1), so the
+    // literal amounts widen. It was: `assert_eq!(play.remaining(&custody(&writer)), Some(0));`
+    assert_eq!(play.remaining(&custody(&writer)), Some(U256::ZERO));
     // Added by G3 (DR-135, G-4): the writer is billed for its datum and its
     // COMM share only, and the owners bill exactly the metered usage, because
     // every region of the run is an owner region.
-    assert_eq!(play.debits().get(&custody(&writer)), 3 + 3);
-    assert_eq!(play.debits().get(&custody(&reader)), 3 + 3);
-    assert_eq!((play.usage(), play.rev()), (4, 4 * OWNER_PRICE as u128));
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): token amounts are U256 (D1), so the
+    // literal amounts widen. It was: `assert_eq!(play.debits().get(&custody(&writer)), 3 + 3);`
+    assert_eq!(play.debits().get(&custody(&writer)), U256::from_u64(3 + 3));
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): token amounts are U256 (D1), so the
+    // literal amounts widen. It was: `assert_eq!(play.debits().get(&custody(&reader)), 3 + 3);`
+    assert_eq!(play.debits().get(&custody(&reader)), U256::from_u64(3 + 3));
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): token amounts are U256 (D1), so the
+    // literal amounts widen. It was: `assert_eq!((play.usage(), play.rev()), (4, 4 * OWNER_PRICE as
+    // u128));`
+    assert_eq!(
+        (play.usage(), play.rev()),
+        (4, U256::from_u64(4 * OWNER_PRICE))
+    );
     assert_eq!(budget.native_phlo_usage(), Some(play.usage()));
     let recording = budget
         .native_budget_recording()
@@ -941,16 +1034,26 @@ fn a_bound_denied_restoration_stays_unbilled_and_the_member_fails_charged() {
         );
         assert_eq!(
             play.debits().get(&custody(signature)),
-            3 + 3,
+            // Changed by the dev merge of 2026-11-18 (DR-138 item 22): token amounts are U256 (D1),
+            // so the literal amounts widen. It was: `3 + 3,`
+            U256::from_u64(3 + 3),
             "each owner is billed for its introduction and its COMM share only"
         );
     }
     assert_eq!(
         play.remaining(&custody(&writer)),
-        Some(100 - 9),
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): token amounts are U256 (D1), so
+        // the literal amounts widen. It was: `Some(100 - 9),`
+        Some(U256::from_u64(100 - 9)),
         "the reservation stays drawn until the end of the run"
     );
-    assert_eq!((play.usage(), play.rev()), (4, 4 * OWNER_PRICE as u128));
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): token amounts are U256 (D1), so the
+    // literal amounts widen. It was: `assert_eq!((play.usage(), play.rev()), (4, 4 * OWNER_PRICE as
+    // u128));`
+    assert_eq!(
+        (play.usage(), play.rev()),
+        (4, U256::from_u64(4 * OWNER_PRICE))
+    );
     // Changed by G3 (DR-135, S11): the total holds the client region of the
     // datum besides the billed owner usage.
     // assert_eq!(budget.native_phlo_usage(), Some(limit));
@@ -1036,10 +1139,18 @@ fn an_owner_introduction_beyond_the_signed_limit_is_granted() {
     introduce(&budget, 1, &owned(&payer, &[1]), 5).expect("and a second one");
     assert_eq!(budget.native_phlo_usage(), Some(10));
     let ledger = budget.native_owner_ledger().expect("an owner ledger");
-    assert_eq!(ledger.debits().get(&custody(&payer)), 10 * OWNER_PRICE);
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): token amounts are U256 (D1), so the
+    // literal amounts widen. It was: `assert_eq!(ledger.debits().get(&custody(&payer)), 10 *
+    // OWNER_PRICE);`
+    assert_eq!(
+        ledger.debits().get(&custody(&payer)),
+        U256::from_u64(10 * OWNER_PRICE)
+    );
     assert_eq!(
         (ledger.usage(), ledger.rev()),
-        (10, 10 * OWNER_PRICE as u128)
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): token amounts are U256 (D1), so
+        // the literal amounts widen. It was: `(10, 10 * OWNER_PRICE as u128)`
+        (10, U256::from_u64(10 * OWNER_PRICE))
     );
     assert!(fold_accepts(&budget, &binding, 4));
     drop(accounting);
@@ -1098,8 +1209,20 @@ fn a_price_zero_owner_share_counts_against_the_callers_limit() {
         .expect("the limit does not count a priced owner share");
     assert_eq!(budget.native_phlo_usage(), Some(9));
     let ledger = budget.native_owner_ledger().expect("an owner ledger");
-    assert_eq!((ledger.usage(), ledger.rev()), (9, 5 * OWNER_PRICE as u128));
-    assert_eq!(ledger.debits().get(&custody(&payer)), 5 * OWNER_PRICE);
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): token amounts are U256 (D1), so the
+    // literal amounts widen. It was: `assert_eq!((ledger.usage(), ledger.rev()), (9, 5 *
+    // OWNER_PRICE as u128));`
+    assert_eq!(
+        (ledger.usage(), ledger.rev()),
+        (9, U256::from_u64(5 * OWNER_PRICE))
+    );
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): token amounts are U256 (D1), so the
+    // literal amounts widen. It was: `assert_eq!(ledger.debits().get(&custody(&payer)), 5 *
+    // OWNER_PRICE);`
+    assert_eq!(
+        ledger.debits().get(&custody(&payer)),
+        U256::from_u64(5 * OWNER_PRICE)
+    );
     assert!(fold_accepts(&budget, &binding, 4));
     drop(accounting);
 }
@@ -1307,8 +1430,14 @@ proptest! {
         prop_assert_eq!(recording.attempts.len(), 1);
         prop_assert_eq!(recording.retries.len(), reissues);
         let ledger = budget.native_owner_ledger().expect("an owner ledger");
-        prop_assert_eq!(ledger.debits().get(&custody(&payer)), bytes * OWNER_PRICE);
-        prop_assert_eq!(ledger.remaining(&custody(&payer)), Some(0));
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): token amounts are U256 (D1), so
+        // the literal amounts widen. It was:
+        // `prop_assert_eq!(ledger.debits().get(&custody(&payer)), bytes * OWNER_PRICE);`
+        prop_assert_eq!(ledger.debits().get(&custody(&payer)), U256::from_u64(bytes * OWNER_PRICE));
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): token amounts are U256 (D1), so
+        // the literal amounts widen. It was: `prop_assert_eq!(ledger.remaining(&custody(&payer)),
+        // Some(0));`
+        prop_assert_eq!(ledger.remaining(&custody(&payer)), Some(U256::ZERO));
         prop_assert!(fold_accepts(&budget, &binding, 1_000));
         drop(accounting);
     }
@@ -1422,10 +1551,21 @@ proptest! {
         }
         let ledger = budget.native_owner_ledger().expect("an owner ledger");
         for (signature, budgeted) in &listed {
-            prop_assert!(ledger.debits().get(&custody(signature)) <= *budgeted);
+            // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the debits are U256 token
+            // amounts (D1); the listed u64 budget widens. It was:
+            // `prop_assert!(ledger.debits().get(&custody(signature)) <= *budgeted);`
+            prop_assert!(ledger.debits().get(&custody(signature)) <= U256::from_u64(*budgeted));
         }
-        let priced = u64::try_from(ledger.rev() / u128::from(OWNER_PRICE))
-            .expect("a small priced usage");
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the rev is a U256 token amount
+        // (D1), which has no `/`, so `div_rem_u64` divides it (the remainder is dropped, as the
+        // integer division dropped it), and the BigInt oracle value of the small quotient gives the
+        // u64 priced usage.
+        // let priced = u64::try_from(ledger.rev() / u128::from(OWNER_PRICE))
+        //     .expect("a small priced usage");
+        let (priced, _) = ledger
+            .rev()
+            .div_rem_u64(NonZeroU64::new(OWNER_PRICE).expect("the owner price is not zero"));
+        let priced = u64::try_from(exact(priced)).expect("a small priced usage");
         let free = ledger.usage() - priced;
         let recording = budget
             .native_budget_recording()

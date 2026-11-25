@@ -2,6 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use models::rust::phlo_source::{PhloSourceError, PhloSourceLimits, PhloSourcePolicyV1};
 use models::rust::phlo_wire::PhloWireError;
+use shared::rust::u256::U256;
 use thiserror::Error;
 
 use super::{
@@ -13,11 +14,13 @@ use crate::rust::interpreter::accounting::phlo_controls::{
     SignedPhloControls,
 };
 
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the caps are U256 REV amounts
+// (D1), as in source v2. They were `u64`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PhloSourceConsent<'a> {
     pub custody: &'a [u8],
-    pub hold_cap: u64,
-    pub debit_cap: u64,
+    pub hold_cap: U256,
+    pub debit_cap: U256,
     pub fee_permitted: bool,
     pub resources: &'a [PhloResource<'a>],
 }
@@ -57,17 +60,21 @@ impl<'a> PhloSourceConsent<'a> {
     }
 }
 
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the total exposure is a U256
+// (D1), as in the base intent record. It was a `u128`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DecodedPhloFamilyIntent<'a> {
     pub controls: SignedPhloControls<'a>,
-    pub total_exposure: u128,
+    pub total_exposure: U256,
     pub sources: &'a [PhloSourceConsent<'a>],
 }
 
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the total exposure is a U256
+// (D1). It was a `u128`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DecodedPhloFamilyWireIntent<'a> {
     pub controls: SignedPhloControls<'a>,
-    pub total_exposure: u128,
+    pub total_exposure: U256,
     pub sources: &'a [PhloSourcePolicyV1<'a>],
 }
 
@@ -198,14 +205,18 @@ impl<'a> SourcePolicy<'a> {
         }
     }
 
-    fn hold_cap(self) -> u64 {
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): a U256 cap (D1). It was a
+    // `u64`.
+    fn hold_cap(self) -> U256 {
         match self {
             Self::Native(policy) => policy.hold_cap,
             Self::Wire(policy) => policy.hold_cap(),
         }
     }
 
-    fn debit_cap(self) -> u64 {
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): a U256 cap (D1). It was a
+    // `u64`.
+    fn debit_cap(self) -> U256 {
         match self {
             Self::Native(policy) => policy.debit_cap,
             Self::Wire(policy) => policy.debit_cap(),
@@ -264,10 +275,12 @@ impl<'a> SourcePolicy<'a> {
     }
 }
 
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the total exposure is a U256
+// (D1). It was a `u128`.
 fn validate_phlo_family_consent<'a>(
     family: &'a CheckedPhloFundingFamily<'a>,
     controls: SignedPhloControls<'a>,
-    total_exposure: u128,
+    total_exposure: U256,
     sources: impl ExactSizeIterator<Item = SourcePolicy<'a>> + Clone,
     limits: PhloConsentLimits,
 ) -> Result<(), PhloConsentError> {

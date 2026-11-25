@@ -1,7 +1,11 @@
 use std::num::NonZeroUsize;
 
 use super::*;
+// Added by the dev merge of 2026-11-18 (DR-138 item 22): the token-amount test helper.
+use crate::rust::interpreter::accounting::test_support::amounts;
 
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the capacities [1, 1, 1], the
+// obligations [1, 1] and the fee debits are U256 token amounts (D1), so the literal amounts widen.
 #[test]
 fn named_fee_permissions_and_both_cursors_survive_source_permutations() {
     let limits = FundingSearchLimits {
@@ -23,8 +27,8 @@ fn named_fee_permissions_and_both_cursors_survive_source_permutations() {
             let fee: Vec<_> = order.iter().map(|i| *i == 0).collect();
             let canonical = canonicalize_funding_problem(
                 FundingMinimaxProblem {
-                    capacities: &[1, 1, 1],
-                    obligations: &[1, 1],
+                    capacities: &amounts(&[1, 1, 1]),
+                    obligations: &amounts(&[1, 1]),
                     eligible: &edges,
                 },
                 &source_keys,
@@ -44,7 +48,7 @@ fn named_fee_permissions_and_both_cursors_survive_source_permutations() {
             let assignment = canonical
                 .restore_assignment(selected.resource_assignment())
                 .unwrap();
-            let mut fee_debits = vec![0; 3];
+            let mut fee_debits = vec![U256::ZERO; 3];
             for (i, original) in canonical.original_source_positions().iter().enumerate() {
                 fee_debits[*original] = selected.fee().debits[i];
             }
@@ -83,7 +87,11 @@ fn named_fee_permissions_and_both_cursors_survive_source_permutations() {
                 .unwrap());
             for source in 0..3 {
                 let mut changed_fee = fee_debits.clone();
-                changed_fee[source] += 1;
+                // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the fee debit is a U256
+                // token amount, and U256 has no operators (D1). It was: `changed_fee[source] += 1;`
+                changed_fee[source] = changed_fee[source]
+                    .checked_add(U256::ONE)
+                    .expect("a unit fee debit plus one is below the U256 maximum");
                 assert!(!canonical
                     .verify_with_unit_fee(
                         &fee,
@@ -98,7 +106,12 @@ fn named_fee_permissions_and_both_cursors_survive_source_permutations() {
                     .unwrap());
                 for target in 0..2 {
                     let mut changed = assignment.clone();
-                    changed[source][target] += 1;
+                    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the resource draw is
+                    // a U256 token amount, and U256 has no operators (D1). It was:
+                    // `changed[source][target] += 1;`
+                    changed[source][target] = changed[source][target]
+                        .checked_add(U256::ONE)
+                        .expect("a unit resource draw plus one is below the U256 maximum");
                     assert!(!canonical
                         .verify_with_unit_fee(
                             &fee,

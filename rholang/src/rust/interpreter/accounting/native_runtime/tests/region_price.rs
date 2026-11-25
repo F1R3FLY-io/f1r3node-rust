@@ -11,7 +11,10 @@ use rspace_plus_plus::rspace::shared::in_mem_store_manager::InMemoryStoreManager
 use rspace_plus_plus::rspace::shared::key_value_store_manager::KeyValueStoreManager;
 
 use super::*;
-use crate::rust::interpreter::accounting::authority::is_unit_cost_signature;
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): a region stores its price as 32 bytes
+// (D4), which stored_price reads.
+// use crate::rust::interpreter::accounting::authority::is_unit_cost_signature;
+use crate::rust::interpreter::accounting::authority::{is_unit_cost_signature, stored_price};
 use crate::rust::interpreter::rho_runtime::RhoRuntime;
 use crate::rust::interpreter::test_utils::resources::create_runtimes;
 
@@ -29,7 +32,10 @@ new x, y, z in {
 
 /// Plays `TERM` at `price` and returns the price of every non-Unit region of
 /// every observation, and the price of every region of the stored datum.
-async fn region_prices(price: u64) -> (Vec<u64>, Vec<u64>) {
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the prices are the U256 values of the
+// 32-byte stored prices (D4); the run keeps its u64 price.
+// async fn region_prices(price: u64) -> (Vec<u64>, Vec<u64>) {
+async fn region_prices(price: u64) -> (Vec<U256>, Vec<U256>) {
     let mut manager = InMemoryStoreManager::new();
     let stores = manager.r_space_stores().await.expect("in-memory stores");
     let (mut runtime, _, _) = create_runtimes(stores, false, &mut Vec::new()).await;
@@ -47,7 +53,9 @@ async fn region_prices(price: u64) -> (Vec<u64>, Vec<u64>) {
         .await
         .expect("the native evaluation runs");
     assert!(evaluation.errors.is_empty(), "{:?}", evaluation.errors);
-    let observed: Vec<u64> = evaluation
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the observed prices are U256 values.
+    // let observed: Vec<u64> = evaluation
+    let observed: Vec<U256> = evaluation
         .byte_observations
         .rows
         .iter()
@@ -55,7 +63,7 @@ async fn region_prices(price: u64) -> (Vec<u64>, Vec<u64>) {
         .filter(|region| {
             !is_unit_cost_signature(region.signature.as_ref().expect("a region signature"))
         })
-        .map(|region| region.price)
+        .map(|region| stored_price(&region.price).expect("a stored price"))
         .collect();
     let stored = runtime
         .get_data(&new_gstring_par(
@@ -72,7 +80,7 @@ async fn region_prices(price: u64) -> (Vec<u64>, Vec<u64>) {
         .expect("the stored datum has a seal")
         .regions
         .iter()
-        .map(|region| region.price)
+        .map(|region| stored_price(&region.price).expect("a stored price"))
         .collect();
     (observed, stored)
 }
@@ -87,12 +95,20 @@ async fn a_region_records_the_price_of_its_creating_context() {
             observed.len()
         );
         assert!(
-            observed.iter().all(|region| *region == price),
+            // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the recorded price is the
+            // U256 of the run's u64 price.
+            // observed.iter().all(|region| *region == price),
+            observed
+                .iter()
+                .all(|region| *region == U256::from_u64(price)),
             "price {price}: observed region prices {observed:?}"
         );
         assert!(!stored.is_empty());
         assert!(
-            stored.iter().all(|region| *region == price),
+            // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the recorded price is the
+            // U256 of the run's u64 price.
+            // stored.iter().all(|region| *region == price),
+            stored.iter().all(|region| *region == U256::from_u64(price)),
             "price {price}: stored region prices {stored:?}"
         );
     }

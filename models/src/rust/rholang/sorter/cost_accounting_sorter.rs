@@ -143,16 +143,23 @@ pub(crate) fn combine_signed_term(
     let mut scores = Vec::with_capacity(3);
     scores.push(signature.score);
     scores.push(body.score);
-    if let Some(price) = term.held_price {
-        scores.push(Tree::<ScoreAtom>::create_leaf_from_bytes(
-            price.to_be_bytes().to_vec(),
-        ));
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the held price is stored as its
+    // 32-byte big-endian token amount, and the score uses those bytes. The u64 version follows.
+    // if let Some(price) = term.held_price {
+    //     scores.push(Tree::<ScoreAtom>::create_leaf_from_bytes(
+    //         price.to_be_bytes().to_vec(),
+    //     ));
+    // }
+    if let Some(price) = &term.held_price {
+        scores.push(Tree::<ScoreAtom>::create_leaf_from_bytes(price.clone()));
     }
     ScoredTerm {
         term: CostSignedTerm {
             body: term.body.as_ref().map(|_| body.term),
             signature: term.signature.as_ref().map(|_| signature.term),
-            held_price: term.held_price,
+            // Changed by the dev merge of 2026-11-18 (DR-138 item 22): was
+            // `held_price: term.held_price,`; the bytes field is not Copy.
+            held_price: term.held_price.clone(),
         },
         score: Tree::<ScoreAtom>::create_node_from_i32(Score::COST_SIGNED_TERM, scores),
     }

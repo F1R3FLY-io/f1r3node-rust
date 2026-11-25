@@ -1,3 +1,8 @@
+// Added by the dev merge of 2026-11-18 (DR-138 item 22): dev's token amount.
+use shared::rust::u256::U256;
+
+// Added by the dev merge of 2026-11-18 (DR-138 item 22): the checked U256 midpoint.
+use super::floor_midpoint;
 use super::funding_feasibility::filled_vec;
 use super::{
     allocate_capped_max_min, certify_funding_minimax, solve_box_funding_feasibility,
@@ -9,7 +14,9 @@ use super::{
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum FundingMinimaxRankResult {
     Optimal {
-        assignment: Vec<Vec<u64>>,
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the assignment cells are U256
+        // token amounts (D1). It was: `assignment: Vec<Vec<u64>>,`
+        assignment: Vec<Vec<U256>>,
         totals: FundingAssignmentTotals,
         certificate: FundingMinimaxCertificate,
     },
@@ -26,13 +33,19 @@ fn exact_transfer(
     limits: FundingSearchLimits,
 ) -> Result<FundingFeasibility, FundingSearchError> {
     let count = problem.capacities.len();
-    let mut proposed = filled_vec(count, 0_u64)?;
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the proposed debits are U256 token
+    // amounts (D1). It was: `let mut proposed = filled_vec(count, 0_u64)?;`
+    let mut proposed = filled_vec(count, U256::ZERO)?;
     proposed.copy_from_slice(totals.source_debits());
     proposed[donor] = proposed[donor]
-        .checked_sub(1)
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the debit is a U256 token amount
+        // (D1). It was: `.checked_sub(1)`
+        .checked_sub(U256::ONE)
         .ok_or(FundingSearchError::InvalidResult)?;
     proposed[receiver] = proposed[receiver]
-        .checked_add(1)
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the debit is a U256 token amount
+        // (D1). It was: `.checked_add(1)`
+        .checked_add(U256::ONE)
         .ok_or(FundingSearchError::InvalidResult)?;
     if proposed[receiver] > problem.capacities[receiver] {
         return Err(FundingSearchError::InvalidResult);
@@ -82,11 +95,17 @@ pub fn solve_fixed_funding_minimax_rank(
     } else {
         let mut frozen = filled_vec(count, false)?;
         let mut block = filled_vec(count, false)?;
-        let mut lower = filled_vec(count, 0_u64)?;
-        let mut upper = filled_vec(count, 0_u64)?;
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the bounds are U256 token
+        // amounts (D1).
+        // let mut lower = filled_vec(count, 0_u64)?;
+        // let mut upper = filled_vec(count, 0_u64)?;
+        let mut lower = filled_vec(count, U256::ZERO)?;
+        let mut upper = filled_vec(count, U256::ZERO)?;
         let mut remaining = count;
         while remaining > 0 {
-            let mut lo = 0_u64;
+            // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the level is a U256 token
+            // amount (D1). It was: `let mut lo = 0_u64;`
+            let mut lo = U256::ZERO;
             let mut hi = totals
                 .source_debits()
                 .iter()
@@ -95,13 +114,33 @@ pub fn solve_fixed_funding_minimax_rank(
                 .map(|(value, _)| *value)
                 .max()
                 .ok_or(FundingSearchError::InvalidResult)?;
+            // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the level search runs on
+            // U256 token amounts (D1). The midpoint and the increment are checked; their guards (lo
+            // < hi, and mid < hi) make the checks unreachable. Each step keeps half of the hi - lo
+            // + 1 candidate levels, so a level takes at most bit_length(hi) <= 256 iterations; the
+            // test build records the count of each level and checks this bound.
+            // while lo < hi {
+            //     let mid = lo + (hi - lo) / 2;
+            #[cfg(test)]
+            let initial_high = hi;
+            #[cfg(test)]
+            let mut iterations = 0_u32;
             while lo < hi {
-                let mid = lo + (hi - lo) / 2;
+                #[cfg(test)]
+                {
+                    iterations += 1;
+                }
+                let mid = floor_midpoint(lo, hi).ok_or(FundingSearchError::InvalidResult)?;
                 for i in 0..count {
                     lower[i] = if frozen[i] {
                         totals.source_debits()[i]
+                    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the lower bound is a
+                    // U256 token amount (D1).
+                    // } else {
+                    //     0
+                    // };
                     } else {
-                        0
+                        U256::ZERO
                     };
                     upper[i] = if frozen[i] {
                         lower[i]
@@ -127,9 +166,21 @@ pub fn solve_fixed_funding_minimax_rank(
                         totals = next_totals;
                     }
                     FundingBoxFeasibility::UpperDeficit { .. }
-                    | FundingBoxFeasibility::LowerDeficit { .. } => lo = mid + 1,
+                    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): a checked U256
+                    // increment (D1); mid < hi, so the check is unreachable. After the search, the
+                    // test build records the iteration count of the level.
+                    // | FundingBoxFeasibility::LowerDeficit { .. } => lo = mid + 1,
+                    //                 }
+                    //             }
+                    | FundingBoxFeasibility::LowerDeficit { .. } => {
+                        lo = mid
+                            .checked_add(U256::ONE)
+                            .ok_or(FundingSearchError::InvalidResult)?
+                    }
                 }
             }
+            #[cfg(test)]
+            tests::record_level_iterations(initial_high, iterations);
             let level = lo;
             for donor in 0..count {
                 if frozen[donor] || totals.source_debits()[donor] != level {
@@ -137,7 +188,11 @@ pub fn solve_fixed_funding_minimax_rank(
                 }
                 for receiver in 0..count {
                     if frozen[receiver]
-                        || level.saturating_sub(totals.source_debits()[receiver]) < 2
+                        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the level and
+                        // the debit are U256 token amounts (D1). The floored difference uses
+                        // `monus` at this named site (D9, L1). It was: `||
+                        // level.saturating_sub(totals.source_debits()[receiver]) < 2`
+                        || level.monus(totals.source_debits()[receiver]) < U256::from_u64(2)
                         || totals.source_debits()[receiver] == problem.capacities[receiver]
                     {
                         continue;
@@ -159,7 +214,9 @@ pub fn solve_fixed_funding_minimax_rank(
                     continue;
                 }
                 block[donor] = true;
-                if level == 0 {
+                // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the level is a U256
+                // token amount (D1). It was: `if level == 0 {`
+                if level.is_zero() {
                     continue;
                 }
                 for receiver in 0..count {
@@ -179,7 +236,11 @@ pub fn solve_fixed_funding_minimax_rank(
             let before = remaining;
             for i in 0..count {
                 if block[i] {
-                    if frozen[i] || level.saturating_sub(totals.source_debits()[i]) > 1 {
+                    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the level and the
+                    // debit are U256 token amounts (D1). The floored difference uses `monus` at
+                    // this named site (D9, L1). It was: `if frozen[i] ||
+                    // level.saturating_sub(totals.source_debits()[i]) > 1 {`
+                    if frozen[i] || level.monus(totals.source_debits()[i]) > U256::ONE {
                         return Err(FundingSearchError::InvalidResult);
                     }
                     frozen[i] = true;

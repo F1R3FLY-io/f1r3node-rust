@@ -63,7 +63,10 @@ impl OfferedProcessedDeploy {
         };
         if evidence.envelope_commitment.as_slice() != self.envelope.identity().as_bytes()
             || i64::try_from(evidence.phlo_limit).ok() != Some(signed.data.phlo_limit())
-            || i64::try_from(evidence.phlo_price).ok() != Some(signed.data.phlo_price())
+            // Changed by the dev merge of 2026-11-18 (DR-138 item 22): both prices are dev's token
+            // amounts, so they compare directly. The line was
+            // `|| i64::try_from(evidence.phlo_price).ok() != Some(signed.data.phlo_price())`.
+            || evidence.phlo_price != signed.data.phlo_price()
             || evidence.phlo_used != self.cost.cost
             || (evidence.failure_class == NativeCostFailureClass::UserFailure) != self.is_failed
         {

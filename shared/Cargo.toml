@@ -7,6 +7,7 @@ edition = "2021"
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
 
 [dependencies]
+num-bigint = { workspace = true }
 bincode = { workspace = true }
 heed = { workspace = true }
 hex = { workspace = true }
@@ -35,7 +36,9 @@ indexmap = { workspace = true }
 metrics = { workspace = true }
 
 [lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ["cfg(kani)"] }
+# Changed by the dev merge of 2026-11-18 (DR-138 item 22): the U256 core carries Verus
+# annotations. This line was: unexpected_cfgs = { level = "warn", check-cfg = ["cfg(kani)"] }
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(kani)", "cfg(verus_keep_ghost)"] }
 
 [dev-dependencies]
 tempfile = { workspace = true }

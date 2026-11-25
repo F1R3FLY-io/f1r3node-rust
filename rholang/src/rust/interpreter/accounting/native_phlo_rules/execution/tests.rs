@@ -5,7 +5,10 @@ use models::rust::rholang::sorter::cost_accounting_sorter::sort_signature;
 use proptest::prelude::*;
 
 use super::*;
-use crate::rust::interpreter::accounting::authority::AuthorityByteEventKind;
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the stored form of a region price (32
+// bytes, D4).
+// use crate::rust::interpreter::accounting::authority::AuthorityByteEventKind;
+use crate::rust::interpreter::accounting::authority::{stored_price_bytes, AuthorityByteEventKind};
 use crate::rust::interpreter::accounting::byte_accounting::ByteCharge;
 use crate::rust::interpreter::accounting::native_phlo_rules::tests::schedule;
 use crate::rust::interpreter::accounting::phlo_controls::{
@@ -29,21 +32,35 @@ fn with_contract<R>(
     test: impl FnOnce(NativePhloExecutionContract<'_>) -> R,
 ) -> R {
     let mut descriptor = schedule();
-    descriptor.actual_price = price;
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the schedule price is a U256 token
+    // amount; the helper keeps its u64 price and widens it.
+    // descriptor.actual_price = price;
+    descriptor.actual_price = U256::from_u64(price);
     for (class, weight) in descriptor.classes.iter_mut().zip(weights) {
         class.weight = weight;
     }
     let binding = PhloScheduleBinding::new(&descriptor, PhloGenesisPolicy::LIMITS).unwrap();
     let selected = binding.schedule();
     let permitted = [selected];
-    let owners = [price];
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the owner ceiling is a U256 token
+    // amount.
+    // let owners = [price];
+    let owners = [U256::from_u64(price)];
     let controls = check_phlo_controls(
         selected.environment,
-        0,
-        u64::MAX,
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the minimum price and the
+        // machine maximum are U256 token amounts, and the machine maximum is the U256 maximum, as
+        // the u64 maximum was the maximum of the old type.
+        // 0,
+        // u64::MAX,
+        U256::ZERO,
+        U256::MAX,
         SignedPhloControls {
             limit,
-            price_ceiling: price,
+            // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the price ceiling is a U256
+            // token amount.
+            // price_ceiling: price,
+            price_ceiling: U256::from_u64(price),
             required_owner_ceilings: &owners,
             permitted_schedules: &permitted,
         },
@@ -85,6 +102,10 @@ fn row(owners: usize, regions: usize, comm: bool, raw: [u64; 3]) -> Arc<ByteObse
                 CostRegion {
                     instance_id,
                     signature: Some(signature.clone()),
+                    // Added by the dev merge of 2026-11-18 (DR-138 item 22): the zero price is 32
+                    // zero bytes (D4). The default price is empty, and `stored_price` refuses an
+                    // empty price.
+                    price: stored_price_bytes(U256::ZERO),
                     // Added by G3 (DR-135): no price and no caller.
                     ..Default::default()
                 }
@@ -373,7 +394,10 @@ fn mixed_row(owners: &[usize], comm: bool, raw: [u64; 3]) -> Arc<ByteObservation
             instance_id,
             signature: Some(signature),
             // The price does not change the usage of a region (R4).
-            price: index as u64,
+            // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the region stores its price
+            // as 32 bytes (D4); it was the u64 index.
+            // price: index as u64,
+            price: stored_price_bytes(U256::from_u64(index as u64)),
             caller: None,
         });
     }

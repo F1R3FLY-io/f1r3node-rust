@@ -14,6 +14,7 @@ use std::collections::BTreeMap;
 // use models::rust::host_work::{HostWorkDimension, HostWorkUnits};
 use models::rust::signed_phlo_deploy::OfferedFundedDeploy;
 use rholang::rust::interpreter::accounting::phlo_execution::NativePhloSourceAmounts;
+use shared::rust::u256::U256;
 
 use super::gate::held_capacity_guard;
 // Changed by dedup (task 11415): the shared debit map of `settlement.rs`.
@@ -45,7 +46,11 @@ pub(super) enum GuardRole {
 /// later member, such as the only member of a batch, has no later holds.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct LaterHolds {
-    holds: BTreeMap<[u8; 32], u128>,
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the later holds are U256 token
+    // amounts. It was:
+    // holds: BTreeMap<[u8; 32], u128>,
+    // payers: BTreeMap<[u8; 32], VaultPayer>,
+    holds: BTreeMap<[u8; 32], U256>,
     payers: BTreeMap<[u8; 32], VaultPayer>,
 }
 
@@ -60,13 +65,22 @@ impl LaterHolds {
     /// The later holds with a positive amount, each with its payer. A zero
     /// hold constrains nothing, so it is dropped.
     pub(crate) fn new(
-        holds: BTreeMap<[u8; 32], u128>,
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the later holds are U256 token
+        // amounts. It was:
+        // holds: BTreeMap<[u8; 32], u128>,
+        // payers: &BTreeMap<[u8; 32], VaultPayer>,
+        holds: BTreeMap<[u8; 32], U256>,
         payers: &BTreeMap<[u8; 32], VaultPayer>,
     ) -> Result<Self, LaterHoldsError> {
         let mut positive = BTreeMap::new();
         let mut held_payers = BTreeMap::new();
         for (purse, hold) in holds {
-            if hold == 0 {
+            // Changed by the dev merge of 2026-11-18 (DR-138 item 22): a zero U256 hold is dropped.
+            // It was:
+            // if hold == 0 {
+            //     continue;
+            // }
+            if hold.is_zero() {
                 continue;
             }
             let payer = payers.get(&purse).ok_or(LaterHoldsError::MissingPayer)?;
@@ -80,7 +94,10 @@ impl LaterHolds {
     }
 
     /// The positive later hold of each purse, in ascending purse order.
-    pub(crate) fn holds(&self) -> &BTreeMap<[u8; 32], u128> { &self.holds }
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the later holds are U256 token
+    // amounts. It was:
+    // pub(crate) fn holds(&self) -> &BTreeMap<[u8; 32], u128> { &self.holds }
+    pub(crate) fn holds(&self) -> &BTreeMap<[u8; 32], U256> { &self.holds }
 
     pub(crate) fn is_empty(&self) -> bool { self.holds.is_empty() }
 }
@@ -96,9 +113,14 @@ pub(super) struct GuardMember<'a> {
 
 /// The debit of each custody in a settlement capture: the acquisition plus
 /// the fee, as settlement charges them (`settlement.rs`, grant debits).
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the custody debits are U256 token
+// amounts, as `custody_debits` returns them. The signature was:
+// pub(super) fn capture_debits(
+//     amounts: &[NativePhloSourceAmounts<'_>],
+// ) -> Result<BTreeMap<[u8; 32], u128>, CasperError> {
 pub(super) fn capture_debits(
     amounts: &[NativePhloSourceAmounts<'_>],
-) -> Result<BTreeMap<[u8; 32], u128>, CasperError> {
+) -> Result<BTreeMap<[u8; 32], U256>, CasperError> {
     // Moved by dedup (task 11415) to `custody_debits` in
     // `casper/src/rust/util/rholang/costacc/direct_wallet_funding/execution/settlement.rs`.
     // let size = amounts
@@ -132,8 +154,10 @@ pub(super) fn capture_debits(
     // Ok(debits)
     custody_debits(amounts).map_err(|error| match error {
         CustodyDebitError::Width => invalid("guard debit custody is not 32 bytes"),
-        CustodyDebitError::NegativeCharge => invalid("negative resource charge"),
-        CustodyDebitError::NegativeFee => invalid("negative fee"),
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the two negative cases are gone
+        // with their variants (U256 amounts). They were:
+        // CustodyDebitError::NegativeCharge => invalid("negative resource charge"),
+        // CustodyDebitError::NegativeFee => invalid("negative fee"),
         CustodyDebitError::Overflow => invalid("guard debit overflows"),
         CustodyDebitError::Duplicate => invalid("duplicate guard debit custody"),
     })
@@ -144,13 +168,26 @@ pub(super) fn capture_debits(
 /// positive later hold. The flag tells whether the member debits the purse. A
 /// purse with neither constrains nothing, so it is left out. The walk merges
 /// the two sorted key sets in one pass, with no recursion.
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the debits and the later holds are U256
+// token amounts. The signature was:
+// pub(super) fn guarded_purses(
+//     debits: &BTreeMap<[u8; 32], u128>,
+//     later: &BTreeMap<[u8; 32], u128>,
+// ) -> Vec<([u8; 32], bool)> {
 pub(super) fn guarded_purses(
-    debits: &BTreeMap<[u8; 32], u128>,
-    later: &BTreeMap<[u8; 32], u128>,
+    debits: &BTreeMap<[u8; 32], U256>,
+    later: &BTreeMap<[u8; 32], U256>,
 ) -> Vec<([u8; 32], bool)> {
     let mut purses = Vec::with_capacity(debits.len() + later.len());
-    let mut debit_entries = debits.iter().filter(|(_, debit)| **debit > 0).peekable();
-    let mut later_entries = later.iter().filter(|(_, hold)| **hold > 0).peekable();
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): a positive amount is a nonzero U256.
+    // It was:
+    // let mut debit_entries = debits.iter().filter(|(_, debit)| **debit > 0).peekable();
+    // let mut later_entries = later.iter().filter(|(_, hold)| **hold > 0).peekable();
+    let mut debit_entries = debits
+        .iter()
+        .filter(|(_, debit)| !debit.is_zero())
+        .peekable();
+    let mut later_entries = later.iter().filter(|(_, hold)| !hold.is_zero()).peekable();
     loop {
         let entry = match (debit_entries.peek(), later_entries.peek()) {
             (None, None) => break,
@@ -276,10 +313,16 @@ impl RuntimeManager {
         &self,
         snapshot: &DirectWalletPolicySnapshot<'_, OfferedFundedDeploy>,
         root: [u8; 32],
-        debits: &BTreeMap<[u8; 32], u128>,
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the debits and the balances are
+        // U256 token amounts. It was:
+        // debits: &BTreeMap<[u8; 32], u128>,
+        // later: &LaterHolds,
+        // owners: &BTreeMap<[u8; 32], VaultPayer>,
+        //     ) -> Result<BTreeMap<[u8; 32], u128>, CasperError> {
+        debits: &BTreeMap<[u8; 32], U256>,
         later: &LaterHolds,
         owners: &BTreeMap<[u8; 32], VaultPayer>,
-    ) -> Result<BTreeMap<[u8; 32], u128>, CasperError> {
+    ) -> Result<BTreeMap<[u8; 32], U256>, CasperError> {
         let payers = snapshot.wallets().authorization().payers();
         let guarded = guarded_purses(debits, later.holds());
         let mut located = Vec::with_capacity(guarded.len());
@@ -305,13 +348,23 @@ impl RuntimeManager {
         let read = self.read_balances_at(root, &located).await?;
         let mut balances = BTreeMap::new();
         for ((purse, debited), balance) in guarded.into_iter().zip(read) {
+            // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the supply read returns the
+            // U256 balance and refuses a negative one (C1), so the balance needs no conversion, and
+            // an absent held purse has the U256 balance zero. It was:
+            // let balance = match (balance, debited) {
+            //     (Some(balance), _) => u128::try_from(balance)
+            //         .map_err(|_| invalid("the balance of a guarded purse is negative"))?,
+            //     (None, true) => {
+            //         return Err(invalid("the balance of a debited purse is absent"));
+            //     }
+            //     (None, false) => 0,
+            // };
             let balance = match (balance, debited) {
-                (Some(balance), _) => u128::try_from(balance)
-                    .map_err(|_| invalid("the balance of a guarded purse is negative"))?,
+                (Some(balance), _) => balance,
                 (None, true) => {
                     return Err(invalid("the balance of a debited purse is absent"));
                 }
-                (None, false) => 0,
+                (None, false) => U256::ZERO,
             };
             balances.insert(purse, balance);
         }
@@ -326,7 +379,11 @@ impl RuntimeManager {
         &self,
         root: [u8; 32],
         payers: &[&VaultPayer],
-    ) -> Result<Vec<Option<i64>>, CasperError> {
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the balances are the U256 token
+        // amounts of the supply read (C1). It was:
+        // ) -> Result<Vec<Option<i64>>, CasperError> {
+        //     let reader = RuntimeManagerSupplyReader {
+    ) -> Result<Vec<Option<U256>>, CasperError> {
         let reader = RuntimeManagerSupplyReader {
             runtime_manager: self,
             pre_state_hash: prost::bytes::Bytes::copy_from_slice(&root),
@@ -353,9 +410,15 @@ impl RuntimeManager {
     //     let outcome = held_capacity_guard(balances, debits, &BTreeMap::new());
     pub(super) fn held_capacity_guard_outcome(
         &self,
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the balances and the debits are
+        // U256 token amounts. It was:
+        // member: GuardMember<'_>,
+        // balances: &BTreeMap<[u8; 32], u128>,
+        // debits: &BTreeMap<[u8; 32], u128>,
+        // later: &LaterHolds,
         member: GuardMember<'_>,
-        balances: &BTreeMap<[u8; 32], u128>,
-        debits: &BTreeMap<[u8; 32], u128>,
+        balances: &BTreeMap<[u8; 32], U256>,
+        debits: &BTreeMap<[u8; 32], U256>,
         later: &LaterHolds,
     ) -> Result<(), Vec<[u8; 32]>> {
         let outcome = held_capacity_guard(balances, debits, later.holds());
@@ -440,13 +503,39 @@ impl RuntimeManager {
 mod tests {
     use std::collections::BTreeMap;
 
+    use num_bigint::BigInt;
     use proptest::prelude::*;
+    use shared::rust::u256::U256;
 
     use super::guarded_purses;
     use crate::rust::util::rholang::costacc::direct_wallet_funding::capped_capacity;
 
-    fn purse_map() -> impl Strategy<Value = BTreeMap<[u8; 32], u128>> {
-        proptest::collection::btree_map(any::<u8>().prop_map(|byte| [byte; 32]), 0u128..4, 0..8)
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the map holds U256 amounts 0 to 3.
+    // It was:
+    // fn purse_map() -> impl Strategy<Value = BTreeMap<[u8; 32], u128>> {
+    //     proptest::collection::btree_map(any::<u8>().prop_map(|byte| [byte; 32]), 0u128..4, 0..8)
+    // }
+    fn purse_map() -> impl Strategy<Value = BTreeMap<[u8; 32], U256>> {
+        proptest::collection::btree_map(
+            any::<u8>().prop_map(|byte| [byte; 32]),
+            (0u64..4).prop_map(U256::from_u64),
+            0..8,
+        )
+    }
+
+    // Added by the dev merge of 2026-11-18 (DR-138 item 22): token amounts over the full U256
+    // range, with the boundary values of the old u64 and u128 types.
+    fn token_amount() -> impl Strategy<Value = U256> {
+        prop_oneof![
+            Just(U256::ZERO),
+            Just(U256::ONE),
+            Just(U256::from_u64(u64::MAX)),
+            Just(U256::from_u128(u128::from(u64::MAX) + 1)),
+            Just(U256::from_u128(u128::MAX)),
+            Just(U256::MAX),
+            any::<u64>().prop_map(U256::from_u64),
+            any::<[u8; 32]>().prop_map(U256::from_be_bytes),
+        ]
     }
 
     proptest! {
@@ -467,9 +556,17 @@ mod tests {
                 .collect::<std::collections::BTreeSet<_>>()
                 .into_iter()
                 .filter_map(|purse| {
-                    let debit = debits.get(&purse).copied().unwrap_or(0);
-                    let hold = later.get(&purse).copied().unwrap_or(0);
-                    match (debit > 0, hold > 0) {
+                    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): an absent amount is
+                    // the U256 zero, and a positive amount is a nonzero one. It was:
+                    // let debit = debits.get(&purse).copied().unwrap_or(0);
+                    // let hold = later.get(&purse).copied().unwrap_or(0);
+                    // match (debit > 0, hold > 0) {
+                    //     (false, false) => None,
+                    //     (debited, _) => Some((purse, debited)),
+                    // }
+                    let debit = debits.get(&purse).copied().unwrap_or(U256::ZERO);
+                    let hold = later.get(&purse).copied().unwrap_or(U256::ZERO);
+                    match (!debit.is_zero(), !hold.is_zero()) {
                         (false, false) => None,
                         (debited, _) => Some((purse, debited)),
                     }
@@ -481,17 +578,30 @@ mod tests {
         // Added by DR-134 (DR-65 item 5, option B): the capped capacity never
         // exceeds the balance, never goes below zero, and leaves room for the
         // later hold whenever the balance covers it.
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the capacity and the later hold
+        // range over the full U256 width, including the values near 2^64, 2^128 and 2^256-1, and
+        // the oracle is the BigInt max(0, capacity - later). The test was:
+        // #[test]
+        // fn capped_capacity_leaves_room_for_the_later_holds(
+        //     capacity in any::<u64>(),
+        //     later in any::<u128>(),
+        // ) {
+        //     let capped = capped_capacity(capacity, later);
+        //     prop_assert!(capped <= capacity);
+        //     match u64::try_from(later) {
+        //         Ok(later) if later <= capacity => prop_assert_eq!(capped, capacity - later),
+        //         _ => prop_assert_eq!(capped, 0),
+        //     }
+        // }
         #[test]
         fn capped_capacity_leaves_room_for_the_later_holds(
-            capacity in any::<u64>(),
-            later in any::<u128>(),
+            capacity in token_amount(),
+            later in token_amount(),
         ) {
             let capped = capped_capacity(capacity, later);
             prop_assert!(capped <= capacity);
-            match u64::try_from(later) {
-                Ok(later) if later <= capacity => prop_assert_eq!(capped, capacity - later),
-                _ => prop_assert_eq!(capped, 0),
-            }
+            let oracle = (BigInt::from(capacity) - BigInt::from(later)).max(BigInt::from(0));
+            prop_assert_eq!(BigInt::from(capped), oracle);
         }
     }
 }

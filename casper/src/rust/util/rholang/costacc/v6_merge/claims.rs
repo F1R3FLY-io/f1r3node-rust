@@ -12,7 +12,7 @@ use crate::rust::system_deploy::is_system_deploy_id;
 /// C2: a user deploy id that two chains of the raw chain list carry. Chain
 /// equality reads only `deploys_with_cost` (deploy_chain_index.rs:163-171),
 /// so a set of chains would collapse two equal-cost copies into one. Dev's
-/// dedup reads the raw list too (dag_merger.rs:984-1150). System ids hold
+/// dedup reads the raw list too (dag_merger.rs:1096-1290). System ids hold
 /// their block hash (system_deploy.rs:12-21), so only user ids can repeat.
 pub(crate) fn has_repeated_user_id(chains: &[DeployChainIndex]) -> bool {
     let capacity = chains
@@ -33,7 +33,7 @@ pub(crate) fn folded(chain: &DeployChainIndex) -> impl Iterator<Item = &Blake2b2
 }
 
 /// The channels that `chain` changes plainly: a datum change outside its own
-/// mergeable map. This is dev's test at dag_merger.rs:451-461.
+/// mergeable map. This is the plain part of dev's test at dag_merger.rs:511-516.
 pub(crate) fn plain(chain: &DeployChainIndex) -> impl Iterator<Item = &Blake2b256Hash> {
     chain
         .state_changes
@@ -57,9 +57,9 @@ pub(crate) fn plain(chain: &DeployChainIndex) -> impl Iterator<Item = &Blake2b25
 /// C1: the folded and plain channels of a kept set. A plain change on a
 /// channel that the kept set folds loses its value, because the number
 /// override writes the base plus the folded diff (rholang_merging_logic.rs:
-/// 116-176). Dev rejects such a writer in its keep-one step
-/// (dag_merger.rs:437-461). The availability walk already rejects mixing
-/// inside one branch (dag_merger.rs:216-229), so these claims compare
+/// 116-176). Dev rejects such a writer in its untagged split
+/// (dag_merger.rs:489-549). The availability walk already rejects mixing
+/// inside one branch (dag_merger.rs:185-193), so these claims compare
 /// branches.
 #[derive(Default)]
 pub(crate) struct FoldedClaims {

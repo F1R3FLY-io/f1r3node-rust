@@ -52,7 +52,7 @@ become channels, tokens become messages on those channels, and signed
 processes must consume fuel before they can communicate.
 
 This article presents a machine-checked proof of that claim, mechanized
-in **Rocq 9.1.1** across 286 modules and 114,515 lines of development, and
+in **Rocq 9.1.1** across 287 modules and 116,963 lines of development, and
 complements it with a **TLA+** finite-state model verified by TLC. The required
 aggregate gate also cross-checks symbolic N-ary authority, the typed threat and
 search-frontier models, and replay-root materialization with Apalache. The
@@ -74,7 +74,7 @@ axiom-free forward weak-barb propagation from a replicated body to both
 the primitive replicator and Meredith's reflective replication encoding
 (`preplicate_bang_encoding_body_barbs_sound`,
 `replication_encoding_forward_barb_sound`).
-All 5,857 `Qed.`/`Defined.` proof terms belong to the current source inventory.
+All 5,945 `Qed.`/`Defined.` proof terms belong to the current source inventory.
 Source counts alone do not establish that an aggregate verification run passed.
 The [economic failure observation](cost-accounting-impl/economic-failure-observation.md) connects failure-summary proofs to concurrent recorder tests and preserves the legacy public error contract.
 The [observed outcome matcher](cost-accounting-impl/observed-funding-outcome.md) binds complete execution evidence to one equivalent prepared settlement and rejects ambiguous captures.
@@ -565,7 +565,7 @@ This article proves that claim. Concretely, we contribute:
    calculus, its compositional translation back into pure rho, and the
    infrastructure (`Split`, `Join`, persistent mediators) required to
    discharge the paper's five reduction rules (Section 5). The
-   development spans 286 modules and 114,515 lines, with 5,857 `Qed.` or
+   development spans 287 modules and 116,963 lines, with 5,945 `Qed.` or
    `Defined.` proof obligations and zero `Admitted` / `admit` /
    `Axiom` declarations.
 
@@ -730,9 +730,9 @@ the proof context.
 
 | Metric                                           | Value                                                      |
 |--------------------------------------------------|------------------------------------------------------------|
-| Rocq source files                                | 286 modules                                                |
-| Total lines of Rocq                              | 114,515                                                    |
-| Proven lemmas and theorems (`Qed.` / `Defined.`) | 5,857                                                      |
+| Rocq source files                                | 287 modules                                                |
+| Total lines of Rocq                              | 116,963                                                    |
+| Proven lemmas and theorems (`Qed.` / `Defined.`) | 5,945                                                      |
 | `Admitted` / `admit`                             | **0**                                                      |
 | Named `Axiom` declarations                       | **0**                                                      |
 | Proof assistant                                  | Rocq (Coq) 9.1.1 (also typechecks under 9.1.0)             |
@@ -754,7 +754,7 @@ on any axiom from Section 12.2.1.
 
 ### 1.7 Module Dependency Graph
 
-The foundational 32-module subgraph of the 286-module formalization
+The foundational 32-module subgraph of the 287-module formalization
 (`formal/rocq/cost_accounted_rho/theories`) organizes into **seven dependency
 tiers**. Figure 1.7 renders that foundational subgraph, transitively reduced
 (`tred`) to its minimal skeleton: an edge `A → B` reads "module `B` imports
@@ -764,7 +764,7 @@ tier is its depth in the import order; the tiers refine — and are colour-keyed
 cool→warm to match — the proof-layer narrative of
 [§7.1](#71-the-proof-layers).
 
-![Dependency graph of the foundational cost-accounted-rho proof subgraph. The graph shows 32 foundational Rocq modules in seven dependency tiers. Two dashed modules outside the 32, AuthorityPresentation and RotatingMonetaryAllocation, are leaf modules that TokenConservation imports since DR-135. The current 286-module catalog also includes native syntax, GSLT interfaces, authority, settlement, admission, spatial and modal checks, and refinement modules. The repository's _CoqProject lists every module.](diagrams/module-dependency-graph.svg)
+![Dependency graph of the foundational cost-accounted-rho proof subgraph. The graph shows 32 foundational Rocq modules in seven dependency tiers. Two dashed modules outside the 32, AuthorityPresentation and RotatingMonetaryAllocation, are leaf modules that TokenConservation imports since DR-135. The current 287-module catalog also includes native syntax, GSLT interfaces, authority, settlement, admission, spatial and modal checks, and refinement modules. The repository's _CoqProject lists every module.](diagrams/module-dependency-graph.svg)
 
 (*Source: [`diagrams/module-dependency-graph.dot`](diagrams/module-dependency-graph.dot) — render with `tred docs/casper/theory/diagrams/module-dependency-graph.dot | dot -Tsvg -o docs/casper/theory/diagrams/module-dependency-graph.svg` (or `./render.sh module-dependency-graph.dot`). Edges are extracted from the foundational modules' `Require Import` statements; `tred` removes transitively redundant edges. The authoritative full ordered catalog is `formal/rocq/cost_accounted_rho/_CoqProject`.*)
 
@@ -1376,7 +1376,9 @@ and [`cost-accounting-impl/d2-9-funding-flow.md`](cost-accounting-impl/d2-9-fund
 #### 4.4.1 Bounded custody arithmetic — conserved or deterministically rejected
 
 Rust represents cost reservations, realized charges, fee allocations, and genesis
-funding inputs as non-negative `i64` values. Canonical persistent balances reside in
+funding inputs as `U256` values in dev's token range $`[0, 2^{256}-1]`$. Before
+DR-138 item 22 (the ruling of 2026-11-23) they were non-negative `i64` values
+(§4.4.2). Canonical persistent balances reside in
 SystemVault rather than a second signature-channel ledger. Every Rust fold that
 constructs a vault reservation or settlement uses checked arithmetic before it
 creates the authenticated system deploy. Genesis coalescing does the same. Invalid,
@@ -1390,21 +1392,24 @@ exceed the reserved purse. Play and replay derive identical inputs from the
 certificate and retained causal witness, so malformed arithmetic cannot become a
 node-local outcome.
 
-`BoundedLedger.v` re-models the ledger quantity in `ℤ` bounded to the `i64`
-non-negative range, so **both** branches the runtime guards are representable and
+`BoundedLedger.v` re-models the ledger quantity in `ℤ`, bounded to the non-negative
+range $`[0, M]`$, where the section variable $`M`$ (`ledger_max`) is the bound of the
+amount type. So **both** branches the runtime guards are representable and
 proven, where the `nat` conservation of §4.3 and `MintingInjection` domain-*excludes*
-them (`nat` cannot overflow):
+them (`nat` cannot overflow). Before DR-138 item 22, $`M`$ was the `i64` maximum and the
+theorem names carried `i64` (`checked_add_i64_*`). `U256Settlement.v` sets $`M`$ to
+dev's token maximum $`2^{256}-1`$ (§4.4.2):
 
-- `checked_add_i64_conserved_or_rejected` and the fold headline
+- `checked_add_bounded_conserved_or_rejected` and the fold headline
   `vault_credit_conserved_or_rejected` — a credit or fold of credits **either**
   preserves the exact mathematical addition
-  (`checked_add_i64_never_wraps`: the result is `old + amount`, never a modular wrap)
+  (`checked_add_bounded_never_wraps`: the result is `old + amount`, never a modular wrap)
   **or** is deterministically rejected on overflow.
 - `checked_sub_nonneg_conserved_or_rejected` and
   `bounded_settlement_conserved_or_rejected` — a debit **either** conserves
   (`post + Δ = pre`, non-negative) **or** is rejected, *discharging* the `Δ ≤ pre`
   premise that the `nat` `settlement_conserves` merely assumes.
-- `checked_add_i64_matches_nat` — the `nat` model is **exactly** the in-range
+- `checked_add_bounded_matches_nat` — the `nat` model is **exactly** the in-range
   restriction of the bounded model, so no existing conservation guarantee is
   weakened; the bounded layer strictly *adds* the adversarial branch.
 - `bounded_fee_transfer_conserved_or_rejected` — an in-range payer-to-proposer
@@ -1415,6 +1420,110 @@ Rust tests exercise coalescing, non-positive allocations, malformed settlement
 shapes, arithmetic overflow, rollback, exact-bound settlement, and replay. These
 obligations are recorded in [DR-29](cost-accounting-decision-records.md) and
 [DR-36](cost-accounting-decision-records.md).
+
+#### 4.4.2 dev's uint256 token range — DR-138 item 22
+
+On 2026-11-23 the user ruled that the cost settlement uses dev's token range:
+"widen the settlement to align with `dev`! This is not a cost-accounting
+decision, we must align with `dev`!" In dev's rule
+([u256-token-amounts.md](../../designs/u256-token-amounts.md)), every token amount lies
+in $`[0, T]`$ with $`T = 2^{256}-1`$, and a deploy is rejected when its price or its
+maximum charge exceeds $`T`$. Phlo units (limits and weights) stay 64-bit.
+`U256Settlement.v` states the settlement before the widening as counterexamples, and
+then the widened settlement. Its definitions, all in `ℤ`:
+
+| Name | Meaning |
+|---|---|
+| `token_max` | $`T = 2^{256}-1`$ |
+| `token_amount_valid a`, `in_token a` | $`0 \le a \le T`$ (a boolean test and a proposition) |
+| `supply_read b a` | the supply read with the bound $`b`$: `Some a` when $`0 \le a \le b`$, else `None` |
+| `dev_validate_amounts ℓ p` | dev's amount check: $`p`$ and $`\ell \cdot p`$ are token amounts |
+| `fixed_fee` | the fixed fee of an offered deploy, $`1`$ atomic REV |
+| `offered_decode ℓ p c` | the offered decode: $`0 \le \ell`$, $`p`$ and $`c`$ are token amounts, $`p \le c`$, and $`\ell \cdot c + 1 \le T`$ |
+| `checked_add_token`, `checked_sub_token`, `mul_u64_token`, `monus_token`, `sum_at_least_from` | the operations of the shared `U256` type: the checked sum, the checked difference, the checked product with a 64-bit factor, the difference that stops at zero, and the test whether a sum reaches a target |
+
+Here $`\ell`$ is the phlo limit, $`p`$ the phlo price, and $`c`$ the signed price
+ceiling.
+
+**The counterexamples (model first).** Each counterexample has a Rust test in
+`casper/tests/util/rholang/uint256_settlement_test.rs`. Each test failed before the
+widening for exactly the reason that the theorem gives.
+
+| Counterexample | Theorems | Rust test | Failure before the widening |
+|---|---|---|---|
+| CE-1: the supply read refuses a SystemVault balance of $`2^{63}`$, which dev holds | `ce1_current_read_refuses_a_dev_balance`, `ce1_nat_capture_refuses_at_i64_bound` | `the_supply_read_accepts_a_vault_balance_of_2_pow_63` | "SystemVault balance exceeds the cost settlement range" |
+| CE-2: the admission at the machine maximum `i64::MAX` refuses each limit and price whose charge ceiling exceeds it, and dev's amount check accepts them | `ce2_admission_refuses_every_dev_offer_above_machine_max`, `ce2_admission_refuses_a_dev_offer`, `ce2_at_the_current_machine_max`, `ce2_at_the_dry_run_of_the_test` | `a_dry_run_admits_a_charge_ceiling_above_i64_max` | "signed charge ceiling exceeds the machine maximum" |
+| CE-3: the genesis read refuses the minimum phlo price $`2^{65}`$ of dev's test configuration | `ce3_current_genesis_minimum_refuses_a_dev_minimum` | `the_genesis_policy_reads_a_minimum_price_of_2_pow_65` | "genesis phlo minimum must be an offered phlo price" |
+
+**The reads.** At the bound $`T`$, the supply read accepts every token amount
+(`widened_read_accepts_every_dev_balance`) and refuses exactly the amounts outside
+the range (`widened_read_refuses_exactly_out_of_range`). The snapshot capture with a
+balance bound (`NativeFundingSnapshot.checked_native_capture`) refines the capture
+(`checked_native_capture_refines_capture`), keeps every captured balance within the
+bound (`checked_native_capture_wallets_within_bound`), and fails exactly when a cohort
+member holds more than the bound (`checked_native_capture_refuses_exactly`). At
+$`T`$ it fails exactly when a member holds more than $`T`$
+(`widened_capture_refuses_exactly_out_of_range`). The proof stays symbolic, so no
+unary numeral of $`T`$ is built. The genesis read accepts every token amount as the
+minimum price (`widened_genesis_minimum_accepts_every_token_amount`). The instances
+`ce1_widened_read_accepts_the_dev_balance`, `ce2_widened_machine_max_admits_the_dry_run_charge`
+and `ce3_widened_read_accepts_the_dev_minimum` close the three counterexamples.
+
+**The admission bound.** A decoded offer has a maximum charge within the range:
+$`\ell \cdot p + 1 \le T`$ (`offered_decode_max_charge`). Every decoded offer passes
+dev's amount check (`offered_admission_within_dev`), so the validation of an offered
+deploy needs no second amount check. The difference from dev is exact
+(`offered_gap_exact`): for $`0 \le \ell`$ and $`0 \le p \le c \le T`$,
+
+```math
+\bigl(\text{dev accepts} \wedge \text{the decode refuses}\bigr)
+\iff
+\bigl(\ell \cdot p \le T \wedge T < \ell \cdot c + 1\bigr).
+```
+
+The signed ceiling $`c`$ and the separate fixed fee are cost-accounting constructs, so
+the decode refuses only the offers whose ceiling charge with the fee leaves the
+range. The decode bound is the execution bound: the charge ceiling
+$`\ell \cdot c + 1`$ of the signed controls is at most $`T`$ exactly when the decode
+bound holds (`decode_bound_is_execution_bound`). The admission of the signed controls
+implies that the maximum charge of the offer fits the machine maximum
+(`SignedPhloControls.offered_charge_fits_machine_max`).
+
+**No narrowing.** Each checked operation fails exactly outside the range and returns
+the exact result inside it: `checked_add_token_none_iff_out_of_range`,
+`checked_add_token_some_exact`, `checked_sub_token_none_iff_negative`,
+`mul_u64_token_none_iff_out_of_range` and `mul_u64_token_some_exact`. A comparison of
+a checked sum with a token amount equals the comparison of the exact sum, because an
+overflowing sum exceeds every token amount (`checked_sum_comparison_matches_bigint`).
+The early-exit test equals the comparison of the exact sum: for token amounts,
+$`\texttt{sum\_at\_least\_from}\ a\ vs\ t = (t \le a + \textstyle\sum vs)`$
+(`sum_at_least_exact`). The code therefore never converts an amount to a narrower
+type to compare or sum it.
+
+**Settlement.** The checked sum of the balances of distinct custodies never fails
+(`checked_sum_distinct_custodies_never_fails`). Its premise, that the balances sum to
+at most $`T`$, is the supply invariant: genesis allocates at most the supply, which is
+a token amount, and no path mints (§4.4). The proposer credit of a fee that a payer
+covers never overflows (`fee_credit_never_overflows`). A settlement of a reservation
+into burn, fee and refund conserves the reservation, and the refund is a token amount
+(`token_settlement_conserves`).
+
+**Owner shares, unit amounts and the subtraction that stops at zero.** The share of
+an owner, its price times the usage, is refused exactly when it exceeds $`T`$
+(`owner_share_none_iff_above_token_max`). An amount that a unit divides splits into a
+token amount of units with no remainder (`unit_amount_division_exact`). The
+subtraction that stops at zero, $`\max(0, a - b)`$, stays in the range, equals
+$`a - b`$ when $`b \le a`$, and is $`0`$ otherwise (`monus_spec`). The code uses it
+only where it subtracted with saturation before the widening.
+
+**The funding family bound.** No machine type is wider than the token range, so the
+source bill bound of the funding family cannot use a wider accumulator.
+`FundingFamilyOptimization.family_source_bill_bound_without_wide_accumulator` proves
+that the bound equals a computation with a checked sum at the maximum, and
+`family_token_maximum_plus_fee_clips` shows the clip at $`T`$. They replace the
+example that summed a `u64` maximum and the fee in a `u128`.
+
+All results in this subsection are closed under the global context.
 
 ---
 

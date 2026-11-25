@@ -14,11 +14,14 @@ unexpected_cfgs = { level = "warn", check-cfg = ["cfg(kani)"] }
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
 
 [dependencies]
+num-bigint = { workspace = true }
+num-traits = { workspace = true }
 crypto = { path = "../crypto" }
 rspace_plus_plus = { path = "../rspace++" }
 shared = { path = "../shared" }
 pathmap = "0.2.2"
 hex = { workspace = true }
+base64 = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
 uuid = { workspace = true }

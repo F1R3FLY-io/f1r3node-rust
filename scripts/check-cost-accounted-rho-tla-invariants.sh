@@ -1146,6 +1146,12 @@ EXPECTED_REFUTATION_INVARIANT[MCV6MergeSerializationNoClaimsUnsafe]=NoConflictin
 EXPECTED_REFUTATION_WRAPPER[MCV6MergeSerializationNoRecheckUnsafe]=MCV6MergeSerialization
 EXPECTED_REFUTATION_INVARIANT[MCV6MergeSerializationNoRecheckUnsafe]=NoConflictingSurvivors
 EXPECTED_REFUTATION_WRAPPER[MCV6MergeSerializationNoFoldedMixingUnsafe]=MCV6MergeSerialization
+# Changed by DR-138 (M-SIB): dev's split rejects the untagged writers that the mixing check
+# misses, so NoFoldedMixing holds without the check, and the split's untagged step does work.
+# EXPECTED_REFUTATION_INVARIANT[MCV6MergeSerializationNoFoldedMixingUnsafe]=NoFoldedMixing
+# Changed by DR-138 item 19 (ruling of 2026-11-23): the round has no mixing check, so the control
+# turns off dev's untagged step, and a plain writer survives beside a fold.
+# EXPECTED_REFUTATION_INVARIANT[MCV6MergeSerializationNoFoldedMixingUnsafe]=SplitWalkUntaggedIdle
 EXPECTED_REFUTATION_INVARIANT[MCV6MergeSerializationNoFoldedMixingUnsafe]=NoFoldedMixing
 EXPECTED_REFUTATION_WRAPPER[MCV6MergeSerializationUnnormalizedOverfillUnsafe]=MCV6MergeSerialization
 EXPECTED_REFUTATION_INVARIANT[MCV6MergeSerializationUnnormalizedOverfillUnsafe]=OverfillMatchesGuard
@@ -1175,6 +1181,27 @@ EXPECTED_REFUTATION_WRAPPER[MCV6MergeSerializationPinnedNotFirstUnsafe]=MCV6Merg
 EXPECTED_REFUTATION_INVARIANT[MCV6MergeSerializationPinnedNotFirstUnsafe]=SettledKept
 EXPECTED_REFUTATION_WRAPPER[MCV6MergeSerializationLossesNotFirstUnsafe]=MCV6MergeSerialization
 EXPECTED_REFUTATION_INVARIANT[MCV6MergeSerializationLossesNotFirstUnsafe]=HighestLossKeptQualified
+# Added by DR-138 (OVERFILL): the retired datum-shape guard rejects produce-only writers that dev keeps.
+EXPECTED_REFUTATION_WRAPPER[MCV6MergeSerializationShapeGuardUnsafe]=MCV6MergeSerialization
+EXPECTED_REFUTATION_INVARIANT[MCV6MergeSerializationShapeGuardUnsafe]=ProduceOnlyKept
+# Added by DR-138 (M-SIB): dev's sibling rule and retry. Each control turns off one part.
+EXPECTED_REFUTATION_WRAPPER[MCV6MergeSerializationNoSiblingClosureUnsafe]=MCV6MergeSerialization
+EXPECTED_REFUTATION_INVARIANT[MCV6MergeSerializationNoSiblingClosureUnsafe]=NoPartialBlockEffect
+EXPECTED_REFUTATION_WRAPPER[MCV6MergeSerializationNoSiblingDropSeedsUnsafe]=MCV6MergeSerialization
+EXPECTED_REFUTATION_INVARIANT[MCV6MergeSerializationNoSiblingDropSeedsUnsafe]=NoPartialBlockEffect
+EXPECTED_REFUTATION_WRAPPER[MCV6MergeSerializationNoRetryUnsafe]=MCV6MergeSerialization
+EXPECTED_REFUTATION_INVARIANT[MCV6MergeSerializationNoRetryUnsafe]=ConflictLossesJustified
+EXPECTED_REFUTATION_WRAPPER[MCV6MergeSerializationNoJointBalanceUnsafe]=MCV6MergeSerialization
+EXPECTED_REFUTATION_INVARIANT[MCV6MergeSerializationNoJointBalanceUnsafe]=ConflictLossesJustified
+# Added by DR-138 item 19 (ruling of 2026-11-23): the round runs only the pre-check and no mixing
+# check, so the v6 rule rejects what dev rejects. Each of the first two controls restores one removed
+# check. The third turns off the rule of dev's walk that fast-path F11 relies on.
+EXPECTED_REFUTATION_WRAPPER[MCV6MergeSerializationRoundWalkUnsafe]=MCV6MergeSerialization
+EXPECTED_REFUTATION_INVARIANT[MCV6MergeSerializationRoundWalkUnsafe]=DevParity
+EXPECTED_REFUTATION_WRAPPER[MCV6MergeSerializationMixingCheckUnsafe]=MCV6MergeSerialization
+EXPECTED_REFUTATION_INVARIANT[MCV6MergeSerializationMixingCheckUnsafe]=DevParity
+EXPECTED_REFUTATION_WRAPPER[MCV6MergeSerializationWalkIgnoresBranchFoldUnsafe]=MCV6MergeSerialization
+EXPECTED_REFUTATION_INVARIANT[MCV6MergeSerializationWalkIgnoresBranchFoldUnsafe]=FastEqualsSlow
 
 # Collect all .cfg files whose paired .tla module exists.
 specs=()

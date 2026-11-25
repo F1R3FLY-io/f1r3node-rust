@@ -9,50 +9,55 @@ Record phlo_funding_intent_record := {
   funding_intent_sources : list phlo_source_record
 }.
 
+(* Changed by DR-138 item 22 (ruling of 2026-11-23): the width of the exposure
+   word, [exposure_width] before the change, is [amount_width], the width of
+   every amount word. The controls and the sources take it as their first
+   argument, for the price ceiling, the owner ceilings, the schedule price and
+   fee word, and the hold and debit caps. *)
 Definition phlo_funding_intent_fields domain controls_domain schedule_domain source_domain resource_domain
-    width word_width count_width scale_width exposure_width record :=
+    width word_width count_width scale_width amount_width record :=
   [domain;
-   phlo_controls_record_bytes controls_domain schedule_domain width word_width count_width scale_width
+   phlo_controls_record_bytes amount_width controls_domain schedule_domain width word_width count_width scale_width
      (funding_intent_controls record);
    funding_intent_schedule record;
-   phlo_word exposure_width (funding_intent_exposure record);
+   phlo_word amount_width (funding_intent_exposure record);
    phlo_record_list_bytes width count_width
-     (phlo_source_bytes source_domain resource_domain width word_width count_width) (funding_intent_sources record)].
+     (phlo_source_bytes amount_width source_domain resource_domain width word_width count_width) (funding_intent_sources record)].
 
 Definition phlo_funding_intent_bytes domain controls_domain schedule_domain source_domain resource_domain
-    width word_width count_width scale_width exposure_width record :=
+    width word_width count_width scale_width amount_width record :=
   phlo_fields width (phlo_funding_intent_fields domain controls_domain schedule_domain source_domain resource_domain
-    width word_width count_width scale_width exposure_width record).
+    width word_width count_width scale_width amount_width record).
 
 Definition phlo_funding_intent_fits domain controls_domain schedule_domain source_domain resource_domain
-    width word_width count_width scale_width exposure_width maximum record :=
-  phlo_controls_record_fits controls_domain schedule_domain width word_width count_width scale_width maximum
+    width word_width count_width scale_width amount_width maximum record :=
+  phlo_controls_record_fits amount_width controls_domain schedule_domain width word_width count_width scale_width maximum
     (funding_intent_controls record) /\
-  funding_intent_exposure record < 256 ^ exposure_width /\
-  Forall (phlo_source_fits source_domain resource_domain width word_width count_width maximum)
+  funding_intent_exposure record < 256 ^ amount_width /\
+  Forall (phlo_source_fits amount_width source_domain resource_domain width word_width count_width maximum)
     (funding_intent_sources record) /\
   phlo_fields_fit width maximum
     (phlo_record_list_fields count_width
-      (phlo_source_bytes source_domain resource_domain width word_width count_width) (funding_intent_sources record)) /\
+      (phlo_source_bytes amount_width source_domain resource_domain width word_width count_width) (funding_intent_sources record)) /\
   phlo_fields_fit width maximum
     (phlo_funding_intent_fields domain controls_domain schedule_domain source_domain resource_domain
-      width word_width count_width scale_width exposure_width record).
+      width word_width count_width scale_width amount_width record).
 
 Theorem phlo_funding_intent_encoding_binds_all_terms :
   forall domain controls_domain schedule_domain source_domain resource_domain
-    width word_width count_width scale_width exposure_width maximum first second,
+    width word_width count_width scale_width amount_width maximum first second,
   0 < width ->
   phlo_funding_intent_fits domain controls_domain schedule_domain source_domain resource_domain
-    width word_width count_width scale_width exposure_width maximum first ->
+    width word_width count_width scale_width amount_width maximum first ->
   phlo_funding_intent_fits domain controls_domain schedule_domain source_domain resource_domain
-    width word_width count_width scale_width exposure_width maximum second ->
+    width word_width count_width scale_width amount_width maximum second ->
   phlo_funding_intent_bytes domain controls_domain schedule_domain source_domain resource_domain
-    width word_width count_width scale_width exposure_width first =
+    width word_width count_width scale_width amount_width first =
   phlo_funding_intent_bytes domain controls_domain schedule_domain source_domain resource_domain
-    width word_width count_width scale_width exposure_width second -> first = second.
+    width word_width count_width scale_width amount_width second -> first = second.
 Proof.
   intros domain controls_domain schedule_domain source_domain resource_domain
-    width word_width count_width scale_width exposure_width maximum first second positive
+    width word_width count_width scale_width amount_width maximum first second positive
     [first_controls [first_exposure [first_sources [first_source_fields first_fields]]]]
     [second_controls [second_exposure [second_sources [second_source_fields second_fields]]]] same.
   unfold phlo_funding_intent_bytes in same.
@@ -66,28 +71,28 @@ Proof.
   assert (controls = other_controls) by (eapply phlo_controls_wire_binds_every_term; eauto).
   assert (sources = other_sources).
   { eapply phlo_record_list_encoding_preserves_all_entries with
-      (valid := phlo_source_fits source_domain resource_domain width word_width count_width maximum); eauto.
+      (valid := phlo_source_fits amount_width source_domain resource_domain width word_width count_width maximum); eauto.
     intros. eapply phlo_source_encoding_binds_every_consent_field; eauto. }
   subst. reflexivity.
 Qed.
 
 Theorem phlo_funding_intent_domain_is_bound :
   forall domain other_domain controls_domain schedule_domain source_domain resource_domain
-    width word_width count_width scale_width exposure_width maximum first second,
+    width word_width count_width scale_width amount_width maximum first second,
   0 < width ->
   phlo_fields_fit width maximum
     (phlo_funding_intent_fields domain controls_domain schedule_domain source_domain resource_domain
-      width word_width count_width scale_width exposure_width first) ->
+      width word_width count_width scale_width amount_width first) ->
   phlo_fields_fit width maximum
     (phlo_funding_intent_fields other_domain controls_domain schedule_domain source_domain resource_domain
-      width word_width count_width scale_width exposure_width second) ->
+      width word_width count_width scale_width amount_width second) ->
   phlo_funding_intent_bytes domain controls_domain schedule_domain source_domain resource_domain
-    width word_width count_width scale_width exposure_width first =
+    width word_width count_width scale_width amount_width first =
   phlo_funding_intent_bytes other_domain controls_domain schedule_domain source_domain resource_domain
-    width word_width count_width scale_width exposure_width second -> domain = other_domain.
+    width word_width count_width scale_width amount_width second -> domain = other_domain.
 Proof.
   intros domain other_domain controls_domain schedule_domain source_domain resource_domain
-    width word_width count_width scale_width exposure_width maximum first second positive
+    width word_width count_width scale_width amount_width maximum first second positive
     first_fields second_fields same.
   unfold phlo_funding_intent_bytes in same.
   apply (phlo_field_sequences_cannot_alias width maximum) in same; auto.
@@ -145,14 +150,14 @@ Print Assumptions funded_deploy_changed_funding_changes_payload.
 Theorem funded_deploy_payload_binds_decoded_record :
   forall envelope_domain version body other_body
     domain controls_domain schedule_domain source_domain resource_domain
-    width word_width count_width scale_width exposure_width maximum first second,
+    width word_width count_width scale_width amount_width maximum first second,
   0 < width ->
   phlo_funding_intent_fits domain controls_domain schedule_domain source_domain resource_domain
-    width word_width count_width scale_width exposure_width maximum first ->
+    width word_width count_width scale_width amount_width maximum first ->
   phlo_funding_intent_fits domain controls_domain schedule_domain source_domain resource_domain
-    width word_width count_width scale_width exposure_width maximum second ->
+    width word_width count_width scale_width amount_width maximum second ->
   let encode := phlo_funding_intent_bytes domain controls_domain schedule_domain source_domain resource_domain
-    width word_width count_width scale_width exposure_width in
+    width word_width count_width scale_width amount_width in
   phlo_fields_fit width maximum [envelope_domain; version; body; encode first] ->
   phlo_fields_fit width maximum [envelope_domain; version; other_body; encode second] ->
   funded_deploy_payload width envelope_domain version body (encode first) =
@@ -161,7 +166,7 @@ Theorem funded_deploy_payload_binds_decoded_record :
 Proof.
   intros envelope_domain version body other_body
     domain controls_domain schedule_domain source_domain resource_domain
-    width word_width count_width scale_width exposure_width maximum first second
+    width word_width count_width scale_width amount_width maximum first second
     positive first_fits second_fits encode first_fields second_fields same.
   apply (funded_deploy_payload_binds_all_fields width maximum) in same; auto.
   destruct same as [_ [_ [bodies records]]].
@@ -247,16 +252,16 @@ Print Assumptions offered_funded_changed_offer_changes_payload.
 Theorem offered_funded_payload_binds_decoded_record :
   forall envelope_domain version body other_body limit price other_limit other_price
     domain controls_domain schedule_domain source_domain resource_domain
-    width word_width count_width scale_width exposure_width maximum first second,
+    width word_width count_width scale_width amount_width maximum first second,
   0 < width ->
   limit < 256 ^ word_width -> price < 256 ^ word_width ->
   other_limit < 256 ^ word_width -> other_price < 256 ^ word_width ->
   phlo_funding_intent_fits domain controls_domain schedule_domain source_domain resource_domain
-    width word_width count_width scale_width exposure_width maximum first ->
+    width word_width count_width scale_width amount_width maximum first ->
   phlo_funding_intent_fits domain controls_domain schedule_domain source_domain resource_domain
-    width word_width count_width scale_width exposure_width maximum second ->
+    width word_width count_width scale_width amount_width maximum second ->
   let encode := phlo_funding_intent_bytes domain controls_domain schedule_domain source_domain resource_domain
-    width word_width count_width scale_width exposure_width in
+    width word_width count_width scale_width amount_width in
   phlo_fields_fit width maximum
     (offered_funded_deploy_fields word_width envelope_domain version body (encode first) limit price) ->
   phlo_fields_fit width maximum
@@ -267,7 +272,7 @@ Theorem offered_funded_payload_binds_decoded_record :
 Proof.
   intros envelope_domain version body other_body limit price other_limit other_price
     domain controls_domain schedule_domain source_domain resource_domain
-    width word_width count_width scale_width exposure_width maximum first second
+    width word_width count_width scale_width amount_width maximum first second
     positive limit_fits price_fits other_limit_fits other_price_fits first_fits second_fits
     encode first_fields second_fields same.
   apply (offered_funded_payload_binds_all_fields width word_width maximum) in same; auto.

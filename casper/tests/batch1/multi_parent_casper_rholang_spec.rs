@@ -95,6 +95,10 @@ new out, rl(`rho:registry:lookup`), helloCh in {{
         )
     }
 
+    // Unchanged by the dev merge of 2026-11-18 (DR-138, P-SEED): dev derives a
+    // body-only deploy's names with `Tools::deploy_name_rng` (its name seed, PR
+    // #1025). An offered deploy seeds its names from its identity, so this
+    // derivation stays.
     // Changed by DR-134 (DR-66 item 1): an offered deploy seeds its names from
     // its identity (`Tools::user_envelope_rng`).
     // fn calculate_unforgeable_name(timestamp: i64) -> String {

@@ -5,8 +5,14 @@ use models::rhoapi::{CostAuthority, CostRegion, CostSignature, CostSignatureComp
 use models::rust::phlo_schedule::PhloGenesisPolicy;
 use models::rust::rholang::sorter::cost_accounting_sorter::sort_signature;
 use proptest::prelude::*;
+// Added by the dev merge of 2026-11-18 (DR-138 item 22): the token amounts of the schedules, the
+// controls and the charges below.
+use shared::rust::u256::U256;
 
 use super::*;
+// Added by the dev merge of 2026-11-18 (DR-138 item 22): the stored form of the zero region price
+// (32 bytes, D4).
+use crate::rust::interpreter::accounting::authority::stored_price_bytes;
 use crate::rust::interpreter::accounting::authority::AuthorityByteEventKind;
 use crate::rust::interpreter::accounting::byte_accounting::ByteCharge;
 use crate::rust::interpreter::accounting::byte_receipts::{
@@ -83,6 +89,10 @@ fn snapshot(quantities: [u64; 3], owners: usize, copies: usize) -> ByteObservati
                 .map(|region| CostRegion {
                     instance_id: vec![region; 32],
                     signature: Some(signature.clone()),
+                    // Added by the dev merge of 2026-11-18 (DR-138 item 22): the zero price is 32
+                    // zero bytes (D4). The default price is empty, and `stored_price` refuses an
+                    // empty price.
+                    price: stored_price_bytes(U256::ZERO),
                     // Added by G3 (DR-135): no price and no caller.
                     ..Default::default()
                 })
@@ -115,7 +125,10 @@ fn check_case(
         class.weight = weight;
     }
     descriptor.classes.rotate_left(rotation);
-    descriptor.actual_price = price;
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the schedule price is a U256 token
+    // amount; the case keeps its u64 price and widens it.
+    // descriptor.actual_price = price;
+    descriptor.actual_price = U256::from_u64(price);
     let terms = descriptor.encode(PhloGenesisPolicy::LIMITS).unwrap();
     let binding = PhloScheduleBinding::new(&descriptor, PhloGenesisPolicy::LIMITS).unwrap();
     let rules = NativePhloRules::resolve(&descriptor).unwrap();
@@ -168,14 +181,25 @@ fn check_case(
             .sum::<u128>();
     let expected = u64::try_from(expected * owners as u128 * 2 * copies as u128).unwrap();
     let schedules = [binding.schedule()];
-    let ceilings = [price];
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the owner ceiling is a U256 token
+    // amount.
+    // let ceilings = [price];
+    let ceilings = [U256::from_u64(price)];
     let controls = check_phlo_controls(
         schedules[0].environment,
-        0,
-        u64::MAX,
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the minimum price and the
+        // machine maximum are U256 token amounts, and the machine maximum is the U256 maximum, as
+        // the u64 maximum was the maximum of the old type.
+        // 0,
+        // u64::MAX,
+        U256::ZERO,
+        U256::MAX,
         SignedPhloControls {
             limit: expected,
-            price_ceiling: price,
+            // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the price ceiling is a U256
+            // token amount.
+            // price_ceiling: price,
+            price_ceiling: U256::from_u64(price),
             required_owner_ceilings: &ceilings,
             permitted_schedules: &schedules,
         },
@@ -224,13 +248,25 @@ fn check_case(
     assert_eq!(reservation.used(), checked.usage());
     assert_eq!(
         checked.retained_charge(PhloOutcome::Accepted(&[])),
-        1 + expected * price
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the retained charge is a checked
+        // U256 token amount (Ok), `price * expected + 1` computed without overflow; it was the u64
+        // `1 + expected * price`.
+        // 1 + expected * price
+        Ok(U256::from_u64(price)
+            .mul_u64(expected)
+            .and_then(|charge| charge.checked_add(U256::ONE))
+            .expect("the charge of a test case is a token amount"))
     );
     if expected > 0 {
         let bounded = check_phlo_controls(
             schedules[0].environment,
-            0,
-            u64::MAX,
+            // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the minimum price and the
+            // machine maximum are U256 token amounts, and the machine maximum is the U256 maximum,
+            // as the u64 maximum was the maximum of the old type.
+            // 0,
+            // u64::MAX,
+            U256::ZERO,
+            U256::MAX,
             SignedPhloControls {
                 limit: expected - 1,
                 ..controls.terms()
@@ -281,7 +317,15 @@ fn native_acquisition_requires_exact_terms_and_measured_class_mapping() {
     for field in 0..8 {
         let mut changed = descriptor.clone();
         match field {
-            0 => changed.actual_price += 1,
+            // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the schedule price is a U256
+            // token amount, so the change adds one with a checked addition.
+            // 0 => changed.actual_price += 1,
+            0 => {
+                changed.actual_price = changed
+                    .actual_price
+                    .checked_add(U256::ONE)
+                    .expect("the schedule price is below the maximum")
+            }
             1 => changed.network = b"other",
             2 => changed.shard = b"other",
             3 => changed.protocol_version += 1,
@@ -374,7 +418,10 @@ fn native_acquisition_does_not_expand_maximum_quantity_or_hide_quantity_overflow
     for class in &mut descriptor.classes {
         class.weight = 0;
     }
-    descriptor.actual_price = 0;
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the schedule price is a U256 token
+    // amount.
+    // descriptor.actual_price = 0;
+    descriptor.actual_price = U256::ZERO;
     let terms = descriptor.encode(PhloGenesisPolicy::LIMITS).unwrap();
     let binding = PhloScheduleBinding::new(&descriptor, PhloGenesisPolicy::LIMITS).unwrap();
     let rules = NativePhloRules::resolve(&descriptor).unwrap();
@@ -428,12 +475,21 @@ fn native_acquisition_does_not_expand_maximum_quantity_or_hide_quantity_overflow
     let schedules = [binding.schedule()];
     let controls = check_phlo_controls(
         schedules[0].environment,
-        0,
-        u64::MAX,
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the minimum price and the
+        // machine maximum are U256 token amounts, and the machine maximum is the U256 maximum, as
+        // the u64 maximum was the maximum of the old type.
+        // 0,
+        // u64::MAX,
+        U256::ZERO,
+        U256::MAX,
         SignedPhloControls {
             limit: 0,
-            price_ceiling: 0,
-            required_owner_ceilings: &[0],
+            // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the ceilings are U256 token
+            // amounts.
+            // price_ceiling: 0,
+            // required_owner_ceilings: &[0],
+            price_ceiling: U256::ZERO,
+            required_owner_ceilings: &[U256::ZERO],
             permitted_schedules: &schedules,
         },
         schedules[0],
@@ -470,7 +526,10 @@ proptest! {
         input.rows.extend(other.rows);
         let capture = |input: &ByteObservationSnapshot, price| {
             let mut descriptor = schedule();
-            descriptor.actual_price = price;
+            // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the schedule price is a U256
+            // token amount; the property keeps its u64 prices and widens them.
+            // descriptor.actual_price = price;
+            descriptor.actual_price = U256::from_u64(price);
             let terms = descriptor.encode(PhloGenesisPolicy::LIMITS).unwrap();
             let binding = PhloScheduleBinding::new(&descriptor, PhloGenesisPolicy::LIMITS).unwrap();
             let rules = NativePhloRules::resolve(&descriptor).unwrap();

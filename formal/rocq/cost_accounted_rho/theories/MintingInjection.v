@@ -60,12 +60,16 @@
    below ([pb_balance], [credit], [epoch_mint], [fb_client]/[fb_validator],
    [native_fee_transfer]) are modeled in [nat]: their conservation laws and
    epoch-mint idempotency hold on the HAPPY PATH but domain-EXCLUDE over/underflow
-   the Rust runtime guards ([nat] cannot overflow). The i64-bounded [Z] re-modeling
-   — where the CREDIT [checked_add_i64] / DEBIT [checked_sub_nonneg] each return
+   the Rust runtime guards ([nat] cannot overflow). The bounded [Z] re-modeling
+   — where the CREDIT [checked_add_bounded] / DEBIT [checked_sub_nonneg] each return
    [Some] (conservation) OR [None] (a DETERMINISTIC block rejection, item 2494) —
    lives in the companion module BoundedLedger.v, which also proves the nat model
    here is EXACTLY the in-range restriction of the bounded model
-   ([checked_add_i64_matches_nat]). So the [nat] laws below are NOT weakened; the
+   ([checked_add_bounded_matches_nat]). Changed by DR-138 item 22 (ruling of
+   2026-11-23): the bound is the section variable [ledger_max] of BoundedLedger.v,
+   which U256Settlement.v sets to dev's token maximum 2^256 - 1, instead of the
+   i64 maximum. The earlier names were [checked_add_i64] and
+   [checked_add_i64_matches_nat]. So the [nat] laws below are NOT weakened; the
    bounded layer strictly ADDS the adversarial-branch modeling.
    ═══════════════════════════════════════════════════════════════════════════ *)
 

@@ -1,3 +1,6 @@
+// Added by the dev merge of 2026-11-18 (DR-138 item 22): dev's token amount.
+use shared::rust::u256::U256;
+
 use super::{
     allocate_capped_max_min, certify_funding_minimax, check_funding_cyclic_tie_certificate,
     check_funding_minimax_certificate, classify_fixed_funding_domain,
@@ -19,7 +22,9 @@ pub enum FundingPolicyFragment {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FundingPolicySelection {
-    assignment: Vec<Vec<u64>>,
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the assignment cells are U256 token
+    // amounts (D1). It was: `assignment: Vec<Vec<u64>>,`
+    assignment: Vec<Vec<U256>>,
     totals: FundingAssignmentTotals,
     fragment: FundingPolicyFragment,
     rank_certificate: FundingMinimaxCertificate,
@@ -31,7 +36,9 @@ impl FundingPolicySelection {
     pub(super) fn into_resource_parts(
         self,
     ) -> (
-        Vec<Vec<u64>>,
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the assignment cells are U256
+        // token amounts (D1). It was: `Vec<Vec<u64>>,`
+        Vec<Vec<U256>>,
         FundingAssignmentTotals,
         FundingPolicyFragment,
         Option<usize>,
@@ -44,7 +51,9 @@ impl FundingPolicySelection {
         )
     }
 
-    pub fn assignment(&self) -> &[Vec<u64>] { &self.assignment }
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the assignment cells are U256 token
+    // amounts (D1). It was: `pub fn assignment(&self) -> &[Vec<u64>] { &self.assignment }`
+    pub fn assignment(&self) -> &[Vec<U256>] { &self.assignment }
     pub fn totals(&self) -> &FundingAssignmentTotals { &self.totals }
     pub fn fragment(&self) -> &FundingPolicyFragment { &self.fragment }
     pub fn rank_certificate(&self) -> &FundingMinimaxCertificate { &self.rank_certificate }
@@ -60,11 +69,15 @@ pub enum FundingPolicyResult {
 
 pub(super) fn canonical_assignment(
     problem: FundingMinimaxProblem<'_>,
-    contributions: &[u64],
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the contributions are U256 token
+    // amounts (D1). It was: `contributions: &[u64],`
+    contributions: &[U256],
     limits: FundingSearchLimits,
 ) -> Result<
     (
-        Vec<Vec<u64>>,
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the assignment cells are U256
+        // token amounts (D1). It was: `Vec<Vec<u64>>,`
+        Vec<Vec<U256>>,
         FundingAssignmentTotals,
         FundingWitnessCertificate,
     ),
@@ -92,7 +105,9 @@ pub(super) fn canonical_assignment(
 }
 
 pub(super) struct RestrictedFundingCandidate {
-    pub assignment: Vec<Vec<u64>>,
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the assignment cells are U256 token
+    // amounts (D1). It was: `pub assignment: Vec<Vec<u64>>,`
+    pub assignment: Vec<Vec<U256>>,
     pub totals: FundingAssignmentTotals,
     pub rank_certificate: FundingMinimaxCertificate,
     pub witness_certificate: FundingWitnessCertificate,
@@ -175,7 +190,10 @@ pub fn select_fixed_funding_policy(
                 canonical_assignment(problem, &allocation.debits, limits)?;
             let rank_certificate = certify_funding_minimax(problem, &assignment, limits)?
                 .ok_or(FundingSearchError::InvalidResult)?;
-            let next_cursor = (totals.total() != 0).then_some(allocation.next_cursor);
+            // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the total is a U256 token
+            // amount (D1). It was: `let next_cursor = (totals.total() !=
+            // 0).then_some(allocation.next_cursor);`
+            let next_cursor = (!totals.total().is_zero()).then_some(allocation.next_cursor);
             Ok(FundingPolicyResult::Selected(FundingPolicySelection {
                 assignment,
                 totals,
@@ -188,11 +206,11 @@ pub fn select_fixed_funding_policy(
         FundingDomainClassification::Restricted { counterexample, .. } => {
             let selected = select_restricted_candidate(problem, cursor, limits)?
                 .ok_or(FundingSearchError::InvalidResult)?;
-            let next_cursor = (selected.totals.total() != 0).then_some(if cursor == count - 1 {
-                0
-            } else {
-                cursor + 1
-            });
+            // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the total is a U256 token
+            // amount (D1). It was: `let next_cursor = (selected.totals.total() != 0).then_some(if
+            // cursor == count - 1 {`
+            let next_cursor = (!selected.totals.total().is_zero())
+                .then_some(if cursor == count - 1 { 0 } else { cursor + 1 });
             Ok(FundingPolicyResult::Selected(FundingPolicySelection {
                 assignment: selected.assignment,
                 totals: selected.totals,

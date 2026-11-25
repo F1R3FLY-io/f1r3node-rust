@@ -52,6 +52,11 @@ fn vault_of(
 /// validator recomputes the guard, finds it failing, and settles the same
 /// charge from the restored balance. The transfer leaves no trace. A later
 /// transfer that leaves enough funds passes the guard and settles normally.
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the balances and the receipt amounts are
+// U256 token amounts: the drain amount is a checked U256 difference and the transfer amount is the
+// U256 of 1_000 (they were u64); the charge is checked with `is_zero` (it was compared with 0); the
+// billable work is the checked U256 product of the price and the fresh phlo plus the fee (it was a
+// u128 product and sum); and the balances move by checked U256 sums (they were u64 and u128 sums).
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_self_drain_becomes_a_charged_user_failure_with_equal_receipts() {
     let genesis = super::offered_v6_genesis(3).await;
@@ -69,7 +74,13 @@ async fn a_self_drain_becomes_a_charged_user_failure_with_equal_receipts() {
     let drain = owner_direct_offer(
         &owner,
         1,
-        super::vault_transfer(&owner_vault, &recipient_vault, owner_before - 1),
+        super::vault_transfer(
+            &owner_vault,
+            &recipient_vault,
+            owner_before
+                .checked_sub(U256::ONE)
+                .expect("the owner holds funds"),
+        ),
     );
     let (block, _) = super::offered_block(&mut nodes, 0, drain.clone()).await;
     assert!(
@@ -78,16 +89,22 @@ async fn a_self_drain_becomes_a_charged_user_failure_with_equal_receipts() {
     );
     let receipt =
         super::accepted_everywhere_with_one_receipt(&mut nodes, &block, &drain.deploy_id).await;
-    assert!(receipt.rev_spent > 0, "the rolled-back run is charged");
+    assert!(
+        !receipt.rev_spent.is_zero(),
+        "the rolled-back run is charged"
+    );
     assert_eq!(
-        receipt.rev_spent,
-        u128::from(receipt.fresh_phlo) * u128::from(receipt.phlo_price) + receipt.fee_rev
+        Some(receipt.rev_spent),
+        receipt
+            .phlo_price
+            .mul_u64(receipt.fresh_phlo)
+            .and_then(|work| work.checked_add(receipt.fee_rev))
     );
     let root = block.body.state.post_state_hash.clone();
     let owner_after = super::vault_balance(&nodes, &root, &owner_vault).await;
     assert_eq!(
-        u128::from(owner_after) + receipt.rev_spent,
-        u128::from(owner_before),
+        owner_after.checked_add(receipt.rev_spent),
+        Some(owner_before),
         "the balance is the restored balance minus the charge"
     );
     assert_eq!(
@@ -112,7 +129,7 @@ async fn a_self_drain_becomes_a_charged_user_failure_with_equal_receipts() {
     let transfer = owner_direct_offer(
         &owner,
         2,
-        super::vault_transfer(&owner_vault, &recipient_vault, 1_000),
+        super::vault_transfer(&owner_vault, &recipient_vault, U256::from_u64(1_000)),
     );
     let (block, _) = super::offered_block(&mut nodes, 0, transfer.clone()).await;
     assert!(!block.body.deploys[0].is_failed());
@@ -120,15 +137,16 @@ async fn a_self_drain_becomes_a_charged_user_failure_with_equal_receipts() {
         super::accepted_everywhere_with_one_receipt(&mut nodes, &block, &transfer.deploy_id).await;
     let next_root = block.body.state.post_state_hash.clone();
     assert_eq!(
-        u128::from(super::vault_balance(&nodes, &next_root, &owner_vault).await)
-            + 1_000
-            + receipt.rev_spent,
-        u128::from(owner_after),
+        super::vault_balance(&nodes, &next_root, &owner_vault)
+            .await
+            .checked_add(U256::from_u64(1_000))
+            .and_then(|sum| sum.checked_add(receipt.rev_spent)),
+        Some(owner_after),
         "a transfer that leaves enough funds settles normally"
     );
     assert_eq!(
-        super::vault_balance(&nodes, &next_root, &recipient_vault).await,
-        recipient_before + 1_000
+        Some(super::vault_balance(&nodes, &next_root, &recipient_vault).await),
+        recipient_before.checked_add(U256::from_u64(1_000))
     );
     assert_eq!(guards(&nodes[0], &transfer, OfferedCheckRole::Play), vec![
         true
@@ -174,7 +192,10 @@ async fn validators_reject_a_claimed_guard_failure_whose_guard_holds() {
             ),
             "node {index} rejects the block: {status:?}"
         );
-        assert!(!node.casper.dag_contains(&block.block_hash));
+        assert!(!node
+            .casper
+            .dag_contains(&block.block_hash)
+            .expect("the DAG lookup succeeds"));
     }
     for (index, node) in nodes.iter().enumerate().skip(1) {
         let replays = guards(node, &offer, OfferedCheckRole::Replay);

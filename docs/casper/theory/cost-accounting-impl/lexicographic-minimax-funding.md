@@ -1089,13 +1089,12 @@ The formal expected custody list remains authoritative input rather than a proof
 
 #### Native amount preflight
 
-The generic funding model uses unsigned amounts, but native purse operations use signed 64-bit amounts.
-[`into_native`](../../../../rholang/src/rust/interpreter/accounting/phlo_execution/native_policy.rs) checks every selected source hold before execution.
-The returned `CheckedNativeSignedPhloFamilyPolicy` owns the same checked policy and cannot accept replacement funding data.
-This check covers every outcome, including an outcome that execution does not select.
-An oversized hold remains invalid when the selected outcome would refund the entire hold.
+The generic funding model and the native purse operations use `U256` token amounts, which reach Rholang as `BigInt` terms.
+[`into_native`](../../../../rholang/src/rust/interpreter/accounting/phlo_execution/native_policy.rs) returns a `CheckedNativeSignedPhloFamilyPolicy` that owns the same checked policy and cannot accept replacement funding data.
+Before DR-138 item 22 (the ruling of 2026-11-23), native purse operations used signed 64-bit amounts, and `into_native` refused each outcome with a source hold above `i64::MAX`, also an outcome that execution does not select.
+Each `U256` hold is a token amount, so that check is gone.
 
-Let $`M`$ denote `i64::MAX`.
+Let $`M`$ denote the token maximum $`2^{256}-1`$ (before DR-138 item 22, `i64::MAX`).
 For each source, let $`H`$ denote its hold, $`D`$ its realized debit, and $`F`$ its fee.
 The checked family and native preflight establish:
 
@@ -1104,9 +1103,9 @@ The checked family and native preflight establish:
 ```
 
 Acquisition is $`D-F`$, and refund is $`H-D`$.
-Both fit the native representation, and their sum with the fee equals the original hold.
-The check does not narrow source capacities, aggregate exposure, or aggregate holds to a signed 64-bit amount.
-For example, two distinct sources can each hold `i64::MAX` without violating the per-source representation limit.
+Both are token amounts, and their sum with the fee equals the original hold.
+The check does not narrow source capacities, aggregate exposure, or aggregate holds.
+For example, two distinct sources can each hold $`M`$, and their aggregate is a checked sum.
 
 `capture_case` selects one original outcome from the native policy.
 It converts that scoped capture's own rows in canonical custody order.
@@ -2049,7 +2048,7 @@ This proves monetary progress but not the shortest-path algorithm's stronger com
 The native invariant compares `funded` with the summed assignment after initialization and every complete augmentation.
 A negative control increases the counter without changing any edge and must fail this assertion.
 A 512-case property test scales the reverse-reassignment example through the largest amounts permitted by its two equal obligations.
-Each amount lies between one and `u64::MAX / 2`, so the combined demand remains representable.
+Each amount lies between one and $`\lfloor (2^{256}-1)/2 \rfloor`$, so the combined demand stays a token amount (before DR-138 item 22, between one and `u64::MAX / 2`).
 Every run exercises the production search and its internal transition assertions.
 
 Rocq compilation and recursive kernel checking passed for the extension under a 2 GiB systemd memory cap with swap disabled.
@@ -2165,8 +2164,8 @@ Compiler errors, missing reports, unexpected counts, timeouts, and missing tools
 
 The arbitrary network-history property now calls the actual `augment_edge` body instead of reproducing its writes.
 A separate 512-case property checks arbitrary machine capacities, endpoint values, adjacency links, selected pairs, and transfer amounts.
-Signed 128-bit calculations determine the independent expected result.
-The property checks every field after success and rejection, including capacities whose pair sum already exceeds `u64::MAX`.
+Exact `BigInt` calculations determine the independent expected result (before DR-138 item 22, signed 128-bit calculations over `u64` capacities).
+The property checks every field after success and rejection, including capacities whose pair sum already exceeds the token maximum $`2^{256}-1`$.
 Such a pair can reject an overflowing transfer without changing any field.
 
 On September 10, 2026, the native Verus gate and all nine controls passed under a 2 GiB systemd memory cap with swap disabled.

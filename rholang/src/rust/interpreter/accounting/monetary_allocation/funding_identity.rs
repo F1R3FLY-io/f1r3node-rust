@@ -1,5 +1,7 @@
 use std::cmp::Ordering;
 
+// Added by the dev merge of 2026-11-18 (DR-138 item 22): dev's token amount.
+use shared::rust::u256::U256;
 use thiserror::Error;
 
 use super::funding_feasibility::filled_vec;
@@ -16,8 +18,12 @@ pub use fee::FundingFeeProposal;
 pub struct CanonicalFundingProblem<'a> {
     sources: Vec<&'a [u8]>,
     obligations: Vec<&'a [u8]>,
-    capacities: Vec<u64>,
-    amounts: Vec<u64>,
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the canonical capacities and amounts
+    // are U256 token amounts (D1).
+    // capacities: Vec<u64>,
+    // amounts: Vec<u64>,
+    capacities: Vec<U256>,
+    amounts: Vec<U256>,
     eligible: Vec<Vec<bool>>,
     source_order: Vec<usize>,
     obligation_order: Vec<usize>,
@@ -141,8 +147,12 @@ pub fn canonicalize_funding_problem<'a>(
     }
     let mut sources = filled_vec(n, &[][..])?;
     let mut obligations = filled_vec(m, &[][..])?;
-    let mut capacities = filled_vec(n, 0_u64)?;
-    let mut amounts = filled_vec(m, 0_u64)?;
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the canonical capacities and amounts
+    // are U256 token amounts (D1).
+    // let mut capacities = filled_vec(n, 0_u64)?;
+    // let mut amounts = filled_vec(m, 0_u64)?;
+    let mut capacities = filled_vec(n, U256::ZERO)?;
+    let mut amounts = filled_vec(m, U256::ZERO)?;
     let mut eligible = filled_vec(n, Vec::new())?;
     for (i, original) in source_order.iter().copied().enumerate() {
         sources[i] = source_keys[original];
@@ -188,8 +198,12 @@ impl<'a> CanonicalFundingProblem<'a> {
     }
     pub fn restore_assignment(
         &self,
-        assignment: &[Vec<u64>],
-    ) -> Result<Vec<Vec<u64>>, FundingSearchError> {
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the assignment cells are U256
+        // token amounts (D1).
+        // assignment: &[Vec<u64>],
+        //     ) -> Result<Vec<Vec<u64>>, FundingSearchError> {
+        assignment: &[Vec<U256>],
+    ) -> Result<Vec<Vec<U256>>, FundingSearchError> {
         let n = self.sources.len();
         let m = self.obligations.len();
         if assignment.len() != n || assignment.iter().any(|row| row.len() != m) {
@@ -197,7 +211,9 @@ impl<'a> CanonicalFundingProblem<'a> {
         }
         let mut original = filled_vec(n, Vec::new())?;
         for row in &mut original {
-            *row = filled_vec(m, 0_u64)?;
+            // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the assignment cells are
+            // U256 token amounts (D1). It was: `*row = filled_vec(m, 0_u64)?;`
+            *row = filled_vec(m, U256::ZERO)?;
         }
         for (i, source) in self.source_order.iter().copied().enumerate() {
             for (j, target) in self.obligation_order.iter().copied().enumerate() {
@@ -210,7 +226,9 @@ impl<'a> CanonicalFundingProblem<'a> {
     pub fn verify_assignment(
         &self,
         canonical_cursor: usize,
-        proposed: &[Vec<u64>],
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the assignment cells are U256
+        // token amounts (D1). It was: `proposed: &[Vec<u64>],`
+        proposed: &[Vec<U256>],
         proposed_next_cursor: Option<usize>,
         limits: FundingSearchLimits,
     ) -> Result<bool, FundingSearchError> {

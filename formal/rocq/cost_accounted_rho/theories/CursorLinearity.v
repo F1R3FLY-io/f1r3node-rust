@@ -4,7 +4,7 @@
     scope copy of a deploy whose settlement the base already holds.
 
     Dev's merge drops such a copy through its settled-sig probes
-    (dag_merger.rs:984-1150). The fast path runs no probe. It relies on the
+    (dag_merger.rs:1092-1132). The fast path runs no probe. It relies on the
     fee cursor instead:
 
     - Every accepted offer pays a fee of 1 (acceptance.rs:22,414), so its

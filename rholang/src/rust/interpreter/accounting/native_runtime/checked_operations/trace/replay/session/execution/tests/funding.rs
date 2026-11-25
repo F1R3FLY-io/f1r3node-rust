@@ -3,6 +3,9 @@ use std::num::NonZeroUsize;
 use models::rust::phlo_obligation::PhloObligationKeyLimits;
 use models::rust::phlo_schedule::PhloGenesisPolicy;
 use models::rust::phlo_wire::PhloWireLimits;
+// Added by the dev merge of 2026-11-18 (DR-138 item 22): the BigInt oracle and dev's token amount.
+use num_bigint::BigInt;
+use shared::rust::u256::U256;
 
 use super::*;
 use crate::rust::interpreter::accounting::byte_receipts::{
@@ -23,6 +26,9 @@ use crate::rust::interpreter::accounting::phlo_execution::{
     PhloFundingLimits, PhloFundingSource, PhloObligationFundingInput, PhloObligationFundingLimits,
     PhloObligationFundingProposal, PhloOutcome,
 };
+// Added by the dev merge of 2026-11-18 (DR-138 item 22): the U256 sum and the BigInt oracle of the
+// token-amount tests.
+use crate::rust::interpreter::accounting::test_support::{amount_total, exact};
 use crate::rust::interpreter::accounting::{funding_sig_compound, Sig};
 
 #[derive(Clone, Copy)]
@@ -46,9 +52,14 @@ impl Default for FundingFixture {
 pub(super) struct Projection {
     keys: Vec<Vec<u8>>,
     quantities: Vec<u64>,
-    amounts: Vec<u64>,
-    assignment: Vec<Vec<u64>>,
-    native: Vec<(Vec<u8>, i64, i64, i64, i64)>,
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the amounts, the assignment cells
+    // and the native amounts are U256 token amounts (D1). The native amounts were `i64`.
+    // amounts: Vec<u64>,
+    // assignment: Vec<Vec<u64>>,
+    // native: Vec<(Vec<u8>, i64, i64, i64, i64)>,
+    amounts: Vec<U256>,
+    assignment: Vec<Vec<U256>>,
+    native: Vec<(Vec<u8>, U256, U256, U256, U256)>,
     resource_cursor: Option<usize>,
     fee_cursor: Option<usize>,
 }
@@ -144,14 +155,24 @@ impl FundingFixture {
             })
             .unwrap();
         let schedules = [binding.schedule()];
-        let ceilings = vec![self.price; self.owners];
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the price is a U256 token amount
+        // (D1); the fixture keeps its u64 price and widens it. It was: `let ceilings =
+        // vec![self.price; self.owners];`
+        let ceilings = vec![U256::from_u64(self.price); self.owners];
         let controls = check_phlo_controls(
             schedules[0].environment,
-            0,
-            u64::MAX,
+            // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the minimum price and the
+            // machine maximum are U256 token amounts: zero and the U256 maximum (C2).
+            // 0,
+            // u64::MAX,
+            U256::ZERO,
+            U256::MAX,
             SignedPhloControls {
                 limit,
-                price_ceiling: self.price,
+                // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the price is a U256
+                // token amount (D1); the fixture keeps its u64 price and widens it. It was:
+                // `price_ceiling: self.price,`
+                price_ceiling: U256::from_u64(self.price),
                 required_owner_ceilings: &ceilings,
                 permitted_schedules: &schedules,
             },
@@ -200,10 +221,16 @@ impl FundingFixture {
         } else {
             0
         };
-        assert_eq!(obligations.total(), expected);
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the obligations and the
+        // capacities are U256 token amounts (D1). The fixture keeps its u64 expected charge and
+        // widens it. It was: `assert_eq!(obligations.total(), expected);`
+        assert_eq!(obligations.total(), U256::from_u64(expected));
         let identities = self.identities();
         let keys: Vec<_> = identities.iter().map(Vec::as_slice).collect();
-        let capacities = vec![expected.max(1); self.owners];
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the obligations and the
+        // capacities are U256 token amounts (D1). The fixture keeps its u64 expected charge and
+        // widens it. It was: `let capacities = vec![expected.max(1); self.owners];`
+        let capacities = vec![U256::from_u64(expected.max(1)); self.owners];
         let eligible = vec![vec![true; obligations.amounts().len()]; self.owners];
         let input = PhloObligationFundingInput {
             source_keys: &keys,
@@ -251,7 +278,10 @@ impl FundingFixture {
             assignment: selected.assignment(),
         }];
         let family =
-            check_phlo_funding_family(&sources, &cases, expected.into(), PhloFundingLimits {
+            // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the exposure limit is a U256
+            // token amount (D1); it was the `u128` of the expected charge. It was:
+            // `check_phlo_funding_family(&sources, &cases, expected.into(), PhloFundingLimits {`
+            check_phlo_funding_family(&sources, &cases, U256::from_u64(expected), PhloFundingLimits {
                 sources: cap(self.owners),
                 cases: cap(1),
                 obligations: cap(100_000),
@@ -260,21 +290,38 @@ impl FundingFixture {
             })
             .unwrap();
         let amounts = family.native_amounts(0).unwrap();
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the native amounts are U256
+        // token amounts (D1). The BigInt oracle sums them, because U256 has no `+`.
+        // assert_eq!(
+        //     amounts
+        //         .iter()
+        //         .map(|amount| amount.acquisition() + amount.fee())
+        //         .sum::<i64>(),
+        //     expected as i64
+        // );
         assert_eq!(
             amounts
                 .iter()
-                .map(|amount| amount.acquisition() + amount.fee())
-                .sum::<i64>(),
-            expected as i64
+                .map(|amount| exact(amount.acquisition()) + exact(amount.fee()))
+                .sum::<BigInt>(),
+            BigInt::from(expected)
         );
         for amount in &amounts {
+            // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the native amounts are U256
+            // token amounts (D1). The BigInt oracle sums them, because U256 has no `+`.
+            // assert_eq!(
+            //     amount.hold(),
+            //     amount.acquisition() + amount.fee() + amount.refund()
+            // );
             assert_eq!(
-                amount.hold(),
-                amount.acquisition() + amount.fee() + amount.refund()
+                exact(amount.hold()),
+                exact(amount.acquisition()) + exact(amount.fee()) + exact(amount.refund())
             );
         }
         if expected > 0 {
-            let short = vec![0; self.owners];
+            // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the capacities are U256
+            // token amounts (D1). It was: `let short = vec![0; self.owners];`
+            let short = vec![U256::ZERO; self.owners];
             assert!(obligations
                 .select_funding(
                     PhloObligationFundingInput {
@@ -289,9 +336,22 @@ impl FundingFixture {
         let resource_debits: Vec<_> = selected
             .assignment()
             .iter()
-            .map(|row| row[1..].iter().sum::<u64>())
+            // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the assignment cells are
+            // U256 token amounts (D1). `amount_total` sums them, because U256 has no `+`. It was:
+            // `.map(|row| row[1..].iter().sum::<u64>())`
+            .map(|row| amount_total(&row[1..]))
             .collect();
-        assert!(resource_debits.iter().max().unwrap() - resource_debits.iter().min().unwrap() <= 1);
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the debits are U256 token
+        // amounts (D1). U256 has no `-`, so the spread is a checked difference. It was:
+        // `assert!(resource_debits.iter().max().unwrap() - resource_debits.iter().min().unwrap() <=
+        // 1);`
+        let spread = resource_debits
+            .iter()
+            .max()
+            .unwrap()
+            .checked_sub(*resource_debits.iter().min().unwrap())
+            .expect("the largest debit is at least the smallest");
+        assert!(spread <= U256::ONE);
         Projection {
             keys: obligations.encoded_keys(key_limits, 20_000_000).unwrap(),
             quantities: obligations.quantities().to_vec(),

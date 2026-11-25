@@ -12,9 +12,16 @@ use models::rhoapi::connective::ConnectiveInstance;
 use models::rhoapi::cost_signature::Value as CostSignatureValue;
 use models::rhoapi::expr::ExprInstance;
 use models::rhoapi::var::{VarInstance, WildcardMsg};
+// Changed by the dev merge of 2026-11-18 (DR-138, P-EAPP): the scanned
+// leaves include dev's lambda forms and fixed-point connective.
+// use models::rhoapi::{
+//     Connective, CostSignature, CostSignatureCompound, CostSignedTerm, CostStack, EList, EMap, EVar,
+//     Expr, KeyValuePair, New, Par, Receive, ReceiveBind, Send, Var, VarRef,
+// };
 use models::rhoapi::{
-    Connective, CostSignature, CostSignatureCompound, CostSignedTerm, CostStack, EList, EMap, EVar,
-    Expr, KeyValuePair, New, Par, Receive, ReceiveBind, Send, Var, VarRef,
+    ConnFixedPointBody, Connective, CostSignature, CostSignatureCompound, CostSignedTerm,
+    CostStack, EApp, ELambda, EList, EMap, EPi, EVar, Expr, KeyValuePair, New, Par, Receive,
+    ReceiveBind, Send, Var, VarRef,
 };
 use proptest::prelude::*;
 
@@ -865,9 +872,70 @@ fn scanned_receive(pattern: Par, open: bool, signature: Option<CostSignature>) -
     }])
 }
 
+/// Added by the dev merge of 2026-11-18 (DR-138, P-EAPP): an operand that
+/// holds a bound variable when `open` holds, and an integer otherwise.
+fn scanned_operand(open: bool) -> Par {
+    if open {
+        scanned_variable(VarInstance::BoundVar(0))
+    } else {
+        scanned_integer(1)
+    }
+}
+
+/// Added by the dev merge of 2026-11-18 (DR-138, P-EAPP): one of dev's lambda
+/// forms with the operand `scanned_operand(open)` in the position `form`
+/// names: the body of a lambda, the function or the argument of an
+/// application, or a parameter type or the codomain of a Pi.
+fn scanned_lambda_form(form: u8, open: bool) -> Par {
+    let expr_instance = match form {
+        0 => ExprInstance::ELambdaBody(ELambda {
+            bind_count: 1,
+            body: Some(scanned_operand(open)),
+            ..Default::default()
+        }),
+        1 => ExprInstance::EAppBody(EApp {
+            fun: Some(scanned_operand(open)),
+            args: vec![scanned_integer(2)],
+            ..Default::default()
+        }),
+        2 => ExprInstance::EAppBody(EApp {
+            fun: Some(scanned_integer(2)),
+            args: vec![scanned_operand(open)],
+            ..Default::default()
+        }),
+        3 => ExprInstance::EPiBody(EPi {
+            bind_count: 1,
+            param_types: vec![scanned_operand(open)],
+            codomain: Some(scanned_integer(2)),
+            ..Default::default()
+        }),
+        _ => ExprInstance::EPiBody(EPi {
+            bind_count: 1,
+            param_types: vec![scanned_integer(2)],
+            codomain: Some(scanned_operand(open)),
+            ..Default::default()
+        }),
+    };
+    Par::default().with_exprs(vec![Expr {
+        expr_instance: Some(expr_instance),
+    }])
+}
+
+/// Added by the dev merge of 2026-11-18 (DR-138, P-EAPP): dev's fixed-point
+/// connective with the scale `scanned_operand(open)`.
+fn scanned_fixed_point(open: bool) -> Par {
+    Par::default().with_connectives(vec![Connective {
+        connective_instance: Some(ConnectiveInstance::ConnFixedPointBody(ConnFixedPointBody {
+            scale: Some(scanned_operand(open)),
+        })),
+    }])
+}
+
 /// One leaf process of a scanned signature: closed, or holding one kind of
 /// variable. The kinds are a bound or free variable, a wildcard, a variable
-/// reference, and the remainder of a list, a map or a bind.
+/// reference, and the remainder of a list, a map or a bind. Since the dev
+/// merge of 2026-11-18 (DR-138, P-EAPP), they also include a variable in an
+/// operand of a lambda form or in the scale of a fixed-point connective.
 fn arb_scanned_leaf() -> impl Strategy<Value = Par> {
     prop_oneof![
         3 => Just(Par::default()),
@@ -881,6 +949,9 @@ fn arb_scanned_leaf() -> impl Strategy<Value = Par> {
         2 => any::<bool>().prop_map(scanned_list),
         2 => any::<bool>().prop_map(scanned_map),
         2 => any::<bool>().prop_map(|open| scanned_receive(Par::default(), open, None)),
+        // Added by the dev merge of 2026-11-18 (DR-138, P-EAPP).
+        2 => (0u8..5, any::<bool>()).prop_map(|(form, open)| scanned_lambda_form(form, open)),
+        1 => any::<bool>().prop_map(scanned_fixed_point),
     ]
 }
 
@@ -959,6 +1030,29 @@ proptest! {
             signature_holds_variable(&signature),
             super::recursive_oracle::signature_holds_variable(&signature)
         );
+    }
+}
+
+/// Added by the dev merge of 2026-11-18 (DR-138, P-EAPP): the scan and the
+/// recursive oracle visit every operand of dev's new forms. Before the
+/// merge, the connective walk of `par_parts` ended in `Some(_) | None => {}`,
+/// so it would have skipped the scale of a fixed-point connective.
+#[test]
+fn the_variable_scan_visits_every_operand_of_the_new_forms() {
+    for open in [false, true] {
+        let mut leaves: Vec<Par> = (0u8..5)
+            .map(|form| scanned_lambda_form(form, open))
+            .collect();
+        leaves.push(scanned_fixed_point(open));
+        for leaf in leaves {
+            let signature = scanned_signature(CostSignatureValue::Quote(leaf));
+            assert_eq!(signature_holds_variable(&signature), open, "{signature:?}");
+            assert_eq!(
+                super::recursive_oracle::signature_holds_variable(&signature),
+                open,
+                "{signature:?}"
+            );
+        }
     }
 }
 

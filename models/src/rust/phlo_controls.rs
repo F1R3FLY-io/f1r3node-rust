@@ -1,15 +1,21 @@
+use shared::rust::u256::U256;
 use thiserror::Error;
 
 use super::phlo_schedule::{PhloScheduleError, PhloScheduleLimits, PhloScheduleV1};
 use super::phlo_wire::{PhloWireDecoder, PhloWireEncoder, PhloWireError, PhloWireLimits};
 
-pub const PHLO_CONTROLS_V1_DOMAIN: &[u8] = b"f1r3node:phlo-controls:v1";
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the ceilings are dev's token amounts,
+// 32-byte words, so the format moves to v2. It was:
+// pub const PHLO_CONTROLS_V1_DOMAIN: &[u8] = b"f1r3node:phlo-controls:v1";
+pub const PHLO_CONTROLS_V2_DOMAIN: &[u8] = b"f1r3node:phlo-controls:v2";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PhloControlsV1<'a> {
     pub limit: u64,
-    pub price_ceiling: u64,
-    pub required_owner_ceilings: Vec<u64>,
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): these fields were
+    // `pub price_ceiling: u64,` and `pub required_owner_ceilings: Vec<u64>,`.
+    pub price_ceiling: U256,
+    pub required_owner_ceilings: Vec<U256>,
     pub permitted_schedules: Vec<PhloScheduleV1<'a>>,
 }
 
@@ -85,7 +91,7 @@ impl<'a> PhloControlsV1<'a> {
         }
         let mut output = PhloWireEncoder::new(limits.wire);
         for field in [
-            PHLO_CONTROLS_V1_DOMAIN,
+            PHLO_CONTROLS_V2_DOMAIN,
             &self.limit.to_be_bytes(),
             &self.price_ceiling.to_be_bytes(),
             owners.as_bytes(),
@@ -101,11 +107,13 @@ impl<'a> PhloControlsV1<'a> {
         limits: PhloControlsLimits,
     ) -> Result<Self, PhloControlsWireError> {
         let mut fields = PhloWireDecoder::new(input, limits.wire)?;
-        if fields.bytes()? != PHLO_CONTROLS_V1_DOMAIN {
+        if fields.bytes()? != PHLO_CONTROLS_V2_DOMAIN {
             return Err(PhloControlsWireError::FormatDomain);
         }
         let limit = u64::from_be_bytes(fixed_field(&mut fields)?);
-        let price_ceiling = u64::from_be_bytes(fixed_field(&mut fields)?);
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): was
+        // `let price_ceiling = u64::from_be_bytes(fixed_field(&mut fields)?);`.
+        let price_ceiling = U256::from_be_bytes(fixed_field(&mut fields)?);
         let owner_bytes = fields.bytes()?;
         let schedule_bytes = fields.bytes()?;
         fields.finish()?;
@@ -120,7 +128,9 @@ impl<'a> PhloControlsV1<'a> {
         )?;
         let mut required_owner_ceilings = Vec::new();
         for _ in 0..owner_count {
-            let ceiling = u64::from_be_bytes(fixed_field(&mut owners)?);
+            // Changed by the dev merge of 2026-11-18 (DR-138 item 22): was
+            // `let ceiling = u64::from_be_bytes(fixed_field(&mut owners)?);`.
+            let ceiling = U256::from_be_bytes(fixed_field(&mut owners)?);
             required_owner_ceilings
                 .try_reserve(1)
                 .map_err(|_| PhloWireError::AllocationFailed)?;

@@ -1,10 +1,14 @@
 use crypto::rust::public_key::PublicKey;
 use crypto::rust::signatures::signed::{Cosigned, CosignedError, ToMessage};
+use shared::rust::u256::U256;
 use thiserror::Error;
 
 use super::phlo_wire::{PhloWireDecoder, PhloWireEncoder, PhloWireError, PhloWireLimits};
 
-pub const PHLO_GRANT_CREATION_V1_DOMAIN: &[u8] = b"f1r3node:phlo-grant-creation:v1";
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the grant bounds are dev's token amounts,
+// 32-byte words, so the format moves to v2. It was:
+// pub const PHLO_GRANT_CREATION_V1_DOMAIN: &[u8] = b"f1r3node:phlo-grant-creation:v1";
+pub const PHLO_GRANT_CREATION_V2_DOMAIN: &[u8] = b"f1r3node:phlo-grant-creation:v2";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PhloGrantCreationLimits {
@@ -22,8 +26,10 @@ pub struct PhloGrantCreationTerms<'a> {
     pub shard: &'a [u8],
     pub schedule_commitment: [u8; 32],
     pub authority_version: u64,
-    pub max_draw: u128,
-    pub cumulative_ceiling: u128,
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): these fields were
+    // `pub max_draw: u128,` and `pub cumulative_ceiling: u128,`.
+    pub max_draw: U256,
+    pub cumulative_ceiling: U256,
     pub valid_from: Option<u64>,
     pub valid_until: Option<u64>,
     pub operation_id: [u8; 32],
@@ -39,8 +45,13 @@ pub struct PhloGrantCreationV1 {
     shard: Vec<u8>,
     schedule_commitment: [u8; 32],
     authority_version: u64,
-    max_draw: u128,
-    cumulative_ceiling: u128,
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): these fields were
+    // `max_draw: u128,` and `cumulative_ceiling: u128,`. They serialize as decimal strings, as
+    // dev shows token amounts (D6).
+    #[serde(serialize_with = "shared::rust::decimal::signed::serialize")]
+    max_draw: U256,
+    #[serde(serialize_with = "shared::rust::decimal::signed::serialize")]
+    cumulative_ceiling: U256,
     valid_from: Option<u64>,
     valid_until: Option<u64>,
     operation_id: [u8; 32],
@@ -127,7 +138,8 @@ impl PhloGrantCreationV1 {
         {
             return Err(PhloGrantCreationError::PublicKey);
         }
-        if terms.max_draw == 0
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): was `if terms.max_draw == 0`.
+        if terms.max_draw.is_zero()
             || terms.max_draw > terms.cumulative_ceiling
             || terms
                 .valid_from
@@ -138,7 +150,7 @@ impl PhloGrantCreationV1 {
         }
         let mut encoder = PhloWireEncoder::new(limits.wire);
         for field in [
-            PHLO_GRANT_CREATION_V1_DOMAIN,
+            PHLO_GRANT_CREATION_V2_DOMAIN,
             terms.grant_id,
             terms.issuer_public_key,
             terms.delegate_public_key,
@@ -178,7 +190,7 @@ impl PhloGrantCreationV1 {
         limits: PhloGrantCreationLimits,
     ) -> Result<Self, PhloGrantCreationError> {
         let mut decoder = PhloWireDecoder::new(bytes, limits.wire)?;
-        if decoder.bytes()? != PHLO_GRANT_CREATION_V1_DOMAIN {
+        if decoder.bytes()? != PHLO_GRANT_CREATION_V2_DOMAIN {
             return Err(PhloGrantCreationError::Format);
         }
         let terms = PhloGrantCreationTerms {
@@ -190,8 +202,10 @@ impl PhloGrantCreationV1 {
             shard: decoder.bytes()?,
             schedule_commitment: fixed(&mut decoder)?,
             authority_version: u64::from_be_bytes(fixed(&mut decoder)?),
-            max_draw: u128::from_be_bytes(fixed(&mut decoder)?),
-            cumulative_ceiling: u128::from_be_bytes(fixed(&mut decoder)?),
+            // Changed by the dev merge of 2026-11-18 (DR-138 item 22): these bounds were read with
+            // `u128::from_be_bytes`.
+            max_draw: U256::from_be_bytes(fixed(&mut decoder)?),
+            cumulative_ceiling: U256::from_be_bytes(fixed(&mut decoder)?),
             valid_from: decode_endpoint(&fixed::<9>(&mut decoder)?)?,
             valid_until: decode_endpoint(&fixed::<9>(&mut decoder)?)?,
             operation_id: fixed(&mut decoder)?,
@@ -213,8 +227,11 @@ impl PhloGrantCreationV1 {
     pub fn shard(&self) -> &[u8] { &self.shard }
     pub fn schedule_commitment(&self) -> [u8; 32] { self.schedule_commitment }
     pub fn authority_version(&self) -> u64 { self.authority_version }
-    pub fn max_draw(&self) -> u128 { self.max_draw }
-    pub fn cumulative_ceiling(&self) -> u128 { self.cumulative_ceiling }
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): these getters returned u128:
+    // pub fn max_draw(&self) -> u128 { self.max_draw }
+    // pub fn cumulative_ceiling(&self) -> u128 { self.cumulative_ceiling }
+    pub fn max_draw(&self) -> U256 { self.max_draw }
+    pub fn cumulative_ceiling(&self) -> U256 { self.cumulative_ceiling }
     pub fn valid_from(&self) -> Option<u64> { self.valid_from }
     pub fn valid_until(&self) -> Option<u64> { self.valid_until }
     pub fn operation_id(&self) -> [u8; 32] { self.operation_id }
@@ -289,8 +306,10 @@ mod tests {
             shard: b"shard",
             schedule_commitment: [4; 32],
             authority_version: 7,
-            max_draw: 10,
-            cumulative_ceiling: 100,
+            // Changed by the dev merge of 2026-11-18 (DR-138 item 22): these bounds were the integer
+            // literals 10 and 100.
+            max_draw: U256::from_u64(10),
+            cumulative_ceiling: U256::from_u64(100),
             valid_from: Some(10),
             valid_until: Some(20),
             operation_id: [5; 32],
@@ -317,7 +336,8 @@ mod tests {
             VerifiedGrantCreationV1::verify(envelope.clone(), b"other-network", b"shard").is_err()
         );
         let mut changed = terms(&issuer, &delegate);
-        changed.max_draw = 11;
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): was `changed.max_draw = 11;`.
+        changed.max_draw = U256::from_u64(11);
         let mut tampered = envelope;
         tampered.data = PhloGrantCreationV1::new(changed, limits()).unwrap();
         assert!(VerifiedGrantCreationV1::verify(tampered, b"network", b"shard").is_err());
@@ -335,7 +355,8 @@ mod tests {
         let issuer = key(1);
         let delegate = key(2);
         let mut invalid = terms(&issuer, &delegate);
-        invalid.max_draw = 101;
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): was `invalid.max_draw = 101;`.
+        invalid.max_draw = U256::from_u64(101);
         assert!(PhloGrantCreationV1::new(invalid, limits()).is_err());
         invalid = terms(&issuer, &delegate);
         invalid.valid_from = Some(21);

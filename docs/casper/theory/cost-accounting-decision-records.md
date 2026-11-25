@@ -4925,6 +4925,12 @@ directly.
 the tests that stay on legacy deploys and the residuals, including in-scope
 recovery.
 
+**Amendment (DR-138, 2026-11-18).** One recovery decision differs from the
+tip of `dev`. The populate step of the rejected-deploy buffer no longer
+suppresses custody on a copy of the identity in another visible block. This
+is the rule of `dev` from `c72818024`, which later merges of `dev` lost.
+DR-130 records it as a carried fix (row RC1).
+
 **Cross-refs.** DR-55, DR-56, DR-66. Leaf `ofp-3-recovery-offered-format`.
 
 ## DR-70 — Block reporting replays offered blocks through the offered replay path
@@ -13424,6 +13430,22 @@ implementation note 3), so item 5 changes. The other items stay.
   `multi_validator_recovery_spec.rs` need two user deploys in one block. G2
   removes that blocker, so their ports follow DR-134.
 
+**Amendment (DR-138, 2026-11-18).** The residual "In-scope recovery" names
+the wrong mechanism. The offered retry stage carries the rejected-in-scope
+exemption of `dev` for buffered work: it suppresses a recovered envelope
+only when the identity won, or when it is in scope without a rejection
+(`recovered_offered_envelopes`). Two routes of `dev` do not carry offers:
+
+- the in-scope recovery lane (#194), which reads only legacy pool deploys;
+- the floor-clock pool route (`34cb897f9`), which keeps a pool deploy whose
+  rejection record is in scope while its carriers have left the scope walk.
+  The offered selection deletes such an offer by the tip clock.
+
+No migrated test needs either route. The `dev` test
+`deploys_sharing_a_seed_rejected_by_one_merge_still_land_once` needed the
+custody of the owner instead, which the populate step suppressed on a copy
+that the merge dropped. DR-130 row RC1 restores the fix of `dev` for it.
+
 **Cross-refs.** DR-55, DR-69, DR-72, DR-101, DR-115. Bugs 10986 and 11004. Leaf
 `ofp-3-recovery-offered-format`.
 
@@ -14034,6 +14056,12 @@ don't change much of Casper." Two more user decisions of 2026-10-10 apply:
    | F13 (P8) | The full set's sign splits fit, one merge type per channel, and every contributor channel ends in $`[0, \mathrm{MAX}]`$ |
    | F14 | Compose every chain |
 
+   **Amendment (DR-138, 2026-11-18).** F12 no longer runs the overfill dry
+   run. `dev` deleted the datum-shape guard of its merge (`1edec8759`), so
+   compose does not fail when a cell holds more than one datum. F12 now
+   checks only that no branch mixes folded and plain changes with another
+   (`fast.rs:223-230`).
+
 3. **The ordered pass** (`v6_merge/ordered.rs`). It replaces dev's
    rejection-option search at its single call site (`dag_merger.rs`
    `merge_with_rule`, the `OfferedV6` arm). Dev's rows before and after the
@@ -14064,6 +14092,58 @@ don't change much of Casper." Two more user decisions of 2026-10-10 apply:
      rejected set and ancestry is transitive.
    - Each rejected chain keeps the witness of the step that rejected it. The
      pass logs the witnesses at debug level.
+
+   **Amendment (DR-138, 2026-11-18).** `dev` added a retry around its
+   resolution and a split closure after each round (`3dc5f3686`,
+   `ba68292de`, `258aab9d8`, `4e06ac2ad`). The `OfferedV6` arm now runs the
+   retry of `dev` (`resolve_conflicts_with_unavailable_retry`,
+   `dag_merger.rs:706-747`). The ordered pass is the resolution round of
+   the retry (`dag_merger.rs:1956-1972`).
+   - After each round, the split closure of `dev`
+     (`dag_merger.rs:1892-1918`) runs the availability walk, the untagged
+     split, the sibling closure and the stale-diff lineage rule. The retry
+     forces out each chain that the split closure returns, and it runs the
+     next round without these chains. It stops when the split closure
+     returns no chain.
+   - In the pass, S5 and the final-balance step of S6 run as one joint
+     loop. When a balance fails, the loop excludes the candidate that the
+     old repair loop chose (`balance_victim`, `ordered.rs:446-461`) for the
+     current round only, and it walks again.
+   - The other steps of S6 (the lineage closure, the conflict re-check and
+     the overfill dry run) and the repair loop are commented out, because
+     the split closure and the retry do their work. The later lineage step
+     of S7 is now the split closure.
+   - The pass no longer takes the DAG or the base-conflicting and
+     settled-conflicting chains. The split closure receives them.
+   - The same-user-deploy-id pass of S4 is now at
+     `dag_merger.rs:1776-1810`.
+
+   DR-138 item 19 lists the differences from `dev` that stay.
+
+   **Amendment (DR-138 item 19, ruling of 2026-11-23).** The user ruled
+   that the v6 rule aligns with `dev` everywhere possible for consensus. A
+   round of the pass is now the resolution round of `dev`, with the order K
+   and the ledger in place of the search over rejection options.
+   - S3 rejects each branch that fails the pre-check
+     (`ledger::branch_valid`, `ordered.rs:305-312`). Each other branch is
+     one candidate. S3 no longer runs the availability walk.
+   - S5 keeps a candidate only when the candidate conflicts with no kept
+     candidate and keeps every sign split in range. S5 no longer checks for
+     a folded and plain mix.
+   - The split closure of `dev` decides the walk victims and the untagged
+     writers, as it does for the rule of `dev`. The availability walk
+     (`split_unavailable_resolved_branches`, `dag_merger.rs:303-337`) and
+     the untagged split (`split_untagged_writes_to_folded_channels`,
+     `dag_merger.rs:489-549`) take no pinned set. The sibling closure and
+     the lineage rule skip pinned chains (`dag_merger.rs:370`, `:456`). So
+     the retry can force out a pinned chain. When the split closure removes
+     a settled chain, the settled-rejection check fails the merge
+     (`assert_no_settled_rejection`, `interpreter_util.rs:2621`, called at
+     `:2270`). The check fails the merge of `dev` in the same case.
+   - The witnesses `Unavailable` and `Mixing` are commented out, because no
+     step of the round gives them.
+   - The fast path is unchanged. F11 runs the walk of `dev`
+     (`v6_merge/mod.rs:120-141`), and F12 checks the mix between branches.
 4. **The order K** (`v6_merge/order.rs`). K compares two candidates by these
    keys, in this order:
    - not pinned: a settled candidate comes first (#341)
@@ -14103,6 +14183,18 @@ don't change much of Casper." Two more user decisions of 2026-10-10 apply:
    `fast_path_equals_dev_merge_when_dev_rejects_nothing` calls dev's `merge`
    and fails if the originals drift.
 
+   **Amendment (DR-138, 2026-11-18).** `dev` deleted the guarded channel
+   action, the multi-writer set and the apply guard (`1edec8759`), so
+   compose no longer copies them. `channel_action` in compose copies the
+   number-channel override of `dev`, which calls
+   `calculate_number_channel_merge` (`dag_merger.rs:1651-1665`). Like the
+   merge of `dev`, compose gives the source block of each chain to the
+   order-dependence guard of `compute_merged_state` (`dag_merger.rs:2083`).
+   The dry run of item 7 is commented out (`compose.rs:177-220`). The apply
+   closure is now at `dag_merger.rs:1683-1689` and the reader at
+   `dag_merger.rs:1562-1566`. The base readers of the availability walk
+   are at `dag_merger.rs:1899-1906`.
+
 **Same-signer siblings.** Two same-signer siblings conflict on their cohort's
 cursor cells. The v6 rule keeps one, chosen by K. This defers the other. It is
 not P1's serialization. P1 rejects a second same-signer deployment only when
@@ -14128,6 +14220,12 @@ window.
   changes. In 2 of the 103 generated scenarios in which the fast path
   composed, dev's merge rejected a chain. The drift guard therefore compares
   the two paths only where dev rejects nothing.
+
+**Amendment (DR-138, 2026-11-18).** DR-138 item 19 lists the differences
+from `dev` that stay after the merge of 2026-11-18. In the current 256
+generated scenarios, the fast path composes 120. In 7 of these 120, the
+merge of `dev` rejects a chain, and each of the 7 is the sign-split
+difference above.
 
 **Corrections found during verification.**
 
@@ -14167,6 +14265,45 @@ and the TLA+ model checks it on bounded scenarios.
   the pre-check, to unavailability and to S6.
 - The arrival order of the branches does not change the result
   (`ordered_pass_perm_invariant`).
+
+**Amendment (DR-138, 2026-11-18).** The repair-loop law, L8 and L9 above
+are theorems about the ordered pass before DR-138. `V6MergeOrderedPass.v`
+keeps them under a SUPERSEDED note. Its Section Retry models the rule after
+DR-138: the joint loop (`joint`), one round (`round`) and the retry of
+`dev` (`retry`). The split closure of `dev` is abstract. Four hypotheses
+state what the rule needs from it (`split_kept`, `split_closed`,
+`split_unpinned`, `split_quiet`). The main theorems of the section are:
+
+- `retry_terminates`: the retry ends within one more round than the
+  number of chains of the scope.
+- `retry_valid`: the result has no conflict and no folded mixing. Every
+  balance and every sign split is in range. The result is closed under the
+  lineage and sibling rules of `dev`, and it keeps no forced-out chain. The
+  retry forces out no pinned chain.
+- `round_conflict_losers_kept` and `retry_conflict_losers_kept`: every S5
+  loser lost to candidates that the merge keeps.
+- `retry_pinned_kept_unless_forced` (L8): a pinned candidate loses only to
+  earlier candidates that are all pinned, or as a balance victim when no
+  unpinned candidate can be excluded instead.
+- `retry_ids_exactly_once`: every user deploy id survives at most once.
+- `retry_rejection_has_witness`: every rejection of the last round has a
+  witness that held when the round recorded it.
+- `retry_free_of_base_and_settled`: no kept chain conflicts with the base
+  or with settled content. No unpinned kept chain descends from the block
+  of such a chain, or is a sibling of a forced-out, conflicting or dropped
+  chain.
+- `fast_path_equals_retry` (L5): under P, the first round keeps every
+  candidate, and the retry rejects nothing.
+
+Three proved exhibits show why the old S6 was replaced:
+`nc_no_sibling_closure_keeps_partial_block_effect`,
+`nc_removal_only_repair_strands_conflict_loser` and
+`nc_balance_after_walk_strands_conflict_loser`. The theorem
+`ordered_pass_perm_invariant` holds for any function that runs after
+`sort_by_k`, so it covers one round of the retry, which sorts its
+candidates with `sort_by_k`. No overfill law remains, because `dev` no
+longer rejects a chain for an overfilled cell. L9 has no counterpart in
+Section Retry.
 
 **Casper footprint.** The approved footprint is `interpreter_util.rs`,
 `dag_merger.rs`, `conflict_set_merger.rs` and `costacc/mod.rs`. C1 touches no
@@ -14238,8 +14375,125 @@ other Casper file.
   - `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D
     warnings`, the workspace doctests and the documentation gates pass.
 
-**Cross-refs.** DR-15 (amended), DR-115, DR-116, DR-118, DR-119, P1. Leaf
-`ofp-g9-merge-elimination`.
+**Amendment (DR-138, 2026-11-18).** The verification of the rule after
+DR-138:
+
+- Rocq: Section Retry of `V6MergeOrderedPass.v` adds 24 proofs closed with
+  `Qed` and three proved exhibits. Each new registered theorem prints
+  "Closed under the global context". The proof gate passes in
+  cost-accounting mode: 286 modules and 3342 closed assumption queries.
+- TLA+: `V6MergeSerialization.tla` models the retry, the split closure and
+  the joint balances. The model computes the results in a `Compute` step
+  after `Init`. During initial-state generation, TLC caches a `LET` value
+  only when its expression is constant level, and the results are
+  variable level.
+  - The safe configuration of `MCV6MergeSerialization` adds the invariants
+    ProduceOnlyKept, NoPartialBlockEffect, ConflictLossesJustified,
+    RetryBounded and SplitWalkUntaggedIdle. It no longer checks NoOverfill
+    and OverfillMatchesGuard. It passes with 25,812 distinct states, two
+    for each of 12,906 scenarios.
+  - The gate passes all 24 configurations of the model. Each of the 23
+    controls refutes its named invariant.
+  - Six configurations of `FeeCursorBranchMerge` set
+    `GuardEmptyCells = FALSE`. Its gate passes 7 configurations, with 6
+    expected refutations.
+  - `scripts/check-tlc-source-binding.sh` counts 28 configurations: 24
+    for the v6 merge model and 4 for the cursor model.
+- Rust:
+  - `v6_merge/tests.rs`: all 40 tests pass. In the 256 generated
+    scenarios, the fast path composes 120, and the ordered pass rejects a
+    chain in 135. In 31 scenarios a rejected chain has an unpinned block
+    mate, and in 38 it has an unpinned descendant in another block. The
+    scenario tests compare the v6 rule with the rule of `dev`, and
+    `v6_keeps_a_walk_victim_that_dev_forces` pins difference 4 of DR-138
+    item 19.
+  - The merging specs and the offered API tests pass, including the ported
+    specs of `dev` (`rejected_sibling_chain_spec`,
+    `sibling_chains_order_guard_spec`) and
+    `an_independent_offer_survives_the_rejection_of_its_block_mate`.
+  - The full casper run on the final tree of the merge passes 2401 of
+    2401 tests, the 40 tests of `v6_merge/tests.rs` among them.
+
+**Amendment (DR-138 item 19, ruling of 2026-11-23).** The verification of
+the rule after the ruling:
+
+- Rocq: `V6MergeOrderedPass.v` models the round of the ruling with
+  `walk_cl`, a walk with no mixing check, and dev's split closure with the
+  walk predicate `walk_closed` and the untagged predicate
+  `untagged_closed`.
+  - `retry_valid` also gives `walk_closed` and `untagged_closed` for the
+    kept set, and every forced-out chain is one that the split closure of
+    `dev` removed (`split_removed`).
+  - L8 for the retry (`retry_pinned_kept_unless_forced`) takes the premise
+    `split_spares_pinned` (DR-138 item 19, second observation for `dev`).
+  - C2 (`retry_ids_exactly_once`) takes distinct deploy ids inside a
+    candidate from the walk of the split closure (`walk_closed`).
+  - L5 (`fast_path_equals_retry`) takes F11 (`walk_closed`) and F12
+    (`no_cross_mix`), the predicates of `fast.rs`.
+    `walk_closed_untagged_closed` shows that the untagged split of `dev`
+    then finds nothing. Its hypothesis `walk_rejects_branch_mixing` states
+    the branch-fold rule of the walk of `dev`
+    (`branch_mergeable`, `dag_merger.rs:183-193`).
+    The property test `walk_survivors_mix_no_folded_and_plain_change`
+    checks the hypothesis on the code.
+  - Six new registered theorems print "Closed under the global context":
+    `walk_cl_keeps_all`, `untagged_closed_incl`,
+    `untagged_closed_no_cross_mix`, `walk_closed_untagged_closed` and two
+    negative controls. `nc_round_mixing_check_strands_bystander` shows that
+    a mixing check in the round rejects a chain that `dev` keeps.
+    `nc_branch_level_mixing_check_misses_untagged_writer` shows that F12
+    alone does not give L5.
+  - The proof gate passes in cost-accounting mode with 286 modules and
+    3348 closed assumption queries, six more than before the ruling.
+- TLA+: `V6MergeSerialization.tla` adds the switches RoundWalk,
+  UntaggedSplit and WalkBranchFold and the invariant DevParity, which
+  compares the result with the merge of `dev`.
+  - The safe configuration of `MCV6MergeSerialization` sets RoundWalk and
+    UseMixingCheck to FALSE and UntaggedSplit and WalkBranchFold to TRUE.
+    It checks DevParity in place of SplitWalkUntaggedIdle, which now fails
+    by design. It passes with 25,828 distinct states, two for each of
+    12,914 scenarios.
+  - Three controls are new. RoundWalkUnsafe and MixingCheckUnsafe put the
+    walk or the mixing check back into the round, and each refutes
+    DevParity. WalkIgnoresBranchFoldUnsafe removes the branch-fold rule of
+    the walk and refutes FastEqualsSlow. NoFoldedMixingUnsafe now refutes
+    NoFoldedMixing, because SplitWalkUntaggedIdle is no longer checked.
+  - The gate passes all 27 configurations of the model. Each of the 26
+    controls refutes its named invariant.
+  - `scripts/check-tlc-source-binding.sh` counts 31 configurations: 27 for
+    the v6 merge model and 4 for the cursor model. Its v6 and cursor blocks
+    pass. The script then stops at its uptime block, as it did before the
+    merge, because the merge 1d325b996 removed `formal/tlaplus/uptime/`.
+- Rust:
+  - `v6_merge/tests.rs`: all 50 tests pass, and they pass again in five
+    more runs with new random seeds.
+  - Three new property tests use scenarios in which some chains also add
+    a datum to a number channel that they do not fold. Of 256 such
+    scenarios, a plain write meets a fold in its own branch in 18 (each
+    branch passes the pre-check), meets a fold in another branch in 164,
+    and the v6 rule rejects a writer in 151.
+    - `v6_merge_keeps_no_untagged_write_to_a_folded_channel` checks the
+      untagged predicate of `dev` on the result of the v6 rule.
+    - `walk_survivors_mix_no_folded_and_plain_change` checks the
+      branch-fold rule of the walk of `dev` on each branch that passes the
+      pre-check.
+    - `fast_path_equals_ordered_pass_with_plain_writes` checks L5 on these
+      scenarios.
+  - `v6_forces_a_walk_victim_like_dev` pins the agreement with `dev` in
+    scenario S-E. `folded_mixing_rejects_plain_change` checks that the v6
+    rule rejects the chain that the merge of `dev` rejects, and that the
+    round gives no witness.
+  - In the 256 generated scenarios of the first loop, the fast path
+    composes 120 and the ordered pass rejects a chain in 135, as before the
+    ruling.
+  - The casper suite runs 2,413 tests and skips 17. 2,412 tests pass and
+    one fails: `multi_parent_casper_should_allow_uint256_bonding`, the
+    restored test of `dev` that item 22 makes pass. The supply read refuses
+    the SystemVault balance of that test ("SystemVault balance exceeds the
+    cost settlement range"). The crate has no doc tests.
+
+**Cross-refs.** DR-15 (amended), DR-115, DR-116, DR-118, DR-119, DR-138
+(amends this record), P1. Leaf `ofp-g9-merge-elimination`.
 
 ---
 
@@ -16474,6 +16728,35 @@ approach".
 - Every other row: check whether `dev` fixed the defect. If it did, apply
   items 3 and 4 of the decision.
 
+**Outcome at the `dev` merge of 2026-11-18 (DR-138).** `dev` is `origin/dev`
+at `0380cbbd4`, and the merge base is `9bdef3226`. The merge checked each row
+against the changes of `dev` since the merge base.
+
+| Row | Did `dev` fix the defect? | Outcome |
+|---|---|---|
+| R6 | No. `dev` still removes the data of a join in ascending index order. PR #846 adds a guard in `eval_receive`: a join in which two channels resolve to one name issues no consume (`61a3438a7`, `e6421c086`). | The merge takes the guard (class a) and keeps the descending removal in `ispace_impl.rs` and `replay_rspace.rs`. The RSpace interface still accepts a repeated channel (`joined_consume_with_same_channel_given_twice_followed_by_produce_should_not_error`), and native replay must agree with it. |
+| K1 | No. `dev` did not change `secp256k1_eth.rs`. | The fix stays. |
+| H16 | No. The page-confinement fix of `dev` (`5be725254`) changes `get_deploy_data`. | The merge applies that change inside the scoped read guard of the branch, so the guard drops before `produce().await`. |
+| W13 | No. `dev` did not change `check-formal-gate.sh`. | The fix stays. |
+| W12 | No. `dev` removed one path from the file list of `check-source-line-refs.sh`, apart from the fixed line. | The fix stays. |
+| R17 | Yes. `dev` fixed the exporter in `6418da355`, which the branch took on 2026-10-17 (`039c787fa`). `0c9714daa` checks the leaf kind and the last path of a state chunk, and decodes radix nodes without panics. | The merge takes `0c9714daa`, and the importer is the file of `dev`. The final-page fix of `c7ac9e549` in `rspace_exporter.rs` is a separate fix of the branch, and it stays. |
+| R12 | No. `dev` did not change `merger/state_change.rs`. | The fix stays. |
+| H22 | No. The `decode_rnd` of `dev` still panics on a malformed datum. `dev` removed the overfill guard from the same file (`1edec8759`). | The merge takes the removal, and it keeps the H22 fix and the merged `cost_authority`. Each datum decodes once, a malformed datum returns `MergeError`, and the numeric merge requires one distinct datum or two distinct random states. |
+| H12 | No. `dev` did not change `accounting/costs.rs`. | The fix stays. |
+| H34 | No. `dev` did not change `non_deterministic_processes_spec.rs`. | The fix stays. |
+
+**New carried fix at the `dev` merge of 2026-11-18 (DR-138).** Item 6 of the
+decision applies: the merge found the defect, and cost accounting needs the
+fix.
+
+| Row | Defect on `dev` | Fix on this branch | Needed by cost accounting | Overlap with `dev` |
+|---|---|---|---|---|
+| RC1 | The populate step of the rejected-deploy buffer suppresses the custody of a rejected deploy when another visible block carries the same identity (`rejected_sig_has_visible_non_source_win`). For a record that is not flagged duplicate, no such copy took effect, because the freshness dedup of the merge dropped it. The owner of the carrier then does not buffer the deploy, no lane takes an in-scope identity that no buffer holds, and the deploy is lost. `dev` fixed the defect in `c72818024` (2026-08-16), and its merges of 2026-08-19 and 2026-08-20 lost the fix. | Suppress custody only for a deploy that won in the floor, as `c72818024` does (`interpreter_util.rs`). The visible-win check is test-only. | Yes. Under the identity seed of offered deploys (DR-71), the port of the `dev` test `deploys_sharing_a_seed_rejected_by_one_merge_still_land_once` is one deploy that two validators carry, and that deploy never lands without the fix. Recovery of offered deploys is part of cost accounting (DR-69, DR-116). | None. The fix restores the condition of `c72818024`. |
+
+The report to `dev` names the merges that lost `c72818024`: `ae70b8ae6`
+(pull request 298) and the merges of `dev` into four feature branches on
+2026-08-19 and 2026-08-20.
+
 **Cross-refs.** DR-2, DR-129. The report to `dev` and the audit are local
 artifacts and are not in the repository.
 
@@ -18072,3 +18355,1093 @@ working tree applied (DR-134, findings).
 `def:sugar-lollipop`, `def:funding-slot`, `rem:signed-subst`,
 `ex:cross-party`. DR-28, DR-41, DR-64, DR-65, DR-68, DR-101, DR-114, DR-124,
 DR-129, DR-131, DR-132, DR-134.
+
+## DR-138 — The `dev` merge of 2026-11-18 takes `dev` and keeps what cost accounting needs
+
+**Status.** Decided by the user on 2026-11-18 for epic
+`cost-dev-merge-20261118`, with the approval of the merge plan (decisions D1
+to D6 and resolutions P-WIRE to P-ATTR). The user asked to merge `dev`
+"carefully and semantically ... so nothing is lost from the cost-accounting
+feature branch except bugs that might be fixed on `dev`". The standing rule
+of the user of 2026-10-17 applies: "The cost-accounting feature branch should
+be dev amended for cost-accounted rho calculus. Other than the
+cost-accounting specific changes, it should be dev!" The merge decided the
+items that the plan does not name from the records, under these rules.
+
+**Terms.**
+
+- *`dev`*: `origin/dev` at `0380cbbd4`, the head of the sync pull request
+  #1068 into `ca-canary`. It has 1,013 commits (565 without merges) after the
+  merge base.
+- *Merge base*: `9bdef3226`, the previous `dev` merge.
+- *Merit class* of a `dev` change in a conflict:
+  - (a) a fix of shared logic: the merge takes the fix of `dev`, then checks
+    what cost accounting needs;
+  - (b) a better approach: the merge adopts it;
+  - (c) an earlier or partial version of branch work: the merge keeps the
+    branch version;
+  - (d) legacy charging: it stays deleted (DR-134).
+- *Code note*: a comment at each changed site that starts with "Changed by",
+  "Added by" or "Unchanged by the dev merge of 2026-11-18 (DR-138, ...)". The
+  replaced code stays below the note as a comment. The tag after `DR-138`
+  names the item of this record.
+- *Offered deploy*: a protocol-6 deploy with an offered-funded authorization
+  (DR-116). The branch admits only offered deploys (DR-134).
+
+**Context.**
+
+- The merge touched 235 paths that both sides changed: 100 content
+  conflicts, 10 modify/delete conflicts, 118 clean merges, and 7 files that a
+  cherry-pick (`fa39e8d11`) made identical.
+- Some `dev` changes conflict with the branch in meaning but not in text.
+  Examples are a protobuf field number that the two sides use for different
+  fields, the arguments of the vault method `_deposit`, and the removal of a
+  function that the v6 merge rule calls.
+- The branch stays `dev` everywhere that cost accounting does not need a
+  difference (DR-129).
+
+**Decision.** The merge resolves each conflict at the marker level by merit
+class. The items below are the decisions that the merit class alone does not
+settle.
+
+1. *Wire numbers (P-WIRE).* `DeployDataProto` takes the numbers of `dev`.
+   The multi-signature fields of the branch move to numbers that neither
+   `dev` nor `ca-canary` uses.
+
+   | Field | Branch before the merge | After the merge |
+   |---|---|---|
+   | `phloPrice` | `int64` = 7 | `bytes` = 15, the 32-byte big-endian `TokenAmount` of `dev` |
+   | `parameters` | 22 | 14 |
+   | `cosigners` | 14 | 23 |
+   | `cosigner_threshold` | 16 | 24 |
+   | `sig_algebra` | 17 | 25 |
+   | reserved | 15, `"primary_phlo_share"` | 7, 22, `"primary_phlo_share"` |
+
+   Fields 16 and 17 stay free, because Greg's `requiredCosigners` and
+   `cosignatures` use them on `ca-canary`. The wire changes once, not twice.
+
+2. *Price type (P-PRICE).* `DeployData.phlo_price` is the `TokenAmount` of
+   `dev`. One conversion, `offered_phlo_price`, maps a price into the offered
+   range $`[0, 2^{63}-1]`$ and fails closed above it. The deploy runtime, the
+   block validator and the offered API use it. The settlement arithmetic and
+   the 8-byte price in `NativeCostEvidence` do not change, because the price
+   is part of the verified settlement and of the committed evidence format.
+   The minimum price of a shard is the `TokenAmount` of `dev`. A legacy
+   deploy must also pass `validate_amounts` of `dev`. The decode of an
+   offered deploy bounds its limit and its price, so it passes that check by
+   construction. The genesis resource policy reads the minimum price from
+   the consensus parameters of `dev`, which are now a struct, and converts
+   it once with `offered_phlo_price`. The policy check of a genesis ceremony
+   takes the bonds, the bond limits and the minimum price as `TokenAmount`.
+   The direct-wallet policy snapshot converts the minimum price to `u64` and
+   keeps its two errors: a price out of range is an invalid chain context,
+   and a different price is a minimum mismatch.
+
+   **Amendment (item 22, ruling of 2026-11-23).** The settlement now holds
+   prices and amounts in the uint256 range of `dev`. Two parts of this item
+   are superseded: the one conversion that accepts $`[0, 2^{63}-1]`$, and
+   the unchanged settlement arithmetic with the 8-byte evidence price.
+   `DeployData.phlo_price` stays the `TokenAmount` of `dev`.
+   `offered_phlo_price` is removed (commented out), and the offered price
+   is a `U256`. `NativeCostEvidence` v3 stores a 32-byte
+   price. The genesis resource policy and the policy snapshot read the
+   minimum price as a `U256`, so every `TokenAmount` minimum is valid. The
+   only error of the snapshot for the minimum price is now the minimum
+   mismatch.
+
+3. *Lambda terms (P-EAPP).* The evaluation of a lambda application (`EApp`)
+   stays as `dev` has it. Work between COMMs is not metered (DR-131), so the
+   branch neither blocks nor charges it. The walkers of the branch handle the
+   new expressions (`ELambda`, `EApp`, `EPi`) and the new connectives with
+   explicit arms, without a `_ =>` fallback:
+   - the static estimate (`estimate.rs`) gives them no evaluated operands and
+     no class, because rule X4 lists the allowed forms and they are not in
+     the list;
+   - rule X8 does not apply, because the result of `EApp` is a value that the
+     reducer does not run as a process; rule X3 applies;
+   - the fixed-point connective holds its scale as a process, so the walk
+     visits the scale;
+   - `has_locally_free` reads them as `HasLocallyFree` of `dev` does.
+
+4. *Seal firing limit (P-LIMIT).* The parser pin `ad15ad2` carries Greg's
+   declared per-firing limit `; n` (Decision 127). This node does not enforce
+   firing limits yet. The normalizer refuses a declared limit with the new
+   error `DeclaredFiringLimitUnsupported`, because a node that ignores the
+   limit breaks the declared bound. Row R5 of the `ca-canary` overlap
+   inventory replaces this refusal.
+
+5. *Name seeds (P-SEED).* The one-deploy-per-seed rule of `dev` (PR #1025)
+   checks the seed that a deploy uses:
+   - an offered deploy uses its identity seed: the domain
+     `f1r3node:user-deploy-unforgeable:v6` followed by its identity (DR-71);
+   - a system deploy or a legacy deploy uses the `name_seed` of `dev`.
+
+   The two kinds of seed cannot collide. The first byte of an identity seed,
+   `f` (0x66), has the invalid protobuf wire type 6, and every `name_seed`
+   starts with a valid tag. The block store answers seed questions from the
+   cached deploy identities, and the identity of an offered deploy is its
+   deploy id. The block validator (`deploy_seed_reuse`) keys the seeds of a
+   block with `ProcessedUserDeploy::name_seed` and identifies each deploy
+   with `identity_bytes`, so it compares the same seed and identity that the
+   block store indexes. The merge computes the seeds of the scope deploys off the async
+   workers, as `dev` does, and passes them to the merger. A `dev` hunk that
+   changes test timestamps to `timestamp * 1_000 + index` applied by mistake
+   inside the branch's `create_offered_deploys`; the merge restores the
+   timestamp there.
+
+6. *Vault deposits (P-VAULT).* `SystemVault.rho` takes the
+   `_transferTemplate` and the three-argument `_deposit(amount, srcPurse,
+   retCh)` of `dev` (`d452df792`), which deposit without a temporary purse.
+   `depositTransferBatch` calls `_deposit(amount, *reservedPurse,
+   *depositCh)` without a split purse. Without this change the send of the
+   batch never matches, and settlement waits forever. The branch keeps
+   `_depositTemplate`, which `dev` deleted with its last `dev` caller,
+   because `_costDeposit` deposits a split purse through it. The `new` order
+   stays, and `_transferTemplate` stays the tenth name. A transfer stores
+   fewer bytes, so cost pins can change. The tests check conservation, not
+   exact bytes.
+
+7. *Deploy API (P-API).* The offered API behaves as the deploy API of `dev`:
+   - prices and amounts show as decimal strings;
+   - `deploy_offered` applies the checks of `dev` with the error types of
+     `dev`: a validator that is not bonded, an expired window, a height
+     beyond the admission horizon, and the next block number, where `dev`
+     fixed an off-by-one error (class a);
+   - an expiration timestamp in the past fails as `deploy_expired`
+     (`461cea01e`). The offered decode at the ingress
+     (`decode_offered_submission` in `block_api.rs`) refused such an offer
+     first, as `illegal_argument`, so the check of `dev` never ran. The tests
+     `offered_ingress_leaves_a_past_expiration_to_the_deploy_expired_check`
+     and `an_offer_past_its_expiration_fails_as_deploy_expired` failed on the
+     merge with "Offered-funded deploy has expired." (the counterexample).
+     The decode lost its own expiry check, and both tests pass. Its other
+     checks moved to `DeployEnvelope::decode_offered_submission` (item 18);
+   - the gRPC and HTTP submissions go through the request limiter of `dev`
+     in `submit_deploy`, which sends an offered authorization to the offered
+     admission, as `do_deploy` did (DR-134).
+
+   **Amendment (item 22, ruling of 2026-11-23).** The two offered reports
+   show their amounts as decimal strings too. `OfferedPurseReport.postBalance`
+   is string field 5, and `OfferedSettlementReport.phloPrice` is string
+   field 10. The old `uint64` fields 4 and 5 are reserved.
+
+8. *Deploy pool bound (P-POOL).* The pool limits of `dev`
+   (`DeployPoolLimits`: 512 records and 16 MiB, PR #1025) also bound the
+   offered envelopes:
+   - the pool check and the insert use one encoding of the envelope
+     (`PreparedEnvelope`), as `PreparedDeploy` of `dev` does;
+   - the check holds the pool totals across the insert, so concurrent
+     submissions fill the last slot once;
+   - the totals count the envelope rows once for each opened store, a
+     deletion releases the charge of its row, and a read reports the totals
+     without a scan;
+   - the block admission refuses an envelope as the pool of `dev` refuses a
+     deploy (`PoolRefusal`, HTTP 413 `deploy_too_large`).
+
+9. *Scope-trapped collection (P-GC).* The classifier `is_scope_trapped` did
+   not read the cost forms. A binder named only in a cost signature, a
+   token-stack cell, or the signature of a signed bind counted as trapped.
+   But the runtime stores each substituted signature with a datum or a
+   continuation, so the opt-in sweep (`F1R3FLY_SCOPE_TRAPPED_GC=1`) could
+   delete rows that a process can still reach. The fix followed the model:
+   - Rocq `ScopeTrapped.v` §15 models the cost forms and proves the old
+     classifier unsafe (`pre_fix_capstone_fails`); `check_par_spec` proves
+     the corrected classifier equal to the specification;
+   - TLA+ `ScopeTrappedGC.tla` adds the cost forms, the action `Unfold` and
+     the knob `H1_SeesCostForms`; the new control
+     `MC_ScopeTrappedGC_cost_form_pre_fix` violates
+     `Inv_N_NeverInParkedData`, as predicted;
+   - the Rust classifier refuses a binder in a signature
+     (`signature_mentions`), walks a signed body (`check_signed_term`), and
+     refuses a channel that holds a cost form (seam S4);
+   - proptests bind the Rust walk and the `locally_free` cache to the Rocq
+     functions (`garbage/model_tests.rs`).
+
+10. *Soak action (P-SOAK).* `.github/actions/soak-segment/action.yml` is the
+    file of `dev` byte for byte. The merge removes 8 lines of the branch,
+    the inputs `qualification` and `preflight_result`. No workflow passed
+    them and no script read them. A kept or commented copy changes the hash
+    of a soak-cleanup source, and the required Soak Harness Tests check then
+    fails until an allowed signer signs the evidence again.
+
+11. *System replies to a peek.* `dev` sends system replies through the
+    produce of the reducer (PR #856, class a). The branch registers an
+    introduction authority with each produce. After the merge, a peek
+    restore registered the resolved seal, but the reply registered the
+    fallback authority, so four tests of `system_reply_peek_spec` failed
+    with `EventIdentityConflict`. The new helper
+    `seal_introduction_authority` resolves the seal once for the two paths.
+    `dev` also removed the execution space from the process context
+    (`a0b9aa6b7`), because the reducer owns it. The grant-issue journal of
+    the branch (`offered_grants.rs`) is not a reply: it records a request on
+    a channel that no process reads. It keeps its raw produce, on the same
+    space, which it now reaches through the reducer.
+
+12. *Restore path.*
+    - `dev` removed the mergeable-entry exchange (`a6f7fedd8`) and changed
+      the floor-cache restore to page by height and to check the chain
+      identity. The merge takes `request_floor_cache` of `dev`: pages of
+      1,024 heights, 30 attempts, and a refusal of a wrong hash.
+    - The branch inserts the approved block after the genesis exchange
+      (`request_genesis_before_inserting`). The insert gives the slots of
+      newly bonded validators the genesis hash, and a truncated node learns
+      that hash only from the bootstrap. The earlier insert of `dev` in
+      `handle_approved_block` is commented out.
+    - The horizon requester takes the bound of `dev`
+      (`MAX_IN_FLIGHT_REQUESTS = 4`, `get_next_bounded`) and drops the
+      `max_in_flight` field of the branch (`c7ac9e549`), which solved the
+      same problem.
+    - The block replay after a restore is now the only path that fills the
+      mergeable cache. The restore tests store a transferred entry with the
+      helper `put_transferred_entry`, because the exchange messages that
+      they used are gone.
+    - The LFS block requester of `dev` checks the hash and the signature of
+      each block that is not the genesis (`historical_block`, `ed522c3c7`).
+      The offered restore tests built their anchor blocks with a hash and
+      no signature, so the requester ignored the anchor until the test
+      deadline. The tests now sign their blocks with the key of the test
+      validator.
+
+13. *Slashing.* `dev` removed the re-issue of merge-rejected slashes and the
+    lagging-view guard (`fd344a87c`). The merge accepts the removal, so the
+    merge result is a 3-tuple. `slash_recovery_spec.rs` is the file of `dev`
+    with the offered adaptations of the branch. The two tests of the removed
+    machinery, `e1c_re_issues_merge_rejected_slash` and
+    `rejected_slash_recovery_keeps_empty_proposer_alive`, go with it. The
+    new slashing report test of `dev` reports through the Casper state,
+    because its block carries offered deploys (DR-70). The slash of `dev`
+    carries its equivocation evidence (`7592c2e14`), and validation builds
+    the invalid-blocks map from the evidence in the block. The report of an
+    offered block builds the map in the same way, as the report of `dev`
+    does, so it no longer reads the DAG.
+
+    *Twin verdicts (P-TWIN).* `dev` judges the contents of a stored
+    equivocation (`judge_twin`). It remembers an `Invalid` verdict and gives
+    a block that cites the invalid twin `InvalidParents` or
+    `InvalidJustifications`. It defers every other error, a
+    `BlockException` included, and remembers nothing. The offered replay
+    reported a post-state that differs from the block's as an untyped error,
+    so validation returned a `BlockException` (DR-134 pinned it in
+    `integration_t_invalid_transaction.rs`), and the twin judgement of `dev`
+    failed for offered blocks. The mismatch is now the typed replay failure
+    `OfferedPostStateMismatch`, and `handle_errors` judges it
+    `InvalidTransaction`, as `dev` judges a computed post-state that
+    differs from the block's. The offered replay still compares the
+    post-states before it saves the mergeable entry, so a mismatch
+    publishes no mergeable evidence (CA-P-198). A replay that returns `Ok`
+    still leaves the entry of its post-state persisted, as the replay
+    contract of `dev` requires; returning the computed root, as the replay
+    of `dev` does, would break one of these two rules. The restore and the
+    mergeable recompute still fail on the mismatch. The test of `dev`
+    returns to its `InvalidTransaction` assertion. The other contradictions
+    that the offered replay reports through `invalid` stay untyped (side
+    note for a later audit).
+
+14. *Legacy charging (class d).*
+    - The merge deletes `pre_charge_deploy.rs`, `refund_deploy.rs` and
+      `charging_rspace.rs` again (DR-134). The version of `dev` stays
+      readable with `git show 0380cbbd4:<path>`.
+    - Tests that play body-only deploys through `casper.deploy` stay
+      disabled: `uint256_fees_transfers_and_rewards_survive_peer_replay`,
+      the helper `seed_twin` with its five `direct_deploy_*` tests, and the
+      disabled test in `runtime_manager_test.rs`. The note at each test says
+      how its property holds for an offered deploy.
+    - `large_stakes_survive_proposal_peer_replay_and_metadata` checks
+      protocol version 6, the version of an offered genesis.
+
+15. *Stores.* The `InMemoryKeyValueStore` of the branch is now the
+    `MemoryKeyValueStore` of `dev`. The `AtomicStoreGroup` transaction of
+    `dev` backs `strict_atomic_mutate`. Stores in different environments
+    fail closed with `AtomicityUnavailable`. `sparse_transaction.rs` has no
+    production user, so its module declaration is commented out, and the
+    loom test still compiles the file. The `KeyValueStore` trait is the
+    union of `with_value`, `visit_entries` and `strict_atomic_mutate` of the
+    branch and `scan_page` of `dev`.
+
+16. *Block creation.* The retry arm of `dev` for an unexecutable deploy also
+    takes an offered envelope. It quarantines the envelope by its deploy id
+    (`quarantine_offered_candidate`). The block header of `dev` carries the
+    chain identity, so `package_block_envelopes` takes it as the
+    `package_block` of `dev` does. The deploy window moved to `models`
+    (`4241bab3c`).
+
+    In `dev`, the retry gate and the lease heights of the proposer start the
+    disposition walk where validation starts it (`retry_walk_start`,
+    `57e733fe8`). The offered retry stage (DR-116 gap G6) still started the
+    walk at the tip window, so a retry older than the tip window never
+    reached its rejection record. The gate deferred the retry with the basis
+    `no-disposition`, and the owner did not re-propose it (the floor-lag
+    test of `retry_gate_spec.rs`). The offered stage now computes one walk
+    start over its live envelopes, as `dev` computes one over its buffered
+    deploys. It passes that start to the gate and to the lease heights.
+
+17. *Tests and CI.*
+    - `dev` derives `Default` for the test `GenesisBuilder` (`cdf339acc`). A
+      derived default builds a genesis without the offered-funded policy, so
+      `Default` is `new`, the offered-funded v6 builder.
+    - `ci.yml` is the file of `dev`, with `rho-pure-eval` added to the test
+      matrix.
+    - `node/Dockerfile` copies `formal/loom/cost_accounting/` before
+      `cargo fetch`. The branch added the loom models to the workspace on
+      2026-06-19 (`09535ded2`) without this copy, so `cargo fetch --locked`
+      of the image build cannot load the member manifest, and the check
+      `check-dockerfile-workspace.sh` of the static checks fails on the
+      branch before the merge.
+    - `Cargo.lock` keeps each entry of `dev` that the branch did not
+      change. A three-way check of the entries found one lost resolution:
+      `tempfile 3.27.0` used `getrandom 0.3.4`, where `dev` resolves
+      `getrandom 0.4.3`. The requirement of `tempfile` (`>=0.3.0, <0.5`)
+      admits both, but the soak cleanup evidence binds the lock closure of
+      `casper-soak`, so the merge takes the resolution of `dev`.
+      `fuzz/Cargo.lock` follows its manifests. On the branch it was stale:
+      its `rholang` entry named `dashmap` and lacked `arc-swap` and `imbl`,
+      so `cargo metadata --locked` failed for `fuzz/` before the merge.
+    - The tests of `dev` that build blocks, reports and wire deploys by
+      hand use the types of the branch: a block body holds
+      `ProcessedUserDeploy`, a deploy report without an offered deploy
+      sets `offered` to none, `ListParWithRandom` fills its cost fields with
+      the defaults, and a wire price is the 32-byte `TokenAmount` of `dev`.
+    - The branch assertions in `cost_accounting_perf_spec.rs` and
+      `precharge_report_shape_spec.rs` stay.
+    - A new `dev` test message in `signed.rs` (`NonCloneData`) gives the
+      v6.1 envelope intent that the `ToMessage` trait of the branch asks
+      for, as the other test messages do.
+    - The new tests of `dev` run on offered deploys and on a protocol-6
+      genesis (DR-134, DR-66). Where P-SEED changes a scenario, the port
+      keeps each assertion of `dev` that still holds, and a code note
+      records each change:
+      - a pair of `dev` deploys that share a seed is one offered deploy,
+        because only the same offered deploy shares its identity seed
+        (`same_sender_transfer_spec.rs`). The checks count the inclusions
+        of that deploy;
+      - in `dev`, a twin fails the checkpoint on its own and is
+        quarantined. On the branch the twin is the same deploy. The
+        already-applied filter of the block creator, which `dev` and the
+        branch share, drops it before the checkpoint and keeps it pending;
+      - the two seed-twin merge specs give one offered deploy the seed of
+        another in the merge input, so the merger sees the collision that
+        `dev` constructs (`rejected_sibling_chain_spec.rs`);
+      - each role signs with its own funded key, and the cost cursors of
+        the keys fall in creation buckets that no other role uses
+        (DR-119, DR-120).
+    - The offered genesis of the tests funds each vault with at least
+      `OFFERED_TEST_VAULT_BALANCE`, and a test can set a higher balance
+      (`GenesisBuilder::apply_offered_v6`). Before, the builder set each
+      funded vault to exactly that balance, so it replaced a higher balance
+      that a test sets without a sign. The uint256 bonding test of `dev`
+      (`ddf2e6401`) sets a vault of $`2^{128}`$ times the default balance.
+      After its port (item 22), no active test sets a vault above the
+      offered balance, so no genesis of the tests changes.
+      **Amendment (item 22, ruling of 2026-11-23).** After the widening,
+      the bonding test takes the magnitudes of `dev` again, so its genesis
+      sets that vault above the offered balance.
+    - The issuance test of `dev` (`vault_issuance_test.rs`) computes its
+      second balance so that the allocation reaches $`2^{256}-1`$. The
+      port applies the offered funding to the parameters before that
+      computation, because the offered genesis funds the default vaults.
+    - The large-stake test of `dev` (`aa01cd7ec`) sets 18 decimals for the
+      token. The offered test schedule has decimal scale 8, and genesis
+      refuses a policy whose scale differs from the scale of the token
+      (`PhloGenesisPolicy::validate_context`). Only the token metadata
+      contract reads the decimals, and no assertion of the test reads
+      them, so the port keeps the default scale.
+    - The API expiry test of the pool bound (item 8) adds one block before
+      it names the block `next - 2`, because an offer cannot name a
+      negative valid-after block.
+    - `dev` validates each state chunk before the import (`00a0814b5`), in
+      the default `HorizonRequesterOps::validate_horizon_chunk`. The test
+      double `RespondingOps` of the branch sends a placeholder history
+      item, which that validation refuses, so the stream asked for each
+      path again until the test timed out. The double now accepts each
+      chunk, as the `MockOps` of `dev` does.
+    - The uint256 bonding test of `dev` bonds 1000 instead of
+      $`1000 \cdot 2^{128}`$, and the vault of the bonding validator keeps
+      the offered funding (item 22). **Amendment (item 22, ruling of
+      2026-11-23).** After the widening, the test bonds
+      $`1000 \cdot 2^{128}`$ from a vault of $`2^{128}`$ times the default
+      balance, as `dev` does. Before the widening, it failed: it is the
+      counterexample of item 22.
+
+18. *Deploy queue.* `dev` adds the per-validator deploy queue
+    (`deploy-queue`, `9ef7ee32c`, `039ef77cd`, `8bdfbc87f`). The queue
+    forwards the node's gRPC methods. The branch marks
+    `previewPrivateNames` deprecated, because protocol 6 answers it with an
+    error, so the forward allows the deprecation and the client gets the
+    answer of the node. The queue of `dev` decodes a deploy with
+    `DeployData::from_proto`, which refuses a cost-accounted authorization,
+    and it releases body-only deploys, which the node refuses (DR-134). The
+    user ruled on 2026-11-23: "For (1.), port it now in a forward-thinking
+    manner for what you know will need to change." So the queue carries
+    offered deploys:
+    - The queue decodes a submission with
+      `DeployEnvelope::decode_offered_submission`, which the offered ingress
+      of the node also uses, so the two decodes cannot drift. The request
+      type `OfferedDeployRequest` moved from the web API of the node to
+      `models::rust::deploy_request`, next to `DeployRequest`, which `dev`
+      moved there for the queue.
+    - A queued deploy (`QueuedDeploy`) is keyed by its deploy ID: the
+      envelope identity that the node reports in its deploy answer, its
+      block and verdict events and its status. Its deployer is its primary
+      signer. The queue stores the canonical encoding of the offer and
+      releases it unchanged on `POST /api/deploy/offered`.
+    - The queue serves `POST /api/deploy/offered` and
+      `POST /api/v1/deploy/offered`. Its gRPC `doDeploy` sends an offered
+      authorization to the offered decode, as `submit_deploy` of the node
+      does. A body-only deploy that verifies gets the refusal of the node,
+      `new deploys require offered-funded cost accounting`.
+    - The minimum price check compares the offered price with the
+      `TokenAmount` minimum of `dev` and answers with the offered message of
+      the node.
+    - The store format is 2. The store refuses a directory of the queue of
+      `dev` (format 1, body-only deploys keyed by signature) by name.
+    - For what will change: the price is a `TokenAmount` in the queue, so
+      item 22 changes only its conversion. **Amendment (item 22, ruling of
+      2026-11-23).** The queue keeps the `TokenAmount` price of `dev`, and
+      the U256 price of an offer converts into it with no loss
+      (`words_match_the_token_amount_encoding` checks both directions on
+      each 32-byte word). The store format stays 2. `QueuedDeploy::phlo_limit` is
+      ready for the `maxPhloLimit` check of `ca-canary`, and the deployer and
+      the deploy ID come from one place for the cosignatures of `ca-canary`
+      (Phase 3, rows R1 and R8).
+
+    Tests: the 67 tests of `deploy-queue` pass. The new tests are
+    `an_offer_is_keyed_by_its_deploy_id_and_released_unchanged`,
+    `a_body_only_deploy_is_refused_as_the_node_refuses_it`,
+    `an_offer_below_the_minimum_price_is_refused_as_the_node_refuses_it`,
+    `a_body_only_deploy_gets_the_nodes_refusal` and
+    `a_store_of_format_1_is_refused_by_name`. In `models`,
+    `an_offered_request_decodes_only_its_canonical_encoding`.
+
+19. *The v6 merge rule (OVERFILL, M-SIB).* `dev` changed its merger in two
+    ways. The v6 rule of DR-120 copied the first and bypassed the second.
+
+    - *Terms.*
+      - *Block mate*: a chain from the same block as another chain.
+      - *Unfolded channel*: a channel that the number-channel override of
+        compose does not fold. A plain datum or a continuation lives on it.
+      - *Sibling closure*: the `dev` rule that rejects the block mates of
+        a rejected chain when they share an unfolded channel with it.
+      - *Retry*: the `dev` loop `resolve_conflicts_with_unavailable_retry`
+        (`dag_merger.rs:706-747`). It runs one resolution round, gives the
+        result to the split closure (`dag_merger.rs:1892-1918`), and forces
+        out each chain that the split returns. It stops when the split
+        returns nothing. A chain that lost only to a forced chain is then
+        decided again in the next round.
+      - *Split closure*: the four `dev` steps after each round: the
+        availability walk, the untagged split, the sibling closure and the
+        stale-diff lineage rule.
+    - *OVERFILL.* `dev` deleted the datum-shape guard, the multi-writer set
+      and the apply guard (`1edec8759`). `dev` now keeps two produce-only
+      writers of one cell (test at `dag_merger.rs:2483-2510`). The v6
+      compose copied those parts (DR-120 item 8), and the fast path (F12)
+      and the ordered pass (S6.3) ran an overfill dry run. After the merge:
+      - `channel_action` in compose copies the number-channel override of
+        `dev`, which calls
+        `calculate_number_channel_merge` (`dag_merger.rs:1651-1665`). Like
+        the merge of `dev`, compose gives the source block of each chain to
+        the order-dependence guard of `compute_merged_state` (`dag_merger.rs:2083`);
+      - the overfill dry run of F12, the step S6.3 and the witness
+        `Overfill` are commented out;
+      - six configurations of the TLA+ model `FeeCursorBranchMerge` set
+        `GuardEmptyCells = FALSE`. The creation lock per bucket of DR-119
+        protects the first use of a cursor cell, so the model does not need
+        the guard.
+    - *M-SIB.* `dev` added the sibling closure (`3dc5f3686`, which its
+      message calls a hard fork) and the retry (`ba68292de`, `258aab9d8`,
+      `4e06ac2ad`). The v6 arm called the ordered pass directly, so it had
+      neither. After the merge:
+      - the `OfferedV6` arm runs the retry and the split closure of `dev`
+        without change. The ordered pass is the resolution round
+        (`dag_merger.rs:1956-1972`);
+      - S5 and the final balance check (S6.4) run as one joint loop. When a
+        balance fails, the loop excludes one candidate for the current
+        round only and walks again. The victim is the candidate that the old
+        repair loop chose (`balance_victim`). This follows the balance fold
+        of `dev`, which runs once for each rejection option
+        (`get_merged_result_rejection`, `conflict_set_merger.rs:1279-1340`):
+        a balance victim does not strand a chain that lost only to it;
+      - the lineage closure (S6.1), the conflict re-check (S6.2) and the
+        repair loop are commented out, because the split closure and the
+        retry do their work;
+      - the pass no longer takes the DAG or the base-conflicting and
+        settled-conflicting chains. The seed vectors of `dev` give them to
+        the split closure.
+    - *Differences from `dev` that stay.* Items 1 to 3 and items 5 to 7
+      come from DR-120. Item 4 is new. The ruling of 2026-11-23 removed
+      items 2, 4 and 7 (*Ruling of 2026-11-23* below). Items 1, 3, 5 and 6
+      stay.
+      1. The ordered walk in K replaces the search over rejection options.
+      2. Removed by the ruling of 2026-11-23. Before the ruling, each round
+         ran the availability walk before the resolution.
+      3. A balance victim is the last whole candidate in K, not the victim
+         of the `compare_branches` fold.
+      4. Removed by the ruling of 2026-11-23. Before the ruling, the walk
+         and mixing victims of a round were decided again in the next
+         round, and `dev` forces them out for good. In scenario S-E, a
+         chain that the walk rejected in round 1 was kept in round 2, where
+         `dev` rejects it. The test `v6_forces_a_walk_victim_like_dev`
+         (before the ruling, `v6_keeps_a_walk_victim_that_dev_forces`) now
+         pins the agreement with `dev`.
+      5. The pass rejects a branch that fails the pre-check
+         (`InvalidBranch`). The merge of `dev` fails on such a branch.
+      6. The ledger reads the sign splits of the whole set (DR-120,
+         "Differences from dev's resolver").
+      7. Removed by the ruling of 2026-11-23. Before the ruling, on a
+         folded and plain mix, the candidate that was later in K lost. It
+         could be the folding side or a pinned candidate. `dev` rejects the
+         untagged writer and the chains that depend on it, and the v6 rule
+         now does the same.
+    - *Ruling of 2026-11-23.* The user ruled: "it is almost always best to
+      align with `dev` except where it has bugs; align with `dev`
+      everywhere possible for consensus". The ruling decides the open
+      question of item 4. A round of the pass is now the resolution round
+      of `dev` with the order K and the ledger (DR-120 item 3, amendment of
+      the ruling):
+      - S3 runs only the pre-check, so each valid branch is one candidate.
+      - S5 has no mixing check.
+      - The split closure of `dev` decides the walk victims and the
+        untagged writers.
+
+      Design choice: the ruling keeps the steps of the round that have no
+      counterpart in `dev` (the order K, the ledger and the joint balances)
+      and removes the two steps that duplicate a rule of the split closure
+      (the walk in S3 and the mixing check in S5). With these two steps,
+      the result was different from the result of `dev` in two ways:
+      - The mixing check rejected a whole candidate, so it also rejected a
+        chain of that candidate that `dev` keeps (Rocq
+        `nc_round_mixing_check_strands_bystander`, TLA+ control
+        MixingCheckUnsafe).
+      - A walk victim of one round was decided again in the next round,
+        where `dev` forces it out (item 4, TLA+ control RoundWalkUnsafe).
+    - *Correction found during verification.* A review hypothesis said that
+      F12 misses a plain change on a channel that another chain of the same
+      branch folds, so that the fast path keeps a chain that the untagged
+      split of `dev` removes. The hypothesis is false. The walk of `dev`
+      rejects such a chain (`dag_merger.rs:183-193`), because the mergeable
+      channels of a branch are the union of the folded channels of all its
+      chains (`branch_mergeable_channels`, `dag_merger.rs:93-133`). F11
+      runs the same walk (`v6_merge/mod.rs:120-141`). The walk of the TLA+
+      model did not have this rule, and the model now has it
+      (WalkBranchFold). The control WalkIgnoresBranchFoldUnsafe removes the
+      rule and refutes FastEqualsSlow. The code of the fast path is
+      unchanged. The test
+      `fast_path_declines_an_untagged_writer_in_its_folder_branch_like_dev`
+      pins the behavior.
+    - *Sibling predicate.* The v6 rule uses the sibling predicate of `dev`
+      without change. Each diff is the diff of one block, and a channel
+      whose net diff is empty drops out (`state_change.rs:294-295`). So
+      the predicate is exact wherever it fires. The cost-accounting
+      channels do not pair independent chains: the purses and the fee vault
+      are folded, and the cursor cells and the bucket locks are consumed and
+      produced again, so two deploys of one block in one scope or bucket
+      form one chain. The test
+      `an_independent_offer_survives_the_rejection_of_its_block_mate`
+      guards this.
+    - *Activation.* The change is a hard fork, as `3dc5f3686` of `dev` is.
+      The ruling of 2026-11-23 changes the merge result inside the same
+      hard fork, before any release of the change. No gate selects the old
+      rule. The genesis flag
+      `offered_funded_v6_active` is the only switch, and the deploy
+      formats select the merge rule (DR-120 item 1). No persisted v6 chain
+      can replay, because DR-135 changed every state root, the genesis
+      root included.
+    - *Observation for `dev`.* The retry forces out the block mates and
+      the descendants of a chain that a later round keeps again (scenario
+      S-D). This is a property of the retry of `dev`, not of cost
+      accounting. The v6 rule keeps it, and the merge reports it to the
+      `dev` team.
+    - *Second observation for `dev` (ruling of 2026-11-23).* The
+      availability walk and the untagged split of `dev` take no pinned set,
+      but the sibling closure and the lineage rule skip pinned chains
+      (DR-120 item 3, amendment of the ruling). So the split closure of
+      `dev` can remove a settled chain, and the settled-rejection check then
+      fails the merge. Under the ruling, the v6 rule has the same property.
+      The models treat it as a scope boundary: L8 for the retry takes the
+      premise `split_spares_pinned`, and the TLA+ model states the boundary
+      in its header. The merge reports the observation to the `dev` team.
+
+20. *Carried fixes.* DR-130 records the outcome of each carried fix under
+    "Outcome at the `dev` merge of 2026-11-18". The merge adds one carried
+    fix (DR-130 row RC1). The populate step of the rejected-deploy buffer
+    suppresses the custody of a rejected deploy only when the deploy won in
+    the floor, as `dev` decided in `c72818024`. The tip of `dev` also
+    suppresses it when another visible block carries the identity, because
+    its merges of 2026-08-19 and 2026-08-20 lost that commit. Under the
+    identity seed (P-SEED), the port of the `dev` test
+    `deploys_sharing_a_seed_rejected_by_one_merge_still_land_once` is one
+    deploy that two validators carry. The merge keeps the copy with the
+    smaller carrier hash, drops the other copy without a record, and rejects
+    the kept copy. The dropped copy then read as a win, the owner of the
+    carrier did not buffer the deploy, and the deploy never landed. A record
+    that is not flagged duplicate means that no copy took effect in the
+    merge or in its base, so a visible copy is never a standing win there.
+    The retry gate, the purge of floor-settled work and the double-apply
+    guard keep the retry exactly once.
+
+21. *Review list of mixed-data sites (DR-135).* The test
+    `genesis_sends_that_mix_the_values_of_several_data_are_listed`
+    (`system_bodies_spec.rs`) holds the reviewed number of sites for each
+    genesis contract. A site is a send whose data use the values of two or
+    more data that the contract does not make itself. A changed number
+    asks for the review that DR-135 records. The merge changes three
+    numbers:
+    - *PoS, 6 to 7.* The slash of `dev` also takes the quarantined
+      withdrawal of the validator. Its state update joins two replies that
+      the slash body sends itself (`PoS.rhox:513-540`). The check counts
+      each reply as a separate datum, because the body makes the two
+      channels outside the receive of the transfer reply. The values are
+      plain data that the body computes from the PoS state, so no code of
+      a caller reaches the site. Rule H (DR-135 item 9) has no holder to
+      charge, and the site is one more PoS state update.
+    - *Registry, 20 to 19.* Before the page-confinement fix of `dev`
+      (`5be725254`), the signed insert read the deployer key with a second
+      lookup, on a channel that the contract makes before the first reply
+      arrives. The check counted that reply as a separate datum, so the
+      hash send mixed it with the version of the entry. The fix reads the
+      key from the reply of `rho:deploy:data`, and the site goes away.
+    - *SystemVault, 12 to 10.* The two-argument `_deposit` of the branch
+      sent the purse of the vault and the purse of the caller together to
+      `_depositTemplate`. The three-argument `_deposit` of `dev` (item 6)
+      asks the purse of the vault to take the amount from the source
+      purse, and that site goes away. The second site goes away with the
+      fix of `dev` to the normalizer (`2a652b6bd`,
+      `filter_and_adjust_bitset`). The old shift of `locally_free` wrote
+      each shifted position as the value of its byte, so each position
+      above the bound read as set and the position at the bound read as
+      clear. The continuation of the `"map2 <-"` call of `_makeVault` then
+      read as a user of all names at positions 0 to 46. Its free names are
+      at positions 0 and 46, `mkVault` and `_newVault`, and the contract
+      makes both.
+
+22. *Settlement amounts in the uint256 range of `dev`.* The uint256 work
+    of `dev` lets a vault hold up to $`2^{256}-1`$, and its rule
+    (`docs/designs/u256-token-amounts.md`) puts each token amount in
+    $`[0, 2^{256}-1]`$. The uint256 bonding test of `dev` (`ddf2e6401`)
+    bonds $`1000 \cdot 2^{128}`$ from the vault of the bonding validator.
+    Before this item, the cost settlement of the branch read the balance
+    of the payer's vault in the range $`[0, 2^{63}-1]`$ and refused the
+    deploy above it (`supply_reader.rs`, from the merge of 2026-10-23).
+    The monetary allocation held amounts as `u64` (`authority.rs`), and
+    the offered price was an `i64` (item 2). So a payer whose vault held
+    more than $`2^{63}-1`$ could not deploy. `ca-canary` has the test of
+    `dev` without change and has no such range check in `casper/src` or
+    `rholang/src`.
+
+    The user ruled on 2026-11-23: "widen the settlement to align with
+    `dev`! This is not a cost-accounting decision, we must align with
+    `dev`!" So the settlement takes the range of `dev`:
+
+    - *Terms.*
+      - *Token maximum*: $`2^{256}-1`$, the largest token amount of `dev`.
+      - *Checked step*: an arithmetic step that gives no value when the
+        exact result is outside $`[0, 2^{256}-1]`$.
+      - *Monus*: truncated subtraction, $`\max(a-b,\,0)`$.
+    - *Amount type.* `shared::rust::u256::U256` holds each settlement
+      amount: the balance reads, the offered prices, the price ceilings,
+      the owner ceilings and budgets, the holds, debits, fees and totals,
+      the owner shares, and the amounts of evidence, receipts, grants and
+      prepaid cells. The type is `Copy` and has no arithmetic operators.
+      Each step is a checked step, so a step fails exactly when the exact
+      result leaves the range. No production code narrows an amount. A sum
+      that the code only compares with a bound of at most the token
+      maximum uses `sum_at_least` or a fold that `U256Settlement.v`
+      proves equal to it, so the code accepts the same sums as exact
+      arithmetic.
+    - *Phlo.* Phlo limits, weights, usage and budget units stay `u64`. An
+      amount is a price times phlo (`U256::mul_u64`). The cohort allocator
+      of the authority settlement counts resource units, not token
+      amounts, so it keeps a private `u64` copy of the earlier allocator,
+      and `authority/cohort.rs` and `authority/evidence.rs` behave as
+      before (A1).
+    - *Prices in `RhoTypes`.* `CostRegion.price` and `CostCaller.price`
+      hold exactly 32 unsigned big-endian bytes, as `TokenAmount::to_wire`
+      writes them. `CostSignedTerm.held_price` is optional: a surface term
+      has no held price, and a held price has 32 bytes. `stored_price` reads
+      a price as `TokenAmount::from_wire` does, so it refuses every other
+      length, also an empty price. So a zero price is 32 zero bytes. The
+      fields have new numbers, and the old numbers are reserved. The cold
+      store decodes a price of any length, and the read of the price
+      enforces the 32 bytes.
+    - *Earlier formats.* No decoder reads native cost evidence v1 or v2,
+      a budget recording before v4, a funding intent V1 or V2, or an
+      offered authorization `0x0006_0003`. The node refuses the last one
+      with the message "offered-funded authorization 0x0006_0003 is
+      retired; sign 0x0006_0004 (uint256 phloPrice)". The operation
+      journal v3 and its readers do not change.
+    - *Formats and versions.*
+
+      | Format | Change |
+      | --- | --- |
+      | Offered authorization | `0x0006_0004`, tag `[0,4]`, 32-byte price |
+      | Native cost evidence | v3; the price, `fee_rev` and `owner_rev` have 32 bytes |
+      | Funding case, wallet receipt | v2; each amount has 32 bytes |
+      | Phlo controls, phlo source, phlo schedule | v2; the price word and the fixed-fee word of the schedule have 32 bytes each |
+      | Funding intent | base domain `f1r3node:phlo-funding-intent:base:v3` and envelope V3, domain `f1r3node:phlo-funding-intent:v3` |
+      | Grant creation | v2; the grant record has version 2 and 317 bytes |
+      | Prepaid cell | v2; a contribution has 72 bytes |
+      | Budget recording | v4 (the recording only) |
+      | `RhoTypes` prices | `CostSignedTerm.held_price` 3 → 4, `CostRegion.price` 3 → 5, `CostCaller.price` 2 → 3; each is `bytes`, and each old number is reserved |
+      | Offered reports | `OfferedPurseReport.postBalance` 4 → 5 and `OfferedSettlementReport.phloPrice` 5 → 10; each is a decimal `string`, and each old number is reserved |
+
+      These do not change: the prepaid delta, the operation journal v3,
+      the `DeployDataProto` of `dev`, the store format 2 of the deploy
+      queue, the owner-settlement domain and the genesis-policy domains.
+    - *Decode bound.* Let $`\ell`$ be the phlo limit, $`p`$ the price,
+      and $`c`$ the price ceiling that the payer signs. An offered deploy
+      decodes only when $`p \le c`$ and $`\ell \cdot c + 1 \le 2^{256}-1`$,
+      where 1 is the fixed fee. The six machine-maximum checks of execution
+      use the token maximum, so execution checks the same bound. Each offer
+      that the decode admits passes the amount check of `dev`
+      (`offered_admission_within_dev`), so `validate.rs` keeps
+      `Offered(_) => true`. The decode refuses an offer that `dev` accepts
+      exactly when
+      $`\ell \cdot p \le 2^{256}-1 < \ell \cdot c + 1`$
+      (`offered_gap_exact`). The ceiling and the separate fee are terms of
+      cost accounting, so this difference stays.
+    - *Monus.* The eight subtractions that were truncated before keep
+      monus: the capped capacity and the owner budget of the funding
+      snapshot, the remaining owner budget after its draws, the remaining
+      grant ceiling, the free room of the gate, the two level comparisons
+      of the minimax search, and the excess sum of the minimax
+      certificate. Each other subtraction is a checked step.
+    - *Rholang.* A settlement amount reaches Rholang only as a `BigInt`
+      term. `SystemVault.rho` compares settlement amounts with `0n` and
+      bounds the total of a transfer batch by the purse bound
+      $`2^{256}-1`$ of `dev`.
+    - *API.* The offered receipts and the reporting API show prices and
+      amounts as decimal strings (item 7). The frontier fixtures of the
+      Sage search show settlement amounts as decimal strings too.
+    - *Region price.* The runtime keeps the region price in an
+      `Arc<ArcSwap<U256>>`, so a read of it stays lock-free.
+    - *Funding solver.* The ten solver modules hold U256 amounts. A search
+      over amounts can take 256 iterations instead of 64. The iteration
+      count depends on the size of the amounts, so an input below
+      $`2^{64}`$ takes as many steps as before. No benchmark gate is set.
+    - *Not changed.* Behavior that this item does not name stays as it
+      was. Error variants keep their mapping, and refusal points stay where
+      they are. `FundedDeploy` (`0x0006_0002`) keeps its V1 intent,
+      because admission refuses it and none of its amounts reaches the
+      settlement. Quote evidence V2 keeps its `u128` caps, and each
+      comparison widens the quote side (`U256::from_u128`). The deploy
+      queue keeps the `TokenAmount` price of `dev` and converts the U256
+      price into it.
+
+    Observable changes:
+
+    1. Each overflow bound of the settlement moves to the token maximum.
+       A sum between $`2^{64}`$ and $`2^{256}-1`$, refused before, is an
+       ordinary value. For example, a retained acquisition of
+       $`2 \cdot (2^{64}-1)`$ is accepted.
+    2. Refusals that could never fire are removed: the narrowing errors of
+       the funding optimizer and cursor, the overflow of the `u128`
+       accumulators, `NativePhloAmountError::OutOfRange`, the `i64` bound
+       of native holds, `CustodyDebitError::NegativeCharge` and
+       `NegativeFee`, and `NegativeBalance`, because the supply read
+       refuses a negative balance. Each removed variant stays as a comment.
+    3. Four solver steps can give `Overflow` where exact arithmetic gives
+       another answer. Each one needs a sum of source capacities above the
+       token maximum:
+       - at the total of the relaxed witness (`funding_family.rs`) and of
+         the relaxed optimum (`funding_family_optimizer.rs`), exact
+         arithmetic exceeds the exposure limit, rejects the node and splits
+         the box;
+       - at the reservation total, exact arithmetic gives
+         `TotalExposureExceeded`;
+       - at the batch total, exact arithmetic gives a total above the token
+         maximum, which no amount can hold.
+
+       Each capacity is at most the balance of its custody, and the funding
+       checks refuse a duplicate custody (`DuplicateCustody`,
+       `DuplicateSource`). A checked sum of amounts whose total is at most
+       the token maximum never fails
+       (`checked_sum_distinct_custodies_never_fails`). The total supply is
+       at most the token maximum, because genesis allocates at most the
+       supply and no path mints (inference). So no production sum exceeds
+       the token maximum.
+       `family_full_width_conflict_requires_range_search_not_token_iteration`
+       pins the first step.
+    4. The funding optimizer gives no allocation for a charge of exactly
+       $`2^{256}`$, that is, obligations that sum to the token maximum
+       plus the unit fee.
+    5. A funding intent V1 or V2 fails the V3 decode, so the error is the
+       decode error and not the earlier version message. On the path with
+       grants, a V1 record gives this decode error instead of
+       `GrantSourceMismatch`.
+    6. An overflow of the remainder of the gate gives `ExposureExceeded`
+       with the total $`2^{256}-1`$.
+    7. The measured bytes of a deploy grow, because each stored price has
+       exactly 32 bytes (D4). A price field of a stored seal has 34 bytes
+       with its key and length. A nonzero price below 128 grows from 2 to
+       34 bytes. A zero region price or caller price grows from 0 to 34
+       bytes, because prost left out the zero `uint64` field. In
+       `rholang_build_test`, the measured phlo of the offer grows from
+       `199_154` to `207_348`, that is, by `8_194` phlo or 4.1 percent.
+       This item does not change the byte measurement code, the reducer,
+       the matcher or RSpace++ (`git diff --stat` of `byte_accounting.rs`,
+       `observation_construction.rs`, `byte_receipts.rs`, `regions.rs`,
+       `reduce.rs`, `matcher/` and `rspace++/src` is empty), and
+       `RhoTypes.proto`, which defines the stored messages, changes only
+       the three price fields. So the growth comes from the price encoding
+       (inference). The split of the
+       growth between zero prices, small prices and length prefixes is not
+       measured.
+
+**Consequences.**
+
+- The wire numbers change the v6 signatures, the deploy ids and the golden
+  vectors. A data directory of an earlier build cannot be reused.
+- The vault change changes the genesis hash and can change the cost pins of
+  transfers.
+- Clients that encode `DeployDataProto` must change their pins (D4). Each
+  change needs separate approval.
+- Validation judges an offered block whose replay computes another
+  post-state `InvalidTransaction`, as `dev` judges such a block. Before the
+  merge, validation returned a `BlockException`, which the ingest worker
+  recorded as `InvalidTransaction`. The block is still dropped and is not
+  slashable. A block that cites such a twin now gets `InvalidParents` or
+  `InvalidJustifications`, and the twin is replayed once instead of once
+  for each block that cites it.
+- A v6 merge now rejects the block mates of a rejected chain that share
+  an unfolded channel with it, and it keeps a chain that lost only to a
+  forced chain, as a merge of `dev` does. A v6 merge no longer rejects a
+  chain for an overfilled cell. The state roots of v6 merges can change,
+  so a v6 network that started after DR-135 must start again from a new
+  genesis or coordinate an upgrade.
+- The cost settlement holds each amount in the uint256 range of `dev`
+  (item 22). Evidence, receipts, grant records, prepaid cells and budget
+  recordings of an earlier build are refused, and a client signs the
+  offered authorization `0x0006_0004`. The cold store keeps no price of an
+  earlier build, because a data directory of an earlier build cannot be
+  reused. The offered reports show decimal strings, so clients that read
+  them must change too. Each such change needs separate approval. Each
+  stored price has 32 bytes, so the state roots of stored values change
+  and the measured bytes of a deploy grow (observable change 7).
+
+**Verification.**
+
+- *Scope-trapped collection (item 9).* The change followed the model.
+  Before the fix, the four Rust tests of the cost forms failed, as the
+  model predicted. TLC passes the safe configuration `MC_ScopeTrappedGC`
+  with 5,695 distinct states. Each of the three pre-fix controls violates
+  its named invariant. `coqchk` accepts the extended Rocq modules. With the
+  fix reverted, the test `binder_named_by_a_cost_form_keeps_its_datum`
+  fails.
+- *Deploy pool bound (item 8).* The `block-storage` tests pass. Two
+  mutations of the pool accounting each make pool tests fail: one test
+  for the first mutation and three tests for the second.
+- *The v6 merge rule (item 19).* The amendments of DR-120 list the Rocq,
+  TLA+ and Rust results. In summary: Section Retry of
+  `V6MergeOrderedPass.v` adds 24 proofs and three proved exhibits, and the
+  proof gate passes in cost-accounting mode with 286 modules and 3342
+  closed assumption queries. The TLA+ gate of the v6 merge model passes
+  24 configurations, and each of its 23 controls refutes its named
+  invariant. After the ruling of 2026-11-23, the proof gate passes with
+  286 modules and 3348 closed assumption queries, the TLA+ gate passes 27
+  configurations, and each of its 26 controls refutes its named invariant.
+  The 50 tests of `v6_merge/tests.rs` pass. The casper suite passes except
+  for the uint256 bonding test of item 22. Amendment (item 22, 2026-11-24):
+  after the widening of item 22, the bonding test passes (item 22,
+  Verification).
+- *Twin verdicts (item 13, P-TWIN).* Before the change, the three
+  invalid-twin tests of `equivocation_agreement.rs` failed with a
+  `BlockException` that holds the offered mismatch message. After it, the
+  19 tests of the file pass, and `blocks_built_on_one_twin_reuse_its_verdict`
+  still reuses a valid verdict. The invalid-transaction test passes with
+  the assertion of `dev`. Its control,
+  `integration_t_invalid_transaction_block_exception`, still returns a
+  `BlockException`, so the typed failure covers the post-state mismatch
+  only.
+- *Retry walk (item 16).* Before the change, the log of the floor-lag test
+  of `retry_gate_spec.rs` showed the gate deferral with the basis
+  `no-disposition` at floor 5 for a record at height 3. After it, the three
+  retry-gate tests, the two floor-lag repeat tests and the six slash
+  recovery tests pass.
+- *Custody of the owner (item 20).* Before the change,
+  `deploys_sharing_a_seed_rejected_by_one_merge_still_land_once` failed
+  because the deploy never landed. After it, 141 of 141 targeted tests
+  pass: the test itself, the retry-gate, exactly-once, floor-lag,
+  recovery, map-cell and repeat-deploy specs, the backstop tests of the
+  populate step and the block-creator tests. An independent review found
+  no double apply, no honest block that validation rejects and no lost
+  deploy. After two concurrent merges, two owners can still re-propose one
+  deploy, as before the change. Validation accepts each copy in its own
+  scope, and the keep-one dedup of the next merge keeps one copy
+  (`validate.rs`, `repeat_deploy`). The TLA+ model of the deploy
+  lifecycle needs no change. Its action `RecoverFromRecord`
+  (`DeployLifecycle.tla:118-123`) can buffer any accepted deploy that is
+  not toxic, so the model already includes the custody that the change
+  restores.
+- *Lock file (item 17).* After the repair, `cargo metadata --locked`
+  passes, the lock closure digest of `casper-soak` equals the digest of
+  `dev`, and the three-way check of the entries finds no lost change of
+  `dev`.
+- *Review list (item 21).* A copy of the check ran with the normalizer
+  before the merge (the `rholang` crate of an export of `d94cec67f`) and
+  after it. On the genesis terms before the merge, the old normalizer finds
+  20, 12 and 6 sites for Registry, SystemVault and PoS, the numbers of the
+  list before the merge. The new normalizer finds 20, 11 and 6 on the same
+  terms, and 19, 10 and 7 on the terms after the merge. On all 14 genesis
+  terms after the merge, the old normalizer finds 124 sites and the new one
+  123, and the only difference is the `_makeVault` site. So the bitset fix
+  moved no other site. For each term, the empty environment gives the same
+  sites as the environment of the deploy.
+- *Test ports (item 17).* The full casper run before the ports had 9
+  failures in 2401 tests. Eight failures had one cause each. The uint256
+  bonding test had two: the builder replaced its vault balance, and the
+  settlement range then refused its payer (item 22). A targeted rerun after
+  each port passes. After all ports, the full casper run passes 2401 of
+  2401 tests. **Amendment (item 22, ruling of 2026-11-23).** After the
+  widening, the bonding test bonds the magnitudes of `dev` again (item 22,
+  Verification). The requester test failed 40 of 40 runs in
+  isolation, each after about 1.01 seconds, so it was a deterministic
+  loop and not a timing failure. After the change to the double, it passes
+  in 0.01 seconds.
+- *Uint256 settlement (item 22).* The change followed the model.
+  - *Counterexamples.* Before the change, four tests failed:
+    `the_supply_read_accepts_a_vault_balance_of_2_pow_63` ("SystemVault
+    balance exceeds the cost settlement range"),
+    `a_dry_run_admits_a_charge_ceiling_above_i64_max` ("signed charge
+    ceiling exceeds the machine maximum"),
+    `the_genesis_policy_reads_a_minimum_price_of_2_pow_65` ("genesis phlo
+    minimum must be an offered phlo price") and
+    `multi_parent_casper_should_allow_uint256_bonding`. After the change,
+    the four tests pass, also in the full casper run of the final tree.
+  - *Rocq.* `U256Settlement.v` states the settlement before the widening as
+    counterexamples (`ce1_*`, `ce2_*`, `ce3_*`) and proves the widened
+    settlement: the widened reads (`widened_read_accepts_every_dev_balance`,
+    `widened_read_refuses_exactly_out_of_range`,
+    `widened_genesis_minimum_accepts_every_token_amount`), the decode bound
+    (`offered_decode_max_charge`, `decode_bound_is_execution_bound`), the
+    difference from `dev` (`offered_admission_within_dev`,
+    `offered_gap_exact`), the checked steps
+    (`checked_add_token_none_iff_out_of_range`,
+    `checked_sub_token_none_iff_negative`,
+    `mul_u64_token_none_iff_out_of_range`), the comparison of checked sums
+    (`checked_sum_comparison_matches_bigint`, `sum_at_least_exact`), the sum
+    of distinct custodies (`checked_sum_distinct_custodies_never_fails`),
+    conservation (`token_settlement_conserves`), the owner share
+    (`owner_share_none_iff_above_token_max`), the unit division
+    (`unit_amount_division_exact`) and monus (`monus_spec`). Each of its 35
+    theorems has a `Print Assumptions` query. The proof gate
+    (`check-cost-accounted-rho-proofs.sh` with `COST_ACCOUNTING_ONLY=1`)
+    passes with 287 modules and 3388 closed assumption queries.
+  - *Verus.* `check-cost-accounted-rho-native-funding-verus.sh` verifies the
+    U256 core (`u256_core.rs`) and the native funding arithmetic. It
+    rejects all twenty-nine incorrect U256 core variants and all sixteen
+    incorrect funding bodies (negative controls). The budget-conservation
+    cross-witness passes.
+  - *Sage.* The settlement amounts of the scenario schema are decimal
+    strings, and the overflow oracle of v12 is at the token maximum. The
+    fresh v10 output passes the 8 tests of its family through
+    `COST_ACCOUNTING_FRONTIER_FIXTURES_JSON`. The default mode of
+    `check-cost-accounted-rho-sage.sh` runs no model, so the gate ran in its
+    strict mode (`CA_ENFORCE_PROOFS=1`). It passes: the cost-monad laws, the
+    located stack and frontier, the vault lifecycle and the Exchange
+    conservation, which loads the scenario schema. The v12 generator needs
+    source surfaces that the gate skips, so it did not run. The generator
+    and the scenario schema preparse and compile.
+  - *Frontier fixtures.* The five embedded files hold decimal strings (L5),
+    converted in place because the v11 to v14 generators need source
+    surfaces that the gate skips. The v12 overflow fixture moves from
+    $`2^{64}-1`$ to the token maximum, and the digests of v12 (4), v13 (2)
+    and v14 (2) are recomputed with the digest function of the generators.
+    The 56 frontier tests pass. With the v12 fixture at $`2^{64}-1`$, the
+    test `v12_settlement_overflow_rejected` fails (negative control).
+  - *Rust.* On the final tree, nextest and the doctests pass for models
+    (564), shared (209), crypto (138), rspace_plus_plus (686),
+    rho-pure-eval (44), block-storage (284), comm (454), graphz (48),
+    deploy-queue (68), rholang (3916), file-read-service (26) and
+    fileio-test-fixtures (8), and the workspace doctests pass. node passes
+    531 of 531 tests: its two resource-policy tests failed until the policy
+    pins below were derived again, and they pass in the rerun. The full
+    casper run has 2417 tests. 2415 pass, and the other two are the casper
+    pins below, which failed with the expected change only.
+  - *Pins.* Each changed pin was derived again and checked for the
+    expected change only:
+    - the default resource policy of the root shard in
+      `docker/conf/default.conf`, `docker/conf/standalone-dev.conf`,
+      `run-local/conf/standalone.conf` and the two Helm configmaps: 791 to
+      839 bytes. The schedule length changes from 731 to 779, the schedule
+      domain from v1 to v2, and the price word (0) and the fixed-fee word
+      (1) from 8 to 32 bytes. No other byte changes;
+    - the sorter golden `sorter_canonical_forms.txt`: the held prices of
+      the corpus are 32-byte amounts, and the widest is $`2^{256}-1`$;
+    - the record decoder cases: each price is a byte sequence of 32 bytes;
+    - the five frontier fixture files (above);
+    - the measured phlo of the offer in `rholang_build_test`: `199_154` to
+      `207_348`, from the 34-byte price fields of the measured seals
+      (observable change 7). The casper run of the matrix gave `207_348`;
+    - the state root after the fixed term of
+      `state_hash_after_fixed_rholang_term_execution_should_be_hash_fixed_without_hard_fork`:
+      `3ced7553…` to `3859b783…`. RSpace hashes the bincode of each stored
+      value (`serializers.rs`), and a stored price is a 32-byte vector (40
+      bytes with its length) in place of a `u64` (8 bytes).
+
+    The targeted casper rerun passes both casper pins (2 of 2).
+  - *Gates.* On the final tree, rustfmt and Clippy with `-D warnings` pass.
+    Clippy first found three lints in the tests of this item (two
+    `useless_vec` and one `int_plus_one`). The fixes keep the meaning, and
+    the 8 changed tests pass. The workflow invariants, the Dockerfile
+    workspace check, the tracked-key-material check and the supply-chain
+    tests pass. The legacy and frontier guards, the source surface, the
+    search horizon (smoke tier), the node observation controls and
+    bindings, the node inputs, the canonical node wire (8 closed theorems,
+    76 production cases, 6 rejection controls), the sorter proofs, the
+    formal source substance, the documentation and the claims pass. The
+    line references show the 16 Rocq mismatches of HEAD and 62 source
+    mismatches, all present before this item. Lychee finds no broken link.
+    Three checks fail for causes outside this item:
+    - `check-tlc-source-binding.sh` stops on the absent uptime model files,
+      as before the merge.
+    - The supply-chain check reports the `url` advisory for nested `blob:`
+      origins. The check passed on 2026-11-21, before the advisory. `dev`
+      at `0380cbbd4` has the same `url` 2.5.8, and `dev` updates it to
+      2.5.9 in `41716e0be`, which `ca-canary` carries.
+    - A check of the fuzz workspace with `-D warnings`, which no CI job
+      runs, stops on the dead-code warning of `offered_owner_terms`. HEAD
+      has the same warning, because the only call is in test-only code.
+      With the flags of CI, the fuzz workspace builds.
+- *Workspace.* The gates of the merge plan ran on the final tree. No
+  conflict remains (G0). The lock, pin, static, format, Clippy and
+  supply-chain checks pass (G1 to G3). The release build of `node` and the
+  build of `casper-soak` pass (G4). The script tests and the soak harness
+  tests pass (G5, G6). Nextest and the doctests pass for each crate, the
+  full casper run among them (G7, G8). The casper-soak suites run for 60
+  hours or more and did not run. Their sources and lock closure equal
+  those of `dev`. The Rocq line references show the 16 mismatches of
+  HEAD. The source line references show 62 mismatches, against 69 at
+  HEAD: the merge resolves 9, and the 2 new ones come from documents of
+  `dev` (G10). Lychee finds no broken link in the changed Markdown files
+  (G12). In G9 and G11, the guards, the source surface check, the search
+  horizon (smoke tier) and the gates of the merge algebra, slashing, the
+  scope-trapped GC, the deploy lifecycle, the sorter proofs, the
+  finalized floor, fork choice, the RSpace guards, runtime isolation, the
+  node observation bindings and the canonical node wire pass.
+  `check-cost-accounted-rho-ALL.sh` passes 18 of its 20 gates. Its TLA+
+  gate passes all 685 configurations, 515 of them expected refutations.
+  Three failures occur in the same way before the merge, with the same
+  inputs:
+  - `check-tlc-source-binding.sh` stops because the uptime model files
+    `MC_UptimeEnvelopeDominance.cfg` and `UptimeEnvelopeDominance.tla`
+    are absent.
+  - The coverage gate gives `llvm-profdata merge` one argument for each
+    raw profile. Each child process of `record_decoder_malformed.rs`
+    (`d4a3b73e1`) writes a profile, so the arguments exceed the limit of
+    the operating system.
+  - The Lean gate stops because `Validator.lean` imports
+    `Validator.Determinism` and `Validator.Contract`, which `951ab5849`
+    deleted.
+
+  Two failures came from the run and pass on a rerun. The TLA+
+  configuration `SameBlockFundingGroupsOwner` stopped when the disk was
+  full. The formal source check found the trace files that TLC wrote for
+  the controls of the runtime-isolation gate. Two fail-soft tiers skip by
+  design: the Wolfram CLI step of the fork-choice gate, and the TLC
+  detector run of the slashing gate, which stops at its time budget.
+
+  After item 22, the crate tests, the static checks and the gates of the
+  changed models ran again on the final tree (item 22, Verification).
+
+**Cross-refs.** DR-69, DR-70, DR-71, DR-116, DR-120, DR-129, DR-130, DR-131,
+DR-134, DR-135. The merge plan and the work log are local artifacts in pgmcp
+(epic `cost-dev-merge-20261118`) and are not in the repository.

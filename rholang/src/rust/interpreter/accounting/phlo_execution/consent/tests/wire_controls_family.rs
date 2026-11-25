@@ -1,3 +1,7 @@
+// Added by the dev merge of 2026-11-18 (DR-138 item 22): the BigInt oracle of the U256 sums, and
+// the halving of the U256 maximum.
+use std::num::NonZeroU64;
+
 use crypto::rust::private_key::PrivateKey;
 use crypto::rust::signatures::secp256k1::Secp256k1;
 use crypto::rust::signatures::signatures_alg::SignaturesAlg;
@@ -8,8 +12,10 @@ use models::rust::phlo_intent::{PhloFundingIntentLimits, PhloFundingIntentV1};
 use models::rust::phlo_schedule::{PhloResourceClassV1, PhloScheduleV1};
 use models::rust::phlo_wire::PhloWireLimits;
 use models::rust::signed_phlo_deploy::{FundedDeploy, FundedDeployLimits, OfferedFundedDeploy};
+use num_bigint::BigInt;
 
 use super::*;
+use crate::rust::interpreter::accounting::test_support::exact;
 
 mod capture_quantities;
 use crate::rust::interpreter::accounting::phlo_controls::{
@@ -65,9 +71,15 @@ fn signed_native_family_checks_maximum_holds_before_selecting_charged_or_zero_br
     use crate::rust::interpreter::accounting::monetary_allocation::{
         FundingSearchLimits, MonetaryCursor,
     };
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the native amounts are U256 with no
+    // i64 refusal, so the test no longer names its errors.
+    // use crate::rust::interpreter::accounting::phlo_execution::{
+    //     NativePhloAmountError, NativePhloPolicyError, PhloCaptureLimits, PhloFamilyCursorSnapshot,
+    //     PhloFamilyFundingLimits, PhloScopedCursorSnapshot,
+    // };
     use crate::rust::interpreter::accounting::phlo_execution::{
-        NativePhloAmountError, NativePhloPolicyError, PhloCaptureLimits, PhloFamilyCursorSnapshot,
-        PhloFamilyFundingLimits, PhloScopedCursorSnapshot,
+        PhloCaptureLimits, PhloFamilyCursorSnapshot, PhloFamilyFundingLimits,
+        PhloScopedCursorSnapshot,
     };
 
     let cap = |value| NonZeroUsize::new(value).unwrap();
@@ -123,12 +135,32 @@ fn signed_native_family_checks_maximum_holds_before_selecting_charged_or_zero_br
     };
     let authority = Sig::Ground(vec![1]);
     let resources = [resource(&authority)];
-    for hold in [i64::MAX as u64, i64::MAX as u64 + 1] {
-        let cost = hold - 1;
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the native amounts are U256 (D1), so
+    // the i64 bound and its refusal are gone, and the test checks the new maximum. Each case is a
+    // price and a phlo cost; the charge plus the fee 1 is the hold: 2^63 - 1 (the old maximum),
+    // 2^63 (the old first refusal), 2^64, 2^128 and 2^256 - 1 (the new maximum). The phlo stays u64
+    // (D2).
+    // for hold in [i64::MAX as u64, i64::MAX as u64 + 1] {
+    //     let cost = hold - 1;
+    let half = NonZeroU64::new(2).expect("two is not zero");
+    for (price, cost) in [
+        (U256::ONE, i64::MAX as u64 - 1),
+        (U256::ONE, i64::MAX as u64),
+        (U256::ONE, u64::MAX),
+        (U256::from_u128((1_u128 << 64) + 1), u64::MAX),
+        (U256::MAX.div_rem_u64(half).0, 2),
+    ] {
+        let hold = price
+            .mul_u64(cost)
+            .and_then(|charge| charge.checked_add(U256::ONE))
+            .expect("the hold of a case is a token amount");
         let descriptor = PhloControlsV1 {
             limit: cost,
-            price_ceiling: 1,
-            required_owner_ceilings: vec![1],
+            // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the ceilings are the U256
+            // price of the case (D1). It was: `price_ceiling: 1,` `required_owner_ceilings:
+            // vec![1],`
+            price_ceiling: price,
+            required_owner_ceilings: vec![price],
             permitted_schedules: vec![PhloScheduleV1 {
                 protocol_version: ENV.protocol_version,
                 network: ENV.network,
@@ -143,7 +175,9 @@ fn signed_native_family_checks_maximum_holds_before_selecting_charged_or_zero_br
                     valuation_rule: [3; 32],
                     weight: cost,
                 }],
-                actual_price: 1,
+                // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the schedule price is
+                // the U256 price of the case (D1). It was: `actual_price: 1,`
+                actual_price: price,
                 compatibility_rule: [4; 32],
             }],
         };
@@ -152,18 +186,39 @@ fn signed_native_family_checks_maximum_holds_before_selecting_charged_or_zero_br
                 .digest(controls_limit.schedule(1))
                 .unwrap(),
             controls: descriptor,
-            total_exposure: u128::from(hold),
-            sources: vec![policy(b"wallet", hold, true, &resources)
-                .wire_policy(work, source_limits)
-                .unwrap()],
+            // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the total exposure is the
+            // U256 hold.
+            // total_exposure: u128::from(hold),
+            total_exposure: hold,
+            // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the caps are the U256 hold,
+            // which exceeds the u64 amount of the policy helper, so the consent is built here as
+            // the helper builds it.
+            // sources: vec![policy(b"wallet", hold, true, &resources)
+            //     .wire_policy(work, source_limits)
+            //     .unwrap()],
+            sources: vec![PhloSourceConsent {
+                custody: b"wallet",
+                hold_cap: hold,
+                debit_cap: hold,
+                fee_permitted: true,
+                resources: &resources,
+            }
+            .wire_policy(work, source_limits)
+            .unwrap()],
         };
         let bytes = record.encode(intent_limits).unwrap();
         let decoded = PhloFundingIntentV1::decode(&bytes, intent_limits).unwrap();
         let binding = PhloFundingIntentBinding::new(&decoded, intent_limits).unwrap();
         let view = binding.view().unwrap();
         let selected = view.controls().permitted_schedules[0];
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the minimum price and the
+        // machine maximum are U256 token amounts, and the machine maximum is the U256 maximum, as
+        // the u64 maximum was the maximum of the old type.
+        // let checked =
+        //     check_phlo_controls(ENV, 0, u64::MAX, view.controls(), selected, cost).unwrap();
         let checked =
-            check_phlo_controls(ENV, 0, u64::MAX, view.controls(), selected, cost).unwrap();
+            check_phlo_controls(ENV, U256::ZERO, U256::MAX, view.controls(), selected, cost)
+                .unwrap();
         let execution = check_phlo_execution(
             checked,
             PhloExecutionWitness {
@@ -186,13 +241,25 @@ fn signed_native_family_checks_maximum_holds_before_selecting_charged_or_zero_br
         .unwrap();
         let sources = [PhloFundingSource {
             custody: b"wallet",
-            capacity: u64::MAX,
+            // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the capacity is the U256
+            // maximum (it was the u64 maximum, the maximum of the old type).
+            // capacity: u64::MAX,
+            capacity: U256::MAX,
             exposure_limit: hold,
             debit_limit: hold,
         }];
         let eligibility = [vec![true, true]];
-        let allocation = [vec![1, cost]];
-        let zero = [vec![0, 0]];
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the assignment amounts are U256
+        // token amounts: the fee 1 and the charge of the case.
+        // let allocation = [vec![1, cost]];
+        // let zero = [vec![0, 0]];
+        let allocation = [vec![
+            U256::ONE,
+            price
+                .mul_u64(cost)
+                .expect("the charge of a case is a token amount"),
+        ]];
+        let zero = [vec![U256::ZERO, U256::ZERO]];
         let cases = [
             PhloFundingCase {
                 obligations: &charged,
@@ -205,8 +272,11 @@ fn signed_native_family_checks_maximum_holds_before_selecting_charged_or_zero_br
                 assignment: &zero,
             },
         ];
-        let family =
-            check_phlo_funding_family(&sources, &cases, u128::from(hold), family_limits).unwrap();
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the exposure limit is the U256
+        // hold.
+        // let family =
+        //     check_phlo_funding_family(&sources, &cases, u128::from(hold), family_limits).unwrap();
+        let family = check_phlo_funding_family(&sources, &cases, hold, family_limits).unwrap();
         let body = DeployData {
             parameters: Vec::new(),
             term: "Nil".to_string(),
@@ -261,48 +331,81 @@ fn signed_native_family_checks_maximum_holds_before_selecting_charged_or_zero_br
             .unwrap()
             .unwrap();
         assert_eq!(policy.selection().source_holds(), &[hold]);
-        if hold == i64::MAX as u64 {
-            let native = policy.into_native().unwrap();
-            for branch in 0..2 {
-                let capture = native.capture_case(branch, capture_limits).unwrap();
-                let amounts = &capture.amounts()[0];
-                assert_eq!(amounts.hold(), i64::MAX);
-                assert_eq!(amounts.custody(), b"wallet");
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): every case reaches the native
+        // amounts, because U256 amounts have no i64 bound (D1, D3). The condition was:
+        // if hold == i64::MAX as u64 {
+        let native = policy.into_native().unwrap();
+        for branch in 0..2 {
+            let capture = native.capture_case(branch, capture_limits).unwrap();
+            let amounts = &capture.amounts()[0];
+            // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the native hold is the U256
+            // hold of the case (it was i64::MAX).
+            // assert_eq!(amounts.hold(), i64::MAX);
+            assert_eq!(amounts.hold(), hold);
+            assert_eq!(amounts.custody(), b"wallet");
+            // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the amounts are U256 token
+            // amounts, which have no `+`, so the BigInt oracle (`exact`) checks the sums.
+            // assert_eq!(
+            //     amounts.hold(),
+            //     amounts.acquisition() + amounts.fee() + amounts.refund()
+            // );
+            assert_eq!(
+                exact(amounts.hold()),
+                exact(amounts.acquisition()) + exact(amounts.fee()) + exact(amounts.refund())
+            );
+            // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the capacity is the U256
+            // maximum.
+            // assert_eq!(
+            //     capture.scoped().capture().sources()[0].source().capacity,
+            //     u64::MAX
+            // );
+            assert_eq!(
+                capture.scoped().capture().sources()[0].source().capacity,
+                U256::MAX
+            );
+            if branch == 0 {
                 assert_eq!(
-                    amounts.hold(),
-                    amounts.acquisition() + amounts.fee() + amounts.refund()
+                    (amounts.acquisition(), amounts.fee(), amounts.refund()),
+                    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the charged branch
+                    // acquires the hold less the fee 1 and refunds nothing (it was `i64::MAX - 1`).
+                    // (i64::MAX - 1, 1, 0)
+                    (
+                        hold.checked_sub(U256::ONE)
+                            .expect("the hold covers the fee"),
+                        U256::ONE,
+                        U256::ZERO
+                    )
                 );
+                assert!(capture.scoped().resource_transition().is_some());
+                assert!(capture.scoped().fee_transition().is_some());
+            } else {
                 assert_eq!(
-                    capture.scoped().capture().sources()[0].source().capacity,
-                    u64::MAX
+                    (amounts.acquisition(), amounts.fee(), amounts.refund()),
+                    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the zero branch
+                    // refunds the U256 hold (it was i64::MAX).
+                    // (0, 0, i64::MAX)
+                    (U256::ZERO, U256::ZERO, hold)
                 );
-                if branch == 0 {
-                    assert_eq!(
-                        (amounts.acquisition(), amounts.fee(), amounts.refund()),
-                        (i64::MAX - 1, 1, 0)
-                    );
-                    assert!(capture.scoped().resource_transition().is_some());
-                    assert!(capture.scoped().fee_transition().is_some());
-                } else {
-                    assert_eq!(
-                        (amounts.acquisition(), amounts.fee(), amounts.refund()),
-                        (0, 0, i64::MAX)
-                    );
-                    assert_eq!(capture.scoped().resource_transition(), None);
-                    assert_eq!(capture.scoped().fee_transition(), None);
-                }
+                assert_eq!(capture.scoped().resource_transition(), None);
+                assert_eq!(capture.scoped().fee_transition(), None);
             }
-        } else {
-            assert!(matches!(
-                policy.into_native(),
-                Err(NativePhloPolicyError::Amount(
-                    NativePhloAmountError::OutOfRange
-                ))
-            ));
         }
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the refusal above the i64 range
+        // is gone (red-team Q2 item 4). It was:
+        // } else {
+        //     assert!(matches!(
+        //         policy.into_native(),
+        //         Err(NativePhloPolicyError::Amount(
+        //             NativePhloAmountError::OutOfRange
+        //         ))
+        //     ));
+        // }
     }
 }
 
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the total exposures are U256 token
+// amounts, so each `(count as u128) * 4` became `U256::from_u64(count as u64 * 4)` (count is at
+// most 129).
 #[test]
 fn decoded_controls_and_sources_preserve_complete_family_charges_and_original_refunds() {
     let work = PhloExecutionLimits {
@@ -340,8 +443,11 @@ fn decoded_controls_and_sources_preserve_complete_family_charges_and_original_re
             .collect();
         let descriptor = PhloControlsV1 {
             limit: 3,
-            price_ceiling: 1,
-            required_owner_ceilings: vec![1; count],
+            // Changed by the dev merge of 2026-11-18 (DR-138 item 22): token amounts are U256 (D1),
+            // so the literal amounts widen. It was: `price_ceiling: 1,` `required_owner_ceilings:
+            // vec![1; count],`
+            price_ceiling: U256::ONE,
+            required_owner_ceilings: vec![U256::ONE; count],
             permitted_schedules: vec![PhloScheduleV1 {
                 protocol_version: ENV.protocol_version,
                 network: ENV.network,
@@ -356,7 +462,9 @@ fn decoded_controls_and_sources_preserve_complete_family_charges_and_original_re
                     valuation_rule: [3; 32],
                     weight: 1,
                 }],
-                actual_price: 1,
+                // Changed by the dev merge of 2026-11-18 (DR-138 item 22): token amounts are U256
+                // (D1), so the literal amounts widen. It was: `actual_price: 1,`
+                actual_price: U256::ONE,
                 compatibility_rule: [4; 32],
             }],
         };
@@ -365,7 +473,7 @@ fn decoded_controls_and_sources_preserve_complete_family_charges_and_original_re
                 .digest(control_limits.schedule(1))
                 .unwrap(),
             controls: descriptor,
-            total_exposure: (count as u128) * 4,
+            total_exposure: U256::from_u64(count as u64 * 4),
             sources: identities
                 .iter()
                 .map(|identity| {
@@ -382,7 +490,11 @@ fn decoded_controls_and_sources_preserve_complete_family_charges_and_original_re
         assert_eq!(view.record(), &record);
         let terms = view.controls();
         let selected = terms.permitted_schedules[0];
-        let checked = check_phlo_controls(ENV, 0, i64::MAX as u64, terms, selected, 3).unwrap();
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the minimum price is a U256
+        // token amount, and the machine maximum is the U256 maximum, as at the six production sites
+        // (C2). It was i64::MAX as u64.
+        // let checked = check_phlo_controls(ENV, 0, i64::MAX as u64, terms, selected, 3).unwrap();
+        let checked = check_phlo_controls(ENV, U256::ZERO, U256::MAX, terms, selected, 3).unwrap();
         let execution = check_phlo_execution(
             checked,
             PhloExecutionWitness {
@@ -412,11 +524,20 @@ fn decoded_controls_and_sources_preserve_complete_family_charges_and_original_re
             .map(|identity| source(identity, 4))
             .collect();
         let eligibility = vec![vec![true; 2]; count];
-        let mut allocation = vec![vec![0; 2]; count];
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the assignment amounts are U256
+        // token amounts. The unit counts stay u64 (the sources below sum them), and amount_rows
+        // widens them.
+        // let mut allocation = vec![vec![0; 2]; count];
+        // for index in 0..4 {
+        //     allocation[index % count][usize::from(index != 0)] += 1;
+        // }
+        // let zero = vec![vec![0; 2]; count];
+        let mut allocation_counts = vec![vec![0_u64; 2]; count];
         for index in 0..4 {
-            allocation[index % count][usize::from(index != 0)] += 1;
+            allocation_counts[index % count][usize::from(index != 0)] += 1;
         }
-        let zero = vec![vec![0; 2]; count];
+        let allocation = amount_rows(&allocation_counts);
+        let zero = vec![vec![U256::ZERO; 2]; count];
         let cases = [
             PhloFundingCase {
                 obligations: &accepted,
@@ -429,18 +550,22 @@ fn decoded_controls_and_sources_preserve_complete_family_charges_and_original_re
                 assignment: &zero,
             },
         ];
-        let family =
-            check_phlo_funding_family(&sources, &cases, (count as u128) * 4, PhloFundingLimits {
+        let family = check_phlo_funding_family(
+            &sources,
+            &cases,
+            U256::from_u64(count as u64 * 4),
+            PhloFundingLimits {
                 sources: NonZeroUsize::new(256).unwrap(),
                 cases: NonZeroUsize::new(2).unwrap(),
                 obligations: NonZeroUsize::new(4).unwrap(),
                 assignment_cells: 65_536,
                 custody_bytes: 65_536,
-            })
-            .unwrap();
+            },
+        )
+        .unwrap();
         let intent = DecodedPhloFamilyWireIntent {
             controls: terms,
-            total_exposure: (count as u128) * 4,
+            total_exposure: U256::from_u64(count as u64 * 4),
             sources: &decoded.sources,
         };
         let right = PhloFundingTerms {
@@ -472,8 +597,68 @@ fn decoded_controls_and_sources_preserve_complete_family_charges_and_original_re
             intent: intent_limits,
             consent: limits(),
         };
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the offered funding is the V3
+        // intent only (decision 2). The offered envelope carries the V3 bytes of the record, and
+        // the offered constructor refuses the V1 bytes (D5). The V2 intent is retired, so the
+        // record-mismatch check uses the V3 envelope. The price and the exposure are U256 token
+        // amounts. It was:
+        // let offered_envelope = threshold_envelope(
+        //     OfferedFundedDeploy::new(body.clone(), bytes.clone(), 3, 1, deploy_limits).unwrap(),
+        //     count,
+        // );
+        // let offered = view
+        //     .check_offered_signed_family(&offered_envelope, &family, right, signed_limits)
+        //     .unwrap();
+        // assert!(std::ptr::eq(offered.envelope(), &offered_envelope));
+        // assert_eq!(offered.verified_witnesses().count(), count.div_ceil(2));
+        // let v2_limits = models::rust::phlo_intent::PhloFundingIntentV2Limits {
+        //     wire: intent_limits.wire,
+        //     base: intent_limits,
+        //     grant_uses: intent_limits.wire.total_bytes / 8,
+        //     grant_id_bytes: intent_limits.wire.field_bytes,
+        //     quote_evidence_bytes: intent_limits.wire.field_bytes,
+        // };
+        // let v2_bytes = models::rust::phlo_intent::PhloFundingIntentV2 {
+        //     base: decoded.clone(),
+        //     grant_uses: Vec::new(),
+        //     conversion: models::rust::phlo_intent::PhloConversionCompositionV2::NoConversion,
+        // }
+        // .encode(v2_limits)
+        // .unwrap();
+        // let v2_offered = threshold_envelope(
+        //     OfferedFundedDeploy::new(body.clone(), v2_bytes.clone(), 3, 1, deploy_limits).unwrap(),
+        //     count,
+        // );
+        // assert!(view
+        //     .check_offered_signed_family(&v2_offered, &family, right, signed_limits)
+        //     .is_ok());
+        // let other = PhloFundingIntentV1 {
+        //     total_exposure: decoded.total_exposure + 1,
+        //     ..decoded.clone()
+        // };
+        // let other_binding = PhloFundingIntentBinding::new(&other, intent_limits).unwrap();
+        // let other_view = other_binding.view().unwrap();
+        // assert!(matches!(
+        //     other_view.check_offered_signed_family(&v2_offered, &family, right, signed_limits),
+        //     Err(SignedPhloConsentError::RecordMismatch)
+        // ));
+        let v3_limits = models::rust::phlo_intent::PhloFundingIntentV3Limits {
+            wire: intent_limits.wire,
+            base: intent_limits,
+            grant_uses: intent_limits.wire.total_bytes / 8,
+            grant_id_bytes: intent_limits.wire.field_bytes,
+            quote_evidence_bytes: intent_limits.wire.field_bytes,
+        };
+        let v3_bytes = models::rust::phlo_intent::PhloFundingIntentV3 {
+            base: decoded.clone(),
+            grant_uses: Vec::new(),
+            conversion: models::rust::phlo_intent::PhloConversionCompositionV3::NoConversion,
+        }
+        .encode(v3_limits)
+        .unwrap();
         let offered_envelope = threshold_envelope(
-            OfferedFundedDeploy::new(body.clone(), bytes.clone(), 3, 1, deploy_limits).unwrap(),
+            OfferedFundedDeploy::new(body.clone(), v3_bytes.clone(), 3, U256::ONE, deploy_limits)
+                .unwrap(),
             count,
         );
         let offered = view
@@ -481,62 +666,85 @@ fn decoded_controls_and_sources_preserve_complete_family_charges_and_original_re
             .unwrap();
         assert!(std::ptr::eq(offered.envelope(), &offered_envelope));
         assert_eq!(offered.verified_witnesses().count(), count.div_ceil(2));
-        let v2_limits = models::rust::phlo_intent::PhloFundingIntentV2Limits {
-            wire: intent_limits.wire,
-            base: intent_limits,
-            grant_uses: intent_limits.wire.total_bytes / 8,
-            grant_id_bytes: intent_limits.wire.field_bytes,
-            quote_evidence_bytes: intent_limits.wire.field_bytes,
-        };
-        let v2_bytes = models::rust::phlo_intent::PhloFundingIntentV2 {
-            base: decoded.clone(),
-            grant_uses: Vec::new(),
-            conversion: models::rust::phlo_intent::PhloConversionCompositionV2::NoConversion,
-        }
-        .encode(v2_limits)
-        .unwrap();
-        let v2_offered = threshold_envelope(
-            OfferedFundedDeploy::new(body.clone(), v2_bytes.clone(), 3, 1, deploy_limits).unwrap(),
-            count,
+        assert!(
+            OfferedFundedDeploy::new(body.clone(), bytes.clone(), 3, U256::ONE, deploy_limits)
+                .is_err()
         );
-        assert!(view
-            .check_offered_signed_family(&v2_offered, &family, right, signed_limits)
-            .is_ok());
         let other = PhloFundingIntentV1 {
-            total_exposure: decoded.total_exposure + 1,
+            total_exposure: decoded
+                .total_exposure
+                .checked_add(U256::ONE)
+                .expect("the test exposure is below the maximum"),
             ..decoded.clone()
         };
         let other_binding = PhloFundingIntentBinding::new(&other, intent_limits).unwrap();
         let other_view = other_binding.view().unwrap();
         assert!(matches!(
-            other_view.check_offered_signed_family(&v2_offered, &family, right, signed_limits),
+            other_view.check_offered_signed_family(
+                &offered_envelope,
+                &family,
+                right,
+                signed_limits
+            ),
             Err(SignedPhloConsentError::RecordMismatch)
         ));
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the offered prices are U256
+        // token amounts, and the offered data carries the V3 bytes (decision 2).
+        // for (limit, price, expected) in [
+        //     (
+        //         2,
+        //         1,
+        //         crate::rust::interpreter::accounting::phlo_controls::PhloOfferError::LimitMismatch,
+        //     ),
+        //     (
+        //         4,
+        //         1,
+        //         crate::rust::interpreter::accounting::phlo_controls::PhloOfferError::LimitMismatch,
+        //     ),
+        //     (
+        //         3,
+        //         0,
+        //         crate::rust::interpreter::accounting::phlo_controls::PhloOfferError::PriceMismatch,
+        //     ),
+        //     (
+        //         3,
+        //         2,
+        //         crate::rust::interpreter::accounting::phlo_controls::PhloOfferError::PriceMismatch,
+        //     ),
+        // ] {
+        //     let data =
+        //         OfferedFundedDeploy::new(body.clone(), bytes.clone(), limit, price, deploy_limits)
+        //             .unwrap();
         for (limit, price, expected) in [
             (
                 2,
-                1,
+                U256::ONE,
                 crate::rust::interpreter::accounting::phlo_controls::PhloOfferError::LimitMismatch,
             ),
             (
                 4,
-                1,
+                U256::ONE,
                 crate::rust::interpreter::accounting::phlo_controls::PhloOfferError::LimitMismatch,
             ),
             (
                 3,
-                0,
+                U256::ZERO,
                 crate::rust::interpreter::accounting::phlo_controls::PhloOfferError::PriceMismatch,
             ),
             (
                 3,
-                2,
+                U256::from_u64(2),
                 crate::rust::interpreter::accounting::phlo_controls::PhloOfferError::PriceMismatch,
             ),
         ] {
-            let data =
-                OfferedFundedDeploy::new(body.clone(), bytes.clone(), limit, price, deploy_limits)
-                    .unwrap();
+            let data = OfferedFundedDeploy::new(
+                body.clone(),
+                v3_bytes.clone(),
+                limit,
+                price,
+                deploy_limits,
+            )
+            .unwrap();
             let mut tampered = offered_envelope.clone();
             tampered.data = data.clone();
             assert!(matches!(
@@ -745,27 +953,42 @@ fn decoded_controls_and_sources_preserve_complete_family_charges_and_original_re
                     .capture()
                     .sources()
                     .iter()
+                // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the captured amounts are
+                // U256 token amounts.
+                //     .map(|source| source.acquisition())
+                //     .collect::<Vec<_>>(),
+                // vec![2, 1]
                     .map(|source| source.acquisition())
                     .collect::<Vec<_>>(),
-                vec![2, 1]
+                vec![U256::from_u64(2), U256::ONE]
             );
             assert_eq!(
                 accepted_capture
                     .capture()
                     .sources()
                     .iter()
+                // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the captured amounts are
+                // U256 token amounts.
+                //     .map(|source| source.fee())
+                //     .collect::<Vec<_>>(),
+                // vec![1, 0]
                     .map(|source| source.fee())
                     .collect::<Vec<_>>(),
-                vec![1, 0]
+                vec![U256::ONE, U256::ZERO]
             );
             assert_eq!(
                 accepted_capture
                     .capture()
                     .sources()
                     .iter()
+                // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the captured amounts are
+                // U256 token amounts.
+                //     .map(|source| source.refund())
+                //     .collect::<Vec<_>>(),
+                // vec![0, 0]
                     .map(|source| source.refund())
                     .collect::<Vec<_>>(),
-                vec![0, 0]
+                vec![U256::ZERO, U256::ZERO]
             );
             for (transition, snapshot) in [
                 (
@@ -802,18 +1025,28 @@ fn decoded_controls_and_sources_preserve_complete_family_charges_and_original_re
                     .capture()
                     .sources()
                     .iter()
+                // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the captured amounts are
+                // U256 token amounts.
+                //     .map(|source| source.debit())
+                //     .collect::<Vec<_>>(),
+                // vec![0, 0]
                     .map(|source| source.debit())
                     .collect::<Vec<_>>(),
-                vec![0, 0]
+                vec![U256::ZERO, U256::ZERO]
             );
             assert_eq!(
                 rejected_capture
                     .capture()
                     .sources()
                     .iter()
+                // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the captured amounts are
+                // U256 token amounts.
+                //     .map(|source| source.refund())
+                //     .collect::<Vec<_>>(),
+                // vec![3, 1]
                     .map(|source| source.refund())
                     .collect::<Vec<_>>(),
-                vec![3, 1]
+                vec![U256::from_u64(3), U256::ONE]
             );
             assert!(policy.capture_case(2, capture_limits).is_err());
             let native_policy = policy.clone().into_native().unwrap();
@@ -1086,16 +1319,28 @@ fn decoded_controls_and_sources_preserve_complete_family_charges_and_original_re
                 {
                     assert_eq!(amount.custody(), *custody);
                     assert_eq!(amount.custody(), captured.source().custody);
-                    assert_eq!(u64::try_from(amount.hold()).unwrap(), captured.hold());
+                    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the native and the
+                    // captured amounts are both U256 token amounts, so they compare directly (the
+                    // i64 conversion is gone), and the BigInt oracle checks the partition of the
+                    // hold.
+                    // assert_eq!(u64::try_from(amount.hold()).unwrap(), captured.hold());
+                    // assert_eq!(
+                    //     u64::try_from(amount.acquisition()).unwrap(),
+                    //     captured.acquisition()
+                    // );
+                    // assert_eq!(u64::try_from(amount.fee()).unwrap(), captured.fee());
+                    // assert_eq!(u64::try_from(amount.refund()).unwrap(), captured.refund());
+                    // assert_eq!(
+                    //     amount.hold(),
+                    //     amount.acquisition() + amount.fee() + amount.refund()
+                    // );
+                    assert_eq!(amount.hold(), captured.hold());
+                    assert_eq!(amount.acquisition(), captured.acquisition());
+                    assert_eq!(amount.fee(), captured.fee());
+                    assert_eq!(amount.refund(), captured.refund());
                     assert_eq!(
-                        u64::try_from(amount.acquisition()).unwrap(),
-                        captured.acquisition()
-                    );
-                    assert_eq!(u64::try_from(amount.fee()).unwrap(), captured.fee());
-                    assert_eq!(u64::try_from(amount.refund()).unwrap(), captured.refund());
-                    assert_eq!(
-                        amount.hold(),
-                        amount.acquisition() + amount.fee() + amount.refund()
+                        exact(amount.hold()),
+                        exact(amount.acquisition()) + exact(amount.fee()) + exact(amount.refund())
                     );
                 }
             }
@@ -1109,7 +1354,10 @@ fn decoded_controls_and_sources_preserve_complete_family_charges_and_original_re
             }
             let reversed_sources: Vec<_> = sources.iter().rev().copied().collect();
             let reversed_eligibility: Vec<_> = eligibility.iter().rev().cloned().collect();
-            let reversed_assignments: Vec<Vec<Vec<u64>>> = selected_family
+            // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the assignment amounts are
+            // U256 token amounts.
+            // let reversed_assignments: Vec<Vec<Vec<u64>>> = selected_family
+            let reversed_assignments: Vec<Vec<Vec<U256>>> = selected_family
                 .assignments()
                 .iter()
                 .map(|assignment| assignment.iter().rev().cloned().collect())
@@ -1235,7 +1483,10 @@ fn decoded_controls_and_sources_preserve_complete_family_charges_and_original_re
                 .capture()
                 .sources()
                 .iter()
-                .all(|source| source.hold() == 0 && source.debit() == 0 && source.refund() == 0));
+                // Changed by the dev merge of 2026-11-18 (DR-138 item 22): token amounts are U256
+                // (D1), so the literal amounts widen. It was: `.all(|source| source.hold() == 0 &&
+                // source.debit() == 0 && source.refund() == 0));`
+                .all(|source| source.hold() == U256::ZERO && source.debit() == U256::ZERO && source.refund() == U256::ZERO));
             let prepaid_execution = check_phlo_execution(
                 checked,
                 PhloExecutionWitness {
@@ -1255,7 +1506,10 @@ fn decoded_controls_and_sources_preserve_complete_family_charges_and_original_re
             )
             .unwrap();
             let fee_only_edges = vec![vec![true]; count];
-            let fee_only_assignment = [vec![1], vec![0]];
+            // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the assignment amounts are
+            // U256 token amounts.
+            // let fee_only_assignment = [vec![1], vec![0]];
+            let fee_only_assignment = [vec![U256::ONE], vec![U256::ZERO]];
             let fee_only_cases = [PhloFundingCase {
                 obligations: &fee_only,
                 eligible: &fee_only_edges,
@@ -1369,29 +1623,53 @@ fn decoded_controls_and_sources_preserve_complete_family_charges_and_original_re
                                 native.amounts().iter().zip(captured.capture().sources())
                             {
                                 prop_assert_eq!(amount.custody(), source.source().custody);
+                                // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the
+                                // native and the captured amounts are both U256 token amounts, so
+                                // they compare directly, and the BigInt oracle checks the sums.
+                                // prop_assert_eq!(
+                                //     u64::try_from(amount.hold()).unwrap(),
+                                //     source.hold()
+                                // );
+                                // prop_assert_eq!(
+                                //     u64::try_from(amount.acquisition()).unwrap(),
+                                //     source.acquisition()
+                                // );
+                                // prop_assert_eq!(u64::try_from(amount.fee()).unwrap(), source.fee());
+                                // prop_assert_eq!(
+                                //     u64::try_from(amount.refund()).unwrap(),
+                                //     source.refund()
+                                // );
+                                // prop_assert_eq!(
+                                //     amount.hold(),
+                                //     amount.acquisition() + amount.fee() + amount.refund()
+                                // );
+                                prop_assert_eq!(amount.hold(), source.hold());
+                                prop_assert_eq!(amount.acquisition(), source.acquisition());
+                                prop_assert_eq!(amount.fee(), source.fee());
+                                prop_assert_eq!(amount.refund(), source.refund());
                                 prop_assert_eq!(
-                                    u64::try_from(amount.hold()).unwrap(),
-                                    source.hold()
-                                );
-                                prop_assert_eq!(
-                                    u64::try_from(amount.acquisition()).unwrap(),
-                                    source.acquisition()
-                                );
-                                prop_assert_eq!(u64::try_from(amount.fee()).unwrap(), source.fee());
-                                prop_assert_eq!(
-                                    u64::try_from(amount.refund()).unwrap(),
-                                    source.refund()
-                                );
-                                prop_assert_eq!(
-                                    amount.hold(),
-                                    amount.acquisition() + amount.fee() + amount.refund()
+                                    exact(amount.hold()),
+                                    exact(amount.acquisition())
+                                        + exact(amount.fee())
+                                        + exact(amount.refund())
                                 );
                             }
                             for source in captured.capture().sources() {
-                                prop_assert_eq!(source.hold(), source.debit() + source.refund());
+                                // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the
+                                // amounts are U256 token amounts, which have no `+`, so the BigInt
+                                // oracle (`exact`) checks the sums.
+                                // prop_assert_eq!(source.hold(), source.debit() + source.refund());
+                                // prop_assert_eq!(
+                                //     source.debit(),
+                                //     source.acquisition() + source.fee()
+                                // );
                                 prop_assert_eq!(
-                                    source.debit(),
-                                    source.acquisition() + source.fee()
+                                    exact(source.hold()),
+                                    exact(source.debit()) + exact(source.refund())
+                                );
+                                prop_assert_eq!(
+                                    exact(source.debit()),
+                                    exact(source.acquisition()) + exact(source.fee())
                                 );
                             }
                             if branch == 1 {
@@ -1413,7 +1691,13 @@ fn decoded_controls_and_sources_preserve_complete_family_charges_and_original_re
             Err(SignedPhloConsentError::Signature(_))
         ));
         let mut other_record = record.clone();
-        other_record.total_exposure += 1;
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): U256 has no `+=`, so the
+        // exposure uses a checked add.
+        // other_record.total_exposure += 1;
+        other_record.total_exposure = other_record
+            .total_exposure
+            .checked_add(U256::ONE)
+            .expect("the test exposure is below the maximum");
         let other_bytes = other_record.encode(intent_limits).unwrap();
         let other_envelope = Cosigned::create_single_envelope(
             FundedDeploy::new(body, other_bytes, deploy_limits).unwrap(),
@@ -1444,9 +1728,14 @@ fn decoded_controls_and_sources_preserve_complete_family_charges_and_original_re
                 .iter()
                 .enumerate()
                 .map(|(index, source)| PhloFundingSource {
-                    capacity: 4 + index as u64,
-                    exposure_limit: allocation[index].iter().sum::<u64>(),
-                    debit_limit: allocation[index].iter().sum::<u64>(),
+                    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the source amounts
+                    // are U256 token amounts; the u64 unit counts widen.
+                    // capacity: 4 + index as u64,
+                    // exposure_limit: allocation[index].iter().sum::<u64>(),
+                    // debit_limit: allocation[index].iter().sum::<u64>(),
+                    capacity: U256::from_u64(4 + index as u64),
+                    exposure_limit: U256::from_u64(allocation_counts[index].iter().sum::<u64>()),
+                    debit_limit: U256::from_u64(allocation_counts[index].iter().sum::<u64>()),
                     ..*source
                 })
                 .collect();
@@ -1471,7 +1760,10 @@ fn decoded_controls_and_sources_preserve_complete_family_charges_and_original_re
             .unwrap();
             let short_eligibility: Vec<_> =
                 eligibility.iter().map(|row| row[..2].to_vec()).collect();
-            let zero = vec![vec![0; 2]; count];
+            // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the assignment amounts are
+            // U256 token amounts.
+            // let zero = vec![vec![0; 2]; count];
+            let zero = vec![vec![U256::ZERO; 2]; count];
             let cases = [
                 PhloFundingCase {
                     obligations: &accepted,
@@ -1487,7 +1779,7 @@ fn decoded_controls_and_sources_preserve_complete_family_charges_and_original_re
             let family = check_phlo_funding_family(
                 &sources,
                 &cases,
-                (count as u128) * 4,
+                U256::from_u64(count as u64 * 4),
                 PhloFundingLimits {
                     sources: NonZeroUsize::new(256).unwrap(),
                     cases: NonZeroUsize::new(2).unwrap(),
@@ -1538,7 +1830,7 @@ fn decoded_controls_and_sources_preserve_complete_family_charges_and_original_re
             let reverse_family = check_phlo_funding_family(
                 &reverse_sources,
                 &reverse_cases,
-                (count as u128) * 4,
+                U256::from_u64(count as u64 * 4),
                 PhloFundingLimits {
                     sources: NonZeroUsize::new(256).unwrap(),
                     cases: NonZeroUsize::new(2).unwrap(),
@@ -1569,16 +1861,30 @@ fn decoded_controls_and_sources_preserve_complete_family_charges_and_original_re
                 {
                     assert_eq!(source.source(), sources[index]);
                     assert_eq!(source.source().custody, amounts.custody());
-                    assert_eq!(source.hold(), amounts.hold() as u64);
+                    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the native and the
+                    // captured amounts are both U256 token amounts, so they compare directly (the
+                    // `as u64` casts are gone), and the BigInt oracle checks the sums.
+                    // assert_eq!(source.hold(), amounts.hold() as u64);
+                    // assert_eq!(
+                    //     source.debit(),
+                    //     (amounts.acquisition() + amounts.fee()) as u64
+                    // );
+                    // assert_eq!(source.fee(), amounts.fee() as u64);
+                    // assert_eq!(source.refund(), amounts.refund() as u64);
+                    // assert_eq!(
+                    //     source.hold(),
+                    //     source.acquisition() + source.fee() + source.refund()
+                    // );
+                    assert_eq!(source.hold(), amounts.hold());
                     assert_eq!(
-                        source.debit(),
-                        (amounts.acquisition() + amounts.fee()) as u64
+                        exact(source.debit()),
+                        exact(amounts.acquisition()) + exact(amounts.fee())
                     );
-                    assert_eq!(source.fee(), amounts.fee() as u64);
-                    assert_eq!(source.refund(), amounts.refund() as u64);
+                    assert_eq!(source.fee(), amounts.fee());
+                    assert_eq!(source.refund(), amounts.refund());
                     assert_eq!(
-                        source.hold(),
-                        source.acquisition() + source.fee() + source.refund()
+                        exact(source.hold()),
+                        exact(source.acquisition()) + exact(source.fee()) + exact(source.refund())
                     );
                 }
             }
@@ -1586,23 +1892,50 @@ fn decoded_controls_and_sources_preserve_complete_family_charges_and_original_re
         let bound = checked_intent.bound();
         let charged = bound.consent().family().native_amounts(0).unwrap();
         let released = bound.consent().family().native_amounts(1).unwrap();
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the native amounts are U256
+        // token amounts, so the BigInt oracle sums them (they were i64 sums).
+        // assert_eq!(
+        //     charged
+        //         .iter()
+        //         .map(|amount| amount.acquisition())
+        //         .sum::<i64>(),
+        //     3
+        // );
+        // assert_eq!(charged.iter().map(|amount| amount.fee()).sum::<i64>(), 1);
         assert_eq!(
             charged
                 .iter()
-                .map(|amount| amount.acquisition())
-                .sum::<i64>(),
-            3
+                .map(|amount| exact(amount.acquisition()))
+                .sum::<BigInt>(),
+            BigInt::from(3)
         );
-        assert_eq!(charged.iter().map(|amount| amount.fee()).sum::<i64>(), 1);
+        assert_eq!(
+            charged
+                .iter()
+                .map(|amount| exact(amount.fee()))
+                .sum::<BigInt>(),
+            BigInt::from(1)
+        );
         for index in 0..count {
             assert_eq!(charged[index].custody(), identities[index]);
             assert_eq!(released[index].custody(), identities[index]);
+            // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the amounts are U256 token
+            // amounts, which have no `+`, so the BigInt oracle (`exact`) checks the sums.
+            // assert_eq!(
+            //     charged[index].hold(),
+            //     charged[index].acquisition() + charged[index].fee() + charged[index].refund()
+            // );
             assert_eq!(
-                charged[index].hold(),
-                charged[index].acquisition() + charged[index].fee() + charged[index].refund()
+                exact(charged[index].hold()),
+                exact(charged[index].acquisition())
+                    + exact(charged[index].fee())
+                    + exact(charged[index].refund())
             );
-            assert_eq!(released[index].acquisition(), 0);
-            assert_eq!(released[index].fee(), 0);
+            // Changed by the dev merge of 2026-11-18 (DR-138 item 22): token amounts are U256 (D1),
+            // so the literal amounts widen. It was: `assert_eq!(released[index].acquisition(), 0);`
+            // `assert_eq!(released[index].fee(), 0);`
+            assert_eq!(released[index].acquisition(), U256::ZERO);
+            assert_eq!(released[index].fee(), U256::ZERO);
             assert_eq!(released[index].refund(), charged[index].hold());
         }
         assert_eq!(
@@ -1624,7 +1957,9 @@ fn decoded_controls_and_sources_preserve_complete_family_charges_and_original_re
             PhloFundingIntentCheckError::Consent(PhloConsentError::DifferentControls),
         ));
         let mut changed = record.clone();
-        changed.total_exposure = 3;
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): token amounts are U256 (D1), so
+        // the literal amounts widen. It was: `changed.total_exposure = 3;`
+        changed.total_exposure = U256::from_u64(3);
         mutations.push((
             changed,
             PhloFundingIntentCheckError::Consent(PhloConsentError::TotalExposureExceeded),
@@ -1642,7 +1977,12 @@ fn decoded_controls_and_sources_preserve_complete_family_charges_and_original_re
             PhloFundingIntentCheckError::Consent(PhloConsentError::MissingSource),
         ));
         let mut changed = record.clone();
-        changed.controls.required_owner_ceilings[0] += 1;
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): U256 has no `+=`, so the ceiling
+        // uses a checked add.
+        // changed.controls.required_owner_ceilings[0] += 1;
+        changed.controls.required_owner_ceilings[0] = changed.controls.required_owner_ceilings[0]
+            .checked_add(U256::ONE)
+            .expect("the test ceiling is below the maximum");
         mutations.push((
             changed,
             PhloFundingIntentCheckError::Consent(PhloConsentError::DifferentControls),

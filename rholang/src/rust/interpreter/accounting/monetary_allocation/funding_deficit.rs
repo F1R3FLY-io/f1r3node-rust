@@ -1,10 +1,19 @@
 use std::num::NonZeroUsize;
 
+// Added by the dev merge of 2026-11-18 (DR-138 item 22): dev's token amount.
+use shared::rust::u256::U256;
+
 use super::FundingAssignmentError;
 
 pub fn check_funding_deficit(
-    capacities: &[u64],
-    obligations: &[u64],
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the capacities and the obligations
+    // are U256 token amounts (D1).
+    // capacities: &[u64],
+    // obligations: &[u64],
+    // eligible: &[Vec<bool>],
+    // selected: &[bool],
+    capacities: &[U256],
+    obligations: &[U256],
     eligible: &[Vec<bool>],
     selected: &[bool],
     source_cap: NonZeroUsize,
@@ -25,8 +34,13 @@ pub fn check_funding_deficit(
     {
         return Err(FundingAssignmentError::InvalidDimensions);
     }
-    let mut total = 0_u64;
-    let mut demand = 0_u64;
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the total and the demand are U256
+    // token amounts (D1). Their checked sums keep FundingAssignmentError::Overflow, which now fires
+    // above U256::MAX.
+    // let mut total = 0_u64;
+    // let mut demand = 0_u64;
+    let mut total = U256::ZERO;
+    let mut demand = U256::ZERO;
     for (&amount, &chosen) in obligations.iter().zip(selected) {
         total = total
             .checked_add(amount)
@@ -37,32 +51,63 @@ pub fn check_funding_deficit(
                 .ok_or(FundingAssignmentError::Overflow)?;
         }
     }
-    let mut supply = 0_u128;
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the supply is a U256 token amount
+    // (D1), and the comparison is exact: a supply that exceeds U256::MAX exceeds the demand, so the
+    // cut has no deficit. The u128 sum of u64 capacities could not overflow, so its Overflow error
+    // could not occur.
+    // let mut supply = 0_u128;
+    // for (&capacity, permitted) in capacities.iter().zip(eligible) {
+    //     if permitted
+    //         .iter()
+    //         .zip(selected)
+    //         .any(|(allowed, chosen)| *allowed && *chosen)
+    //     {
+    //         supply = supply
+    //             .checked_add(u128::from(capacity))
+    //             .ok_or(FundingAssignmentError::Overflow)?;
+    //     }
+    // }
+    // Ok(supply < u128::from(demand))
+    let mut supply = U256::ZERO;
     for (&capacity, permitted) in capacities.iter().zip(eligible) {
         if permitted
             .iter()
             .zip(selected)
             .any(|(allowed, chosen)| *allowed && *chosen)
         {
-            supply = supply
-                .checked_add(u128::from(capacity))
-                .ok_or(FundingAssignmentError::Overflow)?;
+            let Some(next) = supply.checked_add(capacity) else {
+                return Ok(false);
+            };
+            supply = next;
         }
     }
-    Ok(supply < u128::from(demand))
+    Ok(supply < demand)
 }
 
 #[cfg(test)]
 mod tests {
+    // Added by the dev merge of 2026-11-18 (DR-138 item 22): the BigInt reference.
+    use num_bigint::BigInt;
     use proptest::prelude::*;
 
     use super::*;
+    // Added by the dev merge of 2026-11-18 (DR-138 item 22): the token-amount test helpers.
+    use crate::rust::interpreter::accounting::test_support::{
+        amounts, bounded_amounts, exact, exact_sum, token_amount,
+    };
 
     fn cap(value: usize) -> NonZeroUsize { NonZeroUsize::new(value).unwrap() }
 
     fn check(
-        capacities: &[u64],
-        obligations: &[u64],
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the capacities and the
+        // obligations are U256 token amounts (D1).
+        // capacities: &[u64],
+        // obligations: &[u64],
+        // eligible: &[Vec<bool>],
+        // selected: &[bool],
+        //     ) -> Result<bool, FundingAssignmentError> {
+        capacities: &[U256],
+        obligations: &[U256],
         eligible: &[Vec<bool>],
         selected: &[bool],
     ) -> Result<bool, FundingAssignmentError> {
@@ -76,62 +121,124 @@ mod tests {
         )
     }
 
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the capacities [1, 100] and [2, 100]
+    // and the obligation [2] are U256 token amounts (D1), so the literal amounts widen.
     #[test]
     fn unrelated_wealth_does_not_disprove_a_deficit() {
         assert_eq!(
-            check(&[1, 100], &[2], &[vec![true], vec![false]], &[true]),
+            check(
+                &amounts(&[1, 100]),
+                &amounts(&[2]),
+                &[vec![true], vec![false]],
+                &[true]
+            ),
             Ok(true)
         );
         assert_eq!(
-            check(&[2, 100], &[2], &[vec![true], vec![false]], &[true]),
+            check(
+                &amounts(&[2, 100]),
+                &amounts(&[2]),
+                &[vec![true], vec![false]],
+                &[true]
+            ),
             Ok(false)
         );
     }
 
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the capacities [3], [1, 3] and [1,
+    // 1] and the obligations [2, 2] and [1, 1] are U256 token amounts (D1), so the literal amounts
+    // widen.
     #[test]
     fn shared_capacity_is_counted_once_and_all_neighbors_are_included() {
         assert_eq!(
-            check(&[3], &[2, 2], &[vec![true, true]], &[true, true]),
+            check(&amounts(&[3]), &amounts(&[2, 2]), &[vec![true, true]], &[
+                true, true
+            ]),
             Ok(true)
         );
         assert_eq!(
-            check(&[1, 3], &[2, 2], &[vec![true, true], vec![true, true]], &[
-                true, true
-            ]),
+            check(
+                &amounts(&[1, 3]),
+                &amounts(&[2, 2]),
+                &[vec![true, true], vec![true, true]],
+                &[true, true]
+            ),
             Ok(false)
         );
         assert_eq!(
-            check(&[1, 1], &[1, 1], &[vec![true, true], vec![true, false]], &[
-                true, true
-            ]),
+            check(
+                &amounts(&[1, 1]),
+                &amounts(&[1, 1]),
+                &[vec![true, true], vec![true, false]],
+                &[true, true]
+            ),
             Ok(false)
         );
     }
 
     #[test]
     fn zero_and_wide_capacity_boundaries_are_exact() {
-        assert_eq!(check(&[0], &[], &[vec![]], &[]), Ok(false));
-        assert_eq!(check(&[0], &[1], &[vec![true]], &[false]), Ok(false));
-        assert_eq!(check(&[0], &[0], &[vec![false]], &[true]), Ok(false));
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the capacities and the
+        // obligations are U256 token amounts (D1), so the boundary moves to the U256 maximum
+        // (design section 6.3). The two wide cases run at the old maximum, 2^64 - 1, and at the
+        // U256 maximum; at the U256 maximum the supply [MAX, MAX] exceeds the token range, so the
+        // cut is not a deficit. The overflow case moves to [MAX, 1]. At the old maximum the
+        // obligations [2^64 - 1, 1] sum to 2^64, an ordinary value, and the cut is a deficit.
+        // assert_eq!(check(&[0], &[], &[vec![]], &[]), Ok(false));
+        // assert_eq!(check(&[0], &[1], &[vec![true]], &[false]), Ok(false));
+        // assert_eq!(check(&[0], &[0], &[vec![false]], &[true]), Ok(false));
+        // assert_eq!(
+        //     check(
+        //         &[u64::MAX, u64::MAX],
+        //         &[u64::MAX],
+        //         &[vec![true], vec![true]],
+        //         &[true]
+        //     ),
+        //     Ok(false)
+        // );
+        // assert_eq!(
+        //     check(&[u64::MAX - 1], &[u64::MAX], &[vec![true]], &[true]),
+        //     Ok(true)
+        // );
+        // assert_eq!(
+        //     check(&[0], &[u64::MAX, 1], &[vec![true, true]], &[false, true]),
+        //     Err(FundingAssignmentError::Overflow)
+        // );
+        //     }
+        let zero = [U256::ZERO];
+        assert_eq!(check(&zero, &[], &[vec![]], &[]), Ok(false));
         assert_eq!(
-            check(
-                &[u64::MAX, u64::MAX],
-                &[u64::MAX],
-                &[vec![true], vec![true]],
-                &[true]
-            ),
+            check(&zero, &[U256::ONE], &[vec![true]], &[false]),
             Ok(false)
         );
+        assert_eq!(check(&zero, &zero, &[vec![false]], &[true]), Ok(false));
+        for top in [U256::from_u64(u64::MAX), U256::MAX] {
+            let below = top.checked_sub(U256::ONE).expect("the top is positive");
+            assert_eq!(
+                check(&[top, top], &[top], &[vec![true], vec![true]], &[true]),
+                Ok(false)
+            );
+            assert_eq!(check(&[below], &[top], &[vec![true]], &[true]), Ok(true));
+        }
         assert_eq!(
-            check(&[u64::MAX - 1], &[u64::MAX], &[vec![true]], &[true]),
-            Ok(true)
+            check(&zero, &[U256::MAX, U256::ONE], &[vec![true, true]], &[
+                false, true
+            ]),
+            Err(FundingAssignmentError::Overflow)
         );
         assert_eq!(
-            check(&[0], &[u64::MAX, 1], &[vec![true, true]], &[false, true]),
-            Err(FundingAssignmentError::Overflow)
+            check(
+                &zero,
+                &[U256::from_u64(u64::MAX), U256::ONE],
+                &[vec![true, true]],
+                &[false, true]
+            ),
+            Ok(true)
         );
     }
 
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the capacities and the obligations
+    // are U256 token amounts (D1), so the literal amounts 0 and 1 widen.
     #[test]
     fn malformed_problems_are_not_reported_as_infeasible() {
         assert_eq!(
@@ -139,25 +246,32 @@ mod tests {
             Err(FundingAssignmentError::EmptySources)
         );
         assert_eq!(
-            check(&[0], &[1], &[], &[true]),
+            check(&[U256::ZERO], &[U256::ONE], &[], &[true]),
             Err(FundingAssignmentError::InvalidDimensions)
         );
         assert_eq!(
-            check(&[0], &[1], &[vec![]], &[true]),
+            check(&[U256::ZERO], &[U256::ONE], &[vec![]], &[true]),
             Err(FundingAssignmentError::InvalidDimensions)
         );
         assert_eq!(
-            check(&[0], &[1], &[vec![true]], &[]),
+            check(&[U256::ZERO], &[U256::ONE], &[vec![true]], &[]),
             Err(FundingAssignmentError::InvalidDimensions)
         );
         assert_eq!(
-            check_funding_deficit(&[0, 0], &[], &[vec![], vec![]], &[], cap(1), cap(1)),
+            check_funding_deficit(
+                &[U256::ZERO, U256::ZERO],
+                &[],
+                &[vec![], vec![]],
+                &[],
+                cap(1),
+                cap(1)
+            ),
             Err(FundingAssignmentError::TooManySources)
         );
         assert_eq!(
             check_funding_deficit(
-                &[0],
-                &[1, 1],
+                &[U256::ZERO],
+                &[U256::ONE, U256::ONE],
                 &[vec![true, true]],
                 &[true, true],
                 cap(1),
@@ -167,6 +281,8 @@ mod tests {
         );
     }
 
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the capacities and the obligations
+    // are U256 token amounts (D1); the enumerated u64 values widen at the call.
     #[test]
     fn complete_small_allocations_agree_with_deficit_certificates() {
         for mask in 0..16 {
@@ -191,8 +307,13 @@ mod tests {
                             let mut has_deficit = false;
                             for subset in 0..4 {
                                 let selected = [subset & 1 != 0, subset & 2 != 0];
-                                let deficit =
-                                    check(&[c0, c1], &[q0, q1], &eligible, &selected).unwrap();
+                                let deficit = check(
+                                    &amounts(&[c0, c1]),
+                                    &amounts(&[q0, q1]),
+                                    &eligible,
+                                    &selected,
+                                )
+                                .unwrap();
                                 assert!(!(deficit && feasible));
                                 has_deficit |= deficit;
                             }
@@ -227,19 +348,52 @@ mod tests {
                 }
             }
             let selected: Vec<bool> = (0..obligations_count).map(|j| choices[j % choices.len()]).collect();
-            prop_assert_eq!(check(&capacities, &demands, &eligible, &selected), Ok(false));
+            // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the capacities and the
+            // demands are U256 token amounts (D1); the generated u64 values widen at the calls.
+            // prop_assert_eq!(check(&capacities, &demands, &eligible, &selected), Ok(false));
+            // capacities.reverse();
+            // eligible.reverse();
+            // demands.reverse();
+            // eligible.iter_mut().for_each(|row| row.reverse());
+            // let reversed: Vec<bool> = selected.into_iter().rev().collect();
+            // prop_assert_eq!(check(&capacities, &demands, &eligible, &reversed), Ok(false));
+            prop_assert_eq!(check(&amounts(&capacities), &amounts(&demands), &eligible, &selected), Ok(false));
             capacities.reverse();
             eligible.reverse();
             demands.reverse();
             eligible.iter_mut().for_each(|row| row.reverse());
             let reversed: Vec<bool> = selected.into_iter().rev().collect();
-            prop_assert_eq!(check(&capacities, &demands, &eligible, &reversed), Ok(false));
+            prop_assert_eq!(check(&amounts(&capacities), &amounts(&demands), &eligible, &reversed), Ok(false));
         }
 
         #[test]
         fn arbitrary_cuts_match_independent_wide_integer_reference(
-            capacities in prop::collection::vec(any::<u64>(), 1..129),
-            demands in prop::collection::vec(0_u64..1_000_000, 0..33),
+            // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the capacities and the
+            // demands are full-range U256 token amounts (D1), and the reference computes in BigInt
+            // instead of u128 (design section 6.5). Half of the demand vectors sum to at most 2^256
+            // - 1; the other half are unbounded, so the reference expects Overflow exactly when the
+            // BigInt sum of all demands exceeds the U256 maximum. A supply above the maximum
+            // exceeds every demand.
+            // capacities in prop::collection::vec(any::<u64>(), 1..129),
+            // demands in prop::collection::vec(0_u64..1_000_000, 0..33),
+            // bits in prop::collection::vec(any::<bool>(), 1..257),
+            //         ) {
+            // let eligible: Vec<Vec<bool>> = (0..capacities.len()).map(|i|
+            //     (0..demands.len()).map(|j| bits[(i * demands.len() + j) % bits.len()]).collect()
+            // ).collect();
+            // let selected: Vec<bool> = (0..demands.len()).map(|j| bits[j % bits.len()]).collect();
+            // let chosen: Vec<usize> = (0..demands.len()).filter(|j| selected[*j]).collect();
+            // let demand: u128 = chosen.iter().map(|j| u128::from(demands[*j])).sum();
+            // let neighbors: std::collections::BTreeSet<usize> = chosen.iter().flat_map(|j|
+            //     (0..capacities.len()).filter(|i| eligible[*i][*j])
+            // ).collect();
+            // let supply: u128 = neighbors.iter().map(|i| u128::from(capacities[*i])).sum();
+            // prop_assert_eq!(check(&capacities, &demands, &eligible, &selected), Ok(demand > supply));
+            capacities in prop::collection::vec(token_amount(), 1..129),
+            demands in (0_usize..33).prop_flat_map(|count| prop_oneof![
+                bounded_amounts(count),
+                prop::collection::vec(token_amount(), count),
+            ]),
             bits in prop::collection::vec(any::<bool>(), 1..257),
         ) {
             let eligible: Vec<Vec<bool>> = (0..capacities.len()).map(|i|
@@ -247,12 +401,17 @@ mod tests {
             ).collect();
             let selected: Vec<bool> = (0..demands.len()).map(|j| bits[j % bits.len()]).collect();
             let chosen: Vec<usize> = (0..demands.len()).filter(|j| selected[*j]).collect();
-            let demand: u128 = chosen.iter().map(|j| u128::from(demands[*j])).sum();
+            let demand: BigInt = chosen.iter().map(|j| exact(demands[*j])).sum();
             let neighbors: std::collections::BTreeSet<usize> = chosen.iter().flat_map(|j|
                 (0..capacities.len()).filter(|i| eligible[*i][*j])
             ).collect();
-            let supply: u128 = neighbors.iter().map(|i| u128::from(capacities[*i])).sum();
-            prop_assert_eq!(check(&capacities, &demands, &eligible, &selected), Ok(demand > supply));
+            let supply: BigInt = neighbors.iter().map(|i| exact(capacities[*i])).sum();
+            let expected = if exact_sum(&demands) > exact(U256::MAX) {
+                Err(FundingAssignmentError::Overflow)
+            } else {
+                Ok(demand > supply)
+            };
+            prop_assert_eq!(check(&capacities, &demands, &eligible, &selected), expected);
         }
     }
 }

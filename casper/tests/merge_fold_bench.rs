@@ -43,6 +43,9 @@ mod util {
 
 #[allow(dead_code, unused_imports)]
 mod helper {
+    // Added by the dev merge of 2026-11-18 (DR-138): the test node of dev drives
+    // its block ingest through `inline_ingest`.
+    pub mod inline_ingest;
     pub mod offered_deploy;
     pub mod test_node;
 }

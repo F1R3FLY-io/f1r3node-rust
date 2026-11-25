@@ -28,25 +28,34 @@ pub enum NativePhloPolicyError {
     Search(#[from] FundingSearchError),
 }
 
-fn check_native_holds(holds: &[u64]) -> Result<(), NativePhloPolicyError> {
-    if holds.iter().any(|hold| *hold > i64::MAX as u64) {
-        return Err(NativePhloAmountError::OutOfRange.into());
-    }
-    Ok(())
-}
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the holds are U256 and reach Rholang
+// as BigInt terms (D14), so no hold exceeds a native range and this i64 check is gone. It was:
+// fn check_native_holds(holds: &[u64]) -> Result<(), NativePhloPolicyError> {
+//     if holds.iter().any(|hold| *hold > i64::MAX as u64) {
+//         return Err(NativePhloAmountError::OutOfRange.into());
+//     }
+//     Ok(())
+// }
 
 impl<'a, A> CheckedSignedPhloFamilyPolicy<'a, A> {
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the i64 hold check is gone (see
+    // `check_native_holds` above). The body was:
+    // pub fn into_native(
+    //     self,
+    // ) -> Result<CheckedNativeSignedPhloFamilyPolicy<'a, A>, NativePhloPolicyError> {
+    //     check_native_holds(
+    //         self.signed_intent()
+    //             .intent()
+    //             .bound()
+    //             .consent()
+    //             .family()
+    //             .source_holds(),
+    //     )?;
+    //     Ok(CheckedNativeSignedPhloFamilyPolicy { policy: self })
+    // }
     pub fn into_native(
         self,
     ) -> Result<CheckedNativeSignedPhloFamilyPolicy<'a, A>, NativePhloPolicyError> {
-        check_native_holds(
-            self.signed_intent()
-                .intent()
-                .bound()
-                .consent()
-                .family()
-                .source_holds(),
-        )?;
         Ok(CheckedNativeSignedPhloFamilyPolicy { policy: self })
     }
 }

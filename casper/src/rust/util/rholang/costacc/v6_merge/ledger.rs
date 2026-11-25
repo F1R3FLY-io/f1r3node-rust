@@ -72,8 +72,8 @@ fn same_type<'a>(
 
 /// C4 and LOW-4: the pre-check of one branch. `compute_branch_derived` folds
 /// the user parts and the system parts of the branch's chains separately and
-/// then adds the two totals (dag_merger.rs:1408-1438). The availability walk
-/// folds the chains' combined parts (dag_merger.rs:122-163). Each fold stays
+/// then adds the two totals (dag_merger.rs:1529-1559). The availability walk
+/// folds the chains' combined parts (dag_merger.rs:93-134). Each fold stays
 /// inside the IntegerAdd magnitude bound when the user split fits, the system split fits and the two
 /// splits together fit, because a combined part is at most the sum of its
 /// positive halves and at least the sum of its negative halves. One merge

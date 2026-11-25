@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 7e1aabbb6ac796e8ec5ea4b8e7950d18ede1fc4332ce48201a8f05919deaf36e # shrinks to term = Signed([Lit(1)], Receive(Var(0), Send(Var(0), Var(0))))

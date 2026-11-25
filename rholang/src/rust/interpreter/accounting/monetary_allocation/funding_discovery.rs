@@ -50,7 +50,9 @@ use super::funding_graph::ResidualEdge;
         forall |node: usize| final(queue)@.contains(node) ==> node < final(parents)@.len(),
         forall |i: usize| i < old(parents)@.len() ==>
             (final(parents)@[i as int] != usize::MAX <==> final(queue)@.contains(i)),
-        if edge.capacity != 0 && old(parents)@[edge.to as int] == usize::MAX {
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the capacity is a U256 value; this
+        // test was `if edge.capacity != 0 && old(parents)@[edge.to as int] == usize::MAX {`.
+        if edge.capacity@ != 0 && old(parents)@[edge.to as int] == usize::MAX {
             final(parents)@[edge.to as int] == index
             && final(queue)@ == old(queue)@.push(edge.to)
             && (forall |i: int| 0 <= i < old(parents)@.len() && i != edge.to as int
@@ -65,7 +67,9 @@ pub(super) fn discover_parent(
     parents: &mut [usize],
     queue: &mut Vec<usize>,
 ) {
-    if edge.capacity != 0 && parents[edge.to] == usize::MAX {
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the capacity is a U256 value; this
+    // test was `if edge.capacity != 0 && parents[edge.to] == usize::MAX {`.
+    if !edge.capacity.is_zero() && parents[edge.to] == usize::MAX {
         #[cfg(verus_keep_ghost)]
         proof! {
             fresh_vertex_has_queue_space(queue@, parents.len(), edge.to);

@@ -10,7 +10,9 @@ use models::rust::native_wallet_receipt::{
     NativeWalletReceiptLimits, NativeWalletReceiptRow, NativeWalletReceiptV1,
 };
 use models::rust::phlo_grant_creation::VerifiedGrantCreationV1;
-use models::rust::phlo_intent::PhloFundingIntentVersioned;
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the authorization holds the local V1 or
+// V3 record. It was:
+// use models::rust::phlo_intent::PhloFundingIntentVersioned;
 use models::rust::signed_phlo_deploy::OfferedFundedDeploy;
 use rholang::rust::interpreter::accounting::economic_failure::classify_errors;
 use rholang::rust::interpreter::accounting::monetary_allocation::FundingOutcomeCursorTransition;
@@ -27,6 +29,7 @@ use rholang::rust::interpreter::rho_runtime::RhoRuntime;
 use rholang::rust::interpreter::util::vault_address::VaultAddress;
 use rspace_plus_plus::rspace::history::Either;
 use rspace_plus_plus::rspace::merger::merging_logic::MergeType;
+use shared::rust::u256::U256;
 
 use super::NativeFundedAttempt;
 use crate::rust::errors::CasperError;
@@ -34,7 +37,12 @@ use crate::rust::rholang::runtime::RuntimeOps;
 use crate::rust::util::rholang::acceptance::{
     CandidateDraftSettlementPermit, CandidateReplayPermit,
 };
-use crate::rust::util::rholang::costacc::direct_wallet_funding::CheckedDirectWalletSettlement;
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the local record type joins the import.
+// It was:
+// use crate::rust::util::rholang::costacc::direct_wallet_funding::CheckedDirectWalletSettlement;
+use crate::rust::util::rholang::costacc::direct_wallet_funding::{
+    CheckedDirectWalletSettlement, DirectWalletFundingRecord,
+};
 use crate::rust::util::rholang::costacc::offered_grants::{
     OfferedGrantChange, OfferedGrantLimits, OfferedGrantSnapshot, VerifiedOfferedGrantSources,
 };
@@ -68,8 +76,12 @@ const OWNER_SETTLEMENT_SPLIT: u8 = 0x0b;
 /// so the client's cursor transitions do not count them.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OwnerSettlement {
-    rows: Vec<([u8; 32], VaultPayer, u128)>,
-    owner_rev: u128,
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the owner debits and the owner REV
+    // are U256 token amounts. They were:
+    // rows: Vec<([u8; 32], VaultPayer, u128)>,
+    // owner_rev: u128,
+    rows: Vec<([u8; 32], VaultPayer, U256)>,
+    owner_rev: U256,
 }
 
 impl OwnerSettlement {
@@ -78,9 +90,17 @@ impl OwnerSettlement {
     /// owner REV, as the ledger bills them.
     pub(super) fn new(totals: &OwnerTotals) -> Result<Self, CasperError> {
         let mut rows = Vec::with_capacity(totals.debits.len());
-        let mut owner_rev = 0u128;
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the owner REV is a U256 token
+        // amount. It was:
+        // let mut owner_rev = 0u128;
+        let mut owner_rev = U256::ZERO;
         for (custody, debit) in &totals.debits {
-            if *debit == 0 {
+            // Changed by the dev merge of 2026-11-18 (DR-138 item 22): a zero U256 debit has no
+            // row. It was:
+            // if *debit == 0 {
+            //     continue;
+            // }
+            if debit.is_zero() {
                 continue;
             }
             let entry = totals
@@ -91,10 +111,16 @@ impl OwnerSettlement {
             if payer.custody_key != *custody {
                 return Err(invalid("an owner debit names another purse than its entry"));
             }
+            // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the billed debit is already
+            // a U256 token amount. It was:
+            // owner_rev = owner_rev
+            //     .checked_add(u128::from(*debit))
+            //     .ok_or_else(|| invalid("owner REV overflows"))?;
+            // rows.push((*custody, payer, u128::from(*debit)));
             owner_rev = owner_rev
-                .checked_add(u128::from(*debit))
+                .checked_add(*debit)
                 .ok_or_else(|| invalid("owner REV overflows"))?;
-            rows.push((*custody, payer, u128::from(*debit)));
+            rows.push((*custody, payer, *debit));
         }
         if owner_rev != totals.rev {
             return Err(invalid("owner debits differ from the billed owner REV"));
@@ -103,19 +129,31 @@ impl OwnerSettlement {
     }
 
     /// The rows, in ascending custody order.
-    pub(super) fn rows(&self) -> &[([u8; 32], VaultPayer, u128)] { &self.rows }
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the owner debits are U256 token
+    // amounts. It was:
+    // pub(super) fn rows(&self) -> &[([u8; 32], VaultPayer, u128)] { &self.rows }
+    pub(super) fn rows(&self) -> &[([u8; 32], VaultPayer, U256)] { &self.rows }
 
     /// The REV that the owners pay.
-    pub(super) fn owner_rev(&self) -> u128 { self.owner_rev }
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the owner REV is a U256 token
+    // amount. It was:
+    // pub(super) fn owner_rev(&self) -> u128 { self.owner_rev }
+    pub(super) fn owner_rev(&self) -> U256 { self.owner_rev }
 
     /// Adds the debit of each owner purse to the guard debits `debits`, so
     /// the held-capacity guard covers the owner purses (§7 "Guard").
     pub(super) fn add_debits(
         &self,
-        debits: &mut BTreeMap<[u8; 32], u128>,
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the guard debits are U256 token
+        // amounts. It was:
+        // debits: &mut BTreeMap<[u8; 32], u128>,
+        debits: &mut BTreeMap<[u8; 32], U256>,
     ) -> Result<(), CasperError> {
         for (custody, _, debit) in &self.rows {
-            let total = debits.entry(*custody).or_insert(0);
+            // Changed by the dev merge of 2026-11-18 (DR-138 item 22): an absent guard debit is the
+            // U256 zero. It was:
+            // let total = debits.entry(*custody).or_insert(0);
+            let total = debits.entry(*custody).or_insert(U256::ZERO);
             *total = total
                 .checked_add(*debit)
                 .ok_or_else(|| invalid("an owner guard debit overflows"))?;
@@ -148,11 +186,22 @@ impl OwnerSettlement {
             .map_err(|_| invalid("the owner reservation id is not 32 bytes"))?;
         let mut allocations = Vec::with_capacity(self.rows.len());
         let mut settlements = Vec::with_capacity(self.rows.len());
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the debit reaches the vault as
+        // its U256 token amount, which the request sends as a BigInt term, so the i64 conversion
+        // and its refusal are gone (C11, D14). It was:
+        // for (_, payer, debit) in &self.rows {
+        //     let amount = i64::try_from(*debit)
+        //         .map_err(|_| invalid("an owner debit exceeds the vault amount range"))?;
+        //     allocations.push(VaultAllocation::new(payer.address.to_base58(), amount)?);
+        //     settlements.push(VaultSettlement::new(payer.address.to_base58(), amount, 0)?);
+        // }
         for (_, payer, debit) in &self.rows {
-            let amount = i64::try_from(*debit)
-                .map_err(|_| invalid("an owner debit exceeds the vault amount range"))?;
-            allocations.push(VaultAllocation::new(payer.address.to_base58(), amount)?);
-            settlements.push(VaultSettlement::new(payer.address.to_base58(), amount, 0)?);
+            allocations.push(VaultAllocation::new(payer.address.to_base58(), *debit)?);
+            settlements.push(VaultSettlement::new(
+                payer.address.to_base58(),
+                *debit,
+                U256::ZERO,
+            )?);
         }
         ApplyCostDeploy::new(
             owner_reservation,
@@ -171,8 +220,12 @@ impl OwnerSettlement {
 /// REV, because the receipt rejects duplicate addresses. Any other purse
 /// gets a row of its own with no fee.
 fn merge_owner_rows(
-    rows: &mut Vec<(String, u128, u128, u64)>,
-    owners: &[(String, u128, u64)],
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the receipt rows hold the U256
+    // resource REV, fee and post balance of the v2 receipt. It was:
+    // rows: &mut Vec<(String, u128, u128, u64)>,
+    // owners: &[(String, u128, u64)],
+    rows: &mut Vec<(String, U256, U256, U256)>,
+    owners: &[(String, U256, U256)],
 ) -> Result<(), CasperError> {
     rows.try_reserve(owners.len())
         .map_err(|_| invalid("wallet receipt allocation failed"))?;
@@ -184,7 +237,10 @@ fn merge_owner_rows(
                     .checked_add(*debit)
                     .ok_or_else(|| invalid("owner row REV overflows"))?;
             }
-            None => rows.push((address.clone(), *debit, 0, *balance)),
+            // Changed by the dev merge of 2026-11-18 (DR-138 item 22): an owner row pays no U256
+            // fee. It was:
+            // None => rows.push((address.clone(), *debit, 0, *balance)),
+            None => rows.push((address.clone(), *debit, U256::ZERO, *balance)),
         }
     }
     Ok(())
@@ -244,11 +300,18 @@ pub struct NativeAttemptSettlementLimits {
 
 pub struct NativeFundedSettlement {
     pub post_state_root: StateHash,
-    pub rev_spent: u128,
-    pub resource_rev: u128,
-    pub fee_rev: u128,
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the REV amounts and the wallet
+    // balances are U256 token amounts. They were:
+    // pub rev_spent: u128,
+    // pub resource_rev: u128,
+    // pub fee_rev: u128,
+    // pub wallet_receipt: Vec<u8>,
+    // pub wallet_balances: Vec<(VaultAddress, i64)>,
+    pub rev_spent: U256,
+    pub resource_rev: U256,
+    pub fee_rev: U256,
     pub wallet_receipt: Vec<u8>,
-    pub wallet_balances: Vec<(VaultAddress, i64)>,
+    pub wallet_balances: Vec<(VaultAddress, U256)>,
     pub settlement_log: Vec<Event>,
     pub mergeable: HashMap<Par, MergeType>,
     pub grant_changes: Vec<OfferedGrantChange>,
@@ -264,10 +327,12 @@ pub(super) fn invalid(error: impl std::fmt::Display) -> CasperError {
 pub(super) enum CustodyDebitError {
     /// A custody key is not 32 bytes.
     Width,
-    /// An acquisition is negative.
-    NegativeCharge,
-    /// A fee is negative.
-    NegativeFee,
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the acquisitions and the fees are
+    // U256 token amounts, which are never negative, so these two cases cannot occur. They were:
+    // /// An acquisition is negative.
+    // NegativeCharge,
+    // /// A fee is negative.
+    // NegativeFee,
     /// A debit overflows.
     Overflow,
     /// Two amounts name one custody.
@@ -282,16 +347,23 @@ pub(super) fn custody_debits(
     amounts: &[rholang::rust::interpreter::accounting::phlo_execution::NativePhloSourceAmounts<
         '_,
     >],
-) -> Result<BTreeMap<[u8; 32], u128>, CustodyDebitError> {
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the debits are U256 token amounts. It
+    // was:
+    // ) -> Result<BTreeMap<[u8; 32], u128>, CustodyDebitError> {
+) -> Result<BTreeMap<[u8; 32], U256>, CustodyDebitError> {
     let mut debits = BTreeMap::new();
     for amount in amounts {
         let custody: [u8; 32] = amount
             .custody()
             .try_into()
             .map_err(|_| CustodyDebitError::Width)?;
-        let acquisition =
-            u128::try_from(amount.acquisition()).map_err(|_| CustodyDebitError::NegativeCharge)?;
-        let fee = u128::try_from(amount.fee()).map_err(|_| CustodyDebitError::NegativeFee)?;
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the acquisition and the fee are
+        // U256 token amounts, so they need no conversion. It was:
+        // let acquisition =
+        //     u128::try_from(amount.acquisition()).map_err(|_| CustodyDebitError::NegativeCharge)?;
+        // let fee = u128::try_from(amount.fee()).map_err(|_| CustodyDebitError::NegativeFee)?;
+        let acquisition = amount.acquisition();
+        let fee = amount.fee();
         let debit = acquisition
             .checked_add(fee)
             .ok_or(CustodyDebitError::Overflow)?;
@@ -481,9 +553,15 @@ impl RuntimeOps {
             None
         };
         let authorization = checked.snapshot().wallets().authorization();
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the authorization holds the
+        // local V1 or V3 record. It was:
+        // let grant_uses = match authorization.versioned_record() {
+        //     PhloFundingIntentVersioned::V1(_) => &[][..],
+        //     PhloFundingIntentVersioned::V2(record) => record.grant_uses.as_slice(),
+        // };
         let grant_uses = match authorization.versioned_record() {
-            PhloFundingIntentVersioned::V1(_) => &[][..],
-            PhloFundingIntentVersioned::V2(record) => record.grant_uses.as_slice(),
+            DirectWalletFundingRecord::V1(_) => &[][..],
+            DirectWalletFundingRecord::V3(record) => record.grant_uses.as_slice(),
         };
         if grant_uses.is_empty() != grants.is_none() {
             return Err(invalid(
@@ -531,8 +609,10 @@ impl RuntimeOps {
             let debits =
                 custody_debits(checked.capture().amounts()).map_err(|error| match error {
                     CustodyDebitError::Width => invalid("grant debit custody width"),
-                    CustodyDebitError::NegativeCharge => invalid("negative resource charge"),
-                    CustodyDebitError::NegativeFee => invalid("negative fee"),
+                    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the two negative
+                    // cases are gone with their variants. They were:
+                    // CustodyDebitError::NegativeCharge => invalid("negative resource charge"),
+                    // CustodyDebitError::NegativeFee => invalid("negative fee"),
                     CustodyDebitError::Overflow => invalid("grant debit overflow"),
                     CustodyDebitError::Duplicate => invalid("duplicate grant debit custody"),
                 })?;
@@ -574,23 +654,41 @@ impl RuntimeOps {
         let mut prepared = checked
             .prepare_request(reservation_id, fee_address, initial_rand)
             .map_err(invalid)?;
-        let mut resource_rev = 0u128;
-        let mut fee_rev = 0u128;
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the resource REV and the fee REV
+        // are U256 sums of the U256 acquisitions and fees; `checked_add` keeps each overflow
+        // refusal. It was:
+        // let mut resource_rev = 0u128;
+        // let mut fee_rev = 0u128;
+        // for row in checked.capture().amounts() {
+        //     let acquisition = u128::try_from(row.acquisition())
+        //         .map_err(|_| invalid("negative resource charge"))?;
+        //     let fee = u128::try_from(row.fee()).map_err(|_| invalid("negative fee"))?;
+        //     resource_rev = resource_rev
+        //         .checked_add(acquisition)
+        //         .ok_or_else(|| invalid("aggregate REV charge overflow"))?;
+        //     fee_rev = fee_rev
+        //         .checked_add(fee)
+        //         .ok_or_else(|| invalid("aggregate REV fee overflow"))?;
+        // }
+        let mut resource_rev = U256::ZERO;
+        let mut fee_rev = U256::ZERO;
         for row in checked.capture().amounts() {
-            let acquisition = u128::try_from(row.acquisition())
-                .map_err(|_| invalid("negative resource charge"))?;
-            let fee = u128::try_from(row.fee()).map_err(|_| invalid("negative fee"))?;
             resource_rev = resource_rev
-                .checked_add(acquisition)
+                .checked_add(row.acquisition())
                 .ok_or_else(|| invalid("aggregate REV charge overflow"))?;
             fee_rev = fee_rev
-                .checked_add(fee)
+                .checked_add(row.fee())
                 .ok_or_else(|| invalid("aggregate REV fee overflow"))?;
         }
         // Added by G3 (DR-135, S7): the owners pay the owner REV, so the
         // resource REV of the receipt holds it (R10).
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): no owner REV is the U256 zero.
+        // It was:
+        // let resource_rev = resource_rev
+        //     .checked_add(owners.map_or(0, OwnerSettlement::owner_rev))
+        //     .ok_or_else(|| invalid("aggregate REV charge overflow"))?;
         let resource_rev = resource_rev
-            .checked_add(owners.map_or(0, OwnerSettlement::owner_rev))
+            .checked_add(owners.map_or(U256::ZERO, OwnerSettlement::owner_rev))
             .ok_or_else(|| invalid("aggregate REV charge overflow"))?;
         let rev_spent = resource_rev
             .checked_add(fee_rev)
@@ -706,12 +804,21 @@ impl RuntimeOps {
                         "wallet receipt payer differs from authorized settlement",
                     ));
                 }
+                // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the row holds the U256
+                // resource REV, fee and post balance of the v2 receipt, so the conversions and
+                // their refusals are gone; the supply read refuses a negative balance (C1). It was:
+                // rows.push((
+                //     payer.address.to_base58(),
+                //     u128::try_from(amount.acquisition())
+                //         .map_err(|_| invalid("negative resource charge"))?,
+                //     u128::try_from(amount.fee()).map_err(|_| invalid("negative fee"))?,
+                //     u64::try_from(*balance).map_err(|_| invalid("negative wallet balance"))?,
+                // ));
                 rows.push((
                     payer.address.to_base58(),
-                    u128::try_from(amount.acquisition())
-                        .map_err(|_| invalid("negative resource charge"))?,
-                    u128::try_from(amount.fee()).map_err(|_| invalid("negative fee"))?,
-                    u64::try_from(*balance).map_err(|_| invalid("negative wallet balance"))?,
+                    amount.acquisition(),
+                    amount.fee(),
+                    *balance,
                 ));
             }
             // Added by G3 (DR-135, S7): each owner row joins the receipt. A
@@ -724,12 +831,15 @@ impl RuntimeOps {
                     let balance = inventory
                         .balance
                         .ok_or_else(|| invalid("owner wallet balance absent"))?;
-                    owner_rows.push((
-                        payer.address.to_base58(),
-                        *debit,
-                        u64::try_from(balance)
-                            .map_err(|_| invalid("negative owner wallet balance"))?,
-                    ));
+                    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the post balance is
+                    // the U256 balance of the supply read (C1). It was:
+                    // owner_rows.push((
+                    //     payer.address.to_base58(),
+                    //     *debit,
+                    //     u64::try_from(balance)
+                    //         .map_err(|_| invalid("negative owner wallet balance"))?,
+                    // ));
+                    owner_rows.push((payer.address.to_base58(), *debit, balance));
                 }
                 merge_owner_rows(&mut rows, &owner_rows)?;
             }
@@ -952,15 +1062,30 @@ mod tests {
     fn owner_totals(debits: &[(u8, u64)]) -> OwnerTotals {
         let mut entries = Vec::with_capacity(debits.len());
         let mut billed = BTreeMap::new();
-        let mut rev = 0u128;
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the debits, the budgets and the
+        // billed REV are U256 token amounts of the u64 test debits. It was:
+        // let mut rev = 0u128;
+        // for (tag, debit) in debits {
+        //     let payer = vault_payer(&private_owner(*tag)).expect("a private name has a payer");
+        //     entries.push((payer.custody_key, OwnerTableEntry {
+        //         signature: payer.signature,
+        //         budget: *debit,
+        //     }));
+        //     billed.insert(payer.custody_key, *debit);
+        //     rev += u128::from(*debit);
+        // }
+        let mut rev = U256::ZERO;
         for (tag, debit) in debits {
+            let debit = U256::from_u64(*debit);
             let payer = vault_payer(&private_owner(*tag)).expect("a private name has a payer");
             entries.push((payer.custody_key, OwnerTableEntry {
                 signature: payer.signature,
-                budget: *debit,
+                budget: debit,
             }));
-            billed.insert(payer.custody_key, *debit);
-            rev += u128::from(*debit);
+            billed.insert(payer.custody_key, debit);
+            rev = rev
+                .checked_add(debit)
+                .expect("the test debits sum to a token amount");
         }
         entries.sort_by_key(|(custody, _)| *custody);
         OwnerTotals {
@@ -975,19 +1100,97 @@ mod tests {
         VaultAddress::from_unforgeable(&GPrivate { id: vec![9; 32] })
     }
 
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the rows hold U256 token amounts of
+    // the same literals, the receipt sums them with `checked_add` (U256 has no `Sum`), and the
+    // overflow is at 2^256-1 (it was u128::MAX). The test was:
+    // #[test]
+    // fn owner_rows_merge_with_a_client_row_of_the_same_purse() {
+    //     let mut rows = vec![("a".to_string(), 10, 1, 90), ("b".to_string(), 4, 0, 40)];
+    //     merge_owner_rows(&mut rows, &[
+    //         ("b".to_string(), 6, 40),
+    //         ("c".to_string(), 3, 30),
+    //     ])
+    //     .expect("the owner rows merge");
+    //     rows.sort_unstable_by(|left, right| left.0.cmp(&right.0));
+    //     assert_eq!(rows, vec![
+    //         ("a".to_string(), 10, 1, 90),
+    //         ("b".to_string(), 10, 0, 40),
+    //         ("c".to_string(), 3, 0, 30),
+    //     ]);
+    //     let limits = NativeWalletReceiptLimits {
+    //         wire: models::rust::phlo_wire::PhloWireLimits {
+    //             total_bytes: 1 << 16,
+    //             field_bytes: 1 << 16,
+    //         },
+    //         payers: 64,
+    //     };
+    //     let receipt = |rows: &[(String, u128, u128, u64)]| {
+    //         NativeWalletReceiptV1 {
+    //             rows: rows
+    //                 .iter()
+    //                 .map(|row| NativeWalletReceiptRow {
+    //                     address: row.0.as_bytes(),
+    //                     resource_rev: row.1,
+    //                     fee_rev: row.2,
+    //                     post_balance: row.3,
+    //                 })
+    //                 .collect(),
+    //             resource_rev: rows.iter().map(|row| row.1).sum(),
+    //             fee_rev: rows.iter().map(|row| row.2).sum(),
+    //         }
+    //         .encode(limits)
+    //     };
+    //     assert!(receipt(&rows).is_ok(), "the merged rows form a receipt");
+    //     let mut duplicated = vec![("a".to_string(), 10, 1, 90), ("b".to_string(), 4, 0, 40)];
+    //     duplicated.push(("b".to_string(), 6, 0, 40));
+    //     assert!(
+    //         receipt(&duplicated).is_err(),
+    //         "the receipt rejects a second row of one purse"
+    //     );
+    //     let mut full = vec![("a".to_string(), u128::MAX, 0, 0)];
+    //     assert!(merge_owner_rows(&mut full, &[("a".to_string(), 1, 0)]).is_err());
+    // }
+    // Added by the dev merge of 2026-11-18 (DR-138 item 22): a receipt row and an owner row of U256
+    // token amounts, and the checked U256 sum of test amounts.
+    fn receipt_row(
+        address: &str,
+        resource: u64,
+        fee: u64,
+        balance: u64,
+    ) -> (String, U256, U256, U256) {
+        (
+            address.to_string(),
+            U256::from_u64(resource),
+            U256::from_u64(fee),
+            U256::from_u64(balance),
+        )
+    }
+
+    fn owner_row(address: &str, debit: u64, balance: u64) -> (String, U256, U256) {
+        (
+            address.to_string(),
+            U256::from_u64(debit),
+            U256::from_u64(balance),
+        )
+    }
+
+    fn total(values: impl Iterator<Item = U256>) -> U256 {
+        values.fold(U256::ZERO, |sum, value| {
+            sum.checked_add(value)
+                .expect("the test amounts sum to a token amount")
+        })
+    }
+
     #[test]
     fn owner_rows_merge_with_a_client_row_of_the_same_purse() {
-        let mut rows = vec![("a".to_string(), 10, 1, 90), ("b".to_string(), 4, 0, 40)];
-        merge_owner_rows(&mut rows, &[
-            ("b".to_string(), 6, 40),
-            ("c".to_string(), 3, 30),
-        ])
-        .expect("the owner rows merge");
+        let mut rows = vec![receipt_row("a", 10, 1, 90), receipt_row("b", 4, 0, 40)];
+        merge_owner_rows(&mut rows, &[owner_row("b", 6, 40), owner_row("c", 3, 30)])
+            .expect("the owner rows merge");
         rows.sort_unstable_by(|left, right| left.0.cmp(&right.0));
         assert_eq!(rows, vec![
-            ("a".to_string(), 10, 1, 90),
-            ("b".to_string(), 10, 0, 40),
-            ("c".to_string(), 3, 0, 30),
+            receipt_row("a", 10, 1, 90),
+            receipt_row("b", 10, 0, 40),
+            receipt_row("c", 3, 0, 30),
         ]);
         let limits = NativeWalletReceiptLimits {
             wire: models::rust::phlo_wire::PhloWireLimits {
@@ -996,7 +1199,7 @@ mod tests {
             },
             payers: 64,
         };
-        let receipt = |rows: &[(String, u128, u128, u64)]| {
+        let receipt = |rows: &[(String, U256, U256, U256)]| {
             NativeWalletReceiptV1 {
                 rows: rows
                     .iter()
@@ -1007,28 +1210,32 @@ mod tests {
                         post_balance: row.3,
                     })
                     .collect(),
-                resource_rev: rows.iter().map(|row| row.1).sum(),
-                fee_rev: rows.iter().map(|row| row.2).sum(),
+                resource_rev: total(rows.iter().map(|row| row.1)),
+                fee_rev: total(rows.iter().map(|row| row.2)),
             }
             .encode(limits)
         };
         assert!(receipt(&rows).is_ok(), "the merged rows form a receipt");
-        let mut duplicated = vec![("a".to_string(), 10, 1, 90), ("b".to_string(), 4, 0, 40)];
-        duplicated.push(("b".to_string(), 6, 0, 40));
+        let mut duplicated = vec![receipt_row("a", 10, 1, 90), receipt_row("b", 4, 0, 40)];
+        duplicated.push(receipt_row("b", 6, 0, 40));
         assert!(
             receipt(&duplicated).is_err(),
             "the receipt rejects a second row of one purse"
         );
-        let mut full = vec![("a".to_string(), u128::MAX, 0, 0)];
-        assert!(merge_owner_rows(&mut full, &[("a".to_string(), 1, 0)]).is_err());
+        let mut full = vec![("a".to_string(), U256::MAX, U256::ZERO, U256::ZERO)];
+        assert!(merge_owner_rows(&mut full, &[owner_row("a", 1, 0)]).is_err());
     }
 
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the owner REV, the reserved and
+    // burned debits, the guard debits and the billed REV are U256 token amounts of the same
+    // literals, and a debit beyond i64, which the vault refused, now reaches it as a BigInt term
+    // (C11), up to 2^256-1.
     #[test]
     fn the_cursor_free_owner_settlement_burns_each_debit() {
         let totals = owner_totals(&[(1, 5), (2, 0), (3, 7)]);
         let owners = OwnerSettlement::new(&totals).expect("the owner rows form");
         assert_eq!(owners.rows().len(), 2, "a zero debit has no row");
-        assert_eq!(owners.owner_rev(), 12);
+        assert_eq!(owners.owner_rev(), U256::from_u64(12));
         let mut request = owners
             .request(
                 [4; 32],
@@ -1039,12 +1246,7 @@ mod tests {
         let mut expected = owners
             .rows()
             .iter()
-            .map(|(_, payer, debit)| {
-                (
-                    payer.address.to_base58(),
-                    i64::try_from(*debit).expect("a small debit"),
-                )
-            })
+            .map(|(_, payer, debit)| (payer.address.to_base58(), *debit))
             .collect::<Vec<_>>();
         expected.sort();
         assert_eq!(
@@ -1064,7 +1266,7 @@ mod tests {
                 .collect::<Vec<_>>(),
             expected
                 .iter()
-                .map(|(address, debit)| (address.clone(), *debit, 0))
+                .map(|(address, debit)| (address.clone(), *debit, U256::ZERO))
                 .collect::<Vec<_>>(),
             "each owner purse burns its debit and pays no fee"
         );
@@ -1080,32 +1282,62 @@ mod tests {
         let mut identity = OWNER_SETTLEMENT_DOMAIN.to_vec();
         identity.extend_from_slice(&[4; 32]);
         assert_eq!(request.reservation_id, Blake2b256::hash(identity));
-        let mut debits = BTreeMap::from([(owners.rows()[0].0, 1u128)]);
+        let mut debits = BTreeMap::from([(owners.rows()[0].0, U256::ONE)]);
         owners
             .add_debits(&mut debits)
             .expect("the guard debits add");
-        assert_eq!(debits.values().sum::<u128>(), 13);
+        assert_eq!(total(debits.values().copied()), U256::from_u64(13));
 
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): a debit beyond i64 reaches the
+        // vault as a BigInt term (C11), so the request forms with the exact U256 amount, up to
+        // 2^256-1; it was refused. It was:
+        // let huge = OwnerSettlement::new(&owner_totals(&[(1, u64::MAX)]))
+        //     .expect("a large debit forms a row");
+        // assert!(
+        //     huge.request(
+        //         [4; 32],
+        //         &fee_address(),
+        //         Blake2b512Random::create_from_bytes(&[4])
+        //     )
+        //     .is_err(),
+        //     "a debit beyond the vault amount range is rejected"
+        // );
         let huge = OwnerSettlement::new(&owner_totals(&[(1, u64::MAX)]))
             .expect("a large debit forms a row");
-        assert!(
-            huge.request(
+        let request = huge
+            .request(
                 [4; 32],
                 &fee_address(),
-                Blake2b512Random::create_from_bytes(&[4])
+                Blake2b512Random::create_from_bytes(&[4]),
             )
-            .is_err(),
-            "a debit beyond the vault amount range is rejected"
-        );
+            .expect("a debit beyond i64 reaches the vault");
+        assert_eq!(request.allocations[0].amount, U256::from_u64(u64::MAX));
+        let mut widest = owner_totals(&[(1, 5)]);
+        let custody = *widest.debits.keys().next().expect("one owner debit");
+        widest.debits.insert(custody, U256::MAX);
+        widest.rev = U256::MAX;
+        let request = OwnerSettlement::new(&widest)
+            .expect("a debit of 2^256-1 forms a row")
+            .request(
+                [4; 32],
+                &fee_address(),
+                Blake2b512Random::create_from_bytes(&[4]),
+            )
+            .expect("a debit of 2^256-1 reaches the vault");
+        assert_eq!(request.allocations[0].amount, U256::MAX);
+        assert_eq!(request.settlements[0].burn, U256::MAX);
         let mut unlisted = owner_totals(&[(1, 5)]);
-        unlisted.debits.insert([0xff; 32], 1);
-        unlisted.rev += 1;
+        unlisted.debits.insert([0xff; 32], U256::ONE);
+        unlisted.rev = unlisted
+            .rev
+            .checked_add(U256::ONE)
+            .expect("6 is a token amount");
         assert!(
             OwnerSettlement::new(&unlisted).is_err(),
             "a debit names a listed purse"
         );
         let mut unbilled = owner_totals(&[(1, 5)]);
-        unbilled.rev = 6;
+        unbilled.rev = U256::from_u64(6);
         assert!(
             OwnerSettlement::new(&unbilled).is_err(),
             "the debits sum to the billed owner REV"

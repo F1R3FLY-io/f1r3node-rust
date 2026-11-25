@@ -47,27 +47,45 @@ Record phlo_controls_record := {
   controls_record_schedules : list phlo_schedule_record
 }.
 
+(** Added by DR-138 item 22 (ruling of 2026-11-23): the price ceiling and the
+    owner ceilings are words of [amount_width] bytes. They hold dev's token
+    amounts, which the Rust encoding writes as 32-byte words. The phlo limit
+    stays a word of [word_width] bytes. After the section, each definition and
+    theorem below takes [amount_width] as its first argument. *)
+Section AmountWidth.
+Variable amount_width : nat.
+
+(* Changed by DR-138 item 22: the price ceiling was
+   [phlo_word word_width (controls_record_price_ceiling record)], the owner
+   ceilings were encoded with [phlo_word word_width], and the schedules with
+   [phlo_schedule_bytes schedule_domain width word_width count_width scale_width]. *)
 Definition phlo_controls_record_fields domain schedule_domain width word_width count_width scale_width record :=
   [domain; phlo_word word_width (controls_record_limit record);
-   phlo_word word_width (controls_record_price_ceiling record);
-   phlo_record_list_bytes width count_width (phlo_word word_width) (controls_record_owner_ceilings record);
+   phlo_word amount_width (controls_record_price_ceiling record);
+   phlo_record_list_bytes width count_width (phlo_word amount_width) (controls_record_owner_ceilings record);
    phlo_record_list_bytes width count_width
-     (phlo_schedule_bytes schedule_domain width word_width count_width scale_width) (controls_record_schedules record)].
+     (phlo_schedule_bytes amount_width schedule_domain width word_width count_width scale_width)
+     (controls_record_schedules record)].
 
 Definition phlo_controls_record_bytes domain schedule_domain width word_width count_width scale_width record :=
   phlo_fields width (phlo_controls_record_fields domain schedule_domain width word_width count_width scale_width record).
 
+(* Changed by DR-138 item 22: the price ceiling and each owner ceiling were
+   bounded by [256 ^ word_width], and the schedule terms named
+   [phlo_schedule_fits schedule_domain ...] and
+   [phlo_schedule_bytes schedule_domain ...] without the amount width. *)
 Definition phlo_controls_record_fits domain schedule_domain width word_width count_width scale_width maximum record :=
   controls_record_limit record < 256 ^ word_width /\
-  controls_record_price_ceiling record < 256 ^ word_width /\
-  Forall (fun ceiling => ceiling < 256 ^ word_width) (controls_record_owner_ceilings record) /\
-  Forall (phlo_schedule_fits schedule_domain width word_width count_width scale_width maximum)
+  controls_record_price_ceiling record < 256 ^ amount_width /\
+  Forall (fun ceiling => ceiling < 256 ^ amount_width) (controls_record_owner_ceilings record) /\
+  Forall (phlo_schedule_fits amount_width schedule_domain width word_width count_width scale_width maximum)
     (controls_record_schedules record) /\
   phlo_fields_fit width maximum
-    (phlo_record_list_fields count_width (phlo_word word_width) (controls_record_owner_ceilings record)) /\
+    (phlo_record_list_fields count_width (phlo_word amount_width) (controls_record_owner_ceilings record)) /\
   phlo_fields_fit width maximum
     (phlo_record_list_fields count_width
-      (phlo_schedule_bytes schedule_domain width word_width count_width scale_width) (controls_record_schedules record)) /\
+      (phlo_schedule_bytes amount_width schedule_domain width word_width count_width scale_width)
+      (controls_record_schedules record)) /\
   phlo_fields_fit width maximum
     (phlo_controls_record_fields domain schedule_domain width word_width count_width scale_width record).
 
@@ -92,11 +110,12 @@ Proof.
   apply phlo_word_encoding_is_injective in prices; auto.
   assert (owners = other_owners).
   { eapply phlo_record_list_encoding_preserves_all_entries with
-      (valid := fun ceiling => ceiling < 256 ^ word_width); eauto.
+      (valid := fun ceiling => ceiling < 256 ^ amount_width); eauto.
     intros. eapply phlo_word_encoding_is_injective; eauto. }
   assert (schedules = other_schedules).
   { eapply phlo_record_list_encoding_preserves_all_entries with
-      (valid := phlo_schedule_fits schedule_domain width word_width count_width scale_width maximum); eauto.
+      (valid := phlo_schedule_fits amount_width schedule_domain width word_width count_width scale_width maximum);
+      eauto.
     intros. eapply phlo_schedule_wire_binds_every_component; eauto. }
   subst. reflexivity.
 Qed.
@@ -117,6 +136,8 @@ Proof.
   apply (phlo_field_sequences_cannot_alias width maximum) in same; auto.
   exact (f_equal (fun fields => hd [] fields) same).
 Qed.
+
+End AmountWidth.
 
 Print Assumptions phlo_valid_map_injective.
 Print Assumptions phlo_record_list_encoding_preserves_all_entries.

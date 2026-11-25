@@ -34,7 +34,10 @@ pub(crate) struct NativeRootedFamilySelection<'a> {
     pub sources: Vec<PhloFundingSource<'a>>,
     pub eligible: Vec<Vec<bool>>,
     pub selected: PhloFamilyFundingSelection,
-    pub total_exposure_limit: u128,
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the total exposure is a U256 token
+    // amount (M4). It was:
+    // pub total_exposure_limit: u128,
+    pub total_exposure_limit: shared::rust::u256::U256,
 }
 
 fn verified_onchain_authority(
@@ -461,10 +464,12 @@ mod tests {
             };
             let permissions = permitted.iter().copied().map(resource).collect::<Vec<_>>();
             let custody = [5u8; 32];
+            // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the signed caps are the U256
+            // ten (they were 10).
             let signed = PhloSourceConsent {
                 custody: &custody,
-                hold_cap: 10,
-                debit_cap: 10,
+                hold_cap: shared::rust::u256::U256::from_u64(10),
+                debit_cap: shared::rust::u256::U256::from_u64(10),
                 fee_permitted: fee,
                 resources: &permissions,
             }

@@ -153,6 +153,8 @@ fn typed_variants_define_charge_class_without_message_heuristics() {
             first_use: span(),
             second_use: span(),
         },
+        // Added by the dev merge of 2026-11-18 (DR-138, P-LIMIT).
+        InterpreterError::DeclaredFiringLimitUnsupported { limit: 1 },
     ];
     for (errors, expected) in [
         (user, PhloFailure::User),

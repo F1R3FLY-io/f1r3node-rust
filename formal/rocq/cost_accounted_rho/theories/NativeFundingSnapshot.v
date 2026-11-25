@@ -101,6 +101,73 @@ Theorem native_capture_keeps_both_cursor_observations : forall store root cohort
     native_cursor_at store root (NativeFee, cohort).
 Proof. intros; split; reflexivity. Qed.
 
+(** Added by DR-138 item 22 (ruling of 2026-11-23): the capture under the
+    settlement bound of the supply read. The supply read refuses a wallet
+    balance above [bound] ("SystemVault balance exceeds the cost settlement
+    range", casper/src/rust/util/rholang/costacc/supply_reader.rs), so the
+    capture of a cohort succeeds exactly when every wallet of the cohort is
+    within [bound]. Before the widening, [bound] is [i64::MAX]. After it,
+    [bound] is the token maximum of dev, [2^256 - 1] (U256Settlement.v). *)
+Definition checked_native_capture (bound : nat) store root cohort
+  : option native_funding_snapshot :=
+  if forallb (fun custody => native_wallet_at store root custody <=? bound) cohort
+  then Some (capture_native_snapshot store root cohort) else None.
+
+(** A list on which a Boolean test fails somewhere has a member that fails the
+    test. *)
+Lemma forallb_false_has_failing_member : forall (A : Type) (test : A -> bool) items,
+  forallb test items = false -> exists item, In item items /\ test item = false.
+Proof.
+  intros A test items. induction items as [|head rest IH]; simpl; [discriminate|].
+  intros refused. destruct (test head) eqn:head_test.
+  - destruct (IH refused) as [item [included failed]].
+    exists item. split; [right; exact included|exact failed].
+  - exists head. split; [left; reflexivity|exact head_test].
+Qed.
+
+(** A checked capture is the capture of the same root and cohort. *)
+Theorem checked_native_capture_refines_capture : forall bound store root cohort snapshot,
+  checked_native_capture bound store root cohort = Some snapshot ->
+  snapshot = capture_native_snapshot store root cohort.
+Proof.
+  intros bound store root cohort snapshot captured. unfold checked_native_capture in captured.
+  destruct (forallb (fun custody => native_wallet_at store root custody <=? bound) cohort);
+    [|discriminate].
+  inversion captured. reflexivity.
+Qed.
+
+(** Every wallet amount of a checked capture is within the bound. *)
+Theorem checked_native_capture_wallets_within_bound : forall bound store root cohort snapshot,
+  checked_native_capture bound store root cohort = Some snapshot ->
+  Forall (fun entry => snd entry <= bound) (native_snapshot_wallets snapshot).
+Proof.
+  intros bound store root cohort snapshot captured. unfold checked_native_capture in captured.
+  destruct (forallb (fun custody => native_wallet_at store root custody <=? bound) cohort)
+    eqn:within; [|discriminate].
+  inversion captured; subst; clear captured. simpl.
+  apply Forall_forall. intros [custody amount] member. simpl.
+  apply in_map_iff in member. destruct member as [source [same included]].
+  inversion same; subst. rewrite forallb_forall in within.
+  apply Nat.leb_le. apply within. exact included.
+Qed.
+
+(** The checked capture fails exactly when a cohort member holds more than the
+    bound. *)
+Theorem checked_native_capture_refuses_exactly : forall bound store root cohort,
+  checked_native_capture bound store root cohort = None <->
+  exists custody, In custody cohort /\ bound < native_wallet_at store root custody.
+Proof.
+  intros bound store root cohort. unfold checked_native_capture.
+  destruct (forallb (fun custody => native_wallet_at store root custody <=? bound) cohort)
+    eqn:within.
+  - split; [discriminate|]. intros [custody [included above]].
+    rewrite forallb_forall in within. specialize (within custody included).
+    apply Nat.leb_le in within. lia.
+  - split; [intros _|reflexivity].
+    destruct (forallb_false_has_failing_member _ _ _ within) as [custody [included failed]].
+    exists custody. split; [exact included|]. apply Nat.leb_gt. exact failed.
+Qed.
+
 Definition native_selector_cursor observed :=
   match observed with
   | None => {| cursor_revision := 0; cursor_position := 0 |}
@@ -661,3 +728,6 @@ Print Assumptions native_payment_zero_hold_has_no_amounts.
 Print Assumptions native_payment_missing_wallet_rejects_even_zero_hold.
 Print Assumptions native_payment_filter_keeps_full_refunds.
 Print Assumptions native_payment_filter_omits_only_zero_amounts.
+Print Assumptions checked_native_capture_refines_capture.
+Print Assumptions checked_native_capture_wallets_within_bound.
+Print Assumptions checked_native_capture_refuses_exactly.

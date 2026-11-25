@@ -21,7 +21,11 @@ use crypto::rust::public_key::PublicKey;
 use models::rhoapi::g_unforgeable::UnfInstance;
 use models::rhoapi::{GPrincipalId, GPrivate, GUnforgeable, Par};
 use models::rust::block::state_hash::StateHash;
-use models::rust::normalizer_env::normalizer_env_from_v61_single_signer;
+// Changed by the dev merge of 2026-11-18 (DR-138): the dry run binds dev's deploy
+// parameters.
+// use models::rust::normalizer_env::normalizer_env_from_v61_single_signer;
+use models::rust::deploy_parameters::DeployParameter;
+use models::rust::normalizer_env::normalizer_env_from_v61_single_signer_with_parameters;
 use models::rust::phlo_schedule::{PhloGenesisPolicy, PhloScheduleV1};
 use rholang::rust::interpreter::accounting::native_phlo_rules::NativeBoundSource;
 use rholang::rust::interpreter::accounting::phlo_controls::{
@@ -34,6 +38,7 @@ use rholang::rust::interpreter::system_processes::{
     DeployAuthority, DeployData as SystemProcessDeployData,
 };
 use rspace_plus_plus::rspace::hashing::blake2b256_hash::Blake2b256Hash;
+use shared::rust::u256::U256;
 
 use super::native_record_room;
 use crate::rust::errors::CasperError;
@@ -94,7 +99,11 @@ fn dry_run_config(
     let controls = check_phlo_controls(
         schedule.environment,
         price,
-        i64::MAX as u64,
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the machine maximum is the U256
+        // maximum (C2, CE-2); the minimum price that the dry run signs is the adopted U256 minimum
+        // (C6). It was:
+        // i64::MAX as u64,
+        U256::MAX,
         SignedPhloControls {
             limit,
             price_ceiling: price,
@@ -133,6 +142,8 @@ impl RuntimeOps {
         identity: [u8; 32],
         signer: &PublicKey,
         config: NativeRuntimeConfig,
+        // Added by the dev merge of 2026-11-18 (DR-138): dev's deploy parameters.
+        parameters: &[DeployParameter],
     ) -> Result<EvaluateResult, CasperError> {
         self.runtime
             .set_deploy_data(SystemProcessDeployData {
@@ -156,7 +167,13 @@ impl RuntimeOps {
         self.runtime
             .evaluate_with_native_phlo(
                 term,
-                normalizer_env_from_v61_single_signer(&identity, signer),
+                // Changed by the dev merge of 2026-11-18 (DR-138): the dry run binds
+                // dev's deploy parameters, as the offer that it estimates does (DR-71).
+                // normalizer_env_from_v61_single_signer(&identity, signer),
+                normalizer_env_from_v61_single_signer_with_parameters(
+                    &identity, signer, parameters,
+                )
+                .map_err(runtime_error)?,
                 Tools::user_identity_rng(&identity),
                 None,
                 config,
@@ -176,6 +193,8 @@ impl RuntimeManager {
         start_state: &StateHash,
         deployer: Option<PublicKey>,
         adopted: &AdoptedResourcePolicy,
+        // Added by the dev merge of 2026-11-18 (DR-138): dev's deploy parameters.
+        parameters: Vec<DeployParameter>,
     ) -> Result<(Vec<Par>, u64), CasperError> {
         let limit = u64::try_from(self.exploratory_deploy_phlo_limit())
             .map_err(|_| runtime_error("the exploratory phlo limit is negative"))?;
@@ -190,7 +209,10 @@ impl RuntimeManager {
         runtime.runtime.reset(&start_root).await?;
         let checkpoint = runtime.runtime.create_soft_checkpoint().await;
         let evaluation = runtime
-            .evaluate_native_dry_run(&term, identity, &signer, config)
+            // Changed by the dev merge of 2026-11-18 (DR-138): with dev's deploy
+            // parameters.
+            // .evaluate_native_dry_run(&term, identity, &signer, config)
+            .evaluate_native_dry_run(&term, identity, &signer, config, &parameters)
             .await;
         let outcome = match evaluation {
             Ok(evaluation) if !evaluation.errors.is_empty() => {

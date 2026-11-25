@@ -444,6 +444,116 @@ where F: Future<Output = Result<(), InterpreterError>> + std::marker::Send + 'st
     })
 }
 
+type DispatchFuture = Pin<
+    Box<dyn futures::Future<Output = Result<DispatchType, InterpreterError>> + std::marker::Send>,
+>;
+
+/// Runs a COMM's dispatch and the produces that accompany it (a persistent
+/// retry, peek restorations) as parallel tasks. Only the dispatch can return
+/// `FailedNonDeterministicCall`; it counts as a failure. On its own it is
+/// returned unchanged, so `produce_inner` records the producing event as
+/// failed; with other errors it is aggregated with them.
+async fn join_comm_tasks(futures: Vec<DispatchFuture>) -> Result<DispatchType, InterpreterError> {
+    let handles: Vec<AbortOnDrop<Result<DispatchType, InterpreterError>>> =
+        futures.into_iter().map(spawn_in_dispatch_scope).collect();
+    let mut errors = Vec::new();
+    let mut non_deterministic_failure = false;
+    for handle in handles {
+        match handle.await {
+            Ok(Ok(DispatchType::FailedNonDeterministicCall(error))) => {
+                non_deterministic_failure = true;
+                errors.push(error);
+            }
+            Ok(Err(error)) => errors.push(error),
+            Err(error) => errors.push(join_error(error)),
+            Ok(Ok(_)) => {}
+        }
+    }
+    if non_deterministic_failure && errors.len() == 1 {
+        return Ok(DispatchType::FailedNonDeterministicCall(errors.remove(0)));
+    }
+    aggregate_evaluator_errors(errors)
+}
+
+// Changed by the dev merge of 2026-11-18 (DR-138): dev made the reducer method
+// a free function, which `join_comm_tasks` calls. It keeps the branch's
+// DR-132 (P13) recording and DR-113 signed-limit collapse.
+fn aggregate_evaluator_errors(
+    errors: Vec<InterpreterError>,
+) -> Result<DispatchType, InterpreterError> {
+    // Changed by DR-132 (P13): the per-call scope records the classes.
+    // deterministic_reduction::record_evaluator_failures(&errors);
+    record_evaluator_failures(&errors);
+    match errors.as_slice() {
+        // No errors
+        [] => Ok(DispatchType::Skip),
+
+        // Out Of Phlogiston or User Abort error is always single
+        // - if one execution path hits these, the whole evaluation stops as well
+        // UserAbortError takes precedence over OutOfPhlogistonsError
+        // Use single-pass find() to avoid double iteration
+        err_list
+            if err_list
+                .iter()
+                .find(|e| matches!(e, InterpreterError::UserAbortError))
+                .is_some() =>
+        {
+            Err(InterpreterError::UserAbortError)
+        }
+
+        err_list
+            if err_list
+                .iter()
+                .find(|e| matches!(e, InterpreterError::OutOfPhlogistonsError))
+                .is_some() =>
+        {
+            Err(InterpreterError::OutOfPhlogistonsError)
+        }
+
+        // Added by DR-113: exhaustion of the signed limit also stops the
+        // whole evaluation. It collapses after the non-user exhaustion, so
+        // a mixed failure still reports the non-user error. The full list
+        // is recorded above for the classification.
+        err_list
+            if err_list
+                .iter()
+                .any(|error| matches!(error, InterpreterError::SignedLimitExhausted)) =>
+        {
+            Err(InterpreterError::SignedLimitExhausted)
+        }
+
+        // Rethrow single error
+        [ex] => Err(ex.clone()),
+
+        // Collect errors from parallel execution
+        err_list => Err(InterpreterError::AggregateError {
+            interpreter_errors: err_list.to_vec(),
+        }),
+    }
+}
+
+/// Added by the dev merge of 2026-11-18 (DR-138): the allocation positions of
+/// the fresh binders of `new` that dev's `is_scope_trapped` reports trapped in
+/// the body. `allocate_new_bindings` pushes fresh binder `i` before the later
+/// binders, so the body sees it at de Bruijn index `bind_count - 1 - i`. A
+/// malformed `new` gives no positions, and the allocation reports it.
+fn scope_trapped_positions(new: &New) -> Vec<usize> {
+    let Ok(bind_count) = usize::try_from(new.bind_count) else {
+        return Vec::new();
+    };
+    let Some(fresh) = bind_count.checked_sub(new.uri.len()) else {
+        return Vec::new();
+    };
+    let Some(body) = new.p.as_ref() else {
+        return Vec::new();
+    };
+    (0..fresh)
+        .filter(|&position| {
+            crate::rust::interpreter::garbage::is_scope_trapped(bind_count - 1 - position, body)
+        })
+        .collect()
+}
+
 /**
  * Reduce is the interface for evaluating Rholang expressions.
  */
@@ -507,6 +617,14 @@ pub struct ReducerCore {
     /// `Arc<AtomicBool>` so the flag is shared with dispatcher /
     /// system-process closures that clone the reducer.
     pub filter_fs_native_urns: Arc<std::sync::atomic::AtomicBool>,
+    /// Scope-trapped `GPrivate.id` bytes accumulated during this deploy.
+    /// Populated in `eval_new` for rand-allocated binders whose variable
+    /// is used only in channel positions of the new's body. Drained at
+    /// deploy boundary (checkpoint / reset / soft-revert) so the sweep
+    /// in `RhoRuntimeImpl::create_checkpoint` can retire the matching
+    /// rspace entries before the hot-store delta reaches the radix trie.
+    /// See docs/rholang/garbage-collection.md.
+    pub(crate) trapped_gprivates: Arc<std::sync::Mutex<std::collections::HashSet<Vec<u8>>>>,
 }
 
 type Application = Option<(
@@ -599,6 +717,43 @@ impl ReducerCore {
         child.metering = metering.clone();
         child.substitute = Substitute { metering };
         child
+    }
+
+    /// Take ownership of the deploy's scope-trapped `GPrivate.id` set.
+    /// Call at deploy boundary (checkpoint / reset / soft-revert) to
+    /// hand the ids to the rspace sweep and leave an empty set behind.
+    pub(crate) fn drain_trapped(&self) -> Vec<Vec<u8>> {
+        let mut g = self
+            .trapped_gprivates
+            .lock()
+            .expect("trapped_gprivates lock");
+        let drained: Vec<Vec<u8>> = g.drain().collect();
+        drained
+    }
+
+    /// Added by the dev merge of 2026-11-18 (DR-138): records in the trapped
+    /// set the identifiers that `allocate_new_bindings` gave the fresh binders
+    /// at `positions`. Fresh binder `i` is at env level `base + i`. A level
+    /// that does not hold a bare `GPrivate` records nothing, so the sweep
+    /// misses it; a missed sweep is safe.
+    fn record_scope_trapped(&self, env: &Env<Par>, base: i32, positions: &[usize]) {
+        if positions.is_empty() {
+            return;
+        }
+        let mut trapped = self
+            .trapped_gprivates
+            .lock()
+            .expect("trapped_gprivates lock");
+        for &position in positions {
+            let id = i32::try_from(position)
+                .ok()
+                .and_then(|position| base.checked_add(position))
+                .and_then(|level| env.get_at(level))
+                .and_then(crate::rust::interpreter::garbage::gprivate_bytes_if_bare);
+            if let Some(id) = id {
+                trapped.insert(id.to_vec());
+            }
+        }
     }
 
     pub fn eval<'a>(
@@ -1008,6 +1163,37 @@ impl ReducerCore {
         scope.push(handle);
     }
 
+    // Disabled by the dev merge of 2026-11-18 (DR-138): dev's COMM paths build
+    // their dispatch with this helper, which clones the reducer. The branch's
+    // COMM paths dispatch on metering child 0, so they keep their own
+    // construction, and the helper has no caller.
+    // /// Defers the dispatch when `deferral_scope` allows it; otherwise returns
+    // /// it as a future for `join_comm_tasks`.
+    // fn dispatch_task(
+    //     &self,
+    //     continuation: TaggedContinuation,
+    //     data_list: Vec<(Par, ListParWithRandom, ListParWithRandom, bool)>,
+    //     is_replay: bool,
+    //     previous_output: Vec<Par>,
+    // ) -> Option<DispatchFuture> {
+    //     if let Some(scope) = deferral_scope(&continuation) {
+    //         self.spawn_deferred_dispatch(
+    //             scope,
+    //             continuation,
+    //             data_list,
+    //             is_replay,
+    //             previous_output,
+    //         );
+    //         return None;
+    //     }
+    //     let reducer = self.clone();
+    //     Some(Box::pin(async move {
+    //         reducer
+    //             .dispatch(continuation, data_list, is_replay, previous_output)
+    //             .await
+    //     }))
+    // }
+
     async fn dispatch_or_defer(
         &self,
         continuation: TaggedContinuation,
@@ -1036,7 +1222,7 @@ impl ReducerCore {
      * @param data  The par objects holding the processes being sent.
      * @param persistent  True if the write should remain in the tuplespace indefinitely.
      */
-    fn produce<'a>(
+    pub(super) fn produce<'a>(
         &'a self,
         chan: Par,
         data: ListParWithRandom,
@@ -1339,7 +1525,7 @@ impl ReducerCore {
                     // peeked data on other channels was removed by RSpace. Re-issue it
                     // to preserve peek semantics (data should remain after peek read).
                     if peek {
-                        futures.extend(self.produce_peeks(data_list, 2).await);
+                        futures.extend(self.produce_peeks(data_list, 2));
                     }
 
                     self.run_parallel_dispatches(futures).await
@@ -1377,7 +1563,7 @@ impl ReducerCore {
                                 .await
                         }));
                     }
-                    futures.extend(self.produce_peeks(data_list, 1).await);
+                    futures.extend(self.produce_peeks(data_list, 1));
 
                     self.run_parallel_dispatches(futures).await
                 } else {
@@ -1509,7 +1695,7 @@ impl ReducerCore {
                                 .await
                         }));
                     }
-                    futures.extend(self.produce_peeks(data_list, 1).await);
+                    futures.extend(self.produce_peeks(data_list, 1));
 
                     self.run_parallel_dispatches(futures).await
                 } else {
@@ -1561,7 +1747,35 @@ impl ReducerCore {
             .await
     }
 
-    async fn produce_peeks(
+    /// Added by the dev merge of 2026-11-18 (DR-138): the introduction
+    /// authority of a datum that stores `seal` and was produced with
+    /// `entropy`, as this deployment resolves the seal (DR-101, DR-135 R4).
+    /// A datum without a seal registers the fallback region. A send stores a
+    /// seal that resolves to its introduction authority, so a peek that
+    /// restores the datum registers the same authority again. A restored
+    /// datum and a system reply (dev PR #856) both register this authority,
+    /// so a reply that fires a peek also registers one authority for its
+    /// identity.
+    pub(super) fn seal_introduction_authority(
+        &self,
+        seal: Option<&CostAuthority>,
+        entropy: &[u8],
+    ) -> Result<CostAuthority, InterpreterError> {
+        match seal {
+            Some(seal) => {
+                let budget = self.metering.budget();
+                let context = ResidueContext::new(&budget.signature(), budget.deploy_id())
+                    .map_err(|error| InterpreterError::ReduceError(error.to_string()))?
+                    .with_price(budget.region_price());
+                resolve_system_residue(seal, entropy, &context)
+                    .map(std::borrow::Cow::into_owned)
+                    .map_err(|error| InterpreterError::ReduceError(error.to_string()))
+            }
+            None => Ok(CostAuthority::default()),
+        }
+    }
+
+    fn produce_peeks(
         &self,
         data_list: Vec<(Par, ListParWithRandom, ListParWithRandom, bool)>,
         start_component: usize,
@@ -1585,28 +1799,35 @@ impl ReducerCore {
                     // deployment resolves it, so earlier system residue stays free.
                     // let introduction_authority =
                     //     removed_data.cost_authority.clone().unwrap_or_default();
-                    let introduction_authority = match removed_data.cost_authority.as_ref() {
-                        Some(seal) => {
-                            let budget = self_clone.metering.budget();
-                            // Changed by G3 (DR-135): the resolved payer region
-                            // carries the region price (R4).
-                            // let context =
-                            //     ResidueContext::new(&budget.signature(), budget.deploy_id())
-                            //         .map_err(|error| {
-                            //             InterpreterError::ReduceError(error.to_string())
-                            //         })?;
-                            let context =
-                                ResidueContext::new(&budget.signature(), budget.deploy_id())
-                                    .map_err(|error| {
-                                        InterpreterError::ReduceError(error.to_string())
-                                    })?
-                                    .with_price(budget.region_price());
-                            resolve_system_residue(seal, &removed_data.random_state, &context)
-                                .map_err(|error| InterpreterError::ReduceError(error.to_string()))?
-                                .into_owned()
-                        }
-                        None => CostAuthority::default(),
-                    };
+                    // Changed by the dev merge of 2026-11-18 (DR-138): the
+                    // resolution moved to `seal_introduction_authority`, which a
+                    // system reply also uses (dev PR #856).
+                    // let introduction_authority = match removed_data.cost_authority.as_ref() {
+                    //     Some(seal) => {
+                    //         let budget = self_clone.metering.budget();
+                    //         // Changed by G3 (DR-135): the resolved payer region
+                    //         // carries the region price (R4).
+                    //         // let context =
+                    //         //     ResidueContext::new(&budget.signature(), budget.deploy_id())
+                    //         //         .map_err(|error| {
+                    //         //             InterpreterError::ReduceError(error.to_string())
+                    //         //         })?;
+                    //         let context =
+                    //             ResidueContext::new(&budget.signature(), budget.deploy_id())
+                    //                 .map_err(|error| {
+                    //                     InterpreterError::ReduceError(error.to_string())
+                    //                 })?
+                    //                 .with_price(budget.region_price());
+                    //         resolve_system_residue(seal, &removed_data.random_state, &context)
+                    //             .map_err(|error| InterpreterError::ReduceError(error.to_string()))?
+                    //             .into_owned()
+                    //     }
+                    //     None => CostAuthority::default(),
+                    // };
+                    let introduction_authority = self_clone.seal_introduction_authority(
+                        removed_data.cost_authority.as_ref(),
+                        &removed_data.random_state,
+                    )?;
                     // D-F2 (DR-118): a restored datum passes no measurement. A
                     // datum that this deployment produced keeps its first
                     // registration, and the observer walks any other one.
@@ -1657,23 +1878,28 @@ impl ReducerCore {
                 }
                 Ok(DispatchType::Skip)
             }
-            Err(_) => {
-                let handles: Vec<AbortOnDrop<Result<DispatchType, InterpreterError>>> =
-                    futures.into_iter().map(spawn_in_dispatch_scope).collect();
-
-                let mut flattened_results: Vec<InterpreterError> = Vec::new();
-                for handle in handles {
-                    match handle.await {
-                        Ok(Err(err)) => flattened_results.push(err),
-                        Err(join_err) => flattened_results.push(InterpreterError::ReduceError(
-                            format!("task panicked: {}", join_err),
-                        )),
-                        Ok(Ok(_)) => {}
-                    }
-                }
-
-                self.aggregate_evaluator_errors(flattened_results)
-            }
+            // Changed by the dev merge of 2026-11-18 (DR-138): dev's
+            // `join_comm_tasks` (PR #856) returns a lone failed
+            // non-deterministic dispatch unchanged, so `produce_inner` marks
+            // the producing event as failed instead of dropping the failure.
+            // Err(_) => {
+            //     let handles: Vec<AbortOnDrop<Result<DispatchType, InterpreterError>>> =
+            //         futures.into_iter().map(spawn_in_dispatch_scope).collect();
+            //
+            //     let mut flattened_results: Vec<InterpreterError> = Vec::new();
+            //     for handle in handles {
+            //         match handle.await {
+            //             Ok(Err(err)) => flattened_results.push(err),
+            //             Err(join_err) => flattened_results.push(InterpreterError::ReduceError(
+            //                 format!("task panicked: {}", join_err),
+            //             )),
+            //             Ok(Ok(_)) => {}
+            //         }
+            //     }
+            //
+            //     self.aggregate_evaluator_errors(flattened_results)
+            // }
+            Err(_) => join_comm_tasks(futures).await,
         }
     }
 
@@ -1755,59 +1981,13 @@ impl ReducerCore {
         result
     }
 
+    // Changed by the dev merge of 2026-11-18 (DR-138): the body moved to dev's
+    // free `aggregate_evaluator_errors`, which `join_comm_tasks` also calls.
     fn aggregate_evaluator_errors(
         &self,
         errors: Vec<InterpreterError>,
     ) -> Result<DispatchType, InterpreterError> {
-        // Changed by DR-132 (P13): the per-call scope records the classes.
-        // deterministic_reduction::record_evaluator_failures(&errors);
-        record_evaluator_failures(&errors);
-        match errors.as_slice() {
-            // No errors
-            [] => Ok(DispatchType::Skip),
-
-            // Out Of Phlogiston or User Abort error is always single
-            // - if one execution path hits these, the whole evaluation stops as well
-            // UserAbortError takes precedence over OutOfPhlogistonsError
-            // Use single-pass find() to avoid double iteration
-            err_list
-                if err_list
-                    .iter()
-                    .find(|e| matches!(e, InterpreterError::UserAbortError))
-                    .is_some() =>
-            {
-                Err(InterpreterError::UserAbortError)
-            }
-
-            err_list
-                if err_list
-                    .iter()
-                    .find(|e| matches!(e, InterpreterError::OutOfPhlogistonsError))
-                    .is_some() =>
-            {
-                Err(InterpreterError::OutOfPhlogistonsError)
-            }
-
-            // Added by DR-113: exhaustion of the signed limit also stops the
-            // whole evaluation. It collapses after the non-user exhaustion, so
-            // a mixed failure still reports the non-user error. The full list
-            // is recorded above for the classification.
-            err_list
-                if err_list
-                    .iter()
-                    .any(|error| matches!(error, InterpreterError::SignedLimitExhausted)) =>
-            {
-                Err(InterpreterError::SignedLimitExhausted)
-            }
-
-            // Rethrow single error
-            [ex] => Err(ex.clone()),
-
-            // Collect errors from parallel execution
-            err_list => Err(InterpreterError::AggregateError {
-                interpreter_errors: err_list.to_vec(),
-            }),
-        }
+        aggregate_evaluator_errors(errors)
     }
 
     async fn generated_message_eval(
@@ -2197,6 +2377,13 @@ impl ReducerCore {
             })
             .collect::<Result<Vec<_>, InterpreterError>>()?;
 
+        // A join in which any two channels resolve to the same name never matches:
+        // the runtime counterpart of the normalizer's ReceiveOnSameChannelsError.
+        let mut channels = HashSet::with_capacity(binds.len());
+        if !binds.iter().all(|(_, channel)| channels.insert(channel)) {
+            return Ok(());
+        }
+
         // TODO: Allow for the environment to be stored with the body in the Tuplespace - OLD
         // Changed by D-F2 (DR-118): the substitution also returns the body's
         // prost length, and the consume introduction reuses it.
@@ -2304,10 +2491,7 @@ impl ReducerCore {
         authority: &CostAuthority,
     ) -> Result<(), InterpreterError> {
         fn add_to_env(env: &Env<Par>, free_map: BTreeMap<i32, Par>, free_count: i32) -> Env<Par> {
-            (0..free_count).fold(env.clone(), |acc, e| {
-                let value = free_map.get(&e).unwrap_or(&Par::default()).clone();
-                acc.put(value)
-            })
+            env.extended((0..free_count).map(|e| free_map.get(&e).cloned().unwrap_or_default()))
         }
 
         self.metering.reserve_reduction(match_eval_cost())?;
@@ -2325,9 +2509,7 @@ impl ReducerCore {
             let pattern =
                 self.substitute
                     .substitute_and_charge(unwrap_option_safe(case.pattern)?, 1, env)?;
-            let Some(free_map) =
-                SpatialMatcherContext::new().into_match_result(target.clone(), pattern)
-            else {
+            let Some(free_map) = SpatialMatcherContext::new().match_result(&target, pattern) else {
                 continue;
             };
             let case_env = add_to_env(env, free_map, case.free_count);
@@ -2452,8 +2634,14 @@ impl ReducerCore {
         // `new` no longer counts toward the per-COMM consensus cost.
         self.metering
             .reserve_reduction(new_bindings_cost(new.bind_count as i64))?;
+        // Added by the dev merge of 2026-11-18 (DR-138): dev's scope-trapped
+        // analysis (PR #1029) decides the fresh binders from the body, and the
+        // identifiers come from the one allocation of `allocate_new_bindings`.
+        let trapped = scope_trapped_positions(&new);
+        let base = env.level();
         match allocate_new_bindings(&new, &env, &mut rand, &self.urn_map) {
             Ok(env) => {
+                self.record_scope_trapped(&env, base, &trapped);
                 self.eval_with_authority(unwrap_option_safe(new.p)?, &env, rand, authority.clone())
                     .await
             }
@@ -4071,6 +4259,72 @@ impl ReducerCore {
 
                     let result_expr = self.eval_single_expr(&result_par, env)?;
                     Ok(result_expr)
+                }
+
+                // CoC Phase 1a: lambda is a WHNF value; no reduction under
+                // the binder. Returned unchanged.
+                ExprInstance::ELambdaBody(lambda) => Ok(Expr {
+                    expr_instance: Some(ExprInstance::ELambdaBody(lambda.clone())),
+                }),
+
+                // CoC Phase 2a: Pi is a WHNF value (a type-level process).
+                // Treated opaquely until the typechecker phase lands.
+                ExprInstance::EPiBody(pi) => Ok(Expr {
+                    expr_instance: Some(ExprInstance::EPiBody(pi.clone())),
+                }),
+
+                // CoC Phase 1a: β-reduction. Evaluate the head to WHNF; if
+                // it is an ELambda of matching arity, call-by-value the
+                // arguments, extend env, substitute into the body, and
+                // recursively evaluate the result.
+                //
+                // Convention: in a lambda of bind_count N, the surface order
+                // `(x_0, x_1, ..., x_{N-1}) => body` binds x_i to BoundVar(i)
+                // inside body. Pushing args in reverse into env yields that
+                // numbering (env.put keeps a LIFO stack; most recent push is
+                // BoundVar(0)).
+                ExprInstance::EAppBody(app) => {
+                    let fun_par = app.fun.as_ref().ok_or_else(|| {
+                        InterpreterError::ReduceError("EApp.fun was None".to_string())
+                    })?;
+                    let fun_evaled = self.eval_expr(fun_par, env)?;
+                    let fun_expr = self.eval_single_expr(&fun_evaled, env)?;
+
+                    match fun_expr.expr_instance {
+                        Some(ExprInstance::ELambdaBody(lambda)) => {
+                            if app.args.len() as i32 != lambda.bind_count {
+                                return Err(InterpreterError::ReduceError(format!(
+                                    "Lambda arity mismatch: expected {} argument(s), got {}",
+                                    lambda.bind_count,
+                                    app.args.len(),
+                                )));
+                            }
+
+                            let evaled_args: Vec<Par> = app
+                                .args
+                                .iter()
+                                .map(|a| self.eval_expr(a, env))
+                                .collect::<Result<Vec<_>, InterpreterError>>()?;
+
+                            let new_env = env.extended(evaled_args.into_iter().rev());
+
+                            let body = lambda.body.ok_or_else(|| {
+                                InterpreterError::ReduceError("ELambda.body was None".to_string())
+                            })?;
+                            let reduced_body = self
+                                .substitute
+                                .substitute_no_sort_and_charge(body, 0, &new_env)?;
+
+                            self.eval_single_expr(&reduced_body, env)
+                        }
+                        Some(other_expr) => Err(InterpreterError::ReduceError(format!(
+                            "Application head is not a lambda: {}",
+                            get_type(other_expr),
+                        ))),
+                        None => Err(InterpreterError::ReduceError(
+                            "EApp fun evaluated to empty Expr".to_string(),
+                        )),
+                    }
                 }
             },
             None => Err(InterpreterError::ReduceError(format!(
@@ -8956,6 +9210,7 @@ impl ReducerCore {
             // Default: reject fs native URNs.  Genesis composition
             // flips the flag off via a yet-to-land runtime slice.
             filter_fs_native_urns: Arc::new(std::sync::atomic::AtomicBool::new(true)),
+            trapped_gprivates: Arc::new(std::sync::Mutex::new(std::collections::HashSet::new())),
         });
 
         reducer_cell.set(Arc::downgrade(&core)).ok().unwrap();
@@ -9007,6 +9262,9 @@ fn get_type(expr_instance: ExprInstance) -> String {
         ExprInstance::EPlusPlusBody(_) => String::from("plus plus"),
         ExprInstance::EMinusMinusBody(_) => String::from("minus minus"),
         ExprInstance::EModBody(_) => String::from("mod"),
+        ExprInstance::ELambdaBody(_) => String::from("lambda"),
+        ExprInstance::EAppBody(_) => String::from("app"),
+        ExprInstance::EPiBody(_) => String::from("pi"),
     }
 }
 
@@ -9396,6 +9654,77 @@ mod economic_failure_tests;
 #[cfg(test)]
 #[path = "reduce_byte_receipts_tests.rs"]
 mod byte_receipts_tests;
+
+#[cfg(test)]
+mod join_comm_tasks_tests {
+    use super::*;
+
+    fn ready(result: Result<DispatchType, InterpreterError>) -> DispatchFuture {
+        Box::pin(std::future::ready(result))
+    }
+
+    fn dispatch_failure() -> InterpreterError {
+        InterpreterError::ReduceError("dispatch failed".to_string())
+    }
+
+    #[tokio::test]
+    async fn a_failed_non_deterministic_dispatch_alone_is_returned_unchanged() {
+        let result = join_comm_tasks(vec![
+            ready(Ok(DispatchType::FailedNonDeterministicCall(
+                dispatch_failure(),
+            ))),
+            ready(Ok(DispatchType::Skip)),
+        ])
+        .await;
+        assert!(matches!(
+            result,
+            Ok(DispatchType::FailedNonDeterministicCall(error)) if error == dispatch_failure()
+        ));
+    }
+
+    #[tokio::test]
+    async fn a_failed_non_deterministic_dispatch_is_aggregated_with_a_restoration_error() {
+        let restoration = InterpreterError::ReduceError("restoration failed".to_string());
+        let result = join_comm_tasks(vec![
+            ready(Ok(DispatchType::FailedNonDeterministicCall(
+                dispatch_failure(),
+            ))),
+            ready(Err(restoration.clone())),
+        ])
+        .await;
+        assert!(matches!(
+            result,
+            Err(InterpreterError::AggregateError { interpreter_errors })
+                if interpreter_errors == vec![dispatch_failure(), restoration]
+        ));
+    }
+
+    #[tokio::test]
+    async fn a_restoration_error_after_a_successful_dispatch_is_returned() {
+        let result = join_comm_tasks(vec![
+            ready(Ok(DispatchType::DeterministicCall)),
+            ready(Err(InterpreterError::OutOfPhlogistonsError)),
+        ])
+        .await;
+        assert!(matches!(
+            result,
+            Err(InterpreterError::OutOfPhlogistonsError)
+        ));
+    }
+
+    #[tokio::test]
+    async fn a_user_abort_takes_priority_over_a_failed_non_deterministic_dispatch() {
+        let result = join_comm_tasks(vec![
+            ready(Ok(DispatchType::FailedNonDeterministicCall(
+                InterpreterError::UserAbortError,
+            ))),
+            ready(Err(InterpreterError::OutOfPhlogistonsError)),
+        ])
+        .await;
+        assert!(matches!(result, Err(InterpreterError::UserAbortError)));
+    }
+}
+
 #[cfg(test)]
 mod is_mergeable_channel_tests {
     use models::rhoapi::{ETuple, Expr};

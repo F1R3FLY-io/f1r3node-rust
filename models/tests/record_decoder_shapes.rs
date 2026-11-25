@@ -660,6 +660,9 @@ fn the_narrow_numeric_arms_are_not_range_checked() {
 /// Changed by G3 (DR-135): `CostCaller` makes 73 types and 55 machine types.
 /// Its signature can quote a `Par`, so it goes on the machine (SA3).
 ///
+/// Changed by the dev merge of 2026-11-18 (DR-138): dev's `ELambda`, `EApp`,
+/// `EPi` and `ConnFixedPointBody` make 77 types and 59 machine types.
+///
 /// Three guards keep the partition true:
 ///
 /// 1. A new FIELD on a machine type fails to compile: every `*Build` op of
@@ -674,7 +677,10 @@ fn record_decoder_type_partition() {
     /// Contain `Par`; decoded by the machine.
     // Changed by G3 (DR-135): one more machine type, `CostCaller`.
     // const MACHINE_TYPES: [&str; 54] = [
-    const MACHINE_TYPES: [&str; 55] = [
+    // Changed by the dev merge of 2026-11-18 (DR-138): dev's `ELambda`, `EApp`,
+    // `EPi` and `ConnFixedPointBody` hold a `Par`, so they are machine types.
+    // const MACHINE_TYPES: [&str; 55] = [
+    const MACHINE_TYPES: [&str; 59] = [
         // the cycle through `Par` (46), the cost family included
         "Par",
         "Send",
@@ -717,6 +723,10 @@ fn record_decoder_type_partition() {
         "EPercentPercent",
         "EPlusPlus",
         "EMinusMinus",
+        "ELambda",
+        "EApp",
+        "EPi",
+        "ConnFixedPointBody",
         "CostSignature",
         "Value",
         "CostSignatureCompound",
@@ -792,7 +802,9 @@ fn record_decoder_type_partition() {
         .collect();
     // Changed by G3 (DR-135): `CostCaller` is the 73rd type.
     // assert_eq!(generated.len(), 72, "the generated schema has 72 types");
-    assert_eq!(generated.len(), 73, "the generated schema has 73 types");
+    // Changed by the dev merge of 2026-11-18 (DR-138): dev adds four types.
+    // assert_eq!(generated.len(), 73, "the generated schema has 73 types");
+    assert_eq!(generated.len(), 77, "the generated schema has 77 types");
     let partition: BTreeSet<&str> = machine.union(&bounded).copied().collect();
     let unclassified: Vec<&&str> = generated.difference(&partition).collect();
     let stale: Vec<&&str> = partition.difference(&generated).collect();

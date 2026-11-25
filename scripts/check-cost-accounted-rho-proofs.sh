@@ -945,6 +945,9 @@ Print Assumptions SignedPhloControls.offered_price_mismatch_rejected.
 Print Assumptions SignedPhloControls.offered_limit_mismatch_rejected.
 Print Assumptions SignedPhloControls.offered_controls_refine_existing_funding.
 Print Assumptions SignedPhloControls.offered_controls_need_owner_consent.
+(* DR-138 item 22 (ruling of 2026-11-23): an admitted offer's maximum charge,
+   limit * price plus the fixed fee, fits the machine maximum. *)
+Print Assumptions SignedPhloControls.offered_charge_fits_machine_max.
 Print Assumptions SignedPhloCapture.offered_family_preserves_all_checks.
 Print Assumptions SignedPhloCapture.offered_family_preserves_chain_and_owners.
 Print Assumptions SignedPhloCapture.offered_family_bounds_usage_and_prices_charge.
@@ -1317,7 +1320,12 @@ Print Assumptions family_source_bill_clipping_preserves_large_bills.
 Print Assumptions family_clip_before_narrowing_succeeds.
 Print Assumptions family_fee_bill_wide_accumulator_sufficient.
 Print Assumptions family_maximum_resource_with_separate_fee_counterexample.
-Print Assumptions family_u64_maximum_plus_fee_fits_u128.
+(* Changed by DR-138 item 22 (ruling of 2026-11-23): the source amounts are dev's
+   token amounts, so the u64 example with a u128 accumulator is replaced by the
+   bound without a wider accumulator and the token-maximum example. The replaced
+   query was [Print Assumptions family_u64_maximum_plus_fee_fits_u128.] *)
+Print Assumptions family_source_bill_bound_without_wide_accumulator.
+Print Assumptions family_token_maximum_plus_fee_clips.
 From CostAccountedRho Require Import FundingFamilyCanonicalization.
 Print Assumptions family_outcome_permutation_preserves_exposure.
 Print Assumptions family_canonical_case_preserves_source_debits.
@@ -1414,6 +1422,12 @@ Print Assumptions native_pinned_reads_ignore_external_root_changes.
 Print Assumptions native_complete_capture_matches_pinned_read_trace.
 Print Assumptions native_capture_wallet_membership_exact.
 Print Assumptions native_capture_keeps_both_cursor_observations.
+(* DR-138 item 22 (ruling of 2026-11-23): the snapshot capture with a balance
+   bound refines the capture and fails exactly when a cohort member holds more
+   than the bound. *)
+Print Assumptions NativeFundingSnapshot.checked_native_capture_refines_capture.
+Print Assumptions NativeFundingSnapshot.checked_native_capture_wallets_within_bound.
+Print Assumptions NativeFundingSnapshot.checked_native_capture_refuses_exactly.
 Print Assumptions native_absence_distinct_until_selector_default.
 Print Assumptions native_role_scope_preimages_are_distinct.
 Print Assumptions native_role_scope_hashes_require_injectivity.
@@ -2882,18 +2896,69 @@ Print Assumptions rb_pool_total_cost_permutation_invariant.
 Print Assumptions rb_pool_reconciled_total_cost_permutation_invariant.
 Print Assumptions rb_pool_singleton_eq_scalar.
 Print Assumptions rb_pool_total_cost_metered_eq_consumed_sum.
-(* item 2494 / 2505 — the i64-bounded ledger: over/underflow are MODELED
+(* item 2494 / 2505 — the bounded ledger: over/underflow are MODELED
    (conserved OR deterministically rejected), the nat model is the in-range
-   restriction, no existing guarantee weakened. *)
-Print Assumptions checked_add_i64_conserved_or_rejected.
-Print Assumptions checked_add_i64_never_wraps.
-Print Assumptions checked_add_i64_none_iff_overflow.
-Print Assumptions checked_add_i64_some_in_range.
+   restriction, no existing guarantee weakened.
+   Changed by DR-138 item 22 (ruling of 2026-11-23): the bound is the section
+   variable ledger_max instead of the i64 maximum, and the theorems follow it:
+   checked_add_i64_* became checked_add_bounded_*. The replaced queries were
+   [Print Assumptions checked_add_i64_conserved_or_rejected.],
+   [Print Assumptions checked_add_i64_never_wraps.],
+   [Print Assumptions checked_add_i64_none_iff_overflow.],
+   [Print Assumptions checked_add_i64_some_in_range.] and
+   [Print Assumptions checked_add_i64_matches_nat.] *)
+Print Assumptions checked_add_bounded_conserved_or_rejected.
+Print Assumptions checked_add_bounded_never_wraps.
+Print Assumptions checked_add_bounded_none_iff_overflow.
+Print Assumptions checked_add_bounded_some_in_range.
 Print Assumptions checked_sub_nonneg_conserved_or_rejected.
-Print Assumptions checked_add_i64_matches_nat.
+Print Assumptions checked_add_bounded_matches_nat.
 Print Assumptions vault_credit_conserved_or_rejected.
 Print Assumptions bounded_settlement_conserved_or_rejected.
 Print Assumptions bounded_fee_transfer_conserved_or_rejected.
+(* DR-138 item 22 (ruling of 2026-11-23): dev's uint256 token range for the cost
+   settlement. The counterexamples CE-1 to CE-3 against the i64 settlement, and
+   the widened settlement: the reads, the offered decode bound and its exact gap
+   to dev's amount check, the checked U256 operations without narrowing, the
+   settlement and fee credits, the owner share, the unit amounts and the
+   subtraction that stops at zero. Required without Import, so that no name of
+   the module shadows a later unqualified query. *)
+From CostAccountedRho Require U256Settlement.
+Print Assumptions U256Settlement.current_read_accepts_i64_max.
+Print Assumptions U256Settlement.ce1_current_read_refuses_a_dev_balance.
+Print Assumptions U256Settlement.ce1_nat_capture_refuses_at_i64_bound.
+Print Assumptions U256Settlement.ce2_admission_refuses_every_dev_offer_above_machine_max.
+Print Assumptions U256Settlement.signed_charge_ceiling_at_limit_one.
+Print Assumptions U256Settlement.ce2_admission_refuses_a_dev_offer.
+Print Assumptions U256Settlement.ce2_at_the_current_machine_max.
+Print Assumptions U256Settlement.ce2_at_the_dry_run_of_the_test.
+Print Assumptions U256Settlement.ce3_current_genesis_minimum_refuses_a_dev_minimum.
+Print Assumptions U256Settlement.widened_read_accepts_every_dev_balance.
+Print Assumptions U256Settlement.widened_read_refuses_exactly_out_of_range.
+Print Assumptions U256Settlement.ce1_widened_read_accepts_the_dev_balance.
+Print Assumptions U256Settlement.widened_capture_refuses_exactly_out_of_range.
+Print Assumptions U256Settlement.widened_genesis_minimum_accepts_every_token_amount.
+Print Assumptions U256Settlement.ce3_widened_read_accepts_the_dev_minimum.
+Print Assumptions U256Settlement.offered_decode_max_charge.
+Print Assumptions U256Settlement.offered_admission_within_dev.
+Print Assumptions U256Settlement.offered_gap_exact.
+Print Assumptions U256Settlement.decode_bound_is_execution_bound.
+Print Assumptions U256Settlement.ce2_widened_machine_max_admits_the_dry_run_charge.
+Print Assumptions U256Settlement.checked_add_token_none_iff_out_of_range.
+Print Assumptions U256Settlement.checked_add_token_some_exact.
+Print Assumptions U256Settlement.checked_sub_token_none_iff_negative.
+Print Assumptions U256Settlement.mul_u64_token_none_iff_out_of_range.
+Print Assumptions U256Settlement.mul_u64_token_some_exact.
+Print Assumptions U256Settlement.checked_sum_comparison_matches_bigint.
+Print Assumptions U256Settlement.zsum_nonneg.
+Print Assumptions U256Settlement.sum_at_least_exact.
+Print Assumptions U256Settlement.apply_credits_within_token_max.
+Print Assumptions U256Settlement.checked_sum_distinct_custodies_never_fails.
+Print Assumptions U256Settlement.fee_credit_never_overflows.
+Print Assumptions U256Settlement.token_settlement_conserves.
+Print Assumptions U256Settlement.owner_share_none_iff_above_token_max.
+Print Assumptions U256Settlement.unit_amount_division_exact.
+Print Assumptions U256Settlement.monus_spec.
 (* item 2509 — consensus-core vs diagnostic-only split of the full replay payload. *)
 Print Assumptions rb_full_replay_payload_equiv_split.
 Print Assumptions rb_full_replay_payload_equiv_implies_consensus.
@@ -3395,7 +3460,8 @@ Print Assumptions V6MergeOrderedPass.lineage_recheck_restores_conflict_freedom.
 Print Assumptions V6MergeOrderedPass.survivors_free_of_base_and_pinned_conflicts.
 Print Assumptions V6MergeOrderedPass.survivors_no_folded_mixing.
 Print Assumptions V6MergeOrderedPass.overfill_check_matches_guard.
-Print Assumptions V6MergeOrderedPass.survivors_no_overfill.
+(* Changed by DR-138 (OVERFILL): retired with the shape guard; survivors_balanced replaces it. Print Assumptions V6MergeOrderedPass.survivors_no_overfill. *)
+Print Assumptions V6MergeOrderedPass.survivors_balanced.
 Print Assumptions V6MergeOrderedPass.survivor_ids_exactly_once.
 Print Assumptions V6MergeOrderedPass.repair_loop_terminates_valid.
 Print Assumptions V6MergeOrderedPass.pinned_kept_unless_forced.
@@ -3412,12 +3478,33 @@ Print Assumptions V6MergeOrderedPass.nc_no_folded_mixing_drops_plain_value.
 Print Assumptions V6MergeOrderedPass.nc_unnormalized_overfill_disagrees_with_guard.
 Print Assumptions V6MergeOrderedPass.nc_set_collapse_hides_duplicate.
 Print Assumptions V6MergeOrderedPass.nc_overflow_aborts_without_precheck.
-Print Assumptions V6MergeOrderedPass.nc_no_repair_after_lineage_overfills.
+(* Changed by DR-138 (OVERFILL): retired with S6.3. Print Assumptions V6MergeOrderedPass.nc_no_repair_after_lineage_overfills. *)
 Print Assumptions V6MergeOrderedPass.nc_branch_level_p5_misses_settled_conflict.
 Print Assumptions V6MergeOrderedPass.nc_unstamped_walk_breaks_fast_equals_slow.
+Print Assumptions V6MergeOrderedPass.nc_shape_guard_rejects_produce_only_write.
 Print Assumptions V6MergeOrderedPass.nc_pinned_not_first_rejects_settled.
 Print Assumptions V6MergeOrderedPass.nc_losses_not_first_starves.
 Print Assumptions V6MergeOrderedPass.nc_fast_path_prefix_ledger_differs.
+(* Added by DR-138 (M-SIB): dev's retry around the pass, the joint loop, and their negative controls. *)
+Print Assumptions V6MergeOrderedPass.retry_terminates.
+Print Assumptions V6MergeOrderedPass.retry_valid.
+Print Assumptions V6MergeOrderedPass.round_conflict_losers_kept.
+Print Assumptions V6MergeOrderedPass.retry_conflict_losers_kept.
+Print Assumptions V6MergeOrderedPass.retry_pinned_kept_unless_forced.
+Print Assumptions V6MergeOrderedPass.retry_ids_exactly_once.
+Print Assumptions V6MergeOrderedPass.retry_rejection_has_witness.
+Print Assumptions V6MergeOrderedPass.retry_free_of_base_and_settled.
+Print Assumptions V6MergeOrderedPass.fast_path_equals_retry.
+Print Assumptions V6MergeOrderedPass.nc_no_sibling_closure_keeps_partial_block_effect.
+Print Assumptions V6MergeOrderedPass.nc_removal_only_repair_strands_conflict_loser.
+Print Assumptions V6MergeOrderedPass.nc_balance_after_walk_strands_conflict_loser.
+(* Added by DR-138 item 19 (ruling of 2026-11-23): the round without the walk and the mixing check, dev's untagged rule, and their negative controls. *)
+Print Assumptions V6MergeOrderedPass.walk_cl_keeps_all.
+Print Assumptions V6MergeOrderedPass.untagged_closed_incl.
+Print Assumptions V6MergeOrderedPass.untagged_closed_no_cross_mix.
+Print Assumptions V6MergeOrderedPass.walk_closed_untagged_closed.
+Print Assumptions V6MergeOrderedPass.nc_round_mixing_check_strands_bystander.
+Print Assumptions V6MergeOrderedPass.nc_branch_level_mixing_check_misses_untagged_writer.
 Print Assumptions CostCursorBuckets.same_leaf_same_bucket.
 Print Assumptions CostCursorBuckets.kept_creations_distinct_leaves.
 Print Assumptions CostCursorBuckets.existing_scopes_disjoint_claims.

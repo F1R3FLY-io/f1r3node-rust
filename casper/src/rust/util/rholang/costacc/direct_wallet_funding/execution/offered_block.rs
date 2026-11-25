@@ -13,7 +13,10 @@ use models::rust::cost_protocol_limits::offered_funded_v6_limits;
 // use models::rust::deploy_envelope::{DeployEnvelope, DeployEnvelopeRef};
 use models::rust::deploy_envelope::DeployEnvelopeRef;
 use models::rust::native_cost_evidence::NativeCostEvidenceV1;
-use models::rust::phlo_intent::{PhloConversionCompositionV2, PhloFundingIntentV2Limits};
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the offered intent is the V3 intent
+// (decision 2). It was:
+// use models::rust::phlo_intent::{PhloConversionCompositionV2, PhloFundingIntentV2Limits};
+use models::rust::phlo_intent::{PhloConversionCompositionV3, PhloFundingIntentV3Limits};
 use models::rust::validator::Validator;
 use rholang::rust::interpreter::accounting::phlo_controls::PhloScheduleBinding;
 use rholang::rust::interpreter::rho_runtime::RhoRuntime;
@@ -48,6 +51,9 @@ use crate::rust::util::rholang::costacc::production_limits::{
     offered_funded_v6_production_limits, offered_funded_v6_recording_limits,
     offered_funded_v6_replay_limits, offered_funded_v6_trace_limits,
 };
+// Added by the dev merge of 2026-11-18 (DR-138, P-TWIN): the typed post-state
+// mismatch.
+use crate::rust::util::rholang::replay_failure::ReplayFailure;
 use crate::rust::util::rholang::runtime_manager::RuntimeManager;
 
 /// Added by DR-134 (DR-65): the execution context of one member of an offered
@@ -445,8 +451,20 @@ impl RuntimeManager {
             ));
         };
         let funding = protocol.envelope.payload.funding;
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the funding limits are the V3
+        // limits; the phlo limit bound stays in phlo (D2). It was:
+        // let candidate_limits = OfferedCandidateLimits {
+        //     funding: PhloFundingIntentV2Limits {
+        //         wire: funding.wire,
+        //         base: funding,
+        //         grant_uses: funding.wire.total_bytes / 8,
+        //         grant_id_bytes: funding.wire.field_bytes,
+        //         quote_evidence_bytes: funding.wire.field_bytes,
+        //     },
+        //     max_phlo_limit: i64::MAX as u64,
+        // };
         let candidate_limits = OfferedCandidateLimits {
-            funding: PhloFundingIntentV2Limits {
+            funding: PhloFundingIntentV3Limits {
                 wire: funding.wire,
                 base: funding,
                 grant_uses: funding.wire.total_bytes / 8,
@@ -471,9 +489,15 @@ impl RuntimeManager {
             member.execution_root,
             candidate_limits,
         )?;
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the composition is the V3 one.
+        // It was:
+        // if !matches!(
+        //     prepared.intent.conversion,
+        //     PhloConversionCompositionV2::NoConversion
+        // ) {
         if !matches!(
             prepared.intent.conversion,
-            PhloConversionCompositionV2::NoConversion
+            PhloConversionCompositionV3::NoConversion
         ) {
             return Err(CasperError::RuntimeError(
                 "offered replay conversion requires authenticated composition".to_string(),
@@ -828,8 +852,18 @@ impl RuntimeManager {
                 )
             })?;
             if post_root.to_bytes_prost() != *expected {
-                return Err(CasperError::RuntimeError(
-                    "offered block replay post-state differs from commitment".to_string(),
+                // Changed by the dev merge of 2026-11-18 (DR-138, P-TWIN): the mismatch
+                // is a typed replay failure, so validation judges the block
+                // InvalidTransaction, as dev does. An untyped error became a
+                // BlockException, which the twin judgement of dev defers and never
+                // remembers. The check still precedes the mergeable save below.
+                // return Err(CasperError::RuntimeError(
+                //     "offered block replay post-state differs from commitment".to_string(),
+                // ));
+                return Err(CasperError::ReplayFailure(
+                    ReplayFailure::offered_post_state_mismatch(
+                        "offered block replay post-state differs from commitment".to_string(),
+                    ),
                 ));
             }
             if !OFFERED_PRODUCTION_READY {

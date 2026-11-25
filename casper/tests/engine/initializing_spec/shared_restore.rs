@@ -4,9 +4,16 @@ use block_storage::rust::dag::block_dag_key_value_storage::{BlockDagKeyValueStor
 use block_storage::rust::key_value_block_store::KeyValueBlockStore;
 use casper::rust::engine::engine::Engine;
 use casper::rust::protocol::{casper_message_from_proto, to_casper_message_proto};
-use casper::rust::util::proto_util;
+// Changed by the dev merge of 2026-11-18 (DR-138): the anchor is signed, which
+// computes its hash; see `restore_child`.
+// use casper::rust::util::proto_util;
+// Changed by the dev merge of 2026-11-18 (DR-138): dev removed the
+// mergeable-entry exchange (a6f7fedd8).
+// use models::rust::casper::protocol::casper_message::{
+//     ApprovedBlockCandidate, FloorCacheEntry, FloorCacheResponse, MergeableEntryResponse,
+// };
 use models::rust::casper::protocol::casper_message::{
-    ApprovedBlockCandidate, FloorCacheEntry, FloorCacheResponse, MergeableEntryResponse,
+    ApprovedBlockCandidate, FloorCacheEntry, FloorCacheResponse,
 };
 use rspace_plus_plus::rspace::shared::in_mem_store_manager::InMemoryStoreManager;
 use rspace_plus_plus::rspace::state::rspace_state_manager::RSpaceStateManager;
@@ -26,7 +33,10 @@ async fn restore_child(max_parent_depth: i32, preinstall_genesis: bool) {
         .unwrap();
     let mut anchor = super::offered_restore::offered_block(&fixture).await;
     anchor.justifications.clear();
-    anchor.block_hash = proto_util::hash_block(&anchor);
+    // Changed by the dev merge of 2026-11-18 (DR-138): the LFS block requester of
+    // dev checks the signature of a block that is not the genesis (ed522c3c7).
+    // anchor.block_hash = proto_util::hash_block(&anchor);
+    anchor = fixture.validator_id.sign_block(&anchor);
     let exporter: Arc<dyn RSpaceExporter> = Arc::new(RSpaceExporterStore::create(
         fixture.rspace_store.history.clone(),
         fixture.rspace_store.cold.clone(),
@@ -35,15 +45,24 @@ async fn restore_child(max_parent_depth: i32, preinstall_genesis: bool) {
     let mut stores = mk_test_rnode_store_manager_shared(generate_scope_id());
     let (runtime, history) = mk_runtime_manager_with_history_at(&mut *stores).await;
     fixture.runtime_manager = Arc::new(runtime);
-    fixture
-        .runtime_manager
-        .put_mergeable_entry_bytes(
-            genesis_entry.0,
-            genesis_entry
-                .1
-                .expect("the producer has the genesis mergeable entry"),
-        )
-        .unwrap();
+    // Changed by the dev merge of 2026-11-18 (DR-138): dev removed
+    // `put_mergeable_entry_bytes`; see `offered_restore::put_transferred_entry`.
+    // fixture
+    //     .runtime_manager
+    //     .put_mergeable_entry_bytes(
+    //         genesis_entry.0,
+    //         genesis_entry
+    //             .1
+    //             .expect("the producer has the genesis mergeable entry"),
+    //     )
+    //     .unwrap();
+    super::offered_restore::put_transferred_entry(
+        &fixture.runtime_manager,
+        genesis_entry.0,
+        genesis_entry
+            .1
+            .expect("the producer has the genesis mergeable entry"),
+    );
     fixture.rspace_store = stores.r_space_stores().await.unwrap();
     fixture.rspace_state_manager = RSpaceStateManager::new(history.exporter(), history.importer());
     let mut dag_stores = InMemoryStoreManager::new();
@@ -117,12 +136,14 @@ async fn restore_child(max_parent_depth: i32, preinstall_genesis: bool) {
                         data_items: data.items.into_iter().map(|(k, v)| (k, v.into())).collect(),
                     })
                 }
-                CasperMessage::MergeableEntryRequest(request) => {
-                    CasperMessage::MergeableEntryResponse(MergeableEntryResponse {
-                        block_hash: request.block_hash,
-                        serialized_entry: Vec::new().into(),
-                    })
-                }
+                // Changed by the dev merge of 2026-11-18 (DR-138): dev removed the
+                // mergeable-entry exchange (a6f7fedd8), so no joiner asks for an entry.
+                // CasperMessage::MergeableEntryRequest(request) => {
+                //     CasperMessage::MergeableEntryResponse(MergeableEntryResponse {
+                //         block_hash: request.block_hash,
+                //         serialized_entry: Vec::new().into(),
+                //     })
+                // }
                 CasperMessage::FloorCacheRequest(request) => {
                     assert!(request.hashes.contains(&anchor.block_hash));
                     CasperMessage::FloorCacheResponse(FloorCacheResponse {
@@ -175,7 +196,9 @@ async fn restore_child(max_parent_depth: i32, preinstall_genesis: bool) {
             .has_mergeable_entry(&anchor)
             .unwrap());
         let dag = fixture.block_dag_storage.get_representation().unwrap();
-        assert!(dag.contains(&genesis.block_hash));
+        assert!(dag
+            .contains(&genesis.block_hash)
+            .expect("the DAG lookup succeeds"));
         assert_eq!(
             dag.get_cached_floor(&anchor.block_hash).unwrap(),
             Some(genesis.block_hash.clone())

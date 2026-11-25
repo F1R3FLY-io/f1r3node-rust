@@ -5,9 +5,16 @@ use crypto::rust::hash::blake2b256::Blake2b256;
 use models::rhoapi::CostSignature;
 use thiserror::Error;
 
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): a cohort allocates authority units,
+// which stay u64 (design row D5, decision A1). The shared allocator now takes U256 token amounts
+// (D1), so the cohort keeps the u64 allocator as its own private copy. The cohort no longer imports
+// the shared allocator.
+// use super::{
+//     allocate_capped_max_min, MonetaryAllocationError, MonetaryCursor, MonetaryCursorError,
+//     MonetaryCursorTransition,
+// };
 use super::{
-    allocate_capped_max_min, MonetaryAllocationError, MonetaryCursor, MonetaryCursorError,
-    MonetaryCursorTransition,
+    MonetaryAllocationError, MonetaryCursor, MonetaryCursorError, MonetaryCursorTransition,
 };
 use crate::rust::interpreter::accounting::authority::{
     cost_signature_to_sig, AuthorityBalanceSettlement, AuthorityError, AuthorityPhysicalInventory,
@@ -205,7 +212,11 @@ impl MonetaryCohort {
             .iter()
             .map(|payer| available.get(&payer.custody))
             .collect();
-        let plan = allocate_capped_max_min(&capacities, obligation, cursor, self.payer_cap)?;
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): a cohort allocates authority
+        // units, which stay u64 (design row D5, decision A1). The shared allocator now takes U256
+        // token amounts (D1), so the cohort keeps the u64 allocator as its own private copy.
+        // let plan = allocate_capped_max_min(&capacities, obligation, cursor, self.payer_cap)?;
+        let plan = allocate_capped_max_min_units(&capacities, obligation, cursor, self.payer_cap)?;
         let mut settlement = AuthorityBalanceSettlement::default();
         for (payer, amount) in self.payers.iter().zip(plan.debits) {
             if amount > 0 {
@@ -222,6 +233,84 @@ impl MonetaryCohort {
             next_cursor: plan.next_cursor,
         })
     }
+}
+
+// Added by the dev merge of 2026-11-18 (DR-138 item 22, decision A1): the u64 allocator of the
+// branch, unchanged, for the authority units of a cohort (design row D5). The shared allocator
+// `allocate_capped_max_min` now takes U256 token amounts (D1).
+struct UnitAllocation {
+    debits: Vec<u64>,
+    next_cursor: usize,
+}
+
+fn capped_unit_sum(capacities: &[u64], level: u64) -> Result<u128, MonetaryAllocationError> {
+    capacities.iter().try_fold(0_u128, |total, capacity| {
+        total
+            .checked_add(u128::from((*capacity).min(level)))
+            .ok_or(MonetaryAllocationError::Overflow)
+    })
+}
+
+fn allocate_capped_max_min_units(
+    capacities: &[u64],
+    obligation: u64,
+    cursor: usize,
+    payer_cap: NonZeroUsize,
+) -> Result<UnitAllocation, MonetaryAllocationError> {
+    let count = capacities.len();
+    if count == 0 {
+        return Err(MonetaryAllocationError::EmptyPayers);
+    }
+    if count > payer_cap.get() {
+        return Err(MonetaryAllocationError::TooManyPayers);
+    }
+    if cursor >= count {
+        return Err(MonetaryAllocationError::InvalidCursor);
+    }
+    let target = u128::from(obligation);
+    if capped_unit_sum(capacities, obligation)? < target {
+        return Err(MonetaryAllocationError::InsufficientCapacity);
+    }
+
+    let mut lower = 0_u64;
+    let mut upper = obligation;
+    while lower < upper {
+        let middle = lower + (upper - lower).div_ceil(2);
+        if capped_unit_sum(capacities, middle)? <= target {
+            lower = middle;
+        } else {
+            upper = middle - 1;
+        }
+    }
+
+    let mut debits: Vec<_> = capacities
+        .iter()
+        .map(|capacity| (*capacity).min(lower))
+        .collect();
+    let mut residual = target - capped_unit_sum(capacities, lower)?;
+    let mut next_cursor = cursor;
+    let mut payer = cursor;
+    for _ in 0..count {
+        if residual == 0 {
+            break;
+        }
+        let following = if payer == count - 1 { 0 } else { payer + 1 };
+        if capacities[payer] > lower {
+            debits[payer] = debits[payer]
+                .checked_add(1)
+                .ok_or(MonetaryAllocationError::Overflow)?;
+            residual -= 1;
+            next_cursor = following;
+        }
+        payer = following;
+    }
+    if residual != 0 {
+        return Err(MonetaryAllocationError::InsufficientCapacity);
+    }
+    Ok(UnitAllocation {
+        debits,
+        next_cursor,
+    })
 }
 
 #[cfg(test)]

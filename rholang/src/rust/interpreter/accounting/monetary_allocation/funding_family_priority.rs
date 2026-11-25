@@ -1,21 +1,31 @@
 use std::cmp::Ordering;
 
+// Added by the dev merge of 2026-11-18 (DR-138 item 22): dev's token amount.
+use shared::rust::u256::U256;
+
 use super::{
     filled_vec, FundingAssignmentError, FundingFamilyError, FundingFamilyLimits, FundingSearchError,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FundingFamilyResourcePriority {
-    ranks: Vec<u64>,
-    ties: Vec<u64>,
-    amounts: Vec<u64>,
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the ranks, the ties and the amounts
+    // are U256 token amounts (D1).
+    // ranks: Vec<u64>,
+    // ties: Vec<u64>,
+    // amounts: Vec<u64>,
+    ranks: Vec<U256>,
+    ties: Vec<U256>,
+    amounts: Vec<U256>,
     sources: usize,
     cursor: usize,
 }
 
 impl FundingFamilyResourcePriority {
     pub fn from_canonical_resource_draws(
-        outcomes: &[&[u64]],
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the resource draws are U256
+        // token amounts (D1). It was: `outcomes: &[&[u64]],`
+        outcomes: &[&[U256]],
         cursor: usize,
         limits: FundingFamilyLimits,
     ) -> Result<Self, FundingFamilyError> {
@@ -41,11 +51,19 @@ impl FundingFamilyResourcePriority {
         let cells = sources
             .checked_mul(outcomes.len())
             .ok_or(FundingSearchError::Overflow)?;
-        let mut ranks = filled_vec(cells, 0)?;
-        let mut ties = filled_vec(cells, 0)?;
-        let mut amounts = filled_vec(outcomes.len(), 0_u64)?;
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the ranks, the ties and the
+        // amounts are U256 token amounts (D1).
+        // let mut ranks = filled_vec(cells, 0)?;
+        // let mut ties = filled_vec(cells, 0)?;
+        // let mut amounts = filled_vec(outcomes.len(), 0_u64)?;
+        let mut ranks = filled_vec(cells, U256::ZERO)?;
+        let mut ties = filled_vec(cells, U256::ZERO)?;
+        let mut amounts = filled_vec(outcomes.len(), U256::ZERO)?;
         for (index, row) in outcomes.iter().enumerate() {
-            amounts[index] = row.iter().try_fold(0_u64, |total, value| {
+            // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the draws are U256 token
+            // amounts (D1). Overflow now fires above U256::MAX. It was: `amounts[index] =
+            // row.iter().try_fold(0_u64, |total, value| {`
+            amounts[index] = row.iter().try_fold(U256::ZERO, |total, value| {
                 total
                     .checked_add(*value)
                     .ok_or(FundingSearchError::Overflow)

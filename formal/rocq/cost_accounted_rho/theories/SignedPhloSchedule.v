@@ -179,13 +179,24 @@ Theorem genesis_policy_canonical_price_is_not_an_offer : forall policy first sec
   schedule_at_offer (schedule_at_offer policy second) 0.
 Proof. reflexivity. Qed.
 
+(** Added by DR-138 item 22 (ruling of 2026-11-23): the amount fields of a
+    schedule record, the price and the fee word, are words of [amount_width]
+    bytes. They hold dev's token amounts, which the Rust encoding writes as
+    32-byte words. The protocol version and the class weights stay words of
+    [word_width] bytes. After the section, each definition and theorem below
+    that uses an amount field takes [amount_width] as its first argument. *)
+Section AmountWidth.
+Variable amount_width : nat.
+
 Definition phlo_schedule_fields domain field_width word_width count_width scale_width record :=
   [domain; phlo_word word_width (schedule_record_protocol record);
    schedule_record_network record; schedule_record_shard record;
    schedule_record_asset record; schedule_record_unit record;
    phlo_word scale_width (schedule_record_scale record);
    phlo_class_list_bytes field_width word_width count_width (schedule_record_classes record);
-   phlo_word word_width (schedule_record_price record); phlo_word word_width 1;
+   (* Changed by DR-138 item 22: the price and the fee word were
+      [phlo_word word_width (schedule_record_price record); phlo_word word_width 1]. *)
+   phlo_word amount_width (schedule_record_price record); phlo_word amount_width 1;
    schedule_record_compatibility record].
 
 Definition phlo_schedule_bytes domain field_width word_width count_width scale_width record :=
@@ -194,7 +205,8 @@ Definition phlo_schedule_bytes domain field_width word_width count_width scale_w
 Definition phlo_schedule_fits domain field_width word_width count_width scale_width maximum record :=
   schedule_record_protocol record < 256 ^ word_width /\
   schedule_record_scale record < 256 ^ scale_width /\
-  schedule_record_price record < 256 ^ word_width /\
+  (* Changed by DR-138 item 22: the bound was [schedule_record_price record < 256 ^ word_width]. *)
+  schedule_record_price record < 256 ^ amount_width /\
   Forall (phlo_class_fits field_width word_width maximum) (schedule_record_classes record) /\
   phlo_fields_fit field_width maximum
     (phlo_class_list_fields field_width word_width count_width (schedule_record_classes record)) /\
@@ -245,6 +257,8 @@ Proof.
   apply (phlo_field_sequences_cannot_alias field_width maximum) in same; auto.
   exact (f_equal (fun fields => hd [] fields) same).
 Qed.
+
+End AmountWidth.
 
 Print Assumptions phlo_schedule_format_domains_do_not_alias.
 Print Assumptions phlo_class_fields_preserve_all_components.

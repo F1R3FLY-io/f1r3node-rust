@@ -54,7 +54,10 @@ async fn integration_t_contains_future_deploy() {
     let future_deploy = construct_deploy::source_deploy_now_full(
         "@0!(0)".to_string(),
         Some(90_000),
-        Some(1),
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the offered helper takes a U256
+        // price, the token amount of dev's builder (it was an integer).
+        // Some((1).into()),
+        Some(shared::rust::u256::U256::ONE),
         None,
         Some(100),
         Some(shard_id.clone()),

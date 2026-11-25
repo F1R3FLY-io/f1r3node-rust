@@ -21,13 +21,15 @@ use casper::rust::util::rholang::system_deploy_enum::SystemDeployEnum;
 use casper::rust::util::{construct_deploy, proto_util, rspace_util};
 use crypto::rust::private_key::PrivateKey;
 use crypto::rust::signatures::signed::Signed;
-use dashmap::DashSet;
+use dashmap::{DashMap, DashSet};
 use models::rhoapi::PCost;
 use models::rust::block::state_hash::StateHash;
 use models::rust::block_hash::BlockHash;
 use models::rust::casper::protocol::casper_message::{BlockMessage, DeployData, ProcessedDeploy};
 use rholang::rust::interpreter::system_processes::BlockData;
 use rspace_plus_plus::rspace::history::Either;
+// Added by the dev merge of 2026-11-18 (DR-138 item 22): the U256 price of the offered builders.
+use shared::rust::u256::U256;
 
 use crate::helper::block_dag_storage_fixture::{with_genesis, with_storage};
 use crate::helper::block_generator;
@@ -79,6 +81,11 @@ impl TestContext {
     // `create_offered_deploys_now` and `create_offered_deploys_now_with_shard`
     // below. Protocol 6 refuses the body-only deploys that these three legacy
     // builders sign, and no other test calls them.
+    // Unchanged by the dev merge of 2026-11-18 (DR-138, P-SEED): dev gives each
+    // body-only deploy of `create_deploys` its own timestamp, because body-only
+    // deploys with one key, timestamp and valid-after block share their names.
+    // An offer seeds its names from its identity, so the offered builders below
+    // keep the given timestamp.
     // // Helper function to create deploys from Rholang source code with timestamp and shard_id
     // // Note: Used in tests that need to create blocks with specific timestamps (e.g., Test #1)
     // // This wraps ConstructDeploy.sourceDeploy(..., timestamp, ..., shardId)
@@ -233,6 +240,7 @@ impl TestContext {
             invalid_blocks: HashMap::new(),
             deploys_in_scope: Arc::new(DashSet::new()),
             rejected_in_scope: Arc::new(DashSet::new()),
+            seeds_in_scope: Arc::new(DashMap::new()),
             max_block_num: 0,
             max_seq_nums: HashMap::new(),
             on_chain_state: OnChainCasperState {
@@ -240,6 +248,7 @@ impl TestContext {
                 bonds_map: HashMap::new(),
                 active_validators: Vec::new(),
             },
+            chain_id: BlockHash::default(),
         }
     }
 
@@ -1080,7 +1089,10 @@ async fn compute_deploys_checkpoint_should_aggregate_cost_of_deploying_rholang_p
     let deploy1 = offered_deploy::source_deploy_now_full(
         "@1!(Nil)".to_string(),
         Some(1000000),
-        Some(1),
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the offered helper takes a U256
+        // price, the token amount of dev's builder (it was an integer).
+        // Some((1).into()),
+        Some(U256::ONE),
         None,
         None,
         None,
@@ -1092,7 +1104,10 @@ async fn compute_deploys_checkpoint_should_aggregate_cost_of_deploying_rholang_p
     let deploy2 = offered_deploy::source_deploy_now_full(
         "@3!([1,2,3,4])".to_string(),
         Some(1000000),
-        Some(1),
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the offered helper takes a U256
+        // price, the token amount of dev's builder (it was an integer).
+        // Some((1).into()),
+        Some(U256::ONE),
         None,
         None,
         None,
@@ -1104,7 +1119,10 @@ async fn compute_deploys_checkpoint_should_aggregate_cost_of_deploying_rholang_p
     let deploy3 = offered_deploy::source_deploy_now_full(
         "for(@x <- @0) { @4!(x.toByteArray()) }".to_string(),
         Some(1000000),
-        Some(1),
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the offered helper takes a U256
+        // price, the token amount of dev's builder (it was an integer).
+        // Some((1).into()),
+        Some(U256::ONE),
         None,
         None,
         None,

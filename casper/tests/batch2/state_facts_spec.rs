@@ -147,6 +147,7 @@ async fn checkpoint_block_with(
         // version: 1,
         version: node.genesis.header.version,
         extra_bytes: Bytes::new(),
+        chain_id: snapshot.chain_id.clone(),
     };
     let justifications: Vec<Justification> = snapshot.justifications.iter().cloned().collect();
     let unsigned = proto_util::unsigned_block_proto(

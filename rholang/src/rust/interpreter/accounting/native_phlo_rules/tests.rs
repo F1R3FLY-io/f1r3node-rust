@@ -1,6 +1,11 @@
 use proptest::prelude::*;
+// Added by the dev merge of 2026-11-18 (DR-138 item 22): the schedule price is a U256 token amount.
+use shared::rust::u256::U256;
 
 use super::*;
+// Added by the dev merge of 2026-11-18 (DR-138 item 22): the generator of prices over the whole
+// token range.
+use crate::rust::interpreter::accounting::test_support::token_amount;
 
 pub(super) fn schedule() -> PhloScheduleV1<'static> {
     PhloScheduleV1 {
@@ -20,7 +25,10 @@ pub(super) fn schedule() -> PhloScheduleV1<'static> {
             ])
             .map(|(dimension, identity)| dimension.resource_class(identity, 1))
             .collect(),
-        actual_price: 1,
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the schedule price is a U256
+        // token amount.
+        // actual_price: 1,
+        actual_price: U256::ONE,
         compatibility_rule: native_resource_compatibility_rule(),
     }
 }
@@ -130,7 +138,10 @@ proptest! {
     #[test]
     fn resolution_never_replaces_chain_weights_prices_or_identities(
         weights in prop::array::uniform4(any::<u64>()),
-        price in any::<u64>(),
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the price ranges over the whole
+        // token range (it was any::<u64>()).
+        // price in any::<u64>(),
+        price in token_amount(),
         mask in 1_u8..16,
     ) {
         let mut input = schedule();

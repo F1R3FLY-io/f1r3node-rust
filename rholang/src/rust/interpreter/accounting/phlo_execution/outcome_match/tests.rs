@@ -1,6 +1,9 @@
 use std::num::NonZeroUsize;
 
 use proptest::prelude::*;
+// Added by the dev merge of 2026-11-18 (DR-138 item 22): the token amounts of the schedules and the
+// controls below.
+use shared::rust::u256::U256;
 
 use super::*;
 use crate::rust::interpreter::accounting::phlo_controls::{
@@ -24,8 +27,15 @@ const SCHEDULES: [PhloSchedule<'static>; 1] = [PhloSchedule {
     commitment: [1; 32],
     environment: ENV,
     weights: &[1, 1, 0],
-    actual_price: 2,
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the schedule price is a U256 token
+    // amount.
+    // actual_price: 2,
+    actual_price: U256::from_u64(2),
 }];
+// Added by the dev merge of 2026-11-18 (DR-138 item 22): the owner ceiling of the controls below,
+// as a constant so that a reference to it lives for `'static` (the literal `&[4]` was a promoted
+// u64 slice, and `&[U256::from_u64(4)]` is a temporary).
+const OWNER_CEILINGS: [U256; 1] = [U256::from_u64(4)];
 
 fn limits() -> PhloOutcomeMatchLimits {
     PhloOutcomeMatchLimits {
@@ -66,12 +76,21 @@ fn configured<'a>(
 ) -> CheckedPhloExecution<'a> {
     let controls = check_phlo_controls(
         schedules[0].environment,
-        0,
-        u64::MAX,
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the minimum price and the
+        // machine maximum are U256 token amounts, and the machine maximum is the U256 maximum, as
+        // the u64 maximum was the maximum of the old type.
+        // 0,
+        // u64::MAX,
+        U256::ZERO,
+        U256::MAX,
         SignedPhloControls {
             limit,
-            price_ceiling: 4,
-            required_owner_ceilings: &[4],
+            // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the ceilings are U256 token
+            // amounts.
+            // price_ceiling: 4,
+            // required_owner_ceilings: &[4],
+            price_ceiling: U256::from_u64(4),
+            required_owner_ceilings: &OWNER_CEILINGS,
             permitted_schedules: schedules,
         },
         schedules[0],
@@ -254,7 +273,10 @@ fn selected_controls_and_schedule_are_part_of_execution_identity() {
             ..SCHEDULES[0]
         },
         PhloSchedule {
-            actual_price: 3,
+            // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the changed schedule price
+            // is a U256 token amount.
+            // actual_price: 3,
+            actual_price: U256::from_u64(3),
             ..SCHEDULES[0]
         },
     ] {

@@ -7,7 +7,10 @@ use crypto::rust::signatures::signed::{Cosigner, Signed};
 use proptest::prelude::*;
 
 use super::*;
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the offered helpers build V3
+// intents.
 use crate::rust::phlo_controls::{PhloControlsLimits, PhloControlsV1};
+use crate::rust::phlo_intent::PhloConversionCompositionV3;
 use crate::rust::phlo_schedule::{PhloResourceClassV1, PhloScheduleV1};
 use crate::rust::phlo_source::{PhloSourceLimits, PhloSourcePolicyV1};
 
@@ -53,7 +56,21 @@ fn body() -> DeployData {
     }
 }
 
-fn funding(limit: u64, ceiling: u64, exposure: u128) -> Vec<u8> {
+// Added by the dev merge of 2026-11-18 (DR-138 item 22): helpers for the U256 token amounts that
+// replaced the u64 and u128 amounts.
+fn amount(value: u64) -> U256 { U256::from_u64(value) }
+
+fn low_bit_flipped(value: U256) -> U256 {
+    let mut bytes = value.to_be_bytes();
+    bytes[31] ^= 1;
+    U256::from_be_bytes(bytes)
+}
+
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the base record of `funding`, with
+// U256 amounts, so that the offered tests can wrap it in a V3 intent. The ceiling, the exposure,
+// the schedule price and the source caps were the u64 `ceiling`, the u128 `exposure`, the
+// literal 1 and the literal 100, encoded by `funding` itself.
+fn funding_base(limit: u64, ceiling: U256, exposure: U256) -> PhloFundingIntentV1<'static> {
     let controls = PhloControlsV1 {
         limit,
         price_ceiling: ceiling,
@@ -72,7 +89,7 @@ fn funding(limit: u64, ceiling: u64, exposure: u128) -> Vec<u8> {
                 valuation_rule: [2; 32],
                 weight: 1,
             }],
-            actual_price: 1,
+            actual_price: U256::ONE,
             compatibility_rule: [3; 32],
         }],
     };
@@ -85,8 +102,8 @@ fn funding(limit: u64, ceiling: u64, exposure: u128) -> Vec<u8> {
         total_exposure: exposure,
         sources: vec![PhloSourcePolicyV1::new(
             b"custody",
-            100,
-            100,
+            amount(100),
+            amount(100),
             true,
             vec![],
             PhloSourceLimits {
@@ -97,9 +114,39 @@ fn funding(limit: u64, ceiling: u64, exposure: u128) -> Vec<u8> {
         )
         .unwrap()],
     }
-    .encode(limits().funding)
+}
+
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): encodes `funding_base` for the
+// FundedDeploy tests; the body of `funding_base` was this function's body.
+fn funding(limit: u64, ceiling: u64, exposure: u128) -> Vec<u8> {
+    funding_base(limit, amount(ceiling), U256::from_u128(exposure))
+        .encode(limits().funding)
+        .unwrap()
+}
+
+// Added by the dev merge of 2026-11-18 (DR-138 item 22): the offered path decodes only the V3
+// intent (decision 2), so the offered tests wrap the base record in a V3 intent with no grant
+// use and no conversion, encoded with the limits of the offered decode.
+fn offered_funding(limit: u64, ceiling: U256, exposure: U256) -> Vec<u8> {
+    let funding_limits = limits().funding;
+    PhloFundingIntentV3 {
+        base: funding_base(limit, ceiling, exposure),
+        grant_uses: Vec::new(),
+        conversion: PhloConversionCompositionV3::NoConversion,
+    }
+    .encode(PhloFundingIntentV3Limits {
+        wire: funding_limits.wire,
+        base: funding_limits,
+        grant_uses: funding_limits.wire.total_bytes / 8,
+        grant_id_bytes: funding_limits.wire.field_bytes,
+        quote_evidence_bytes: funding_limits.wire.field_bytes,
+    })
     .unwrap()
 }
+
+// Added by the dev merge of 2026-11-18 (DR-138 item 22): the V3 funding of the offered tests,
+// which used `funding(10, 3, 30)`.
+fn standard_offered_funding() -> Vec<u8> { offered_funding(10, amount(3), amount(30)) }
 
 fn funded() -> FundedDeploy { FundedDeploy::new(body(), funding(10, 3, 30), limits()).unwrap() }
 
@@ -133,13 +180,21 @@ fn funded_payload_matches_independent_framing_and_is_disjoint_from_v61() {
     );
 }
 
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the FundedDeploy code is unchanged, but
+// its V1 funding intent now carries the widened records: the base record (domain
+// "f1r3node:phlo-funding-intent:base:v3", a 32-byte exposure), controls v2, schedule v2 and
+// source v2, each with 32-byte amounts. The intent decodes to the same terms, so only the three
+// pins below change. They were: deploy id
+// 4bf7027b5d901be26d6ee27c452731c97edc1817817d54042f380c7bfa99103d, wire hash
+// 8e5fe94cf45bd1556d96fbe29553a9986472f6f3f37cfb3a91fbc5fc7e99e179 and funding-intent hash
+// 25753d4b0dfbecbc129ea1926fa8980a484a8bb9403cbf717ddfa366d3151ea8.
 #[test]
 fn funded_wire_roundtrip_keeps_every_signed_byte() {
     let envelope = signed();
     let proto = FundedDeploy::to_proto(&envelope).unwrap();
     assert_eq!(
         hex::encode(&proto.deploy_id),
-        "4bf7027b5d901be26d6ee27c452731c97edc1817817d54042f380c7bfa99103d"
+        "a894184a0567c92492d55f4d558e14c5760ac8d5c254831f63dab3bb75a22dd7"
     );
     assert_eq!(
         proto.authorization_v61.as_ref().unwrap().format_version,
@@ -152,11 +207,11 @@ fn funded_wire_roundtrip_keeps_every_signed_byte() {
     let bytes = proto.encode_to_vec();
     assert_eq!(
         Blake2b256::hash(bytes.clone()),
-        hex::decode("8e5fe94cf45bd1556d96fbe29553a9986472f6f3f37cfb3a91fbc5fc7e99e179").unwrap()
+        hex::decode("9446d3ac7c6b25802e884a153fc9f1c2969967b40344fa070aa7e2da342584a7").unwrap()
     );
     assert_eq!(
         Blake2b256::hash(envelope.data.funding_intent().to_vec()),
-        hex::decode("25753d4b0dfbecbc129ea1926fa8980a484a8bb9403cbf717ddfa366d3151ea8").unwrap()
+        hex::decode("f52d3c125db04cae62302b6c2946f5f5ea58d43babb3f83fc04034dfd6406995").unwrap()
     );
     let recovered =
         FundedDeploy::from_proto(DeployDataProto::decode(bytes.as_slice()).unwrap(), limits())
@@ -180,6 +235,8 @@ fn funded_ethereum_scheme_roundtrip_uses_the_same_bound_intent() {
     assert_eq!(FundedDeploy::from_proto(proto, limits()).unwrap(), envelope);
 }
 
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the source caps were the literal
+// 100.
 #[test]
 fn signed_funding_intents_preserve_arbitrary_source_cohorts() {
     for count in [1usize, 2, 3, 17, 65, 129] {
@@ -191,11 +248,18 @@ fn signed_funding_intents_preserve_arbitrary_source_cohorts() {
         intent.sources = custody
             .iter()
             .map(|identity| {
-                PhloSourcePolicyV1::new(identity, 100, 100, true, vec![], PhloSourceLimits {
-                    wire: limits().funding.wire,
-                    resource_permissions: 0,
-                    authority_nodes: 0,
-                })
+                PhloSourcePolicyV1::new(
+                    identity,
+                    amount(100),
+                    amount(100),
+                    true,
+                    vec![],
+                    PhloSourceLimits {
+                        wire: limits().funding.wire,
+                        resource_permissions: 0,
+                        authority_nodes: 0,
+                    },
+                )
                 .unwrap()
             })
             .collect();
@@ -286,10 +350,12 @@ fn every_single_byte_funding_mutation_invalidates_authorization() {
     }
 }
 
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the offered version 0x0006_0004
+// joins the wrong versions.
 #[test]
 fn funded_decoding_rejects_mixed_authorization_and_wrong_versions() {
     let proto = FundedDeploy::to_proto(&signed()).unwrap();
-    for version in [0, 1, 0x0006_0001, 0x0006_0003, u32::MAX] {
+    for version in [0, 1, 0x0006_0001, 0x0006_0003, 0x0006_0004, u32::MAX] {
         let mut candidate = proto.clone();
         candidate.authorization_v61.as_mut().unwrap().format_version = version;
         assert!(FundedDeploy::from_proto(candidate, limits()).is_err());

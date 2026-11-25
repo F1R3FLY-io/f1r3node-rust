@@ -49,6 +49,7 @@ async fn pos_contract_should_return_correct_bonds_at_genesis() {
             &post_state_hash,
             None,
             node.adopted_policy(),
+            Vec::new(),
         )
         .await
         .expect("Failed to execute exploratory deploy");
@@ -110,6 +111,7 @@ async fn system_vault_should_be_accessible_at_genesis() {
             &post_state_hash,
             None,
             node.adopted_policy(),
+            Vec::new(),
         )
         .await
         .expect("Failed to execute exploratory deploy");
@@ -164,6 +166,7 @@ async fn validator_vaults_should_have_zero_balance_at_genesis() {
             &post_state_hash,
             None,
             node.adopted_policy(),
+            Vec::new(),
         )
         .await
         .expect("Failed to execute exploratory deploy");
@@ -238,7 +241,7 @@ async fn invalid_blocks_map_stays_empty_for_a_demoted_verdict() {
     // is_slashable narrowing): the block is dropped without entering
     // dag.invalidBlocks.
     let dag = nodes[1].casper.block_dag().await.expect("Should get DAG");
-    let invalid_blocks = dag.invalid_blocks();
+    let invalid_blocks = dag.invalid_blocks().expect("invalid blocks");
 
     let is_in_invalid_blocks = invalid_blocks
         .iter()
@@ -299,6 +302,7 @@ async fn system_contracts_should_work_after_adding_block() {
             &block.body.state.post_state_hash,
             None,
             node.adopted_policy(),
+            Vec::new(),
         )
         .await
         .expect("Failed to execute exploratory deploy");
@@ -351,7 +355,13 @@ async fn validator_key_lookup_should_succeed_in_all_bonds() {
 
     let (result, _cost) = node
         .runtime_manager
-        .play_exploratory_deploy(lookup_query, &post_state_hash, None, node.adopted_policy())
+        .play_exploratory_deploy(
+            lookup_query,
+            &post_state_hash,
+            None,
+            node.adopted_policy(),
+            Vec::new(),
+        )
         .await
         .expect("Failed to execute exploratory deploy");
 

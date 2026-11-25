@@ -48,6 +48,7 @@ use rspace_plus_plus::rspace::replay_rspace::native_epoch::{
 };
 use rspace_plus_plus::rspace::rspace_interface::CommParticipant;
 use rspace_plus_plus::rspace::trace::event::Consume;
+use shared::rust::u256::U256;
 
 use super::*;
 use crate::rust::interpreter::accounting::authority::ResidueContext;
@@ -127,7 +128,10 @@ impl ReplayOwnerChecks {
 
 /// The budget of a listed purse in the fold before the attempt at
 /// `position`, or `None` for an unlisted purse.
-fn view_at(fold: &OwnerFold, position: usize) -> impl Fn(&OwnerPurse) -> Option<u64> + '_ {
+///
+/// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the budget is a U256 (D1).
+/// It was an `Option<u64>`.
+fn view_at(fold: &OwnerFold, position: usize) -> impl Fn(&OwnerPurse) -> Option<U256> + '_ {
     move |purse: &OwnerPurse| fold.remaining_at(&purse.custody, position)
 }
 
@@ -284,8 +288,13 @@ impl NativeReplayReservation {
             return Ok(());
         };
         let after = index.checked_add(1).ok_or(NativeReplayError::Transferee)?;
-        let mut remaining =
-            |purse: &OwnerPurse| u128::from(fold.remaining_at(&purse.custody, after).unwrap_or(0));
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the remaining budget is a
+        // U256 (D1), and an unlisted purse has the U256 zero. It was
+        // `u128::from(fold.remaining_at(&purse.custody, after).unwrap_or(0))`.
+        let mut remaining = |purse: &OwnerPurse| {
+            fold.remaining_at(&purse.custody, after)
+                .unwrap_or(U256::ZERO)
+        };
         transferee_funded(&transferee, &mut remaining)
             .then_some(())
             .ok_or(NativeReplayError::Transferee)

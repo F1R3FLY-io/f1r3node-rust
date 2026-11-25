@@ -6,9 +6,11 @@
 //! conjunction of checks F1 to F13 below. Each check reads only consensus
 //! inputs and the base state, so every validator takes the same path. When a
 //! check fails, `try_compose` returns `None` and the merge takes the slow
-//! path: dev's rows 9 to 11d, the ordered pass, then dev's rows 11g to 15.
-//! Under P the slow path returns the same state, no records, the same applied
-//! set and the same base (law L5), so the two paths agree.
+//! path: dev's rows 9 to 11d, dev's retry with the ordered pass as its round
+//! and dev's split, then dev's rows 11g to 15 (changed by the dev merge of
+//! 2026-11-18, DR-138, M-SIB). Under P the slow path returns the same state,
+//! no records, the same applied set and the same base (law L5), so the two
+//! paths agree.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -69,14 +71,17 @@ impl FastPathOutcome {
         MergedPreState {
             state: Bytes::copy_from_slice(&self.state.bytes()),
             rejected_user: Vec::new(),
-            rejected_slashes: Vec::new(),
+            // Changed by the dev merge of 2026-11-18 (DR-138): dev removed the
+            // re-issue of merge-rejected slashes (fd344a87c), so the merged
+            // pre-state carries no rejected slashes.
+            // rejected_slashes: Vec::new(),
             applied_from_scope: self.applied_user_sigs,
             merge_base: Some(merge_base),
         }
     }
 }
 
-/// Copy of the branch glue of dag_merger.rs:1739-1753: chains that depend on
+/// Copy of the branch glue of dag_merger.rs:1827-1860: chains that depend on
 /// each other, directly or through other chains, form one branch.
 pub(crate) fn compute_branches(chains: &[DeployChainIndex]) -> Vec<Branch<DeployChainIndex>> {
     let event_logs: Vec<&EventLogIndex> =
@@ -92,7 +97,7 @@ pub(crate) fn compute_branches(chains: &[DeployChainIndex]) -> Vec<Branch<Deploy
     branches
 }
 
-/// Copy of the base-lineage log fold of dag_merger.rs:1332-1345: the base's
+/// Copy of the base-lineage log fold of dag_merger.rs:1470-1480: the base's
 /// own content since the parents diverged, as one event log.
 pub(crate) fn base_lineage_event_log(
     base_lineage_blocks: &HashSet<BlockHash>,
@@ -116,10 +121,10 @@ pub(crate) fn base_lineage_event_log(
 /// conflicts with every log. So an empty chain-level map rules out every
 /// event-log conflict between two branches. With F7, it also rules out every
 /// conflict with the combined log of the settled chains
-/// (dag_merger.rs:1225-1281). F7 is needed when no chain is settled: the
+/// (dag_merger.rs:1355-1376). F7 is needed when no chain is settled: the
 /// combined log is then empty, and a chain conflicts with it only through
 /// its own touching produce, which also conflicts with the base log. The
-/// map has no same-user-deploy-id pass (dag_merger.rs:1732-1760), so F5
+/// map has no same-user-deploy-id pass (dag_merger.rs:1776-1810), so F5
 /// checks repeated deploy ids.
 pub(crate) fn has_chain_level_conflict(chains: &[DeployChainIndex]) -> bool {
     let units: Vec<usize> = (0..chains.len()).collect();
@@ -149,7 +154,7 @@ pub(crate) fn try_compose(i: &FastPathInputs<'_>) -> Result<Option<FastPathOutco
         return Ok(None);
     }
     // F2: the scope blocks that are not on the base's main chain, sorted
-    // (dag_merger.rs:889-897,951-952).
+    // (dag_merger.rs:1006-1014,1068-1069).
     let mut actual_blocks: Vec<BlockHash> = Vec::with_capacity(i.scope.len());
     for candidate in i.scope {
         if !i.dag.is_in_main_chain(candidate, i.base)? {
@@ -170,7 +175,7 @@ pub(crate) fn try_compose(i: &FastPathInputs<'_>) -> Result<Option<FastPathOutco
         }
     }
     // F4: the raw chains, stamped with their prior losses like the slow path
-    // stamps them (dag_merger.rs:965), so both paths walk in one order.
+    // stamps them (dag_merger.rs:1082), so both paths walk in one order.
     let mut chains: Vec<DeployChainIndex> = Vec::new();
     for block_hash in &actual_blocks {
         chains.extend((i.index)(block_hash)?);
@@ -215,8 +220,7 @@ pub(crate) fn try_compose(i: &FastPathInputs<'_>) -> Result<Option<FastPathOutco
             return Ok(None);
         }
     }
-    // F12 (P7): no branch mixes folded and plain changes with another, and
-    // the dry run of compose's guard flags no channel.
+    // F12 (P7): no branch mixes folded and plain changes with another.
     let mut folded_claims = FoldedClaims::default();
     for branch in &branches {
         if folded_claims.mixes(branch) {
@@ -224,13 +228,15 @@ pub(crate) fn try_compose(i: &FastPathInputs<'_>) -> Result<Option<FastPathOutco
         }
         folded_claims.add(branch);
     }
-    let kept: Vec<&HashableSet<DeployChainIndex>> = branches.iter().map(|b| &**b).collect();
-    if compose::first_overfill(&kept, &history_reader)
-        .map_err(CasperError::HistoryError)?
-        .is_some()
-    {
-        return Ok(None);
-    }
+    // Changed by the dev merge of 2026-11-18 (DR-138, OVERFILL): compose has no
+    // guard, so the dry run would decline scopes that dev composes (1edec8759).
+    // let kept: Vec<&HashableSet<DeployChainIndex>> = branches.iter().map(|b| &**b).collect();
+    // if compose::first_overfill(&kept, &history_reader)
+    //     .map_err(CasperError::HistoryError)?
+    //     .is_some()
+    // {
+    //     return Ok(None);
+    // }
     // F13 (P8): the full set's sign splits fit, one merge type per channel,
     // and every contributor channel ends in [0, 2^INTEGER_ADD_BITS - 1].
     let mut purse_ledger = PurseLedger::default();

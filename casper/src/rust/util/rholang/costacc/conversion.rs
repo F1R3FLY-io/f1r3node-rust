@@ -1,13 +1,19 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use models::rust::cost_protocol_limits::offered_funded_v6_limits;
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the planners read the V3 intent
+// (decision 2). It was:
+// use models::rust::phlo_intent::{
+//     quote_evidence_commitment, PhloConversionCompositionV2, PhloFundingIntentV2,
+// };
 use models::rust::phlo_intent::{
-    quote_evidence_commitment, PhloConversionCompositionV2, PhloFundingIntentV2,
+    quote_evidence_commitment, PhloConversionCompositionV3, PhloFundingIntentV3,
 };
 use models::rust::phlo_quote_v2::{
     PhloQuoteAmountV2, PhloQuoteEvidenceV2, PhloQuoteUseV2, PhloQuoteV2Error,
 };
 use models::rust::phlo_wire::PhloWireLimits;
+use shared::rust::u256::U256;
 use thiserror::Error;
 
 mod accepted_trade;
@@ -56,7 +62,9 @@ pub struct RootedAcceptedTrade {
 
 #[derive(Clone, Debug)]
 pub struct AtomicQuoteUse<'a> {
-    pub intent: &'a PhloFundingIntentV2<'a>,
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the use reads the V3 intent. It was:
+    // pub intent: &'a PhloFundingIntentV2<'a>,
+    pub intent: &'a PhloFundingIntentV3<'a>,
     pub input: &'a RootedInputPermission,
     pub provider: &'a RootedQuoteEscrow,
     pub operation_id: [u8; 32],
@@ -158,7 +166,10 @@ pub fn plan_atomic_quote_uses(
         if !operations.insert(use_.operation_id) {
             return Err(ConversionPlanError::Duplicate);
         }
-        let PhloConversionCompositionV2::AtomicQuote {
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the composition is the V3 one,
+        // whose four caps are U256 token amounts. It was:
+        // let PhloConversionCompositionV2::AtomicQuote {
+        let PhloConversionCompositionV3::AtomicQuote {
             quote_commitment,
             quote_evidence,
             output_source_index,
@@ -185,6 +196,23 @@ pub fn plan_atomic_quote_uses(
             .get(*output_source_index as usize)
             .ok_or(ConversionPlanError::Provenance)?
             .custody();
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the signed caps are U256 token
+        // amounts and the quote keeps its u128 caps (Quote V2 stays), so each quote cap widens for
+        // the comparison, which loses nothing. It was:
+        // if quote_evidence_commitment(quote_evidence) != *quote_commitment
+        //     || quote.schedule_commitment != use_.intent.base.schedule_commitment
+        //     || quote.input_custody != *input_custody
+        //     || quote.input_asset != *input_asset
+        //     || quote.provider_custody != *provider_custody
+        //     || quote.output_asset != *output_asset
+        //     || quote.output_recipient != recipient
+        //     || quote.max_input_debit != *max_input_debit
+        //     || quote.max_output != *max_output_debit
+        //     || quote.input_hold_cap != *input_hold_cap
+        //     || quote.provider_hold_cap != *provider_hold_cap
+        // {
+        //     return Err(ConversionPlanError::Provenance);
+        // }
         if quote_evidence_commitment(quote_evidence) != *quote_commitment
             || quote.schedule_commitment != use_.intent.base.schedule_commitment
             || quote.input_custody != *input_custody
@@ -192,10 +220,10 @@ pub fn plan_atomic_quote_uses(
             || quote.provider_custody != *provider_custody
             || quote.output_asset != *output_asset
             || quote.output_recipient != recipient
-            || quote.max_input_debit != *max_input_debit
-            || quote.max_output != *max_output_debit
-            || quote.input_hold_cap != *input_hold_cap
-            || quote.provider_hold_cap != *provider_hold_cap
+            || U256::from_u128(quote.max_input_debit) != *max_input_debit
+            || U256::from_u128(quote.max_output) != *max_output_debit
+            || U256::from_u128(quote.input_hold_cap) != *input_hold_cap
+            || U256::from_u128(quote.provider_hold_cap) != *provider_hold_cap
         {
             return Err(ConversionPlanError::Provenance);
         }
@@ -263,15 +291,30 @@ pub fn plan_atomic_quote_uses(
         if provider.accepted_operations.contains(&use_.operation_id) {
             return Err(ConversionPlanError::Duplicate);
         }
-        if use_.maximum_output > *max_output_debit
-            || use_.maximum_output > *provider_hold_cap
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the u128 output widens for the
+        // comparison with the U256 caps. It was:
+        // if use_.maximum_output > *max_output_debit
+        //     || use_.maximum_output > *provider_hold_cap
+        //     || use_.realized_output > use_.maximum_output
+        // {
+        //     return Err(ConversionPlanError::QuoteCapacity);
+        // }
+        if U256::from_u128(use_.maximum_output) > *max_output_debit
+            || U256::from_u128(use_.maximum_output) > *provider_hold_cap
             || use_.realized_output > use_.maximum_output
         {
             return Err(ConversionPlanError::QuoteCapacity);
         }
         let maximum = quote.evaluate_exact_output(use_.maximum_output)?;
         let amount = quote.evaluate_exact_output(use_.realized_output)?;
-        if maximum.total_input > *input_hold_cap || amount.total_input > *max_input_debit {
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the u128 inputs widen for the
+        // comparison with the U256 caps. It was:
+        // if maximum.total_input > *input_hold_cap || amount.total_input > *max_input_debit {
+        //     return Err(ConversionPlanError::QuoteCapacity);
+        // }
+        if U256::from_u128(maximum.total_input) > *input_hold_cap
+            || U256::from_u128(amount.total_input) > *max_input_debit
+        {
             return Err(ConversionPlanError::QuoteCapacity);
         }
         let quote_state = quote_uses.entry(quote.quote_id).or_insert_with(|| {
@@ -358,7 +401,10 @@ fn reserve_physical(
 
 pub fn check_separate_prior(
     context_root: [u8; 32],
-    intent: &PhloFundingIntentV2<'_>,
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the check reads the V3 intent. It
+    // was:
+    // intent: &PhloFundingIntentV2<'_>,
+    intent: &PhloFundingIntentV3<'_>,
     trade: &RootedAcceptedTrade,
     output: &RootedPhysicalCapacity,
     required_hold: u128,
@@ -383,7 +429,10 @@ pub fn check_separate_prior(
     {
         return Err(ConversionPlanError::ProtocolLimit);
     }
-    let PhloConversionCompositionV2::SeparatePrior {
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the composition is the V3 one. It
+    // was:
+    // let PhloConversionCompositionV2::SeparatePrior {
+    let PhloConversionCompositionV3::SeparatePrior {
         accepted_trade,
         output_source_index,
         output_asset,

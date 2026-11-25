@@ -10,9 +10,12 @@ use crate::casper::authorization_policy_v61::Policy;
 use crate::casper::{CompoundSigner, DeployDataProto};
 use crate::rust::cost_deploy_data::DeployData;
 use crate::rust::deploy_id::{DeployIdV6, DeployLookupId, LegacyDeploySignature};
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): imports the retired offered
+// version for its explicit refusal (decision 4).
 use crate::rust::signed_phlo_deploy::{
     FundedDeploy, FundedDeployLimits, OfferedFundedDeploy, FUNDED_DEPLOY_AUTHORIZATION_VERSION,
     OFFERED_FUNDED_DEPLOY_AUTHORIZATION_VERSION,
+    RETIRED_OFFERED_FUNDED_DEPLOY_AUTHORIZATION_VERSION,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -39,6 +42,14 @@ impl DeployEnvelopeFormat {
             Some(0x0006_0001) => Ok(Self::BodyV61),
             Some(FUNDED_DEPLOY_AUTHORIZATION_VERSION) => Ok(Self::Funded),
             Some(OFFERED_FUNDED_DEPLOY_AUTHORIZATION_VERSION) => Ok(Self::OfferedFunded),
+            // Added by the dev merge of 2026-11-18 (DR-138 item 22): the retired offered
+            // authorization signed an 8-byte price; it is refused with a message that names its
+            // replacement (decision 4).
+            Some(RETIRED_OFFERED_FUNDED_DEPLOY_AUTHORIZATION_VERSION) => Err(
+                "offered-funded authorization 0x0006_0003 is retired; sign 0x0006_0004 (uint256 \
+                 phloPrice)"
+                    .to_string(),
+            ),
             Some(version) => Err(format!(
                 "unsupported deploy authorization version {version}"
             )),
@@ -436,6 +447,36 @@ impl DeployEnvelope {
         Ok(result)
     }
 
+    /// Added by the dev merge of 2026-11-18 (DR-138 item 18): an offered-funded
+    /// submission, decoded as a node admits it before its own checks: the fixed
+    /// v6 byte limit, the offered-funded authorization format, the checked
+    /// envelope, and its canonical encoding. The node's deploy API and the
+    /// deploy queue both decode a submission with it; each then applies its own
+    /// checks of the shard, the expiry and admission.
+    pub fn decode_offered_submission(proto: DeployDataProto) -> Result<Self, String> {
+        let limits = crate::rust::cost_protocol_limits::offered_funded_v6_limits().envelope;
+        if proto.encoded_len() > limits.payload.deploy_bytes {
+            return Err("offered-funded deploy exceeds the fixed v6 syntax limit".to_string());
+        }
+        if DeployEnvelopeFormat::from_authorization_version(
+            proto
+                .authorization_v61
+                .as_ref()
+                .map(|auth| auth.format_version),
+        )? != DeployEnvelopeFormat::OfferedFunded
+        {
+            return Err(
+                "offered-funded submission requires the offered-funded authorization format"
+                    .to_string(),
+            );
+        }
+        let envelope = Self::from_proto(proto.clone(), limits)?;
+        if envelope.to_proto()? != proto {
+            return Err("offered-funded submission is not canonical".to_string());
+        }
+        Ok(envelope)
+    }
+
     pub fn view(&self) -> DeployEnvelopeRef<'_> {
         match &self.envelope {
             Envelope::Legacy { envelope, .. } => DeployEnvelopeRef::Legacy(envelope),
@@ -463,6 +504,26 @@ impl DeployEnvelope {
     }
 
     pub fn identity(&self) -> &DeployLookupId { &self.identity }
+
+    /// Added by the dev merge of 2026-11-18 (DR-138, P-SEED): the seed that
+    /// the unforgeable names of the deploy derive from, which dev's
+    /// one-deploy-per-seed rule (dev PR #1025) keys on. A legacy envelope
+    /// seeds with its primary signer, timestamp and valid-after block; every
+    /// other format seeds with its identity (DR-71).
+    pub fn name_seed(&self) -> Vec<u8> {
+        match self.format() {
+            DeployEnvelopeFormat::Legacy => crate::rust::deploy_seed::name_seed(
+                &self.primary().pk.bytes,
+                self.body().time_stamp,
+                self.body().valid_after_block_number,
+            ),
+            DeployEnvelopeFormat::BodyV61
+            | DeployEnvelopeFormat::Funded
+            | DeployEnvelopeFormat::OfferedFunded => {
+                crate::rust::deploy_seed::identity_name_seed(self.identity().as_bytes())
+            }
+        }
+    }
 
     pub fn body(&self) -> &DeployData {
         match &self.envelope {

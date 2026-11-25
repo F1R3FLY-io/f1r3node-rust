@@ -14,7 +14,6 @@ use block_storage::rust::deploy::key_value_deploy_storage::{
 };
 use block_storage::rust::key_value_block_store::KeyValueBlockStore;
 use crypto::rust::private_key::PrivateKey;
-use crypto::rust::public_key::PublicKey;
 use crypto::rust::signatures::signed::Signed;
 use models::rust::block_hash::BlockHash;
 use models::rust::casper::pretty_printer;
@@ -26,11 +25,14 @@ use models::rust::casper::protocol::casper_message::{
 };
 use models::rust::cost_protocol_limits::OfferedFundedProtocolLimits;
 use models::rust::deploy_envelope::{DeployEnvelope, DeployEnvelopeFormat};
+use models::rust::deploy_seed::deploy_name_seed;
 use models::rust::validator::Validator;
+use num_bigint::BigInt;
 use prost::bytes::Bytes;
 use prost::Message;
 use rholang::rust::interpreter::system_processes::BlockData;
-use rspace_plus_plus::rspace::errors::HistoryError;
+use shared::rust::blocking::in_blocking;
+use shared::rust::shared::f1r3fly_event::DeployAdmission;
 use tracing;
 
 use crate::rust::blocks::proposer::propose_result::BlockCreatorResult;
@@ -252,6 +254,25 @@ fn deploy_sig_prefix(sig: &Bytes) -> String { hex::encode(&sig[..std::cmp::min(8
 
 fn retry_frontier_deferral_lease_expired(next_block: i64, rejection_height: i64) -> bool {
     next_block.saturating_sub(rejection_height) > RETRY_FRONTIER_DEFERRAL_LEASE_BLOCKS
+}
+
+/// The disposition-walk start validation uses for a block carrying these
+/// retries. A retry older than the tip window has its records below it.
+fn retry_walk_start(
+    tip_start: i64,
+    ctx: &FloorContext,
+    deploy_lifespan: i64,
+    valid_afters: impl Iterator<Item = i64>,
+) -> Result<i64, CasperError> {
+    match valid_afters.min() {
+        Some(oldest) => Ok(models::rust::deploy_window::repeat_scan_start(
+            tip_start,
+            ctx.floor.block_number,
+            deploy_lifespan,
+            oldest,
+        )?),
+        None => Ok(tip_start),
+    }
 }
 
 /// One line per deferred retry with the gate's basis — a recurring deferral
@@ -495,11 +516,6 @@ fn normal_ordinary_deploy_cap(casper_snapshot: &CasperSnapshot) -> usize {
 
 fn is_retryable_single_value_batch_error(err: &CasperError) -> bool {
     match err {
-        CasperError::HistoryError(HistoryError::MergeError(msg)) => {
-            msg.contains("single-value cell")
-                && msg.contains("would hold")
-                && msg.contains("after merge")
-        }
         CasperError::RuntimeError(msg) => {
             (msg.contains("number channel")
                 && msg.contains("holds")
@@ -615,6 +631,85 @@ async fn derive_floor_context(
     )
     .await
     .map(Some)
+}
+
+enum ProposalShape {
+    AsSnapshot(Option<FloorContext>),
+    Witness {
+        snapshot: CasperSnapshot,
+        floor_ctx: FloorContext,
+    },
+}
+
+/// Over the floor-distance cap no multi-parent merge can be built, so the
+/// proposer declares only fork choice's main parent and still cites every
+/// latest message. Fork choice weighs main parents only and the oracle reads
+/// main chains and justifications only, so the block carries the same
+/// testimony a full merge would; the other tips stay tips and are merged once
+/// the floor is back within the cap. The block carries no user deploys, and
+/// it is built only when its parent's state holds the block's own floor, so
+/// it takes the single-parent fast path and never re-bases into the refusal.
+async fn shape_proposal(
+    casper_snapshot: &CasperSnapshot,
+    block_store: &KeyValueBlockStore,
+    floor_ctx: Option<FloorContext>,
+    selection: super::proposer::DeploySelection,
+) -> Result<ProposalShape, CasperError> {
+    let Some(floor_ctx) = floor_ctx else {
+        return Ok(ProposalShape::AsSnapshot(None));
+    };
+    let distance = casper_snapshot.max_block_num - floor_ctx.floor.block_number;
+    if casper_snapshot.parents.len() < 2
+        || !interpreter_util::merge_scope_backstop_exceeded(distance)
+    {
+        return Ok(ProposalShape::AsSnapshot(Some(floor_ctx)));
+    }
+    let refusal = CasperError::FloorDistanceExceeded {
+        distance,
+        cap: interpreter_util::MAX_FLOOR_DISTANCE_BLOCKS,
+        floor_block: floor_ctx.floor.block_number,
+        parents: casper_snapshot.parents.len(),
+    };
+    if !selection.allows_empty() {
+        return Err(refusal);
+    }
+
+    let main_parent = casper_snapshot.parents[0].clone();
+    let mut witness = casper_snapshot.clone();
+    witness.max_block_num = main_parent.body.state.block_number;
+    witness.parents = vec![main_parent];
+    let witness_floor_ctx = derive_floor_context(&witness, block_store)
+        .await?
+        .expect("a snapshot with one parent always derives a floor");
+    let parent = crate::rust::finality::floor::Floor {
+        hash: witness.parents[0].block_hash.clone(),
+        block_number: witness.parents[0].body.state.block_number,
+    };
+    let parent_holds_floor = in_blocking(|| {
+        crate::rust::finality::floor::state_contains(
+            &witness.dag,
+            block_store,
+            &parent,
+            &witness_floor_ctx.floor,
+            &mut crate::rust::finality::floor::IntroducedSigsMemo::new(),
+        )
+    })?;
+    if !parent_holds_floor {
+        return Err(refusal);
+    }
+    tracing::info!(
+        target: "f1r3fly.casper.witness",
+        distance,
+        cap = interpreter_util::MAX_FLOOR_DISTANCE_BLOCKS,
+        floor_block = floor_ctx.floor.block_number,
+        witness_floor_block = witness_floor_ctx.floor.block_number,
+        parents_left_as_tips = casper_snapshot.parents.len() - 1,
+        "floor distance exceeds the merge cap: proposing a single-parent witness block"
+    );
+    Ok(ProposalShape::Witness {
+        snapshot: witness,
+        floor_ctx: witness_floor_ctx,
+    })
 }
 
 /// The parents-rooted canonical-won walk, through the operation context's
@@ -774,6 +869,20 @@ fn recovered_offered_envelopes(
         .map(|height| height.min(earliest_block_number))
         .unwrap_or(earliest_block_number);
     let won = canonical_won_over_parents(floor_ctx, casper_snapshot, block_store, scan_floor)?;
+    // Added by the dev merge of 2026-11-18 (DR-138, 57e733fe8): the retry gate
+    // and the lease heights of step 5 start the disposition walk where
+    // validation does (`Validate::repeat_deploy`), as the legacy retry stage of
+    // dev does. A retry older than the tip window has its records below it.
+    let walk_start = match floor_ctx {
+        Some(ctx) => retry_walk_start(
+            earliest_block_number,
+            ctx,
+            casper_snapshot.on_chain_state.shard_conf.deploy_lifespan,
+            live.iter()
+                .map(|envelope| envelope.body().valid_after_block_number),
+        )?,
+        None => earliest_block_number,
+    };
     let mut candidates = Vec::with_capacity(live.len());
     for envelope in live {
         let identity = identity_of(&envelope);
@@ -796,7 +905,9 @@ fn recovered_offered_envelopes(
             match ctx.retry_gate_basis(
                 &casper_snapshot.dag,
                 block_store,
-                earliest_block_number,
+                // Changed by the dev merge of 2026-11-18 (DR-138, 57e733fe8).
+                // earliest_block_number,
+                walk_start,
                 &identity,
             )? {
                 RetryGateBasis::Open => candidates.push(envelope),
@@ -820,7 +931,9 @@ fn recovered_offered_envelopes(
         let rejection_heights = match floor_ctx {
             Some(ctx) => ctx.latest_kept_rejection_heights(
                 block_store,
-                earliest_block_number,
+                // Changed by the dev merge of 2026-11-18 (DR-138, 57e733fe8).
+                // earliest_block_number,
+                walk_start,
                 candidate_ids.iter(),
             )?,
             None => HashMap::new(),
@@ -1019,7 +1132,10 @@ async fn prepare_user_deploys_with_policy_and_limits(
     } else {
         HashSet::new()
     };
-    let earliest_block_number = crate::rust::util::deploy_window::earliest_valid_after(
+    // Changed by the dev merge of 2026-11-18 (DR-138): dev moved the deploy window
+    // to `models` (4241bab3c).
+    // let earliest_block_number = crate::rust::util::deploy_window::earliest_valid_after(
+    let earliest_block_number = models::rust::deploy_window::earliest_valid_after(
         block_number,
         casper_snapshot.on_chain_state.shard_conf.deploy_lifespan,
     )?;
@@ -1031,7 +1147,7 @@ async fn prepare_user_deploys_with_policy_and_limits(
     // irreversible removal of retry work — delay, never loss.
     let floor_expiry_bound = floor_ctx
         .map(|ctx| {
-            crate::rust::util::deploy_window::earliest_valid_after(
+            models::rust::deploy_window::earliest_valid_after(
                 ctx.floor.block_number,
                 casper_snapshot.on_chain_state.shard_conf.deploy_lifespan,
             )
@@ -1169,16 +1285,27 @@ async fn prepare_user_deploys_with_policy_and_limits(
     };
 
     // The retry gate, proposer side — the SAME predicate validation runs
-    // (`FloorContext::retry_gate_open`), so a proposal the gate admits is a
-    // proposal every validator accepts. A buffered retry stays parked until
-    // its latest kept rejection settles into the floor closure; re-proposal
-    // against a live contest regenerated same-sig sibling copies faster
-    // than merges could adjudicate them. No derivable floor (`None`) defers
-    // every retry — delay, never loss: the buffer's floor-window retain
-    // keeps custody.
+    // (`FloorContext::retry_gate_open`) over the same walk start, so a
+    // proposal the gate admits is a proposal every validator accepts. A
+    // buffered retry stays parked until its latest kept rejection settles
+    // into the floor closure; re-proposal against a live contest regenerated
+    // same-sig sibling copies faster than merges could adjudicate them. No
+    // derivable floor (`None`) defers every retry — delay, never loss: the
+    // buffer's floor-window retain keeps custody.
     let recovered: HashSet<Signed<DeployData>> = if allow_recovered_deploys {
         let mut kept: HashSet<Signed<DeployData>> = HashSet::new();
         let mut gated_count = 0usize;
+        let buffered_walk_start = match floor_ctx {
+            Some(ctx) => retry_walk_start(
+                earliest_block_number,
+                ctx,
+                casper_snapshot.on_chain_state.shard_conf.deploy_lifespan,
+                buffered_deploys
+                    .iter()
+                    .map(|deploy| deploy.data.valid_after_block_number),
+            )?,
+            None => earliest_block_number,
+        };
         for deploy in buffered_deploys {
             let candidate = !canonical_won_buffer_sigs.contains(&deploy.sig)
                 && (!casper_snapshot.deploys_in_scope.contains(&deploy.sig)
@@ -1191,7 +1318,7 @@ async fn prepare_user_deploys_with_policy_and_limits(
                     match ctx.retry_gate_basis(
                         &casper_snapshot.dag,
                         block_store,
-                        earliest_block_number,
+                        buffered_walk_start,
                         &deploy.sig,
                     )? {
                         RetryGateBasis::Open => {
@@ -1408,10 +1535,55 @@ async fn prepare_user_deploys_with_policy_and_limits(
         .filter(|deploy| canonical_won.contains(&deploy.sig) || blocked_by_scope(deploy))
         .map(|deploy| (*deploy).clone())
         .collect();
-    let valid_unique: HashSet<Signed<DeployData>> = valid
+    // A carrier rejected by a merge in the parents' scope holds no seed; the
+    // same block-determined set validation reads.
+    let released_by_rejection = match floor_ctx {
+        Some(ctx) => ctx.rejected_sigs(block_store, canonical_scan_floor)?,
+        None => HashSet::new(),
+    };
+    let mut seed_reused_in_scope: Vec<Signed<DeployData>> = Vec::new();
+    let mut by_seed: HashMap<Vec<u8>, Signed<DeployData>> = HashMap::new();
+    for deploy in valid
         .into_iter()
         .filter(|deploy| !canonical_won.contains(&deploy.sig) && !blocked_by_scope(deploy))
-        .collect();
+    {
+        let seed = deploy_name_seed(&deploy);
+        let seed_used_by_another =
+            casper_snapshot
+                .seeds_in_scope
+                .get(&seed)
+                .is_some_and(|holders| {
+                    holders
+                        .iter()
+                        .any(|sig| *sig != deploy.sig && !released_by_rejection.contains(sig))
+                });
+        if seed_used_by_another {
+            seed_reused_in_scope.push(deploy);
+            continue;
+        }
+        match by_seed.entry(seed) {
+            std::collections::hash_map::Entry::Vacant(entry) => {
+                entry.insert(deploy);
+            }
+            std::collections::hash_map::Entry::Occupied(mut entry) => {
+                if deploy.sig < entry.get().sig {
+                    entry.insert(deploy);
+                }
+            }
+        }
+    }
+    let valid_unique: HashSet<Signed<DeployData>> = by_seed.into_values().collect();
+    for deploy in &seed_reused_in_scope {
+        quarantine_deploy(&deploy_storage, &rejected_deploy_buffer, &deploy.sig)?;
+        tracing::info!(
+            target: "f1r3fly.casper.deploy_lifecycle",
+            event = "storage_removed",
+            deploy_sig = %hex::encode(&deploy.sig),
+            reason = "name_seed_in_scope",
+            next_block = block_number,
+            "deploy lifecycle"
+        );
+    }
 
     let already_in_scope_count = already_in_scope.len();
     for deploy in &recovered_canonical_wins {
@@ -1448,6 +1620,18 @@ async fn prepare_user_deploys_with_policy_and_limits(
     // mints a block every validator rejects as `PrematureDeployRetry`.
     let mut retry_candidates: HashSet<Signed<DeployData>> = HashSet::new();
     let mut gated_pool_retries = 0usize;
+    let pool_walk_start = match floor_ctx {
+        Some(ctx) => retry_walk_start(
+            earliest_block_number,
+            ctx,
+            casper_snapshot.on_chain_state.shard_conf.deploy_lifespan,
+            valid_unique
+                .iter()
+                .filter(|d| is_retry_candidate(d))
+                .map(|deploy| deploy.data.valid_after_block_number),
+        )?,
+        None => earliest_block_number,
+    };
     for deploy in valid_unique.iter().filter(|d| is_retry_candidate(d)) {
         if recovered_sigs.contains(&deploy.sig) {
             retry_candidates.insert(deploy.clone());
@@ -1458,7 +1642,7 @@ async fn prepare_user_deploys_with_policy_and_limits(
                 match ctx.retry_gate_basis(
                     &casper_snapshot.dag,
                     block_store,
-                    earliest_block_number,
+                    pool_walk_start,
                     &deploy.sig,
                 )? {
                     RetryGateBasis::Open => {
@@ -1510,7 +1694,7 @@ async fn prepare_user_deploys_with_policy_and_limits(
             let rejection_heights = match floor_ctx {
                 Some(ctx) => ctx.latest_kept_rejection_heights(
                     block_store,
-                    earliest_block_number,
+                    pool_walk_start,
                     retry_candidates.iter().map(|deploy| &deploy.sig),
                 )?,
                 None => HashMap::new(),
@@ -2167,31 +2351,33 @@ fn walk_unfinalized_cone(
     bounds: &UnfinalizedConeBounds,
     mut visit: impl FnMut(&BlockHash, &BlockFacts) -> bool,
 ) -> Result<(), CasperError> {
-    let mut stack: Vec<BlockHash> = roots.to_vec();
-    let mut seen: HashSet<BlockHash> = HashSet::new();
-    while let Some(block_hash) = stack.pop() {
-        if !seen.insert(block_hash.clone())
-            || block_hash == casper_snapshot.last_finalized_block
-            || casper_snapshot.dag.is_finalized(&block_hash)
-        {
-            continue;
+    in_blocking(|| {
+        let mut stack: Vec<BlockHash> = roots.to_vec();
+        let mut seen: HashSet<BlockHash> = HashSet::new();
+        while let Some(block_hash) = stack.pop() {
+            if !seen.insert(block_hash.clone())
+                || block_hash == casper_snapshot.last_finalized_block
+                || casper_snapshot.dag.is_finalized(&block_hash)?
+            {
+                continue;
+            }
+            let Some(facts) = held_block_facts(block_store, &block_hash)? else {
+                continue;
+            };
+            if bounds
+                .last_finalized_block_number
+                .is_some_and(|lfb_number| facts.block_number <= lfb_number)
+                || facts.block_number <= bounds.earliest_block_number
+            {
+                continue;
+            }
+            if !visit(&block_hash, &facts) {
+                return Ok(());
+            }
+            stack.extend(facts.parents.iter().cloned());
         }
-        let Some(facts) = held_block_facts(block_store, &block_hash)? else {
-            continue;
-        };
-        if bounds
-            .last_finalized_block_number
-            .is_some_and(|lfb_number| facts.block_number <= lfb_number)
-            || facts.block_number <= bounds.earliest_block_number
-        {
-            continue;
-        }
-        if !visit(&block_hash, &facts) {
-            return Ok(());
-        }
-        stack.extend(facts.parents.iter().cloned());
-    }
-    Ok(())
+        Ok(())
+    })
 }
 
 fn parent_hashes(casper_snapshot: &CasperSnapshot) -> Vec<BlockHash> {
@@ -2315,110 +2501,38 @@ fn storage_has_unresolved_in_scope_deploys(
         .any(|deploy| casper_snapshot.deploys_in_scope.contains(&deploy.sig))
 }
 
-/// Pure-function filter extracted for unit testing. Keeps an
-/// invalid-latest-message entry only if the equivocator is still
-/// slashable in the parent post-state — i.e., bonded with positive
-/// stake AND in the PoS active-validator set. The active-validator
-/// check matters when bond floor > 0: a validator slashed in a parent
-/// retains stake at the floor, satisfying the bonded check, but PoS
-/// has removed them from active_validators so they shouldn't be
-/// re-slashed. Without this, the proposer emits a redundant SlashDeploy
-/// every block until the equivocator's invalid latest message ages
-/// out of the DAG view, saved by PoS slash idempotency but inflating
-/// body and wasting execution.
-///
-/// Merge of dev (EPOCH-004) into feature/slashing: production callers
-/// of this filter were replaced by `slashing_authorization::
-/// authorized_slash_candidates`, which is the full T-9.8 conjunctive
-/// predicate (bonded-target ∧ active-validator ∧ epoch-match ∧
-/// evidence-epoch-match). This helper is retained under
-/// `#[cfg(test)]` because the test suite below pins the
-/// `bonded ∧ active` subset of T-9.8 directly — a regression catch for
-/// any future refactor of `authorized_slash_candidates` that drops one
-/// of those clauses.
-#[cfg(test)]
-fn filter_slashable_invalid_messages(
-    invalid_latest_messages: HashMap<Validator, BlockHash>,
-    bonds_map: &HashMap<Validator, i64>,
-    active_validators: &[Validator],
-) -> Vec<(Validator, BlockHash)> {
-    invalid_latest_messages
-        .into_iter()
-        .filter(|(validator, _)| {
-            bonds_map.get(validator).copied().unwrap_or(0) > 0
-                && active_validators.contains(validator)
-        })
-        .collect()
-}
-
-/// Build one `SlashDeploy` from its offender evidence. BOTH proposer-side slash
-/// paths — the freshly-detected `prepare_slashing_deploys` and the merge-rejected
-/// `recovered_rejected_slashes` recovery in `create_block` — previously constructed the
-/// deploy with two byte-identical inline copies. This single seam is where the deploy's
-/// `initial_rand` seed is wired, and by MainTheorem T-Slash
-/// (`main_TSlash_deploy_seed_uses_invalid_block_hash`,
-/// formal/rocq/slashing/theories/MainTheorem.v:302) that seed MUST be a pure function of
-/// `(proposer pubkey, seq_num, invalid_block_hash)` — deriving it from the offender's OWN
-/// `invalid_block_hash` is what lets every node and the replay path recompute the identical
-/// randomness. Extracting the copies removes the standing risk that a future edit to one
-/// silently diverges the seed-wiring (mirrors `finality::floor::floor_committee`).
-fn build_slash_deploy(
-    invalid_block_hash: &BlockHash,
-    proposer_public_key: &PublicKey,
-    target_activation_epoch: i64,
-    seq_num: i32,
-) -> SlashDeploy {
-    let self_id = Bytes::copy_from_slice(&proposer_public_key.bytes);
-    SlashDeploy {
-        invalid_block_hash: invalid_block_hash.clone(),
-        pk: proposer_public_key.clone(),
-        target_activation_epoch,
-        initial_rand: system_deploy_util::generate_slash_deploy_random_seed(
-            self_id,
-            seq_num,
-            invalid_block_hash,
-        ),
-    }
-}
-
+/// The slashes a bonded proposer's block issues: one for each offender whose
+/// equivocation this node holds and that still has stake at the block's
+/// floor, bonded or in quarantine.
 async fn prepare_slashing_deploys(
     casper_snapshot: &CasperSnapshot,
+    block_store: &KeyValueBlockStore,
+    runtime_manager: &RuntimeManager,
+    floor_ctx: Option<&FloorContext>,
     validator_identity: &ValidatorIdentity,
     seq_num: i32,
 ) -> Result<Vec<SlashDeploy>, CasperError> {
     let self_id = Bytes::copy_from_slice(&validator_identity.public_key.bytes);
 
-    // An unbonded proposer cannot effect a slash (the PoS contract rejects
-    // the deploy at replay time). Skip emission to avoid wasted work and to
-    // satisfy the proven-correct theorem T-9.8 — see
-    // docs/casper/theory/slashing/design/09-bug-fixes-and-rationale.md §9.8.
-    //
-    // Symmetry note: the receive-side predicate
-    // `validate_received_slash_deploys` does NOT require the block sender to
-    // be bonded — it only checks the slash *target* is bonded (rule 6). The
-    // block-sender-bonded invariant is enforced upstream by
-    // `block_sender_has_weight` (validate.rs); this proposer-side filter is
-    // an optimization, not an authorization predicate. The two cannot
-    // diverge in a way that admits unauthorized slashes.
-    //
-    // Subsumption over dev's `filter_slashable_invalid_messages`:
-    // `authorized_slash_candidates` is the T-9.8 conjunctive predicate.
-    // Each candidate it returns already satisfies the bonded-target +
-    // active-validator conditions that dev's simpler filter checked, PLUS
-    // the epoch/evidence-epoch matches that dev's filter omitted. The
-    // proposer-side authorization here therefore strictly extends, not
-    // replaces, dev's filter.
+    // An unbonded proposer's block is rejected at admission
+    // (`block_sender_has_weight`), so it issues no slashes.
     let proposer_bond = casper_snapshot
         .on_chain_state
         .bonds_map
         .get(&self_id)
-        .copied()
-        .unwrap_or(0);
-    if proposer_bond <= 0 {
+        .cloned()
+        .unwrap_or_default();
+    if proposer_bond <= BigInt::from(0) {
         return Ok(Vec::new());
     }
+    let Some(floor_ctx) = floor_ctx else {
+        return Ok(Vec::new());
+    };
+    let slashable = runtime_manager
+        .slashable_stakes(&floor_ctx.floor_state)
+        .await?;
 
-    let slash_candidates = authorized_slash_candidates(casper_snapshot)?;
+    let slash_candidates = authorized_slash_candidates(casper_snapshot, block_store, &slashable)?;
 
     // `authorized_slash_candidates` documents an at-most-one-per-offender
     // invariant via its `BTreeMap<Validator, …>` accumulator. Enforce the
@@ -2437,62 +2551,23 @@ async fn prepare_slashing_deploys(
         }
     }
 
-    // Slash deploys are NOT persisted in `KeyValueDeployStorage` and
-    // this is correct by design (not a TODO).
-    //
-    // (1) Structural reason: `KeyValueDeployStorage` is keyed on the
-    //     user-deploy signature `(sig → Signed<DeployData>)`. Slash
-    //     deploys are unsigned `SystemDeployEnum::Slash(SlashDeploy
-    //     { invalid_block_hash, pk, target_activation_epoch, initial_rand })` — they have no
-    //     `Signed<DeployData>` shape and cannot be inserted.
-    //
-    // (2) Determinism reason: slash deploys are pure functions of
-    //     `(authorized invalid-block evidence, validator_identity,
-    //      target_activation_epoch, seq_num,
-    //      generate_slash_deploy_random_seed)`. The invalid-block
-    //     evidence is persisted via `BlockMetadataStore`. On node
-    //     restart, `prepare_slashing_deploys` deterministically
-    //     reconstructs the same slash-deploy set.
-    //
-    // (3) Theorem citations: T-4 (record monotonicity) +
-    //     T-9.3 (catch-all dispatcher mints record per slashable
-    //     block) jointly guarantee that the set of bonded current-epoch
-    //     invalid-block evidence is exactly the input domain of
-    //     `prepare_slashing_deploys`. See
-    //     formal/rocq/slashing/theories/EquivocationRecord.v
-    //     (`record_monotone`) and
-    //     formal/rocq/slashing/theories/BugFixDispatcher.v
-    //     (`t_9_3_catchall_mints_record`).
-    //
-    // (4) Symmetric reasoning: `CloseBlockDeploy` is also a system
-    //     deploy and is not persisted in `KeyValueDeployStorage`
-    //     for the same reason. The asymmetry is intentional: user
-    //     deploys are crash-recovery state; system deploys are
-    //     deterministically replayable from the persisted DAG.
-    //
-    // See docs/casper/theory/slashing/design/06-proposing-and-effect.md for
-    // the full rationale.
-
-    // Create SlashDeploy objects
-    let mut slashing_deploys = Vec::new();
-    for slash_candidate in slash_candidates {
-        // Phase 10 (C-5): `.get()` converts the typed Epoch back to the protobuf i64.
-        let slash_deploy = build_slash_deploy(
-            &slash_candidate.invalid_block_hash,
-            &validator_identity.public_key,
-            slash_candidate.target_activation_epoch.get(),
-            seq_num,
-        );
-
-        tracing::info!(
-            "Issuing slashing deploy justified by block {}",
-            pretty_printer::PrettyPrinter::build_string_bytes(&slash_candidate.invalid_block_hash)
-        );
-
-        slashing_deploys.push(slash_deploy);
-    }
-
-    Ok(slashing_deploys)
+    // Slash deploys are not persisted: each is rebuilt from the equivocation
+    // pairs the DAG metadata holds.
+    Ok(slash_candidates
+        .into_iter()
+        .map(|candidate| {
+            tracing::info!(
+                target: "f1r3fly.slashing",
+                offender = %pretty_printer::PrettyPrinter::build_string_bytes(&candidate.offender),
+                "Issuing slashing deploy"
+            );
+            SlashDeploy::new(
+                candidate.evidence,
+                validator_identity.public_key.clone(),
+                seq_num,
+            )
+        })
+        .collect())
 }
 
 fn prepare_dummy_deploy(
@@ -2534,13 +2609,20 @@ fn quarantine_refund_failure_deploy(
     let Some(sig) = extract_deploy_sig_from_refund_failure(failure_msg) else {
         return Ok((false, false));
     };
+    quarantine_deploy(&deploy_storage, &rejected_deploy_buffer, &sig)
+}
 
+fn quarantine_deploy(
+    deploy_storage: &KeyValueDeployStorage,
+    rejected_deploy_buffer: &Mutex<KeyValueRejectedDeployBuffer>,
+    sig: &[u8],
+) -> Result<(bool, bool), CasperError> {
     let removed_from_deploy_storage = deploy_storage
-        .remove_by_sig(&sig)
+        .remove_by_sig(sig)
         .map_err(CasperError::from)?;
     let removed_from_rejected_buffer = rejected_deploy_buffer
         .lock()?
-        .remove_by_sig(&sig)
+        .remove_by_sig(sig)
         .map_err(CasperError::from)?;
 
     Ok((removed_from_deploy_storage, removed_from_rejected_buffer))
@@ -2648,7 +2730,7 @@ fn current_proposal_validators(casper_snapshot: &CasperSnapshot) -> Vec<Validato
                 .on_chain_state
                 .bonds_map
                 .iter()
-                .filter(|(_, stake)| **stake > 0)
+                .filter(|(_, stake)| **stake > BigInt::from(0))
                 .map(|(validator, _)| validator.clone())
                 .collect()
         };
@@ -2772,7 +2854,10 @@ fn fresh_local_envelope_stats(
         .iter()
         .map(|envelope| envelope.identity().as_bytes().to_vec().into())
         .collect();
-    let earliest_block_number = crate::rust::util::deploy_window::earliest_valid_after(
+    // Changed by the dev merge of 2026-11-18 (DR-138): dev moved the deploy window
+    // to `models` (4241bab3c).
+    // let earliest_block_number = crate::rust::util::deploy_window::earliest_valid_after(
+    let earliest_block_number = models::rust::deploy_window::earliest_valid_after(
         block_number,
         casper_snapshot.on_chain_state.shard_conf.deploy_lifespan,
     )?;
@@ -2846,7 +2931,7 @@ fn fresh_local_deploy_stats(
         .into_iter()
         .map(|deploy| deploy.sig)
         .collect();
-    let earliest_block_number = crate::rust::util::deploy_window::earliest_valid_after(
+    let earliest_block_number = models::rust::deploy_window::earliest_valid_after(
         block_number,
         casper_snapshot.on_chain_state.shard_conf.deploy_lifespan,
     )?;
@@ -2914,7 +2999,7 @@ fn in_scope_local_deploy_stats(
         .into_iter()
         .map(|deploy| deploy.sig)
         .collect();
-    let earliest_block_number = crate::rust::util::deploy_window::earliest_valid_after(
+    let earliest_block_number = models::rust::deploy_window::earliest_valid_after(
         block_number,
         casper_snapshot.on_chain_state.shard_conf.deploy_lifespan,
     )?;
@@ -2995,7 +3080,7 @@ fn rejected_buffer_has_recoverable_deploys(
     if buffered_deploys.is_empty() {
         return Ok(false);
     }
-    let earliest_block_number = crate::rust::util::deploy_window::earliest_valid_after(
+    let earliest_block_number = models::rust::deploy_window::earliest_valid_after(
         block_number,
         casper_snapshot.on_chain_state.shard_conf.deploy_lifespan,
     )?;
@@ -3004,7 +3089,7 @@ fn rejected_buffer_has_recoverable_deploys(
     // cannot hold admission in recovery mode.
     let window_bound = floor_ctx
         .map(|ctx| {
-            crate::rust::util::deploy_window::earliest_valid_after(
+            models::rust::deploy_window::earliest_valid_after(
                 ctx.floor.block_number,
                 casper_snapshot.on_chain_state.shard_conf.deploy_lifespan,
             )
@@ -3666,6 +3751,27 @@ async fn create_inner(
     selection: super::proposer::DeploySelection,
     finality_progress: &mut FinalityProgress,
 ) -> Result<BlockCreatorResult, CasperError> {
+    // The one derivation of the floor (and its post-state) for this whole
+    // propose; every walk and probe below reads it. `None` only for
+    // parentless fixture shapes, where the floor requirement surfaces at
+    // bonds packaging exactly as before.
+    let derived_floor_ctx = derive_floor_context(casper_snapshot, block_store).await?;
+    let witness_snapshot: CasperSnapshot;
+    let (casper_snapshot, floor_ctx, selection) =
+        match shape_proposal(casper_snapshot, block_store, derived_floor_ctx, selection).await? {
+            ProposalShape::AsSnapshot(floor_ctx) => (casper_snapshot, floor_ctx, selection),
+            ProposalShape::Witness {
+                snapshot,
+                floor_ctx,
+            } => {
+                witness_snapshot = snapshot;
+                (
+                    &witness_snapshot,
+                    Some(floor_ctx),
+                    super::proposer::DeploySelection::RecoveryEmpty,
+                )
+            }
+        };
     let allow_empty_blocks = selection.allows_empty();
     use crate::rust::metrics_constants::{
         BLOCK_CREATOR_COMPUTE_DEPLOYS_CHECKPOINT_TIME_METRIC,
@@ -3735,12 +3841,6 @@ async fn create_inner(
 
     let shard_id = casper_snapshot.on_chain_state.shard_conf.shard_name.clone();
 
-    // The one derivation of the floor (and its post-state) for this whole
-    // propose; every walk and probe below reads it. `None` only for
-    // parentless fixture shapes, where the floor requirement surfaces at
-    // bonds packaging exactly as before.
-    let floor_ctx = derive_floor_context(casper_snapshot, block_store).await?;
-
     // Prepare deploys
     // Disabled: legacy accounting forbidden under v6 (epic 8946, D3). The prepared
     // deploys no longer carry an offered legacy fallback.
@@ -3753,14 +3853,24 @@ async fn create_inner(
     //         0usize,
     //         false,
     //     )
-    let (user_deploys, offered_alternates, _, _) = if selection
+    // Changed by the dev merge of 2026-11-18 (DR-138): dev reports the cap and
+    // the cap hit in the admission of the block-created event.
+    // let (user_deploys, offered_alternates, _, _) = if selection
+    //     == super::proposer::DeploySelection::RecoveryEmpty
+    // {
+    //     (
+    //         Vec::<PendingDeployCandidate>::new(),
+    //         Vec::<DeployEnvelope>::new(),
+    //         0usize,
+    //         false,
+    //     )
+    let (user_deploys, offered_alternates, deploy_admission) = if selection
         == super::proposer::DeploySelection::RecoveryEmpty
     {
         (
             Vec::<PendingDeployCandidate>::new(),
             Vec::<DeployEnvelope>::new(),
-            0usize,
-            false,
+            None,
         )
     } else {
         let t = std::time::Instant::now();
@@ -3989,7 +4099,18 @@ async fn create_inner(
             .record(t.elapsed().as_secs_f64());
         // Disabled: legacy accounting forbidden under v6 (epic 8946, D3).
         // (v, fallback, prepared.effective_cap, prepared.cap_hit)
-        (v, alternates, prepared.effective_cap, prepared.cap_hit)
+        // Changed by the dev merge of 2026-11-18 (DR-138): dev reports the cap and
+        // the cap hit in the admission of the block-created event.
+        // (v, alternates, prepared.effective_cap, prepared.cap_hit)
+        let admission = DeployAdmission {
+            cap: prepared.effective_cap,
+            cap_hit: prepared.cap_hit,
+            byte_cap_hit: prepared.byte_cap_hit,
+            cap_source: admission_policy.ordinary_cap_source.as_str().to_string(),
+            backpressure: admission_policy.backpressure,
+            finality_lag: finality_lag_stats.lag,
+        };
+        (v, alternates, Some(admission))
     };
     let dummy_deploys = if offered_funded_active {
         Vec::new()
@@ -4006,7 +4127,15 @@ async fn create_inner(
     };
     let slashing_deploys = {
         let t = std::time::Instant::now();
-        let v = prepare_slashing_deploys(casper_snapshot, validator_identity, next_seq_num).await?;
+        let v = prepare_slashing_deploys(
+            casper_snapshot,
+            block_store,
+            runtime_manager,
+            floor_ctx.as_ref(),
+            validator_identity,
+            next_seq_num,
+        )
+        .await?;
         tracing::debug!(
             target: "f1r3fly.block_creator.timing",
             "prepare_slashing_deploys_ms={}, slashing_deploys_count={}",
@@ -4016,18 +4145,10 @@ async fn create_inner(
         v
     };
 
-    // Merge the parents once up front. Two reasons to do this before the
-    // empty-block skip check below:
-    //   1. To discover slashes that were rejected by cost-optimal merge
-    //      resolution — those slashes must be re-issued by this proposer
-    //      so the slash effect lands in the merge block regardless of the
-    //      merge's rejection decision.
-    //   2. To include rejected-slash recovery in the "do we have work?"
-    //      decision. A heartbeat-disabled proposer that wakes with no user
-    //      deploys and no own-detected slashes would otherwise skip,
-    //      stranding any merge-rejected slashes from parent merging.
-    // The merge result is cached so the downstream compute_deploys_checkpoint
-    // call hits the cache.
+    // Merge the parents once up front: slash targets and selected deploys are
+    // both judged against the pre-state this block executes on, and what
+    // survives decides whether there is work at all. The merge result is
+    // cached so the downstream compute_deploys_checkpoint call hits the cache.
     let __merge_pre_t = std::time::Instant::now();
     let latest_messages: BTreeMap<Validator, BlockHash> = casper_snapshot
         .justifications
@@ -4054,7 +4175,19 @@ async fn create_inner(
         "source" => CASPER_METRICS_SOURCE
     )
     .record(__merge_pre_t.elapsed().as_secs_f64());
-    let rejected_slashes = merge_pre_info.rejected_slashes.clone();
+
+    // Targets were picked at the floor, before the merge; an offender with
+    // nothing left to take in the merged pre-state was already slashed by a
+    // parent.
+    let slashing_deploys = {
+        let slashable = runtime_manager
+            .slashable_stakes(&merge_pre_info.state)
+            .await?;
+        slashing_deploys
+            .into_iter()
+            .filter(|slash_deploy| slashable.contains_key(&slash_deploy.evidence.first.sender))
+            .collect::<Vec<_>>()
+    };
 
     // NEVER EXECUTE A DEPLOY WHOSE EFFECT IS ALREADY IN THE PRE-STATE.
     //
@@ -4084,11 +4217,27 @@ async fn create_inner(
     // Only the FRESH copy is dropped, never the merge's, so reinstatement
     // stays intact. A false positive costs a round — the deploy stays in
     // storage and in the buffer — so this is delay, never loss.
+    // Changed by the dev merge of 2026-11-18 (DR-138): dev names a missing
+    // parent instead of indexing `parents[0]` (class a).
+    // let user_deploys: Vec<PendingDeployCandidate> = {
+    //     let base_lineage_root: BlockHash = merge_pre_info
+    //         .merge_base
+    //         .clone()
+    //         .unwrap_or_else(|| parents[0].block_hash.clone());
     let user_deploys: Vec<PendingDeployCandidate> = {
-        let base_lineage_root: BlockHash = merge_pre_info
-            .merge_base
-            .clone()
-            .unwrap_or_else(|| parents[0].block_hash.clone());
+        let base_lineage_root: BlockHash = match merge_pre_info.merge_base.clone() {
+            Some(merge_base) => merge_base,
+            None => parents
+                .first()
+                .ok_or_else(|| {
+                    CasperError::RuntimeError(
+                        "a block is built on at least one parent; the snapshot has none"
+                            .to_string(),
+                    )
+                })?
+                .block_hash
+                .clone(),
+        };
         let mut kept = Vec::with_capacity(user_deploys.len());
         let mut dropped: Vec<String> = Vec::new();
         for deploy in user_deploys {
@@ -4121,90 +4270,12 @@ async fn create_inner(
     };
     let has_user_or_dummy_deploys = !user_deploys.is_empty() || !dummy_deploys.is_empty();
 
-    // Union own slashes with merge-rejected slashes, dedup by
-    // `invalid_block_hash`. Own detections take priority — any
-    // merge-rejected slash for an equivocator already covered by
-    // prepare_slashing_deploys is dropped. `filter_recoverable` also
-    // collapses multiple rejected slashes for the same equivocator
-    // (e.g., from different original issuers) down to a single entry,
-    // then the evidence filter drops stale or no-longer-invalid hashes.
-    let own_invalid_block_hashes = slashing_deploys
-        .iter()
-        .map(|sd| sd.invalid_block_hash.clone());
-    let epoch_length = casper_snapshot.on_chain_state.shard_conf.epoch_length;
-    let candidate_recovered_rejected_slashes =
-        crate::rust::merging::rejected_slash::filter_recoverable(
-            rejected_slashes,
-            own_invalid_block_hashes,
-        );
-    let (recovered_target_activation_epoch, recovered_rejected_slashes) =
-        if candidate_recovered_rejected_slashes.is_empty() {
-            (None, Vec::new())
-        } else {
-            let recovered_target_activation_epoch =
-                crate::rust::slashing_authorization::epoch_for_block_number(
-                    next_block_num,
-                    epoch_length,
-                )
-                .map_err(|e| {
-                    CasperError::RuntimeError(format!(
-                        "Failed to compute current epoch for recovered slash deploy: {:?}",
-                        e
-                    ))
-                })?
-                .get();
-            let recovered_rejected_slashes =
-                crate::rust::merging::rejected_slash::filter_recoverable_with_evidence(
-                    candidate_recovered_rejected_slashes,
-                    Vec::<BlockHash>::new(),
-                    |invalid_block_hash| {
-                        let Some(metadata) = casper_snapshot
-                            .dag
-                            .lookup(invalid_block_hash)
-                            .map_err(CasperError::from)?
-                        else {
-                            return Ok::<bool, CasperError>(false);
-                        };
-                        if !metadata.invalid {
-                            return Ok::<bool, CasperError>(false);
-                        }
-                        let evidence_epoch =
-                            crate::rust::slashing_authorization::epoch_for_block_number(
-                                metadata.block_number,
-                                epoch_length,
-                            )
-                            .map_err(|e| {
-                                CasperError::from(
-                                    crate::rust::slashing_authorization::SlashAuthError::from(e),
-                                )
-                            })?;
-                        Ok::<bool, CasperError>(
-                            evidence_epoch.get() == recovered_target_activation_epoch,
-                        )
-                    },
-                )?;
-            (
-                Some(recovered_target_activation_epoch),
-                recovered_rejected_slashes,
-            )
-        };
-
     // Check if we have any new work to process.
     // If empty blocks are disabled, skip closeBlock-only proposals to avoid no-op checkpoint cost.
     // If empty blocks are enabled (heartbeat/liveness mode), continue and emit closeBlock.
-    // Recovered rejected slashes count as work — without this check, a
-    // heartbeat-disabled proposer would silently drop merge-rejected slashes
-    // on a wake with no other pending work.
     let has_slashing_deploys = !slashing_deploys.is_empty();
-    let has_recovered_rejected_slashes = !recovered_rejected_slashes.is_empty();
-    if !has_user_or_dummy_deploys
-        && !has_slashing_deploys
-        && !has_recovered_rejected_slashes
-        && !allow_empty_blocks
-    {
-        tracing::info!(
-            "Skipping empty block creation: no new user deploys, no slashing deploys, no merge-rejected slashes to recover"
-        );
+    if !has_user_or_dummy_deploys && !has_slashing_deploys && !allow_empty_blocks {
+        tracing::info!("Skipping empty block creation: no new user deploys, no slashing deploys");
         record_empty_block_skip();
         return Ok(BlockCreatorResult::NoNewDeploys);
     }
@@ -4215,33 +4286,8 @@ async fn create_inner(
     // Make sure closeBlock is the last system Deploy
     let mut system_deploys_converted: Vec<SystemDeployEnum> = Vec::new();
 
-    // Add own-detected slashes
     for slash_deploy in slashing_deploys {
         system_deploys_converted.push(SystemDeployEnum::Slash(slash_deploy));
-    }
-
-    // Re-issue slashes that the merge dropped. The proposer signs these
-    // under its own identity, matching the existing slashing convention.
-    // Per T-9.8, `target_activation_epoch` must equal the *current* epoch
-    // of the block carrying the slash — for recovered slashes the current
-    // epoch is the one that will be assigned to the block we are creating,
-    // i.e. `epoch_for_block_number(next_block_num, epoch_length)`.
-    if let Some(recovered_target_activation_epoch) = recovered_target_activation_epoch {
-        for rs in &recovered_rejected_slashes {
-            let slash_deploy = build_slash_deploy(
-                &rs.invalid_block_hash,
-                &validator_identity.public_key,
-                recovered_target_activation_epoch,
-                next_seq_num,
-            );
-            tracing::info!(
-                "Recovering merge-rejected slash: invalid_block={}, one_of_original_issuers={}, target_activation_epoch={}",
-                pretty_printer::PrettyPrinter::build_string_bytes(&rs.invalid_block_hash),
-                hex::encode(&rs.issuer_public_key.bytes),
-                recovered_target_activation_epoch
-            );
-            system_deploys_converted.push(SystemDeployEnum::Slash(slash_deploy));
-        }
     }
 
     // Add the actual close block deploy
@@ -4255,18 +4301,11 @@ async fn create_inner(
     // Use the adjusted `now_millis` captured at the start of create for block timestamp.
     // The value is clamped to the max parent timestamp to avoid InvalidTimestamp from clock skew.
     // This ensures the same time is used for deploy filtering and block creation.
-    // Invalid-blocks map (hash -> sender) for the PoS slash deploys: derived from
-    // this block's own slash targets so it is byte-identical at creation and
-    // replay (see proto_util::slashed_block_senders). A DAG-derived view is
-    // node-view-dependent and makes the slash deploy fail replay (ConsumeFailed).
-    let slashed_hashes: Vec<models::rust::block_hash::BlockHash> = system_deploys_converted
-        .iter()
-        .filter_map(|sd| sd.as_slash().map(|s| s.invalid_block_hash.clone()))
-        .collect();
-    let invalid_blocks = crate::rust::util::proto_util::slashed_block_senders(
-        &casper_snapshot.dag,
-        &slashed_hashes,
-    )?;
+    let invalid_blocks = crate::rust::util::proto_util::slash_evidence_senders(
+        system_deploys_converted
+            .iter()
+            .filter_map(|sd| sd.as_slash().map(|s| &s.evidence)),
+    );
     let block_data = BlockData {
         time_stamp: now_millis,
         block_number: next_block_num,
@@ -4490,11 +4529,18 @@ async fn create_inner(
                     .collect();
                 ordered_user_deploys = match remaining.is_empty() {
                     false => remaining,
+                    // Changed by the dev merge of 2026-11-18 (DR-138): dev removed
+                    // the re-issue of merge-rejected slashes (fd344a87c), so no
+                    // recovered slash keeps a block alive.
+                    // true => match next_offered_attempt(
+                    //     &mut offered_alternates,
+                    //     has_slashing_deploys
+                    //         || has_recovered_rejected_slashes
+                    //         || allow_empty_blocks,
+                    // ) {
                     true => match next_offered_attempt(
                         &mut offered_alternates,
-                        has_slashing_deploys
-                            || has_recovered_rejected_slashes
-                            || allow_empty_blocks,
+                        has_slashing_deploys || allow_empty_blocks,
                     ) {
                         OfferedAttempt::Candidate(envelope) => {
                             vec![PendingDeployCandidate::Envelope(envelope)]
@@ -4545,19 +4591,86 @@ async fn create_inner(
                 return Ok(BlockCreatorResult::NoNewDeploys);
             }
             Err(err) if is_retryable_single_value_batch_error(&err) => {
-                let Some(next_limit) = next_checkpoint_retry_limit(&err, user_deploy_limit) else {
-                    return Err(err);
-                };
                 retry_count += 1;
-                tracing::warn!(
-                    "Checkpoint merge rejected selected deploy batch for block #{}; retrying with fewer user deploys: attempted_user_deploys={}, attempted_total_deploys={}, next_user_deploys={}, error={}",
-                    next_block_num,
-                    attempted_user_deploys,
-                    attempted_total_deploys,
-                    next_limit,
-                    err
+                if let Some(next_limit) = next_checkpoint_retry_limit(&err, user_deploy_limit) {
+                    tracing::warn!(
+                        "Checkpoint merge rejected selected deploy batch for block #{}; retrying with fewer user deploys: attempted_user_deploys={}, attempted_total_deploys={}, next_user_deploys={}, error={}",
+                        next_block_num,
+                        attempted_user_deploys,
+                        attempted_total_deploys,
+                        next_limit,
+                        err
+                    );
+                    user_deploy_limit = next_limit;
+                    continue;
+                }
+                if user_deploy_limit != 1 {
+                    return Err(err);
+                }
+                // The oldest selected deploy fails on this pre-state by itself,
+                // so no block built on it can include that deploy.
+                let unexecutable = ordered_user_deploys.remove(0);
+                // Changed by the dev merge of 2026-11-18 (DR-138): a selected
+                // candidate is a legacy deploy or an offered envelope. An envelope
+                // takes the offered quarantine, which also ends its recovery
+                // custody (DR-116 gap G6).
+                // let (removed_from_deploy_storage, removed_from_rejected_buffer) =
+                //     quarantine_deploy(&deploy_storage, &rejected_deploy_buffer, &unexecutable.sig)?;
+                let (unexecutable_id, (removed_from_deploy_storage, removed_from_rejected_buffer)) =
+                    match &unexecutable {
+                        PendingDeployCandidate::Legacy(deploy) => (
+                            deploy.sig.to_vec(),
+                            quarantine_deploy(
+                                &deploy_storage,
+                                &rejected_deploy_buffer,
+                                &deploy.sig,
+                            )?,
+                        ),
+                        PendingDeployCandidate::Envelope(envelope) => {
+                            let identity = envelope.identity().as_bytes().to_vec();
+                            let removed = match envelope.identity() {
+                                models::rust::deploy_id::DeployLookupId::V6(deploy_id) => {
+                                    quarantine_offered_candidate(
+                                        &deploy_storage,
+                                        &rejected_deploy_buffer,
+                                        EnvelopeRejection {
+                                            deploy_id: *deploy_id,
+                                            pre_state_root: None,
+                                            block_number: next_block_num,
+                                            reason: err.to_string(),
+                                        },
+                                    )?
+                                }
+                                _ => quarantine_deploy(
+                                    &deploy_storage,
+                                    &rejected_deploy_buffer,
+                                    &identity,
+                                )?,
+                            };
+                            (identity, removed)
+                        }
+                    };
+                tracing::error!(
+                    target: "f1r3fly.casper.recovery",
+                    // Changed by the dev merge of 2026-11-18 (DR-138): the identity of
+                    // either candidate form.
+                    // deploy_sig = %hex::encode(&unexecutable.sig),
+                    deploy_sig = %hex::encode(&unexecutable_id),
+                    block_number = next_block_num,
+                    removed_from_deploy_storage,
+                    removed_from_rejected_buffer,
+                    error = %err,
+                    "Quarantined a deploy that fails the checkpoint on its own; building the block without it"
                 );
-                user_deploy_limit = next_limit;
+                user_deploy_limit = ordered_user_deploys.len();
+                if user_deploy_limit == 0
+                    && dummy_deploys.is_empty()
+                    && !has_slashing_deploys
+                    && !allow_empty_blocks
+                {
+                    record_empty_block_skip();
+                    return Ok(BlockCreatorResult::NoNewDeploys);
+                }
             }
             Err(err) => return Err(err),
         }
@@ -4636,6 +4749,7 @@ async fn create_inner(
         applied_from_scope,
         merge_base,
         shard_id,
+        casper_snapshot.chain_id.clone(),
         casper_version,
         &block_hash_leaves,
     );
@@ -4732,6 +4846,7 @@ async fn create_inner(
         signed_block,
         pre_state_hash_for_result,
         post_state_hash_for_result,
+        deploy_admission,
     ))
 }
 
@@ -4749,6 +4864,7 @@ fn package_block(
     applied_from_scope: Vec<Bytes>,
     merge_base: Option<BlockHash>,
     shard_id: String,
+    chain_id: BlockHash,
     version: i64,
     block_hash_leaves: &[[u8; 32]],
 ) -> BlockMessage {
@@ -4765,6 +4881,8 @@ fn package_block(
         applied_from_scope,
         merge_base,
         shard_id,
+        // Added by the dev merge of 2026-11-18 (DR-138): dev's chain identity.
+        chain_id,
         version,
         block_hash_leaves,
     )
@@ -4783,6 +4901,9 @@ fn package_block_envelopes(
     applied_from_scope: Vec<Bytes>,
     merge_base: Option<BlockHash>,
     shard_id: String,
+    // Added by the dev merge of 2026-11-18 (DR-138): dev's header carries the
+    // chain identity, as dev's `package_block` does.
+    chain_id: BlockHash,
     version: i64,
     block_hash_leaves: &[[u8; 32]],
 ) -> BlockMessage {
@@ -4810,6 +4931,7 @@ fn package_block_envelopes(
         timestamp: block_data.time_stamp,
         version,
         extra_bytes: Bytes::new(),
+        chain_id,
     };
 
     proto_util::unsigned_block_proto_with_leaves(
@@ -4832,23 +4954,36 @@ fn not_future_deploy(current_block_number: i64, deploy_data: &DeployData) -> boo
 
 #[cfg(test)]
 mod tests {
+    use crypto::rust::public_key::PublicKey;
     use crypto::rust::signatures::secp256k1::Secp256k1;
     use proptest::strategy::Strategy as _;
+    use rspace_plus_plus::rspace::errors::HistoryError;
     use rspace_plus_plus::rspace::shared::in_mem_store_manager::InMemoryStoreManager;
 
     use super::*;
 
     fn offered_pending_envelope() -> DeployEnvelope { offered_pending_envelope_at(1) }
 
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the offered path decodes only the V3
+    // intent (decision 2), so the fixture wraps its V1 record in a V3 intent with no grant use and
+    // no conversion; the schedule price, the ceilings, the exposure, the source caps and the signed
+    // price are the U256 of the same literals.
     fn offered_pending_envelope_at(time_stamp: i64) -> DeployEnvelope {
         use crypto::rust::signatures::secp256k1::Secp256k1;
         use crypto::rust::signatures::signed::Cosigned;
         use models::rust::cost_deploy_data::DeployData as CostDeployData;
         use models::rust::phlo_controls::PhloControlsV1;
-        use models::rust::phlo_intent::PhloFundingIntentV1;
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the V3 intent and the U256
+        // amounts. It was:
+        // use models::rust::phlo_intent::PhloFundingIntentV1;
+        use models::rust::phlo_intent::{
+            PhloConversionCompositionV3, PhloFundingIntentV1, PhloFundingIntentV3,
+            PhloFundingIntentV3Limits,
+        };
         use models::rust::phlo_schedule::{PhloResourceClassV1, PhloScheduleV1};
         use models::rust::phlo_source::{PhloSourceLimits, PhloSourcePolicyV1};
         use models::rust::signed_phlo_deploy::OfferedFundedDeploy;
+        use shared::rust::u256::U256;
 
         let limits = models::rust::cost_protocol_limits::offered_funded_v6_limits();
         let schedule = PhloScheduleV1 {
@@ -4865,37 +5000,75 @@ mod tests {
                 valuation_rule: [2; 32],
                 weight: 1,
             }],
-            actual_price: 2,
+            actual_price: U256::from_u64(2),
             compatibility_rule: [3; 32],
         };
         let digest = schedule
             .digest(limits.envelope.payload.funding.controls().schedule(1))
             .unwrap();
-        let intent = PhloFundingIntentV1 {
-            controls: PhloControlsV1 {
-                limit: 10,
-                price_ceiling: 3,
-                required_owner_ceilings: vec![3],
-                permitted_schedules: vec![schedule],
-            },
-            schedule_commitment: digest,
-            total_exposure: 30,
-            sources: vec![PhloSourcePolicyV1::new(
-                b"custody",
-                100,
-                100,
-                true,
-                Vec::new(),
-                PhloSourceLimits {
-                    wire: limits.envelope.payload.funding.wire,
-                    resource_permissions: 0,
-                    authority_nodes: 0,
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the V1 record goes inside a V3
+        // intent, with U256 amounts. It was:
+        // let intent = PhloFundingIntentV1 {
+        //     controls: PhloControlsV1 {
+        //         limit: 10,
+        //         price_ceiling: 3,
+        //         required_owner_ceilings: vec![3],
+        //         permitted_schedules: vec![schedule],
+        //     },
+        //     schedule_commitment: digest,
+        //     total_exposure: 30,
+        //     sources: vec![PhloSourcePolicyV1::new(
+        //         b"custody",
+        //         100,
+        //         100,
+        //         true,
+        //         Vec::new(),
+        //         PhloSourceLimits {
+        //             wire: limits.envelope.payload.funding.wire,
+        //             resource_permissions: 0,
+        //             authority_nodes: 0,
+        //         },
+        //     )
+        //     .unwrap()],
+        // }
+        // .encode(limits.envelope.payload.funding)
+        // .unwrap();
+        let funding_limits = limits.envelope.payload.funding;
+        let intent = PhloFundingIntentV3 {
+            base: PhloFundingIntentV1 {
+                controls: PhloControlsV1 {
+                    limit: 10,
+                    price_ceiling: U256::from_u64(3),
+                    required_owner_ceilings: vec![U256::from_u64(3)],
+                    permitted_schedules: vec![schedule],
                 },
-            )
-            .unwrap()],
+                schedule_commitment: digest,
+                total_exposure: U256::from_u64(30),
+                sources: vec![PhloSourcePolicyV1::new(
+                    b"custody",
+                    U256::from_u64(100),
+                    U256::from_u64(100),
+                    true,
+                    Vec::new(),
+                    PhloSourceLimits {
+                        wire: funding_limits.wire,
+                        resource_permissions: 0,
+                        authority_nodes: 0,
+                    },
+                )
+                .expect("the source policy is valid")],
+            },
+            grant_uses: Vec::new(),
+            conversion: PhloConversionCompositionV3::NoConversion,
         }
-        .encode(limits.envelope.payload.funding)
-        .unwrap();
+        .encode(PhloFundingIntentV3Limits {
+            wire: funding_limits.wire,
+            base: funding_limits,
+            grant_uses: funding_limits.wire.total_bytes / 8,
+            grant_id_bytes: funding_limits.wire.field_bytes,
+            quote_evidence_bytes: funding_limits.wire.field_bytes,
+        })
+        .expect("the V3 funding intent encodes");
         let body = CostDeployData {
             parameters: Vec::new(),
             term: "Nil".to_owned(),
@@ -4906,7 +5079,9 @@ mod tests {
             expiration_timestamp: None,
             authority_presentations: Vec::new(),
         };
-        let offer = OfferedFundedDeploy::new(body, intent, 10, 2, limits.envelope.payload).unwrap();
+        let offer =
+            OfferedFundedDeploy::new(body, intent, 10, U256::from_u64(2), limits.envelope.payload)
+                .unwrap();
         let signed = Cosigned::create_single_envelope(
             offer,
             Box::new(Secp256k1),
@@ -5482,6 +5657,7 @@ mod tests {
             Vec::new(),
             None,
             "test".to_string(),
+            BlockHash::new(),
             1,
             &[],
         );
@@ -5585,10 +5761,18 @@ mod tests {
             .expect("treat rejected parent-scope user deploy as unresolved"));
         snapshot.rejected_in_scope.remove(&user_sig);
 
-        snapshot.dag.finalized_blocks_set.insert(user_hash.clone());
+        snapshot
+            .dag
+            .fixture_mut()
+            .finalized_blocks_set
+            .insert(user_hash.clone());
         assert!(!scope_has_unfinalized_user_deploys(&snapshot, &block_store)
             .expect("ignore finalized parent-scope user deploy"));
-        snapshot.dag.finalized_blocks_set.remove(&user_hash);
+        snapshot
+            .dag
+            .fixture_mut()
+            .finalized_blocks_set
+            .remove(&user_hash);
 
         snapshot.last_finalized_block = user_hash;
         assert!(!scope_has_unfinalized_user_deploys(&snapshot, &block_store)
@@ -5718,7 +5902,7 @@ mod tests {
                 DeployData {
                     term: format!("@{}!(Nil)", time_stamp),
                     time_stamp,
-                    phlo_price: 1,
+                    phlo_price: (1).into(),
                     phlo_limit: 100_000,
                     valid_after_block_number,
                     shard_id: "test".to_string(),
@@ -7096,7 +7280,7 @@ mod tests {
             while let Some(block_hash) = stack.pop() {
                 if !seen.insert(block_hash.clone())
                     || block_hash == casper_snapshot.last_finalized_block
-                    || casper_snapshot.dag.is_finalized(&block_hash)
+                    || casper_snapshot.dag.is_finalized(&block_hash).unwrap()
                 {
                     continue;
                 }
@@ -7317,150 +7501,8 @@ mod tests {
         lfb_not_held: usize,
     }
 
-    /// A bonded validator that PoS still considers active is slashable
-    /// when their latest message is invalid. Baseline behavior.
-    #[test]
-    fn bonded_active_equivocator_is_slashable() {
-        let equivocator = validator(0xAA);
-        let invalid_block = invalid_block_hash(0x11);
-
-        let mut invalid_latest_messages = HashMap::new();
-        invalid_latest_messages.insert(equivocator.clone(), invalid_block.clone());
-
-        let mut bonds_map = HashMap::new();
-        bonds_map.insert(equivocator.clone(), 5);
-
-        let active_validators = vec![equivocator.clone()];
-
-        let out = filter_slashable_invalid_messages(
-            invalid_latest_messages,
-            &bonds_map,
-            &active_validators,
-        );
-
-        assert_eq!(out.len(), 1, "bonded active equivocator must be slashable");
-        assert_eq!(out[0].0, equivocator);
-        assert_eq!(out[0].1, invalid_block);
-    }
-
-    /// An equivocator with stake 0 is excluded by the bonded check,
-    /// regardless of active-validator membership. Existing behavior.
-    #[test]
-    fn unbonded_equivocator_filtered_out() {
-        let equivocator = validator(0xBB);
-        let invalid_block = invalid_block_hash(0x22);
-
-        let mut invalid_latest_messages = HashMap::new();
-        invalid_latest_messages.insert(equivocator.clone(), invalid_block);
-
-        let mut bonds_map = HashMap::new();
-        bonds_map.insert(equivocator.clone(), 0);
-
-        let active_validators = vec![equivocator];
-
-        let out = filter_slashable_invalid_messages(
-            invalid_latest_messages,
-            &bonds_map,
-            &active_validators,
-        );
-
-        assert!(out.is_empty(), "stake-0 equivocator must not be slashable");
-    }
-
-    /// An equivocator already slashed in a parent block retains stake
-    /// at the bond floor (e.g., 1 in production), satisfying the
-    /// stake > 0 check, but PoS removes them from active_validators.
-    /// The active-validator filter is what stops the proposer from
-    /// emitting redundant SlashDeploys block after block.
-    #[test]
-    fn bonded_but_already_slashed_equivocator_filtered_out() {
-        let equivocator = validator(0xCC);
-        let invalid_block = invalid_block_hash(0x33);
-
-        let mut invalid_latest_messages = HashMap::new();
-        invalid_latest_messages.insert(equivocator.clone(), invalid_block);
-
-        // Bond floor > 0 — equivocator's stake stays at 1 after slash.
-        let mut bonds_map = HashMap::new();
-        bonds_map.insert(equivocator.clone(), 1);
-
-        // PoS has removed the slashed validator from the active set.
-        let active_validators: Vec<Validator> = vec![];
-
-        let out = filter_slashable_invalid_messages(
-            invalid_latest_messages,
-            &bonds_map,
-            &active_validators,
-        );
-
-        assert!(
-            out.is_empty(),
-            "already-slashed equivocator (not in active_validators) must not be \
-             re-slashed even when bond floor > 0 keeps their stake nonzero. If this \
-             fires, prepare_slashing_deploys will emit redundant SlashDeploys every \
-             block until the invalid latest message ages out of the DAG view."
-        );
-    }
-
-    /// T-Slash seed-wiring (MainTheorem.v:302, `main_TSlash_deploy_seed_uses_invalid_block_hash`).
-    ///
-    /// The emitted `SlashDeploy`'s `initial_rand` MUST derive from the offender's OWN
-    /// `invalid_block_hash` (plus the proposer pubkey and seq), so every node — and the
-    /// replay path — recomputes the identical randomness. A regression wiring the seed from a
-    /// DIFFERENT input (the offender pubkey, a constant, the proposer's own block hash) would
-    /// still pass every candidate-FILTERING test above yet silently fork replay.
-    /// `build_slash_deploy` is the single construction seam both proposer slash paths use.
-    #[test]
-    fn build_slash_deploy_wires_seed_from_invalid_block_hash() {
-        let invalid_block = invalid_block_hash(0xD5);
-        let proposer_pk = PublicKey::from_bytes(&[0x07u8; 32]);
-        let seq_num = 42;
-        let target_epoch = 7i64;
-
-        let deploy = build_slash_deploy(&invalid_block, &proposer_pk, target_epoch, seq_num);
-
-        // Straight-through fields.
-        assert_eq!(
-            deploy.invalid_block_hash, invalid_block,
-            "invalid_block_hash passes through"
-        );
-        assert_eq!(deploy.pk, proposer_pk, "proposer pubkey passes through");
-        assert_eq!(
-            deploy.target_activation_epoch, target_epoch,
-            "target epoch passes through"
-        );
-
-        // The load-bearing wiring: the seed recomputes from THIS deploy's own invalid_block_hash.
-        let self_id = Bytes::copy_from_slice(&proposer_pk.bytes);
-        let expected = system_deploy_util::generate_slash_deploy_random_seed(
-            self_id.clone(),
-            seq_num,
-            &deploy.invalid_block_hash,
-        );
-        assert_eq!(
-            deploy.initial_rand, expected,
-            "initial_rand must be generate_slash_deploy_random_seed(proposer, seq, invalid_block_hash)"
-        );
-
-        // Negative control — a DIFFERENT invalid_block_hash yields a DIFFERENT seed, so the
-        // assertion above is discriminating (not vacuously true for any hash).
-        let other_block = invalid_block_hash(0xE6);
-        let seed_other =
-            system_deploy_util::generate_slash_deploy_random_seed(self_id, seq_num, &other_block);
-        assert_ne!(
-            deploy.initial_rand, seed_other,
-            "a different invalid_block_hash must change the seed (wrong-hash regression must be caught)"
-        );
-    }
-
     #[test]
     fn detects_retryable_single_value_batch_errors() {
-        let err = CasperError::HistoryError(HistoryError::MergeError(
-            "single-value cell abc would hold 2 values after merge".to_string(),
-        ));
-
-        assert!(is_retryable_single_value_batch_error(&err));
-
         let runtime = CasperError::RuntimeError(
             "number channel abc holds 2 values [0, 0]; IntegerAdd single-value invariant violated"
                 .to_string(),
@@ -7476,11 +7518,6 @@ mod tests {
             "MergeType mismatch on channel abc".to_string(),
         ));
         assert!(!is_retryable_single_value_batch_error(&other));
-
-        let unrelated_runtime = CasperError::RuntimeError(
-            "single-value cell abc would hold 2 values after merge".to_string(),
-        );
-        assert!(!is_retryable_single_value_batch_error(&unrelated_runtime));
     }
 
     #[test]

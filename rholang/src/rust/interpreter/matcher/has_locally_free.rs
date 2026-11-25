@@ -74,6 +74,9 @@ impl HasLocallyFree for Expr {
             Some(EPathmapBody(e)) => e.connective_used,
             Some(EZipperBody(e)) => e.connective_used,
             Some(EMethodBody(e)) => e.connective_used,
+            Some(ELambdaBody(e)) => e.connective_used,
+            Some(EAppBody(e)) => e.connective_used,
+            Some(EPiBody(e)) => e.connective_used,
 
             Some(EVarBody(EVar { v })) => required(v, "variable").connective_used(),
             Some(ENotBody(ENot { p }) | ENegBody(ENeg { p })) => {
@@ -123,6 +126,9 @@ impl HasLocallyFree for Expr {
             Some(EPathmapBody(e)) => e.locally_free.clone(),
             Some(EZipperBody(e)) => e.locally_free.clone(),
             Some(EMethodBody(e)) => e.locally_free.clone(),
+            Some(ELambdaBody(e)) => e.locally_free.clone(),
+            Some(EAppBody(e)) => e.locally_free.clone(),
+            Some(EPiBody(e)) => e.locally_free.clone(),
 
             Some(EVarBody(EVar { v })) => required(v, "variable").locally_free(depth),
             Some(ENotBody(ENot { p }) | ENegBody(ENeg { p })) => {
@@ -230,8 +236,25 @@ impl HasLocallyFree for Connective {
         match &self.connective_instance {
             None | Some(VarRefBody(_)) => false,
             Some(
-                ConnAndBody(_) | ConnOrBody(_) | ConnNotBody(_) | ConnBool(_) | ConnInt(_)
-                | ConnString(_) | ConnUri(_) | ConnByteArray(_),
+                ConnAndBody(_)
+                | ConnOrBody(_)
+                | ConnNotBody(_)
+                | ConnBool(_)
+                | ConnInt(_)
+                | ConnString(_)
+                | ConnUri(_)
+                | ConnByteArray(_)
+                | ConnType(_)
+                | ConnInt32(_)
+                | ConnUint64(_)
+                | ConnUint32(_)
+                | ConnUint16(_)
+                | ConnUint8(_)
+                | ConnFloat64(_)
+                | ConnFloat32(_)
+                | ConnBigInt(_)
+                | ConnBigRat(_)
+                | ConnFixedPointBody(_),
             ) => true,
         }
     }
@@ -242,6 +265,11 @@ impl HasLocallyFree for Connective {
                 index,
                 depth: var_depth,
             })) if depth == *var_depth => create_bit_vector(&[*index as usize]),
+            Some(ConnFixedPointBody(body)) => body
+                .scale
+                .as_ref()
+                .map(|p| p.locally_free(depth))
+                .unwrap_or_default(),
             _ => Vec::new(),
         }
     }
@@ -908,6 +936,12 @@ impl HasLocallyFreeRef<Expr> for SpatialMatcherContext {
             Some(EMethodBody(e)) => e.connective_used,
             Some(EMatchesBody(EMatches { target, .. })) => required_par(target).connective_used,
 
+            // Added by the dev merge of 2026-11-18 (DR-138, P-EAPP): dev's lambda
+            // terms, read as dev's `HasLocallyFree` reads them.
+            Some(ELambdaBody(e)) => e.connective_used,
+            Some(EAppBody(e)) => e.connective_used,
+            Some(EPiBody(e)) => e.connective_used,
+
             None => false,
         }
     }
@@ -955,6 +989,12 @@ impl HasLocallyFreeRef<Expr> for SpatialMatcherContext {
             Some(EMatchesBody(EMatches { target, .. })) => {
                 required_par(target).locally_free.is_empty()
             }
+
+            // Added by the dev merge of 2026-11-18 (DR-138, P-EAPP): dev's lambda
+            // terms, read as dev's `HasLocallyFree` reads them.
+            Some(ELambdaBody(e)) => e.locally_free.is_empty(),
+            Some(EAppBody(e)) => e.locally_free.is_empty(),
+            Some(EPiBody(e)) => e.locally_free.is_empty(),
 
             None => true,
         }
@@ -1058,8 +1098,11 @@ mod by_reference_tests {
     }
 
     /// Every variant of `Expr`, including missing operands and variables.
+    // Changed by the dev merge of 2026-11-18 (DR-138, P-EAPP): three more
+    // variants, dev's lambda forms.
+    // (0usize..43, optional_par(), optional_par(), var(), cached()).prop_map(
     fn expr() -> impl Strategy<Value = Expr> {
-        (0usize..43, optional_par(), optional_par(), var(), cached()).prop_map(
+        (0usize..46, optional_par(), optional_par(), var(), cached()).prop_map(
             |(variant, p1, p2, v, (connective_used, locally_free))| {
                 let expr_instance = match variant {
                     0 => None,
@@ -1135,7 +1178,29 @@ mod by_reference_tests {
                     })),
                     40 => Some(EPercentPercentBody(EPercentPercent { p1, p2 })),
                     41 => Some(EPlusPlusBody(EPlusPlus { p1, p2 })),
-                    _ => Some(EMinusMinusBody(EMinusMinus { p1, p2 })),
+                    // Changed by the dev merge of 2026-11-18 (DR-138, P-EAPP):
+                    // index 42 is explicit, and the lambda forms follow it.
+                    // _ => Some(EMinusMinusBody(EMinusMinus { p1, p2 })),
+                    42 => Some(EMinusMinusBody(EMinusMinus { p1, p2 })),
+                    43 => Some(ELambdaBody(ELambda {
+                        bind_count: 1,
+                        body: p1,
+                        locally_free,
+                        connective_used,
+                    })),
+                    44 => Some(EAppBody(EApp {
+                        fun: p1,
+                        args: p2.into_iter().collect(),
+                        locally_free,
+                        connective_used,
+                    })),
+                    _ => Some(EPiBody(EPi {
+                        bind_count: 1,
+                        param_types: p1.into_iter().collect(),
+                        codomain: p2,
+                        locally_free,
+                        connective_used,
+                    })),
                 };
                 Expr { expr_instance }
             },

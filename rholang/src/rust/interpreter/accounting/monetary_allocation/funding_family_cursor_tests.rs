@@ -1,14 +1,27 @@
 use std::collections::BTreeSet;
 use std::num::NonZeroUsize;
 
+// Added by the dev merge of 2026-11-18 (DR-138 item 22): the BigInt reference.
+use num_bigint::BigInt;
 use proptest::prelude::*;
 
 use super::*;
+// Added by the dev merge of 2026-11-18 (DR-138 item 22): the token-amount test helpers.
+use crate::rust::interpreter::accounting::test_support::{
+    amount, amount_total, amounts, exact, exact_sum, small_amount,
+};
 
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the draws and the fee debits are U256
+// token amounts (D1).
+// #[derive(Clone, Debug)]
+// struct Candidate {
+//     draws: Vec<u64>,
+//     fee: Vec<u64>,
+// }
 #[derive(Clone, Debug)]
 struct Candidate {
-    draws: Vec<u64>,
-    fee: Vec<u64>,
+    draws: Vec<U256>,
+    fee: Vec<U256>,
 }
 
 fn limits() -> FundingFamilyLimits {
@@ -21,7 +34,10 @@ fn limits() -> FundingFamilyLimits {
     }
 }
 
-fn outcome_candidates(problem: FundingOutcomeProblem<'_>, common: &[u64]) -> Vec<Candidate> {
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the common capacities are U256 token
+// amounts (D1). It was: `fn outcome_candidates(problem: FundingOutcomeProblem<'_>, common: &[u64])
+// -> Vec<Candidate> {`
+fn outcome_candidates(problem: FundingOutcomeProblem<'_>, common: &[U256]) -> Vec<Candidate> {
     fn assign(
         problem: FundingOutcomeProblem<'_>,
         cell: usize,
@@ -37,18 +53,32 @@ fn outcome_candidates(problem: FundingOutcomeProblem<'_>, common: &[u64]) -> Vec
             if let Some(eligible) = problem.unit_fee_eligible {
                 for payer in 0..available.len() {
                     if eligible[payer] && available[payer] > 0 {
-                        let mut fee = vec![0; available.len()];
-                        fee[payer] = 1;
+                        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the candidates
+                        // hold U256 token amounts (D1); the u64 unit counts widen.
+                        // let mut fee = vec![0; available.len()];
+                        // fee[payer] = 1;
+                        // out.push(Candidate {
+                        //     draws: draws.to_vec(),
+                        //     fee,
+                        // });
+                        let mut fee = vec![U256::ZERO; available.len()];
+                        fee[payer] = U256::ONE;
                         out.push(Candidate {
-                            draws: draws.to_vec(),
+                            draws: amounts(draws),
                             fee,
                         });
                     }
                 }
             } else {
+                // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the candidates hold U256
+                // token amounts (D1); the u64 unit counts widen.
+                // out.push(Candidate {
+                //     draws: draws.to_vec(),
+                //     fee: vec![0; available.len()],
+                // });
                 out.push(Candidate {
-                    draws: draws.to_vec(),
-                    fee: vec![0; available.len()],
+                    draws: amounts(draws),
+                    fee: vec![U256::ZERO; available.len()],
                 });
             }
             return;
@@ -74,12 +104,24 @@ fn outcome_candidates(problem: FundingOutcomeProblem<'_>, common: &[u64]) -> Vec
     let mut available: Vec<_> = common
         .iter()
         .zip(problem.resources.capacities)
-        .map(|(a, b)| (*a).min(*b))
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the capacities are U256 token
+        // amounts (D1); the unit enumeration narrows the small test amounts. It was: `.map(|(a, b)|
+        // (*a).min(*b))`
+        .map(|(a, b)| small_amount((*a).min(*b)))
         .collect();
     assign(
         problem,
         0,
-        &mut problem.resources.obligations.to_vec(),
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the obligations are U256 token
+        // amounts (D1); the unit enumeration narrows the small test amounts. It was: `&mut
+        // problem.resources.obligations.to_vec(),`
+        &mut problem
+            .resources
+            .obligations
+            .iter()
+            .copied()
+            .map(small_amount)
+            .collect::<Vec<_>>(),
         &mut available,
         &mut vec![0; common.len()],
         &mut out,
@@ -90,24 +132,43 @@ fn outcome_candidates(problem: FundingOutcomeProblem<'_>, common: &[u64]) -> Vec
 fn feasible_families(problem: FundingFamilyOptimizationProblem<'_>) -> Vec<Vec<Candidate>> {
     fn extend(
         alternatives: &[Vec<Candidate>],
-        exposure: u128,
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the exposure limit and the
+        // debits are U256 token amounts (D1), so the family exposure is a BigInt sum instead of a
+        // u128 sum (design section 6.4).
+        // exposure: u128,
+        // prefix: &mut Vec<Candidate>,
+        // out: &mut Vec<Vec<Candidate>>,
+        //     ) {
+        // if prefix.len() == alternatives.len() {
+        //     let n = prefix[0].draws.len();
+        //     let total: u128 = (0..n)
+        //         .map(|i| {
+        //             u128::from(
+        //                 prefix
+        //                     .iter()
+        //                     .map(|case| case.draws[i] + case.fee[i])
+        //                     .max()
+        //                     .unwrap(),
+        //             )
+        //         })
+        //         .sum();
+        //     if total <= exposure {
+        exposure: U256,
         prefix: &mut Vec<Candidate>,
         out: &mut Vec<Vec<Candidate>>,
     ) {
         if prefix.len() == alternatives.len() {
             let n = prefix[0].draws.len();
-            let total: u128 = (0..n)
+            let total: BigInt = (0..n)
                 .map(|i| {
-                    u128::from(
-                        prefix
-                            .iter()
-                            .map(|case| case.draws[i] + case.fee[i])
-                            .max()
-                            .unwrap(),
-                    )
+                    prefix
+                        .iter()
+                        .map(|case| exact(case.draws[i]) + exact(case.fee[i]))
+                        .max()
+                        .unwrap()
                 })
                 .sum();
-            if total <= exposure {
+            if total <= exact(exposure) {
                 out.push(prefix.clone());
             }
             return;
@@ -133,13 +194,18 @@ fn feasible_families(problem: FundingFamilyOptimizationProblem<'_>) -> Vec<Vec<C
     out
 }
 
-fn rank(draws: &[u64]) -> Vec<u64> {
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the draws are U256 token amounts (D1).
+// It was: `fn rank(draws: &[u64]) -> Vec<u64> {`
+fn rank(draws: &[U256]) -> Vec<U256> {
     let mut sorted = draws.to_vec();
     sorted.sort_unstable_by(|a, b| b.cmp(a));
     sorted
 }
 
-fn simplex(capacities: &[u64], total: u64) -> BTreeSet<Vec<u64>> {
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the capacities, the total and the points
+// are U256 token amounts (D1); the unit enumeration narrows the small test amounts and widens its
+// points. It was: `fn simplex(capacities: &[u64], total: u64) -> BTreeSet<Vec<u64>> {`
+fn simplex(capacities: &[U256], total: U256) -> BTreeSet<Vec<U256>> {
     fn extend(capacities: &[u64], left: u64, prefix: &mut Vec<u64>, out: &mut BTreeSet<Vec<u64>>) {
         if prefix.len() == capacities.len() {
             if left == 0 {
@@ -153,9 +219,16 @@ fn simplex(capacities: &[u64], total: u64) -> BTreeSet<Vec<u64>> {
             prefix.pop();
         }
     }
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the unit enumeration narrows the
+    // small U256 test amounts and widens its points (D1).
+    // let mut out = BTreeSet::new();
+    // extend(capacities, total, &mut Vec::new(), &mut out);
+    // out
+    // }
     let mut out = BTreeSet::new();
-    extend(capacities, total, &mut Vec::new(), &mut out);
-    out
+    let small: Vec<u64> = capacities.iter().copied().map(small_amount).collect();
+    extend(&small, small_amount(total), &mut Vec::new(), &mut out);
+    out.iter().map(|point| amounts(point)).collect()
 }
 
 fn capped_cursor(capacities: &[u64], total: u64, cursor: usize) -> usize {
@@ -199,11 +272,14 @@ fn assert_projection_oracle(problem: FundingFamilyOptimizationProblem<'_>) {
             && candidate.fee == selected.fee_debits())));
     assert_eq!(actual.transitions().len(), problem.outcomes.len());
     for target in 0..problem.outcomes.len() {
-        let total = problem.outcomes[target]
-            .resources
-            .obligations
-            .iter()
-            .sum::<u64>();
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the obligations are U256 token
+        // amounts (D1), so the total is a checked U256 sum.
+        // let total = problem.outcomes[target]
+        //     .resources
+        //     .obligations
+        //     .iter()
+        //     .sum::<u64>();
+        let total = amount_total(problem.outcomes[target].resources.obligations);
         let projection: BTreeSet<_> = families
             .iter()
             .filter(|family| {
@@ -238,9 +314,22 @@ fn assert_projection_oracle(problem: FundingFamilyOptimizationProblem<'_>) {
             }
             None => assert!(unrestricted),
         }
-        let resource_next = (total > 0).then(|| {
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the total is a U256 token amount
+        // (D1). It was: `let resource_next = (total > 0).then(|| {`
+        let resource_next = (!total.is_zero()).then(|| {
             if unrestricted {
-                capped_cursor(&capacities, total, problem.resource_cursor)
+                // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the capacities and the
+                // total are U256 token amounts (D1); the small-domain level search narrows them. It
+                // was: `capped_cursor(&capacities, total, problem.resource_cursor)`
+                capped_cursor(
+                    &capacities
+                        .iter()
+                        .copied()
+                        .map(small_amount)
+                        .collect::<Vec<_>>(),
+                    small_amount(total),
+                    problem.resource_cursor,
+                )
             } else {
                 (problem.resource_cursor + 1) % capacities.len()
             }
@@ -256,7 +345,9 @@ fn assert_projection_oracle(problem: FundingFamilyOptimizationProblem<'_>) {
                     && (i >= target || candidate.fee == chosen[i].fee_debits())
             }) {
                 for (possible, debit) in possible_fee_payers.iter_mut().zip(&family[target].fee) {
-                    *possible |= *debit == 1;
+                    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the fee debits are
+                    // U256 token amounts (D1). It was: `*possible |= *debit == 1;`
+                    *possible |= *debit == U256::ONE;
                 }
             }
         }
@@ -278,15 +369,17 @@ fn assert_projection_oracle(problem: FundingFamilyOptimizationProblem<'_>) {
     }
 }
 
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the capacities [0, 1, 0], the obligation
+// [0] and the exposure limit 1 are U256 token amounts (D1), so the literal amounts widen.
 #[test]
 fn single_feasible_fee_payer_preserves_the_captured_cursor() {
-    let capacities = [0, 1, 0];
+    let capacities = amounts(&[0, 1, 0]);
     let edges = vec![vec![false]; 3];
     let fees = [true, true, true];
     let outcomes = [FundingOutcomeProblem {
         resources: FundingMinimaxProblem {
             capacities: &capacities,
-            obligations: &[0],
+            obligations: &[U256::ZERO],
             eligible: &edges,
         },
         unit_fee_eligible: Some(&fees),
@@ -294,7 +387,7 @@ fn single_feasible_fee_payer_preserves_the_captured_cursor() {
     let problem = FundingFamilyOptimizationProblem {
         capacities: &capacities,
         outcomes: &outcomes,
-        exposure_limit: 1,
+        exposure_limit: U256::ONE,
         resource_cursor: 0,
         fee_cursor: 0,
     };
@@ -308,9 +401,12 @@ fn single_feasible_fee_payer_preserves_the_captured_cursor() {
     assert_eq!(selected.transitions()[0].fee_next_cursor(), Some(0));
 }
 
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the capacities [3, 3, 3], the
+// obligations [2] and [3], the exposure limit 4 and the debits [0, 1, 1] are U256 token amounts
+// (D1), so the literal amounts widen.
 #[test]
 fn family_cursor_uses_complete_marginals_instead_of_temporary_optimizer_caps() {
-    let capacities = [3, 3, 3];
+    let capacities = amounts(&[3, 3, 3]);
     let edges = vec![vec![true]; 3];
     let first_fee = [true, false, false];
     let second_fee = [false, true, false];
@@ -318,7 +414,7 @@ fn family_cursor_uses_complete_marginals_instead_of_temporary_optimizer_caps() {
         FundingOutcomeProblem {
             resources: FundingMinimaxProblem {
                 capacities: &capacities,
-                obligations: &[2],
+                obligations: &[amount(2)],
                 eligible: &edges,
             },
             unit_fee_eligible: Some(&first_fee),
@@ -326,7 +422,7 @@ fn family_cursor_uses_complete_marginals_instead_of_temporary_optimizer_caps() {
         FundingOutcomeProblem {
             resources: FundingMinimaxProblem {
                 capacities: &capacities,
-                obligations: &[3],
+                obligations: &[amount(3)],
                 eligible: &edges,
             },
             unit_fee_eligible: Some(&second_fee),
@@ -335,7 +431,7 @@ fn family_cursor_uses_complete_marginals_instead_of_temporary_optimizer_caps() {
     let problem = FundingFamilyOptimizationProblem {
         capacities: &capacities,
         outcomes: &outcomes,
-        exposure_limit: 4,
+        exposure_limit: amount(4),
         resource_cursor: 0,
         fee_cursor: 0,
     };
@@ -347,7 +443,7 @@ fn family_cursor_uses_complete_marginals_instead_of_temporary_optimizer_caps() {
         selected.allocation().outcomes()[0]
             .resource_totals()
             .source_debits(),
-        &[0, 1, 1]
+        amounts(&[0, 1, 1])
     );
     assert!(!selected.transitions()[0].resource_unrestricted());
     assert_eq!(selected.transitions()[0].resource_next_cursor(), Some(1));
@@ -358,15 +454,17 @@ fn family_cursor_uses_complete_marginals_instead_of_temporary_optimizer_caps() {
     assert_eq!(standalone.resource_next_cursor(), Some(2));
 }
 
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the capacities [2, 2, 2], the obligation
+// [2] and the exposure limit 3 are U256 token amounts (D1), so the literal amounts widen.
 #[test]
 fn duplicate_semantic_outcomes_reuse_one_projection_and_cursor_transition() {
-    let capacities = [2, 2, 2];
+    let capacities = amounts(&[2, 2, 2]);
     let edges = vec![vec![true]; 3];
     let fee = [true, true, true];
     let single = [FundingOutcomeProblem {
         resources: FundingMinimaxProblem {
             capacities: &capacities,
-            obligations: &[2],
+            obligations: &[amount(2)],
             eligible: &edges,
         },
         unit_fee_eligible: Some(&fee),
@@ -375,7 +473,7 @@ fn duplicate_semantic_outcomes_reuse_one_projection_and_cursor_transition() {
     let problem = FundingFamilyOptimizationProblem {
         capacities: &capacities,
         outcomes: &single,
-        exposure_limit: 3,
+        exposure_limit: amount(3),
         resource_cursor: 1,
         fee_cursor: 2,
     };
@@ -414,15 +512,17 @@ fn duplicate_semantic_outcomes_reuse_one_projection_and_cursor_transition() {
     }
 }
 
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the capacities [2, 2], the obligations
+// [1] and [2] and the exposure limit 4 are U256 token amounts (D1), so the literal amounts widen.
 #[test]
 fn malformed_semantic_groups_are_errors() {
-    let capacities = [2, 2];
+    let capacities = amounts(&[2, 2]);
     let edges = vec![vec![true]; 2];
     let outcomes = [
         FundingOutcomeProblem {
             resources: FundingMinimaxProblem {
                 capacities: &capacities,
-                obligations: &[1],
+                obligations: &[U256::ONE],
                 eligible: &edges,
             },
             unit_fee_eligible: None,
@@ -430,7 +530,7 @@ fn malformed_semantic_groups_are_errors() {
         FundingOutcomeProblem {
             resources: FundingMinimaxProblem {
                 capacities: &capacities,
-                obligations: &[2],
+                obligations: &[amount(2)],
                 eligible: &edges,
             },
             unit_fee_eligible: None,
@@ -439,13 +539,65 @@ fn malformed_semantic_groups_are_errors() {
     let problem = FundingFamilyOptimizationProblem {
         capacities: &capacities,
         outcomes: &outcomes,
-        exposure_limit: 4,
+        exposure_limit: amount(4),
         resource_cursor: 0,
         fee_cursor: 0,
     };
     for groups in [&[0][..], &[0, 0][..], &[1, 2][..], &[0, 2][..], &[1, 0][..]] {
         assert!(select_funding_family_policy(problem, groups, limits()).is_err());
     }
+}
+
+// Added by the dev merge of 2026-11-18 (DR-138 item 22): one outcome draws MAX - 1 with a unit fee
+// from the capacities [MAX, MAX] under the limit MAX. The fee-eligible capacity and the coordinate
+// bound of the cursor search sum above the U256 maximum, so they exceed the total and the limit,
+// as their BigInt sums do, and the additive bound, MAX, keeps the box covered. The cursors and the
+// draws match the standalone policy (design section 6.5).
+#[test]
+fn exposure_sums_above_token_max_are_over_the_limit() {
+    let capacities = [U256::MAX, U256::MAX];
+    let below = U256::MAX
+        .checked_sub(U256::ONE)
+        .expect("the maximum is positive");
+    let edges = [vec![true], vec![true]];
+    let fees = [true, true];
+    let resources = FundingMinimaxProblem {
+        capacities: &capacities,
+        obligations: &[below],
+        eligible: &edges,
+    };
+    let outcomes = [FundingOutcomeProblem {
+        resources,
+        unit_fee_eligible: Some(&fees),
+    }];
+    let problem = FundingFamilyOptimizationProblem {
+        capacities: &capacities,
+        outcomes: &outcomes,
+        exposure_limit: U256::MAX,
+        resource_cursor: 0,
+        fee_cursor: 0,
+    };
+    assert!(exact_sum(&capacities) > exact(below));
+    assert!(exact(below) + exact(below) > exact(problem.exposure_limit));
+    let family = select_funding_family_policy(problem, &[0], limits())
+        .unwrap()
+        .unwrap();
+    let standalone = select_funding_with_unit_fee(resources, &fees, 0, 0, limits().search)
+        .unwrap()
+        .unwrap();
+    assert!(family.transitions()[0].resource_unrestricted());
+    assert_eq!(
+        family.transitions()[0].resource_next_cursor(),
+        standalone.resource_next_cursor()
+    );
+    assert_eq!(
+        family.transitions()[0].fee_next_cursor(),
+        Some(standalone.fee().next_cursor)
+    );
+    assert_eq!(
+        family.allocation().outcomes()[0].resources(),
+        standalone.resource_assignment()
+    );
 }
 
 proptest! {
@@ -458,12 +610,21 @@ proptest! {
         resource_bits in prop::array::uniform2(any::<u8>()),
         fee_bits in prop::array::uniform2(any::<u8>()),
         fee_present in prop::array::uniform2(any::<bool>()),
-        exposure in 0_u128..=7,
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the exposure limit is a U256
+        // token amount (D1); the small generated value widens below. It was: `exposure in
+        // 0_u128..=7,`
+        exposure in 0_u64..=7,
         resource_cursor in any::<usize>(),
         fee_cursor in any::<usize>(),
     ) {
         let edges: Vec<Vec<Vec<bool>>> = resource_bits.iter().map(|bits| (0..capacities.len()).map(|i| vec![(bits & (1 << i)) != 0]).collect()).collect();
         let fee: Vec<Vec<bool>> = fee_bits.iter().map(|bits| (0..capacities.len()).map(|i| (bits & (1 << i)) != 0).collect()).collect();
+        // Added by the dev merge of 2026-11-18 (DR-138 item 22): the capacities, the obligations
+        // and the exposure limit are U256 token amounts (D1); the small generated values widen.
+        let capacities: Vec<U256> = capacities.iter().copied().map(amount).collect();
+        let case_capacities = case_capacities.map(|row| row.map(amount));
+        let demands = demands.map(amount);
+        let exposure = amount(exposure);
         let outcomes: Vec<_> = (0..2).map(|i| FundingOutcomeProblem {
             resources: FundingMinimaxProblem { capacities: &case_capacities[i][..capacities.len()], obligations: &demands[i..i+1], eligible: &edges[i] },
             unit_fee_eligible: fee_present[i].then_some(fee[i].as_slice()),
@@ -483,12 +644,20 @@ proptest! {
     ) {
         let edges: Vec<_> = (0..capacities.len()).map(|i| vec![(resource_bits & (1 << i)) != 0]).collect();
         let fees: Vec<_> = (0..capacities.len()).map(|i| (fee_bits & (1 << i)) != 0).collect();
+        // Added by the dev merge of 2026-11-18 (DR-138 item 22): the capacities and the obligation
+        // are U256 token amounts (D1); the small generated values widen.
+        let capacities: Vec<U256> = capacities.iter().copied().map(amount).collect();
+        let demand = amount(demand);
         let resources = FundingMinimaxProblem { capacities: &capacities, obligations: &[demand], eligible: &edges };
         let outcomes = [FundingOutcomeProblem { resources, unit_fee_eligible: Some(&fees) }];
         let resource_cursor = resource_seed % capacities.len();
         let fee_cursor = fee_seed % capacities.len();
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the exposure limit is the
+        // checked U256 sum of the capacities (D1) instead of their u128 sum.
+        // let family = select_funding_family_policy(FundingFamilyOptimizationProblem {
+        //     capacities: &capacities, outcomes: &outcomes, exposure_limit: capacities.iter().map(|v| u128::from(*v)).sum(), resource_cursor, fee_cursor,
         let family = select_funding_family_policy(FundingFamilyOptimizationProblem {
-            capacities: &capacities, outcomes: &outcomes, exposure_limit: capacities.iter().map(|v| u128::from(*v)).sum(), resource_cursor, fee_cursor,
+            capacities: &capacities, outcomes: &outcomes, exposure_limit: amount_total(&capacities), resource_cursor, fee_cursor,
         }, &[0], limits()).unwrap();
         let standalone = select_funding_with_unit_fee(resources, &fees, resource_cursor, fee_cursor, limits().search).unwrap();
         prop_assert_eq!(family.is_some(), standalone.is_some());

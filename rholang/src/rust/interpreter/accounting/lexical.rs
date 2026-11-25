@@ -893,7 +893,9 @@ impl<'u> FundingResolver<'u> {
             cost_signed_terms.push(CostSignedTerm {
                 body,
                 signature,
-                held_price: signed.held_price,
+                // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the held
+                // price is 32 bytes (D4), so the term copies them. It was `signed.held_price`.
+                held_price: signed.held_price.clone(),
             });
         }
         let mut cost_stacks = Vec::with_capacity(par.cost_stacks.len());
@@ -1307,9 +1309,15 @@ mod tests {
     use models::rhoapi::cost_signature::Value;
     use models::rhoapi::g_unforgeable::UnfInstance;
     use models::rhoapi::{GPrivate, GUnforgeable};
+    // Added by the dev merge of 2026-11-18 (DR-138 item 22): the held price is a 32-byte U256 (D4).
+    use shared::rust::u256::U256;
 
     use super::*;
-    use crate::rust::interpreter::accounting::authority::cost_signature_to_sig;
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the stored form of the held price
+    // (D4).
+    use crate::rust::interpreter::accounting::authority::{
+        cost_signature_to_sig, stored_price_bytes,
+    };
     use crate::rust::interpreter::accounting::delta_sigma::static_authority_plan;
     use crate::rust::interpreter::accounting::Sig;
     use crate::rust::interpreter::compiler::compiler::Compiler;
@@ -1482,7 +1490,9 @@ mod tests {
                 signature: Some(CostSignature {
                     value: Some(Value::Ground(vec![7])),
                 }),
-                held_price: Some(9),
+                // Changed by the dev merge of 2026-11-18 (DR-138 item 22): token amounts are U256
+                // (D1), so the literal amounts widen. It was: `held_price: Some(9),`
+                held_price: Some(stored_price_bytes(U256::from_u64(9))),
             }],
             ..Default::default()
         };
@@ -1492,6 +1502,12 @@ mod tests {
             &HashMap::new(),
         )
         .expect("the program resolves");
-        assert_eq!(resolved.cost_signed_terms[0].held_price, Some(9));
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the held price is stored as 32
+        // bytes (D4).
+        // assert_eq!(resolved.cost_signed_terms[0].held_price, Some(9));
+        assert_eq!(
+            resolved.cost_signed_terms[0].held_price,
+            Some(stored_price_bytes(U256::from_u64(9)))
+        );
     }
 }

@@ -24,8 +24,15 @@ for config in "$merge_dir"/MCV6MergeSerialization*.cfg "$merge_dir"/MCCursorDupl
   fi
   merge_identity_owner[$merge_identity]="$(basename "$config")"
 done
-if (( ${#merge_identity_owner[@]} != 23 )); then
-  echo "error: expected 23 v6 merge TLC configurations, found ${#merge_identity_owner[@]}" >&2
+# Changed by DR-138 (M-SIB): four controls for dev's sibling rule and retry.
+# if (( ${#merge_identity_owner[@]} != 24 )); then
+#   echo "error: expected 24 v6 merge TLC configurations, found ${#merge_identity_owner[@]}" >&2
+# Changed by DR-138 item 19 (ruling of 2026-11-23): three controls for the round without the walk and
+# the mixing check, and for the branch-fold rule of dev's walk.
+# if (( ${#merge_identity_owner[@]} != 28 )); then
+#   echo "error: expected 28 v6 merge TLC configurations, found ${#merge_identity_owner[@]}" >&2
+if (( ${#merge_identity_owner[@]} != 31 )); then
+  echo "error: expected 31 v6 merge TLC configurations, found ${#merge_identity_owner[@]}" >&2
   exit 1
 fi
 

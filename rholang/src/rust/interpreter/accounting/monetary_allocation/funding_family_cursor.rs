@@ -1,4 +1,8 @@
-use super::funding_family::{push, split_hold_box, sum, vector, HoldBox};
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the cursor compares sums with bounds
+// through the exact `checked_amount_sum` of the parent module, so it no longer imports the family
+// `sum`.
+// use super::funding_family::{push, split_hold_box, sum, vector, HoldBox};
+use super::funding_family::{push, split_hold_box, vector, HoldBox};
 use super::funding_family_slice::{
     solve_funding_family_slice, FundingFamilySliceWitness, FundingResourceConstraint,
 };
@@ -9,7 +13,9 @@ pub struct FundingOutcomeCursorTransition {
     resource_next_cursor: Option<usize>,
     fee_next_cursor: Option<usize>,
     resource_unrestricted: bool,
-    resource_restriction_witness: Option<Vec<u64>>,
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the restriction witness holds U256
+    // token amounts (D1). It was: `resource_restriction_witness: Option<Vec<u64>>,`
+    resource_restriction_witness: Option<Vec<U256>>,
     possible_fee_payers: Vec<bool>,
 }
 
@@ -18,7 +24,9 @@ impl FundingOutcomeCursorTransition {
     pub fn fee_next_cursor(&self) -> Option<usize> { self.fee_next_cursor }
     pub fn resource_unrestricted(&self) -> bool { self.resource_unrestricted }
     pub fn possible_fee_payers(&self) -> &[bool] { &self.possible_fee_payers }
-    pub fn resource_restriction_witness(&self) -> Option<&[u64]> {
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the restriction witness holds U256
+    // token amounts (D1). It was: `pub fn resource_restriction_witness(&self) -> Option<&[u64]> {`
+    pub fn resource_restriction_witness(&self) -> Option<&[U256]> {
         self.resource_restriction_witness.as_deref()
     }
 }
@@ -41,7 +49,9 @@ fn array<T: Clone>(n: usize, value: T) -> Result<Vec<T>, FundingSearchError> {
     filled_vec(n, value)
 }
 
-fn copy(values: &[u64]) -> Result<Vec<u64>, FundingSearchError> {
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): a copy of U256 token amounts (D1). It
+// was: `fn copy(values: &[u64]) -> Result<Vec<u64>, FundingSearchError> {`
+fn copy(values: &[U256]) -> Result<Vec<U256>, FundingSearchError> {
     let mut output = vector(values.len())?;
     output.copy_from_slice(values);
     Ok(output)
@@ -106,19 +116,50 @@ fn group_representatives(
     Ok(representatives)
 }
 
-fn fill_cell(bounds: &HoldBox, total: u64) -> Result<Option<Vec<u64>>, FundingSearchError> {
-    let low = sum(&bounds.lower)?;
-    if low > u128::from(total) || sum(&bounds.upper)? < u128::from(total) {
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the bounds, the total and the draws are
+// U256 token amounts (D1). Both bound checks are exact: a lower sum above U256::MAX exceeds the
+// total, and `sum_at_least` compares the exact upper sum. The differences are checked; the box
+// invariant (lower <= upper) and the bound checks make the checks unreachable. The narrowing to u64
+// is gone (D3); the addition keeps its Overflow error, which the upper bound makes unreachable.
+// fn fill_cell(bounds: &HoldBox, total: u64) -> Result<Option<Vec<u64>>, FundingSearchError> {
+//     let low = sum(&bounds.lower)?;
+//     if low > u128::from(total) || sum(&bounds.upper)? < u128::from(total) {
+//         return Ok(None);
+//     }
+//     let mut draw = copy(&bounds.lower)?;
+//     let mut remaining = u128::from(total) - low;
+//     for (value, upper) in draw.iter_mut().zip(&bounds.upper) {
+//         let add = u128::from(*upper - *value).min(remaining);
+//         *value += u64::try_from(add).map_err(|_| FundingSearchError::Overflow)?;
+//         remaining -= add;
+//     }
+//     if remaining != 0 {
+//         return Err(FundingSearchError::InvalidResult);
+//     }
+//     Ok(Some(draw))
+// }
+fn fill_cell(bounds: &HoldBox, total: U256) -> Result<Option<Vec<U256>>, FundingSearchError> {
+    let Some(low) = checked_amount_sum(&bounds.lower).filter(|low| *low <= total) else {
+        return Ok(None);
+    };
+    if !U256::sum_at_least(&bounds.upper, total) {
         return Ok(None);
     }
     let mut draw = copy(&bounds.lower)?;
-    let mut remaining = u128::from(total) - low;
+    let mut remaining = total
+        .checked_sub(low)
+        .ok_or(FundingSearchError::InvalidResult)?;
     for (value, upper) in draw.iter_mut().zip(&bounds.upper) {
-        let add = u128::from(*upper - *value).min(remaining);
-        *value += u64::try_from(add).map_err(|_| FundingSearchError::Overflow)?;
-        remaining -= add;
+        let add = upper
+            .checked_sub(*value)
+            .ok_or(FundingSearchError::InvalidResult)?
+            .min(remaining);
+        *value = value.checked_add(add).ok_or(FundingSearchError::Overflow)?;
+        remaining = remaining
+            .checked_sub(add)
+            .ok_or(FundingSearchError::InvalidResult)?;
     }
-    if remaining != 0 {
+    if !remaining.is_zero() {
         return Err(FundingSearchError::InvalidResult);
     }
     Ok(Some(draw))
@@ -127,12 +168,17 @@ fn fill_cell(bounds: &HoldBox, total: u64) -> Result<Option<Vec<u64>>, FundingSe
 struct CursorContext<'a> {
     problem: FundingFamilyOptimizationProblem<'a>,
     selected: &'a [&'a FundingOutcomeAllocation],
-    ranks: &'a [Vec<u64>],
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the ranks hold U256 token amounts
+    // (D1). It was: `ranks: &'a [Vec<u64>],`
+    ranks: &'a [Vec<U256>],
     limits: FundingFamilyLimits,
 }
 
 impl CursorContext<'_> {
-    fn effective_capacities(&self, target: usize) -> Result<Vec<u64>, FundingSearchError> {
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the capacities are U256 token
+    // amounts (D1). It was: `fn effective_capacities(&self, target: usize) -> Result<Vec<u64>,
+    // FundingSearchError> {`
+    fn effective_capacities(&self, target: usize) -> Result<Vec<U256>, FundingSearchError> {
         let mut caps = vector(self.problem.capacities.len())?;
         for ((cap, common), local) in caps
             .iter_mut()
@@ -147,7 +193,9 @@ impl CursorContext<'_> {
     fn extension(
         &self,
         target: usize,
-        draws: &[u64],
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the draws are U256 token amounts
+        // (D1). It was: `draws: &[u64],`
+        draws: &[U256],
     ) -> Result<Option<FundingFamilySliceWitness>, FundingFamilyError> {
         let k = self.problem.outcomes.len();
         let mut constraints = array(k, FundingResourceConstraint::Fixed(draws))?;
@@ -186,31 +234,62 @@ impl CursorContext<'_> {
                 *hold = (*hold).max(draw.checked_add(*fee).ok_or(FundingSearchError::Overflow)?);
             }
         }
-        let mut coordinate_bound = 0_u128;
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the debits and both exposure
+        // bounds are U256 token amounts (D1), and the comparisons are exact: a debit above
+        // U256::MAX exceeds the capacity, and a bound that is None exceeds U256::MAX, which exceeds
+        // the limit. The old test `min(coordinate, additive) > limit` holds exactly when both
+        // bounds exceed the limit. The u128 sums of u64 values could not overflow, so their
+        // Overflow errors could not occur.
+        // let mut coordinate_bound = 0_u128;
+        // for (i, upper) in bounds.upper.iter().enumerate() {
+        //     let debit = u128::from(*upper) + u128::from(witness.fees[target][i]);
+        //     if debit
+        //         > u128::from(
+        //             self.problem.capacities[i]
+        //                 .min(self.problem.outcomes[target].resources.capacities[i]),
+        //         )
+        //     {
+        //         return Ok(false);
+        //     }
+        //     coordinate_bound = coordinate_bound
+        //         .checked_add(debit.max(u128::from(others[i])))
+        //         .ok_or(FundingSearchError::Overflow)?;
+        // }
+        // let total = self.selected[target].resource_totals().total();
+        // let additive_bound = sum(&others)?
+        //     .checked_add(u128::from(total))
+        //     .and_then(|v| {
+        //         v.checked_add(u128::from(
+        //             self.problem.outcomes[target].unit_fee_eligible.is_some(),
+        //         ))
+        //     })
+        //     .ok_or(FundingSearchError::Overflow)?;
+        // if coordinate_bound.min(additive_bound) > self.problem.exposure_limit {
+        //     return Ok(false);
+        // }
+        let mut coordinate_bound = Some(U256::ZERO);
         for (i, upper) in bounds.upper.iter().enumerate() {
-            let debit = u128::from(*upper) + u128::from(witness.fees[target][i]);
-            if debit
-                > u128::from(
-                    self.problem.capacities[i]
-                        .min(self.problem.outcomes[target].resources.capacities[i]),
-                )
-            {
+            let capacity = self.problem.capacities[i]
+                .min(self.problem.outcomes[target].resources.capacities[i]);
+            let Some(debit) = upper
+                .checked_add(witness.fees[target][i])
+                .filter(|debit| *debit <= capacity)
+            else {
                 return Ok(false);
-            }
-            coordinate_bound = coordinate_bound
-                .checked_add(debit.max(u128::from(others[i])))
-                .ok_or(FundingSearchError::Overflow)?;
+            };
+            coordinate_bound =
+                coordinate_bound.and_then(|bound| bound.checked_add(debit.max(others[i])));
         }
         let total = self.selected[target].resource_totals().total();
-        let additive_bound = sum(&others)?
-            .checked_add(u128::from(total))
-            .and_then(|v| {
-                v.checked_add(u128::from(
-                    self.problem.outcomes[target].unit_fee_eligible.is_some(),
-                ))
-            })
-            .ok_or(FundingSearchError::Overflow)?;
-        if coordinate_bound.min(additive_bound) > self.problem.exposure_limit {
+        let unit_fee = U256::from_u64(u64::from(
+            self.problem.outcomes[target].unit_fee_eligible.is_some(),
+        ));
+        let additive_bound = checked_amount_sum(&others)
+            .and_then(|sum| sum.checked_add(total))
+            .and_then(|sum| sum.checked_add(unit_fee));
+        let exceeds =
+            |bound: Option<U256>| bound.is_none_or(|value| value > self.problem.exposure_limit);
+        if exceeds(coordinate_bound) && exceeds(additive_bound) {
             return Ok(false);
         }
         let case = self.problem.outcomes[target].resources;
@@ -228,8 +307,12 @@ impl CursorContext<'_> {
     fn local_restriction(
         &self,
         target: usize,
-        caps: &[u64],
-    ) -> Result<Option<Vec<u64>>, FundingFamilyError> {
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the capacities and the
+        // restriction witness are U256 token amounts (D1).
+        // caps: &[u64],
+        //     ) -> Result<Option<Vec<u64>>, FundingFamilyError> {
+        caps: &[U256],
+    ) -> Result<Option<Vec<U256>>, FundingFamilyError> {
         let case = self.problem.outcomes[target];
         match classify_fixed_funding_domain(
             caps,
@@ -248,15 +331,25 @@ impl CursorContext<'_> {
         let Some(allowed) = case.unit_fee_eligible else {
             return Ok(None);
         };
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the fee capacity is an exact
+        // U256 sum (D1): None means that it exceeds U256::MAX, which exceeds the total. The u128
+        // sum of u64 capacities could not overflow, so its Overflow error could not occur.
+        // let capacity = caps
+        //     .iter()
+        //     .zip(allowed)
+        //     .try_fold(0_u128, |sum, (cap, eligible)| {
+        //         sum.checked_add(if *eligible { u128::from(*cap) } else { 0 })
+        //             .ok_or(FundingSearchError::Overflow)
+        //     })?;
+        // let total = self.selected[target].resource_totals().total();
+        // if capacity > u128::from(total) {
         let capacity = caps
             .iter()
             .zip(allowed)
-            .try_fold(0_u128, |sum, (cap, eligible)| {
-                sum.checked_add(if *eligible { u128::from(*cap) } else { 0 })
-                    .ok_or(FundingSearchError::Overflow)
-            })?;
+            .filter(|(_, eligible)| **eligible)
+            .try_fold(U256::ZERO, |sum, (cap, _)| sum.checked_add(*cap));
         let total = self.selected[target].resource_totals().total();
-        if capacity > u128::from(total) {
+        if capacity.is_none_or(|capacity| capacity > total) {
             return Ok(None);
         }
         let mut draws = vector(caps.len())?;
@@ -272,10 +365,17 @@ impl CursorContext<'_> {
         for (i, eligible) in allowed.iter().enumerate() {
             if !eligible {
                 draws[i] = caps[i].min(remaining);
-                remaining -= draws[i];
+                // Changed by the dev merge of 2026-11-18 (DR-138 item 22): a checked U256
+                // difference (D1). The draw is at most the remaining amount, so the check is
+                // unreachable. It was: `remaining -= draws[i];`
+                remaining = remaining
+                    .checked_sub(draws[i])
+                    .ok_or(FundingSearchError::InvalidResult)?;
             }
         }
-        if remaining != 0 {
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the remaining amount is a U256
+        // token amount (D1). It was: `if remaining != 0 {`
+        if !remaining.is_zero() {
             return Err(FundingSearchError::InvalidResult.into());
         }
         Ok(Some(draws))
@@ -284,10 +384,16 @@ impl CursorContext<'_> {
     fn restriction(
         &self,
         target: usize,
-        caps: &[u64],
-    ) -> Result<Option<Vec<u64>>, FundingFamilyError> {
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the capacities and the
+        // restriction witness are U256 token amounts (D1).
+        // caps: &[u64],
+        //     ) -> Result<Option<Vec<u64>>, FundingFamilyError> {
+        caps: &[U256],
+    ) -> Result<Option<Vec<U256>>, FundingFamilyError> {
         let total = self.selected[target].resource_totals().total();
-        if total == 0 {
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the total is a U256 token amount
+        // (D1). It was: `if total == 0 {`
+        if total.is_zero() {
             return Ok(None);
         }
         if let Some(witness) = self.local_restriction(target, caps)? {
@@ -330,7 +436,13 @@ impl CursorContext<'_> {
                 self.selected[i].resource_totals().source_debits(),
             );
             if i < target {
-                fees[i] = self.selected[i].fee_debits().iter().position(|x| *x == 1);
+                // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the fee debits are U256
+                // token amounts (D1). It was: `fees[i] =
+                // self.selected[i].fee_debits().iter().position(|x| *x == 1);`
+                fees[i] = self.selected[i]
+                    .fee_debits()
+                    .iter()
+                    .position(|x| *x == U256::ONE);
             }
         }
         for (payer, possible) in mask.iter_mut().enumerate() {
@@ -347,7 +459,9 @@ impl CursorContext<'_> {
 
 fn one_group(
     context: &CursorContext<'_>,
-    caps: &[u64],
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the capacities are U256 token
+    // amounts (D1). It was: `caps: &[u64],`
+    caps: &[U256],
 ) -> Result<(bool, Option<usize>, Vec<bool>), FundingFamilyError> {
     let outcome = context.problem.outcomes[0];
     let resource = FundingMinimaxProblem {
@@ -456,7 +570,9 @@ pub fn select_funding_family_policy(
         } else {
             let excluded = context.restriction(target, &caps)?;
             let unrestricted = excluded.is_none();
-            let next = if total == 0 {
+            // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the total is a U256 token
+            // amount (D1). It was: `let next = if total == 0 {`
+            let next = if total.is_zero() {
                 None
             } else if unrestricted {
                 let capped = allocate_capped_max_min(
@@ -482,10 +598,21 @@ pub fn select_funding_family_policy(
         let fee_next = if outcomes[target].unit_fee_eligible.is_some() {
             let mut fee_caps = vector(n)?;
             for (cap, allowed) in fee_caps.iter_mut().zip(&mask) {
-                *cap = u64::from(*allowed);
+                // Changed by the dev merge of 2026-11-18 (DR-138 item 22): a fee capacity is a U256
+                // token amount (D1): one for an eligible payer, else zero. It was: `*cap =
+                // u64::from(*allowed);`
+                *cap = if *allowed { U256::ONE } else { U256::ZERO };
             }
             let fee =
-                allocate_capped_max_min(&fee_caps, 1, problem.fee_cursor, limits.search.source_cap)
+                // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the unit fee is a U256
+                // token amount (D1). It was: `allocate_capped_max_min(&fee_caps, 1,
+                // problem.fee_cursor, limits.search.source_cap)`
+                allocate_capped_max_min(
+                    &fee_caps,
+                    U256::ONE,
+                    problem.fee_cursor,
+                    limits.search.source_cap,
+                )
                     .map_err(|_| FundingSearchError::InvalidResult)?;
             if fee.debits != selected[target].fee_debits() {
                 return Err(FundingSearchError::InvalidResult.into());

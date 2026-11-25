@@ -9,7 +9,9 @@ fn cells(
     quantity: u64,
     rotation: usize,
     reverse: bool,
-) -> Vec<Vec<Vec<(Vec<u8>, u64)>>> {
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the cell amounts are U256 token amounts.
+    // ) -> Vec<Vec<Vec<(Vec<u8>, u64)>>> {
+) -> Vec<Vec<Vec<(Vec<u8>, U256)>>> {
     let mut result = Vec::new();
     with_capture(wallets, price, quantity, rotation, reverse, |capture| {
         let limits = RetainedCellBackingLimits {
@@ -27,18 +29,36 @@ fn cells(
             let split = column.split_retained_cells(limits).unwrap();
             assert_eq!(split.obligation().encoded_key(), column.encoded_key());
             assert_eq!(split.cells().len() as u64, column.quantity());
-            assert_eq!(split.unit_value(), 7 * price);
-            let mut totals = vec![0u64; wallets];
+            // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the unit value is a U256
+            // token amount.
+            // assert_eq!(split.unit_value(), 7 * price);
+            assert_eq!(split.unit_value(), U256::from_u64(7 * price));
+            // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the wallet totals are U256
+            // token amounts.
+            // let mut totals = vec![0u64; wallets];
+            let mut totals = vec![U256::ZERO; wallets];
             let output = split
                 .cells()
                 .map(|cell| {
+                    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the amounts are U256
+                    // token amounts, which have no `+`, so the BigInt oracle (`exact`) checks the
+                    // sums.
+                    // assert_eq!(
+                    //     cell.iter().map(|row| row.amount).sum::<u64>(),
+                    //     split.unit_value()
+                    // );
                     assert_eq!(
-                        cell.iter().map(|row| row.amount).sum::<u64>(),
-                        split.unit_value()
+                        cell.iter().map(|row| exact(row.amount)).sum::<BigInt>(),
+                        exact(split.unit_value())
                     );
                     cell.iter()
                         .map(|row| {
-                            totals[row.source_index] += row.amount;
+                            // Changed by the dev merge of 2026-11-18 (DR-138 item 22): U256 has no
+                            // `+=`, so the total uses a checked add.
+                            // totals[row.source_index] += row.amount;
+                            totals[row.source_index] = totals[row.source_index]
+                                .checked_add(row.amount)
+                                .expect("a wallet total is a token amount");
                             (
                                 capture.sources()[row.source_index]
                                     .source()

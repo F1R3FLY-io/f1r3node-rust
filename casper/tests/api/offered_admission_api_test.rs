@@ -40,6 +40,15 @@ const COMPLETE_TERM: &str = "new x in { x!(0) | for (@n <- x) { Nil } }";
 /// (`helper/offered_deploy.rs`).
 const OWNER_OFFER_LIMIT: u64 = 100_000_000;
 
+// Added by the dev merge of 2026-11-18 (DR-138 item 22): the hold of a bound of `phlo` phlo at the
+// test price 2, phlo·2 + 1, as a U256 token amount.
+fn hold_at_price_two(phlo: u64) -> U256 {
+    U256::from_u64(2)
+        .mul_u64(phlo)
+        .and_then(|charge| charge.checked_add(U256::ONE))
+        .expect("the hold of a test bound is a token amount")
+}
+
 /// An owner-direct offer whose only source has the hold cap and the debit
 /// cap `source_cap`. Its total exposure is phloLimit·phloPrice + 1, the
 /// smallest exposure that admission allows.
@@ -64,6 +73,10 @@ fn capped_offer(
 /// An offer whose only source is the owner's purse. The source permits the
 /// classes `owner_classes` of the owner's lane, and each extra lane with the
 /// classes listed for it. Its total exposure is phloLimit·phloPrice + 1.
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the offer signs a V3 intent (decision 2)
+// with U256 token amounts: the source caps are the U256 of `source_cap`, the ceilings and the price
+// are the U256 two, and the exposure is the U256 hold phloLimit·2 + 1 of `hold_at_price_two` (they
+// were integers and a u128).
 fn permissioned_offer(
     owner: &(PrivateKey, PublicKey),
     time_stamp: i64,
@@ -116,8 +129,8 @@ fn permissioned_offer(
     let permission_count = permissions.len();
     let source = PhloSourcePolicyV1::new(
         &payer.custody_key,
-        source_cap,
-        source_cap,
+        U256::from_u64(source_cap),
+        U256::from_u64(source_cap),
         true,
         permissions,
         PhloSourceLimits {
@@ -127,24 +140,24 @@ fn permissioned_offer(
         },
     )
     .expect("the permissioned source policy is valid");
-    let funding = PhloFundingIntentV2 {
+    let funding = PhloFundingIntentV3 {
         base: PhloFundingIntentV1 {
             controls: PhloControlsV1 {
                 limit: phlo_limit,
-                price_ceiling: 2,
-                required_owner_ceilings: vec![2],
+                price_ceiling: U256::from_u64(2),
+                required_owner_ceilings: vec![U256::from_u64(2)],
                 permitted_schedules: vec![schedule.clone()],
             },
             schedule_commitment: schedule
                 .digest(PhloGenesisPolicy::LIMITS)
                 .expect("the selected schedule digests"),
-            total_exposure: u128::from(phlo_limit) * 2 + 1,
+            total_exposure: hold_at_price_two(phlo_limit),
             sources: vec![source],
         },
         grant_uses: Vec::new(),
-        conversion: PhloConversionCompositionV2::NoConversion,
+        conversion: PhloConversionCompositionV3::NoConversion,
     }
-    .encode(PhloFundingIntentV2Limits {
+    .encode(PhloFundingIntentV3Limits {
         wire: limits.funding.wire,
         base: limits.funding,
         grant_uses: limits.funding.wire.total_bytes / 8,
@@ -166,7 +179,7 @@ fn permissioned_offer(
         body,
         funding,
         i64::try_from(phlo_limit).expect("the phlo limit fits an i64"),
-        2,
+        U256::from_u64(2),
         limits,
     )
     .expect("the capped payload is valid");
@@ -254,6 +267,8 @@ async fn direct_decision(
 
 /// The check again, outside play and replay, on `node` at `root`, with a
 /// fresh offered runtime (DR-102, design §6.4).
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the candidate takes the V3 intent limits
+// (decision 2), whose name replaced the V2 name.
 async fn direct_gate(
     node: &TestNode,
     genesis: &GenesisContext,
@@ -282,7 +297,7 @@ async fn direct_gate(
         original,
         original,
         OfferedCandidateLimits {
-            funding: PhloFundingIntentV2Limits {
+            funding: PhloFundingIntentV3Limits {
                 wire: funding.wire,
                 base: funding,
                 grant_uses: funding.wire.total_bytes / 8,
@@ -407,6 +422,9 @@ async fn accepted_with_one_decision(
 /// The funding evidence of `block`: every source holds exactly its debit and
 /// refunds 0 (design §8.1, `sections.rs`), and the payer's balance after the
 /// block is its balance before minus its debit.
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the funding-case amounts and the
+// balances are U256 token amounts: the refund is the U256 zero (it was compared with 0), and the
+// balance falls by a checked U256 sum (it was a u128 sum).
 async fn evidence_holds_equal_debits(
     nodes: &[TestNode],
     block: &models::rust::casper::protocol::casper_message::BlockMessage,
@@ -428,14 +446,14 @@ async fn evidence_holds_equal_debits(
     );
     for source in &case.sources {
         assert_eq!(source.hold, source.debit, "the hold equals the debit");
-        assert_eq!(source.refund, 0, "the refund is implicit");
+        assert_eq!(source.refund, U256::ZERO, "the refund is implicit");
     }
     let address = payer_address(payer);
     let before = super::vault_balance(nodes, &block.body.state.pre_state_hash, &address).await;
     let after = super::vault_balance(nodes, &block.body.state.post_state_hash, &address).await;
     assert_eq!(
-        u128::from(after) + u128::from(case.sources[0].debit),
-        u128::from(before),
+        after.checked_add(case.sources[0].debit),
+        Some(before),
         "the post-state balance is the pre-state balance minus the debit"
     );
 }
@@ -500,6 +518,8 @@ async fn an_underfunded_offer_never_enters_the_runtime_and_pays_no_fee() {
 /// `SignedLimit`. The producer and every validator reach the same decision
 /// and the same receipt. The check on a fresh runtime gives the same decision,
 /// and the evidence shows a hold equal to the debit with refund 0.
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the holds are U256 token amounts, so
+// each expected hold is the U256 phlo·2 + 1 of `hold_at_price_two` (it was a u128).
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_complete_offer_holds_its_estimate_and_an_incomplete_offer_holds_its_limit() {
     let genesis = super::offered_v6_genesis(3).await;
@@ -524,7 +544,7 @@ async fn a_complete_offer_holds_its_estimate_and_an_incomplete_offer_holds_its_l
     assert!(!complete);
     assert_eq!(bound_source, NativeBoundSource::SignedLimit);
     assert_eq!(resource_bound, OWNER_OFFER_LIMIT);
-    assert_eq!(total_hold, u128::from(OWNER_OFFER_LIMIT) * 2 + 1);
+    assert_eq!(total_hold, hold_at_price_two(OWNER_OFFER_LIMIT));
     assert!(receipt.phlo_used <= resource_bound);
     assert_eq!(
         direct_decision(
@@ -556,7 +576,7 @@ async fn a_complete_offer_holds_its_estimate_and_an_incomplete_offer_holds_its_l
     assert_eq!(bound_source, NativeBoundSource::Certificate);
     assert!(estimate > 0 && estimate <= OWNER_OFFER_LIMIT);
     assert_eq!(resource_bound, estimate);
-    assert_eq!(total_hold, u128::from(estimate) * 2 + 1);
+    assert_eq!(total_hold, hold_at_price_two(estimate));
     assert!(receipt.phlo_used <= estimate, "the run stays within B");
     assert!(receipt.rev_spent <= total_hold, "the charge fits the hold");
     assert_eq!(
@@ -575,6 +595,8 @@ async fn a_complete_offer_holds_its_estimate_and_an_incomplete_offer_holds_its_l
 
 /// An estimate above the signed limit rejects before execution (design §6.3
 /// item 1). A limit equal to the estimate is accepted under `Certificate`.
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the holds are U256 token amounts, so
+// each expected hold is the U256 phlo·2 + 1 of `hold_at_price_two` (it was a u128).
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn an_estimate_above_the_signed_limit_rejects_before_execution() {
     let genesis = super::offered_v6_genesis(1).await;
@@ -637,7 +659,7 @@ async fn an_estimate_above_the_signed_limit_rejects_before_execution() {
             estimate,
             resource_bound: estimate,
             bound_source: NativeBoundSource::Certificate,
-            total_hold: u128::from(estimate) * 2 + 1,
+            total_hold: hold_at_price_two(estimate),
         }
     ]);
 }
@@ -646,6 +668,8 @@ async fn an_estimate_above_the_signed_limit_rejects_before_execution() {
 /// removes the counts of a complete estimate, so the run passes the bound 0.
 /// The producer logs a correctness failure and rejects the offer with no
 /// charge.
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the hold is a U256 token amount, the
+// U256 one (it was 1).
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_forced_certificate_overrun_rejects_without_a_charge_and_logs_a_correctness_failure() {
     let genesis = super::offered_v6_genesis(3).await;
@@ -676,7 +700,7 @@ async fn a_forced_certificate_overrun_rejects_without_a_charge_and_logs_a_correc
             estimate: 0,
             resource_bound: 0,
             bound_source: NativeBoundSource::Certificate,
-            total_hold: 1,
+            total_hold: U256::ONE,
         }
     ]);
     assert_eq!(
@@ -736,7 +760,10 @@ async fn validators_reject_the_block_of_a_producer_that_skips_the_check() {
             ),
             "node {index} rejects the block: {status:?}"
         );
-        assert!(!node.casper.dag_contains(&block.block_hash));
+        assert!(!node
+            .casper
+            .dag_contains(&block.block_hash)
+            .expect("the DAG lookup succeeds"));
     }
     for (index, node) in nodes.iter().enumerate().skip(1) {
         let replays = checks(node, &offer, OfferedCheckRole::Replay);
@@ -804,6 +831,9 @@ async fn the_play_replay_and_native_replay_environments_share_one_urn_map() {
 /// still exhausts its signed limit as a charged user failure (DR-113). Both
 /// estimates are incomplete, so both offers hold their whole limit under
 /// `SignedLimit`.
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the hold is the U256 phlo·2 + 1 of
+// `hold_at_price_two` (it was a u128), and the charge is checked with `is_zero` (it was compared
+// with 0).
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn existing_outcomes_keep_their_class_with_incomplete_estimates() {
     const ENDLESS_LOOP: &str = "new loop in { contract loop(@n) = { loop!(n + 1) } | loop!(0) }";
@@ -818,7 +848,7 @@ async fn existing_outcomes_keep_their_class_with_incomplete_estimates() {
         estimate: 0,
         resource_bound: limit,
         bound_source: NativeBoundSource::SignedLimit,
-        total_hold: u128::from(limit) * 2 + 1,
+        total_hold: hold_at_price_two(limit),
     };
     let same_class =
         |found: OfferedCheckRecord, expected: OfferedCheckRecord| match (found, expected) {
@@ -892,7 +922,7 @@ async fn existing_outcomes_keep_their_class_with_incomplete_estimates() {
     );
     let receipt =
         super::accepted_everywhere_with_one_receipt(&mut nodes, &block, &looping.deploy_id).await;
-    assert!(receipt.rev_spent > 0, "the exhaustion is charged");
+    assert!(!receipt.rev_spent.is_zero(), "the exhaustion is charged");
     let play = checks(&nodes[0], &looping, OfferedCheckRole::Play);
     assert_eq!(play.len(), 1);
     assert!(same_class(play[0], incomplete_at(limit)), "{play:?}");
@@ -948,6 +978,8 @@ const FUNDING_SLOT_INSTALLER: &str = r#"new entry, slot, entryAddressCh, slotAdd
 /// DR-124: the check holds only the client's demand (P1:2191-2200). The
 /// demand of the slot lanes leaves the holds, so a funding-slot installer
 /// passes the check and holds its signed limit under `SignedLimit`.
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the holds are U256 token amounts, so
+// each expected hold is the U256 phlo·2 + 1 of `hold_at_price_two` (it was a u128).
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_funding_slot_installer_passes_the_check_and_holds_its_signed_limit() {
     let genesis = super::offered_v6_genesis(3).await;
@@ -983,7 +1015,7 @@ async fn a_funding_slot_installer_passes_the_check_and_holds_its_signed_limit() 
     assert!(estimate > 0, "the outer unsigned receive is client demand");
     assert_eq!(bound_source, NativeBoundSource::SignedLimit);
     assert_eq!(resource_bound, OWNER_OFFER_LIMIT);
-    assert_eq!(total_hold, u128::from(OWNER_OFFER_LIMIT) * 2 + 1);
+    assert_eq!(total_hold, hold_at_price_two(OWNER_OFFER_LIMIT));
 }
 
 /// Review finding M-3 under DR-124: the plan counts the layer `{% Nil %}[alice]`
@@ -1222,6 +1254,10 @@ fn sponsor_keys(count: usize) -> Vec<(PrivateKey, PublicKey)> {
 /// the lanes and classes of `permissions[i]`, and only the first source
 /// permits the fee. Every signer cosigns the envelope. The total exposure is
 /// phloLimit·phloPrice + 1.
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the offer signs a V3 intent (decision 2)
+// with U256 token amounts: the source caps are the U256 of `source_cap`, the ceilings and the price
+// are the U256 two, and the exposure is the U256 hold phloLimit·2 + 1 of `hold_at_price_two` (they
+// were integers and a u128).
 fn sponsored_offer(
     signers: &[(PrivateKey, PublicKey)],
     time_stamp: i64,
@@ -1285,8 +1321,8 @@ fn sponsored_offer(
             let permission_count = keys.len();
             PhloSourcePolicyV1::new(
                 &payer.custody_key,
-                source_cap,
-                source_cap,
+                U256::from_u64(source_cap),
+                U256::from_u64(source_cap),
                 index == 0,
                 keys,
                 PhloSourceLimits {
@@ -1298,24 +1334,24 @@ fn sponsored_offer(
             .expect("the sponsored source policy is valid")
         })
         .collect::<Vec<_>>();
-    let funding = PhloFundingIntentV2 {
+    let funding = PhloFundingIntentV3 {
         base: PhloFundingIntentV1 {
             controls: PhloControlsV1 {
                 limit: phlo_limit,
-                price_ceiling: 2,
-                required_owner_ceilings: vec![2],
+                price_ceiling: U256::from_u64(2),
+                required_owner_ceilings: vec![U256::from_u64(2)],
                 permitted_schedules: vec![schedule.clone()],
             },
             schedule_commitment: schedule
                 .digest(PhloGenesisPolicy::LIMITS)
                 .expect("the selected schedule digests"),
-            total_exposure: u128::from(phlo_limit) * 2 + 1,
+            total_exposure: hold_at_price_two(phlo_limit),
             sources,
         },
         grant_uses: Vec::new(),
-        conversion: PhloConversionCompositionV2::NoConversion,
+        conversion: PhloConversionCompositionV3::NoConversion,
     }
-    .encode(PhloFundingIntentV2Limits {
+    .encode(PhloFundingIntentV3Limits {
         wire: limits.funding.wire,
         base: limits.funding,
         grant_uses: limits.funding.wire.total_bytes / 8,
@@ -1337,7 +1373,7 @@ fn sponsored_offer(
         body,
         funding,
         i64::try_from(phlo_limit).expect("the phlo limit fits an i64"),
-        2,
+        U256::from_u64(2),
         limits,
     )
     .expect("the sponsored payload is valid");
@@ -1371,6 +1407,9 @@ fn sponsored_offer(
 /// complete. The offer runs under `Certificate` with the bound B and holds
 /// B·phloPrice + 1. Each class lands on the source that permits it, and the
 /// fee lands on the first source.
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the holds are U256 token amounts: the
+// total is the U256 phlo·2 + 1 of `hold_at_price_two`, and each source's hold is the checked U256
+// product of its phlo and the price two, plus the U256 fee on the first source (they were u128).
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_lane_that_sources_permit_is_a_client_lane_with_exact_holds() {
     let sponsors = sponsor_keys(4);
@@ -1417,7 +1456,7 @@ async fn a_lane_that_sources_permit_is_a_client_lane_with_exact_holds() {
     assert_eq!(gate.bound_source(), NativeBoundSource::Certificate);
     assert_eq!(gate.estimate_phlo(), estimate);
     assert_eq!(gate.resource_bound(), estimate);
-    assert_eq!(gate.total_hold(), u128::from(estimate) * 2 + 1);
+    assert_eq!(gate.total_hold(), hold_at_price_two(estimate));
     let expected = sponsors
         .iter()
         .zip(&class_counts)
@@ -1428,7 +1467,13 @@ async fn a_lane_that_sources_permit_is_a_client_lane_with_exact_holds() {
             })
             .expect("a principal signature has a vault payer")
             .custody_key;
-            (custody, u128::from(*count) * 2 + u128::from(index == 0))
+            (
+                custody,
+                U256::from_u64(2)
+                    .mul_u64(*count)
+                    .and_then(|hold| hold.checked_add(U256::from_u64(u64::from(index == 0))))
+                    .expect("a test hold is a token amount"),
+            )
         })
         .collect::<std::collections::BTreeMap<_, _>>();
     assert_eq!(
@@ -1525,6 +1570,8 @@ async fn a_permitted_lane_without_a_source_for_a_class_with_demand_rejects_befor
 /// `{% Nil %}[alice]` inside sent data is then the client's sponsored demand.
 /// The lane is a client lane, the estimate stays complete, and B counts the
 /// demand of `alice`. The offer holds B·phloPrice + 1 under `Certificate`.
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the holds are U256 token amounts, so
+// each expected hold is the U256 phlo·2 + 1 of `hold_at_price_two` (it was a u128).
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_send_of_a_signed_process_holds_that_lane_when_a_source_permits_it() {
     let genesis = super::offered_v6_genesis(3).await;
@@ -1569,7 +1616,7 @@ async fn a_send_of_a_signed_process_holds_that_lane_when_a_source_permits_it() {
         estimate,
         "B counts the demand of alice"
     );
-    assert_eq!(gate.total_hold(), u128::from(estimate) * 2 + 1);
+    assert_eq!(gate.total_hold(), hold_at_price_two(estimate));
     let (block, _) = super::offered_block(&mut nodes, 0, offer.clone()).await;
     assert!(!block.body.deploys[0].is_failed());
     let (decision, _) = accepted_with_one_decision(&mut nodes, &block, &offer).await;

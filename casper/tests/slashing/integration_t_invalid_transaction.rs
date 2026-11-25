@@ -24,7 +24,10 @@
 // Changed by DR-134 (DR-66 item 1): the offered verdict is a BlockException,
 // and the DAG query needs the Casper trait.
 // use casper::rust::block_status::{BlockError, InvalidBlock};
-use casper::rust::block_status::BlockError;
+// Changed by the dev merge of 2026-11-18 (DR-138, P-TWIN): the offered verdict is
+// InvalidTransaction again, as on dev.
+// use casper::rust::block_status::BlockError;
+use casper::rust::block_status::{BlockError, InvalidBlock};
 use casper::rust::casper::MultiParentCasper;
 use prost::bytes::Bytes;
 use rspace_plus_plus::rspace::history::Either;
@@ -82,13 +85,25 @@ async fn integration_t_invalid_transaction() {
     //     "expected InvalidTransaction, got: {:?}",
     //     status
     // );
+    // Changed by the dev merge of 2026-11-18 (DR-138, P-TWIN): the offered replay
+    // reports the mismatch as a typed replay failure, so validation returns the
+    // InvalidTransaction verdict of dev again. The twin judgement of dev
+    // remembers that verdict and defers a BlockException.
+    // assert!(
+    //     matches!(
+    //         &status,
+    //         Either::Left(BlockError::BlockException(error))
+    //             if error.to_string().contains("offered block replay post-state differs from commitment")
+    //     ),
+    //     "expected the offered replay mismatch, got: {:?}",
+    //     status
+    // );
     assert!(
         matches!(
-            &status,
-            Either::Left(BlockError::BlockException(error))
-                if error.to_string().contains("offered block replay post-state differs from commitment")
+            status,
+            Either::Left(BlockError::Invalid(InvalidBlock::InvalidTransaction))
         ),
-        "expected the offered replay mismatch, got: {:?}",
+        "expected InvalidTransaction, got: {:?}",
         status
     );
     let dag = nodes[1]
@@ -97,7 +112,8 @@ async fn integration_t_invalid_transaction() {
         .await
         .expect("dag representation");
     assert!(
-        !dag.contains(&mutated.block_hash),
+        !dag.contains(&mutated.block_hash)
+            .expect("the DAG lookup succeeds"),
         "a demoted verdict's block must not enter the DAG"
     );
 

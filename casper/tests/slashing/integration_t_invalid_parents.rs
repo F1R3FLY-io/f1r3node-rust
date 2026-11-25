@@ -75,6 +75,8 @@ async fn integration_t_invalid_parents() {
     // )
     // .expect("d1");
     // let mutated = propose_with_block_mutation(&mut nodes[0], vec![d1], |b| {
+    // Unchanged by the dev merge of 2026-11-18 (DR-138, P-PRICE): dev's only
+    // change here is the `TokenAmount` price of the removed deploy.
     let mutated = propose_with_block_mutation(&mut nodes[0], Vec::new(), |b| {
         // Empty parents list AND zero block_number: block_number
         // validator computes expected = -1 + 1 = 0 with empty

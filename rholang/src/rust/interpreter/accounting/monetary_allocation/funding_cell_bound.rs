@@ -1,5 +1,8 @@
 use std::num::NonZeroUsize;
 
+// Added by the dev merge of 2026-11-18 (DR-138 item 22): dev's token amount.
+use shared::rust::u256::U256;
+
 use super::funding_feasibility::filled_vec;
 use super::{
     check_funding_deficit, solve_funding_feasibility, FundingAssignmentError, FundingFeasibility,
@@ -11,11 +14,15 @@ pub struct FundingCellQuery<'a> {
     pub exact: FundingMinimaxProblem<'a>,
     pub source: usize,
     pub obligation: usize,
-    pub maximum: u64,
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the cell maximum is a U256 token
+    // amount (D1). It was: `pub maximum: u64,`
+    pub maximum: U256,
 }
 
 struct SplitCellProblem {
-    capacities: Vec<u64>,
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the split capacities are U256 token
+    // amounts (D1). It was: `capacities: Vec<u64>,`
+    capacities: Vec<U256>,
     eligible: Vec<Vec<bool>>,
     limits: FundingSearchLimits,
 }
@@ -48,20 +55,35 @@ fn split_query(
     let contributions = problem
         .capacities
         .iter()
-        .try_fold(0_u64, |sum, value| sum.checked_add(*value))
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the capacities and the
+        // obligations are U256 token amounts (D1). The two sums are compared with each other, so
+        // they keep FundingAssignmentError::Overflow, which now fires above U256::MAX (D15). It
+        // was: `.try_fold(0_u64, |sum, value| sum.checked_add(*value))`
+        .try_fold(U256::ZERO, |sum, value| sum.checked_add(*value))
         .ok_or(FundingAssignmentError::Overflow)?;
     let demand = problem
         .obligations
         .iter()
-        .try_fold(0_u64, |sum, value| sum.checked_add(*value))
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the capacities and the
+        // obligations are U256 token amounts (D1). The two sums are compared with each other, so
+        // they keep FundingAssignmentError::Overflow, which now fires above U256::MAX (D15). It
+        // was: `.try_fold(0_u64, |sum, value| sum.checked_add(*value))`
+        .try_fold(U256::ZERO, |sum, value| sum.checked_add(*value))
         .ok_or(FundingAssignmentError::Overflow)?;
     if contributions != demand {
         return Err(FundingSearchError::UnequalFundingTotals);
     }
-    let mut capacities = filled_vec(internal_sources, 0_u64)?;
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the split capacities are U256 token
+    // amounts (D1). It was: `let mut capacities = filled_vec(internal_sources, 0_u64)?;`
+    let mut capacities = filled_vec(internal_sources, U256::ZERO)?;
     capacities[..sources].copy_from_slice(problem.capacities);
     let limit = query.maximum.min(capacities[query.source]);
-    capacities[sources] = capacities[query.source] - limit;
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): a checked U256 difference (D1). Its
+    // guard (the limit is at most the capacity) makes the check unreachable. It was:
+    // `capacities[sources] = capacities[query.source] - limit;`
+    capacities[sources] = capacities[query.source]
+        .checked_sub(limit)
+        .ok_or(FundingSearchError::InvalidResult)?;
     capacities[query.source] = limit;
     let mut eligible = filled_vec(internal_sources, Vec::new())?;
     for (index, row) in eligible.iter_mut().enumerate() {

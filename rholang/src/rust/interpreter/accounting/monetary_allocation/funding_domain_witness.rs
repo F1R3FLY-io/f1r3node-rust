@@ -1,3 +1,6 @@
+// Added by the dev merge of 2026-11-18 (DR-138 item 22): dev's token amount.
+use shared::rust::u256::U256;
+
 use super::funding_feasibility::filled_vec;
 use super::{
     check_funding_deficit, FundingAssignmentError, FundingSearchError, FundingSearchLimits,
@@ -5,13 +8,17 @@ use super::{
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FundingDomainCounterexample {
-    contributions: Vec<u64>,
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the contributions are U256 token
+    // amounts (D1). It was: `contributions: Vec<u64>,`
+    contributions: Vec<U256>,
     selected_obligations: Vec<bool>,
 }
 
 #[derive(Clone, Copy, Debug)]
 pub struct FundingDomainCounterexampleView<'a> {
-    pub contributions: &'a [u64],
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the contributions are U256 token
+    // amounts (D1). It was: `pub contributions: &'a [u64],`
+    pub contributions: &'a [U256],
     pub selected_obligations: &'a [bool],
 }
 
@@ -25,11 +32,17 @@ impl FundingDomainCounterexample {
 }
 
 fn validate_problem(
-    capacities: &[u64],
-    obligations: &[u64],
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the capacities and the obligations
+    // are U256 token amounts (D1).
+    // capacities: &[u64],
+    // obligations: &[u64],
+    capacities: &[U256],
+    obligations: &[U256],
     eligible: &[Vec<bool>],
     limits: FundingSearchLimits,
-) -> Result<u64, FundingSearchError> {
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the total is a U256 token amount (D1).
+    // It was: `) -> Result<u64, FundingSearchError> {`
+) -> Result<U256, FundingSearchError> {
     if capacities.is_empty() {
         return Err(FundingAssignmentError::EmptySources.into());
     }
@@ -46,14 +59,21 @@ fn validate_problem(
     }
     let total = obligations
         .iter()
-        .try_fold(0_u64, |sum, amount| sum.checked_add(*amount))
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the obligations are U256 token
+        // amounts (D1). Overflow now fires above U256::MAX. It was: `.try_fold(0_u64, |sum, amount|
+        // sum.checked_add(*amount))`
+        .try_fold(U256::ZERO, |sum, amount| sum.checked_add(*amount))
         .ok_or(FundingAssignmentError::Overflow)?;
     Ok(total)
 }
 
 pub fn check_funding_domain_counterexample(
-    capacities: &[u64],
-    obligations: &[u64],
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the capacities and the obligations
+    // are U256 token amounts (D1).
+    // capacities: &[u64],
+    // obligations: &[u64],
+    capacities: &[U256],
+    obligations: &[U256],
     eligible: &[Vec<bool>],
     witness: FundingDomainCounterexampleView<'_>,
     limits: FundingSearchLimits,
@@ -64,7 +84,9 @@ pub fn check_funding_domain_counterexample(
     {
         return Err(FundingAssignmentError::InvalidDimensions.into());
     }
-    let mut funded = 0_u64;
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the funded amount is a U256 token
+    // amount (D1); its checked sum stays exact. It was: `let mut funded = 0_u64;`
+    let mut funded = U256::ZERO;
     for (&amount, &capacity) in witness.contributions.iter().zip(capacities) {
         if amount > capacity {
             return Ok(false);
@@ -89,8 +111,12 @@ pub fn check_funding_domain_counterexample(
 }
 
 pub fn build_funding_domain_counterexample(
-    capacities: &[u64],
-    obligations: &[u64],
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the capacities and the obligations
+    // are U256 token amounts (D1).
+    // capacities: &[u64],
+    // obligations: &[u64],
+    capacities: &[U256],
+    obligations: &[U256],
     eligible: &[Vec<bool>],
     selected_sources: &[bool],
     limits: FundingSearchLimits,
@@ -99,18 +125,27 @@ pub fn build_funding_domain_counterexample(
     if selected_sources.len() != capacities.len() {
         return Err(FundingAssignmentError::InvalidDimensions.into());
     }
-    let mut contributions = filled_vec(capacities.len(), 0_u64)?;
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the contributions are U256 token
+    // amounts (D1). It was: `let mut contributions = filled_vec(capacities.len(), 0_u64)?;`
+    let mut contributions = filled_vec(capacities.len(), U256::ZERO)?;
     let mut remaining = total;
     for priority in [true, false] {
         for i in (0..capacities.len()).rev() {
             if selected_sources[i] == priority {
                 let draw = capacities[i].min(remaining);
                 contributions[i] = draw;
-                remaining -= draw;
+                // Changed by the dev merge of 2026-11-18 (DR-138 item 22): a checked U256
+                // difference (D1). The draw is at most the remaining amount, so the check is
+                // unreachable. It was: `remaining -= draw;`
+                remaining = remaining
+                    .checked_sub(draw)
+                    .ok_or(FundingSearchError::InvalidResult)?;
             }
         }
     }
-    if remaining != 0 {
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the remaining amount is a U256 token
+    // amount (D1). It was: `if remaining != 0 {`
+    if !remaining.is_zero() {
         return Err(FundingAssignmentError::InsufficientSourceCapacity.into());
     }
     let mut selected_obligations = filled_vec(obligations.len(), true)?;

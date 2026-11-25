@@ -1,5 +1,8 @@
 use models::rhoapi::{ListParWithRandom, Par};
-use models::rust::phlo_intent::PhloFundingIntentV2;
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the transition reads the V3 intent. It
+// was:
+// use models::rust::phlo_intent::PhloFundingIntentV2;
+use models::rust::phlo_intent::PhloFundingIntentV3;
 use models::rust::phlo_wire::{PhloWireDecoder, PhloWireEncoder, PhloWireLimits};
 use rholang::rust::interpreter::rho_type::{RhoByteArray, RhoList};
 use rspace_plus_plus::rspace::hashing::blake2b256_hash::Blake2b256Hash;
@@ -237,7 +240,10 @@ impl RuntimeManager {
 
 pub fn plan_separate_prior_receipt_transition(
     funding_root: [u8; 32],
-    intent: &PhloFundingIntentV2<'_>,
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the transition reads the V3 intent.
+    // It was:
+    // intent: &PhloFundingIntentV2<'_>,
+    intent: &PhloFundingIntentV3<'_>,
     trade: &RootedAcceptedTrade,
     output: &RootedPhysicalCapacity,
     authorized_hold: u128,

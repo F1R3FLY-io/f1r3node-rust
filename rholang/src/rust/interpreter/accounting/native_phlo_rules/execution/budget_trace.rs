@@ -5,6 +5,7 @@ use std::cmp::Ordering;
 // use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
+use shared::rust::u256::U256;
 use thiserror::Error;
 
 // Changed by G3 (DR-135, S4): the fold rebuilds the owner ledger from
@@ -177,7 +178,10 @@ pub(in crate::rust::interpreter::accounting) struct OwnerFold {
     /// For each table entry, in table order, the pairs (attempt index,
     /// remaining budget after the attempt) of the attempts that drew from
     /// the purse, in attempt order.
-    history: Vec<Vec<(usize, u64)>>,
+    ///
+    /// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the remaining budgets
+    /// are U256 (D1). They were `u64`.
+    history: Vec<Vec<(usize, U256)>>,
 }
 
 impl OwnerFold {
@@ -231,11 +235,14 @@ impl OwnerFold {
     /// The remaining budget of the listed purse `custody` before the attempt
     /// at `position`, or None for an unlisted purse. It equals the play
     /// ledger after the first `position` attempts (§6.3 item 1).
+    ///
+    /// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the budget is a U256 (D1).
+    /// It was an `Option<u64>`.
     pub(in crate::rust::interpreter::accounting) fn remaining_at(
         &self,
         custody: &[u8; 32],
         position: usize,
-    ) -> Option<u64> {
+    ) -> Option<U256> {
         let entry = self.ledger.table().position(custody)?;
         let rows = &self.history[entry];
         let before = rows.partition_point(|(attempt, _)| *attempt < position);

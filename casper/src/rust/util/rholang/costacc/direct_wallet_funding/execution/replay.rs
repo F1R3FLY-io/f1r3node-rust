@@ -12,7 +12,10 @@ use models::rust::native_cost_evidence::NativeCostFailureClass;
 use models::rust::native_wallet_receipt::NativeWalletReceiptLimits;
 use models::rust::normalizer_env::normalizer_env_from_envelope;
 use models::rust::phlo_grant_creation::VerifiedGrantCreationV1;
-use models::rust::phlo_intent::PhloConversionCompositionV2;
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the offered intent is the V3 intent
+// (decision 2). It was:
+// use models::rust::phlo_intent::PhloConversionCompositionV2;
+use models::rust::phlo_intent::PhloConversionCompositionV3;
 use models::rust::phlo_schedule::PhloGenesisPolicy;
 use models::rust::phlo_wire::PhloWireLimits;
 use models::rust::signed_phlo_deploy::OfferedFundedDeploy;
@@ -59,6 +62,7 @@ use rspace_plus_plus::rspace::merger::merging_logic::MergeType;
 // Moved by DR-115 with native_user_event_count to offered_evidence.rs.
 // use rspace_plus_plus::rspace::rspace_interface::RSpaceOperationCompletion;
 use rspace_plus_plus::rspace::trace::event::Event;
+use shared::rust::u256::U256;
 use tokio::sync::RwLock;
 
 // Added by dedup (task 11415, D5): the funding half of the settlement
@@ -246,12 +250,23 @@ impl<'preflight, 'a> NativeOfferedAttempt<'preflight, 'a> {
         let offered_controls = check_offered_phlo_controls(
             schedule.schedule().environment,
             adopted.genesis().minimum_price(),
-            i64::MAX as u64,
+            // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the machine maximum is the
+            // U256 maximum (C2, CE-2). It was:
+            // i64::MAX as u64,
+            U256::MAX,
+            // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the offered price is the
+            // signed U256 token amount, so its i64 conversion and refusal are gone (R3, C5). It
+            // was:
+            // PhloOffer {
+            //     limit: i64::try_from(self.preflight.phlo_limit)
+            //         .map_err(|_| invalid("signed phlo limit exceeds native range"))?,
+            //     price: i64::try_from(self.preflight.phlo_price)
+            //         .map_err(|_| invalid("signed phlo price exceeds native range"))?,
+            // },
             PhloOffer {
                 limit: i64::try_from(self.preflight.phlo_limit)
                     .map_err(|_| invalid("signed phlo limit exceeds native range"))?,
-                price: i64::try_from(self.preflight.phlo_price)
-                    .map_err(|_| invalid("signed phlo price exceeds native range"))?,
+                price: self.preflight.phlo_price,
             },
             signed_view.terms(),
             schedule.schedule(),
@@ -282,7 +297,12 @@ impl<'preflight, 'a> NativeOfferedAttempt<'preflight, 'a> {
             .map(OwnerSettlement::new)
             .transpose()?;
         let owner_usage = self.owner_totals.as_ref().map_or(0, |totals| totals.usage);
-        let owner_rev = owners.as_ref().map_or(0, OwnerSettlement::owner_rev);
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): no owner REV is the U256 zero,
+        // and the evidence commits a U256 owner REV (M8). It was:
+        // let owner_rev = owners.as_ref().map_or(0, OwnerSettlement::owner_rev);
+        let owner_rev = owners
+            .as_ref()
+            .map_or(U256::ZERO, OwnerSettlement::owner_rev);
         if evidence.owner_phlo != owner_usage || evidence.owner_rev != owner_rev {
             return Err(invalid("offered replay owner terms differ from commitment"));
         }
@@ -1182,7 +1202,10 @@ impl NativeOfferedAttempt<'_, '_> {
         snapshot: &DirectWalletPolicySnapshot<'_, OfferedFundedDeploy>,
         input: SuccessPathInput<'_, '_, '_>,
         production: NativeOfferedProductionLimits,
-    ) -> Result<BTreeMap<[u8; 32], u128>, CasperError> {
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the debits are U256 token amounts.
+        // It was:
+        // ) -> Result<BTreeMap<[u8; 32], u128>, CasperError> {
+    ) -> Result<BTreeMap<[u8; 32], U256>, CasperError> {
         let limits = production.family;
         // Moved by dedup (task 11415) to `measure_replayed_settlement` and
         // `capture_replayed_funding` in
@@ -1976,9 +1999,15 @@ impl RuntimeManager {
                 "committed witness differs from signed offered replay inputs",
             ));
         }
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the composition is the V3 one.
+        // It was:
+        // if !matches!(
+        //     prepared.intent.conversion,
+        //     PhloConversionCompositionV2::NoConversion
+        // ) {
         if !matches!(
             prepared.intent.conversion,
-            PhloConversionCompositionV2::NoConversion
+            PhloConversionCompositionV3::NoConversion
         ) {
             return Err(invalid(
                 "native offered witness conversion is not supported",
@@ -2023,7 +2052,10 @@ impl RuntimeManager {
         let checked = check_offered_phlo_controls(
             schedule.schedule().environment,
             adopted.genesis().minimum_price(),
-            i64::MAX as u64,
+            // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the machine maximum is the
+            // U256 maximum (C2, CE-2). It was:
+            // i64::MAX as u64,
+            U256::MAX,
             PhloOffer {
                 limit: signed.data.phlo_limit(),
                 price: signed.data.phlo_price(),

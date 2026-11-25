@@ -3,6 +3,7 @@ use models::rhoapi::{CostSignature, CostSignedTerm, CostStack, New, Par, Receive
 use models::rust::rholang::dismantle::dismantle_term;
 use models::rust::rholang::sorter::par_sort_matcher::ParSortMatcher;
 use models::rust::rholang::sorter::sortable::Sortable;
+use shared::rust::u256::U256;
 
 fn nested(depth: usize, kind: usize) -> Par {
     let mut par = Par::default();
@@ -20,7 +21,9 @@ fn nested(depth: usize, kind: usize) -> Par {
                     signature: Some(CostSignature {
                         value: Some(Value::Quote(par)),
                     }),
-                    held_price: Some(u64::MAX),
+                    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the price is dev's
+                    // 32-byte token amount; it was `Some(u64::MAX)`.
+                    held_price: Some(U256::MAX.to_be_bytes().to_vec()),
                     ..Default::default()
                 }],
                 ..Default::default()
@@ -68,7 +71,12 @@ fn deep_terms_and_cost_signatures_use_a_bounded_sort_stack() {
                             continue;
                         }
                         1 => {
-                            assert_eq!(cursor.cost_signed_terms[0].held_price, Some(u64::MAX));
+                            // Changed by the dev merge of 2026-11-18 (DR-138 item 22): was compared
+                            // with `Some(u64::MAX)`.
+                            assert_eq!(
+                                cursor.cost_signed_terms[0].held_price,
+                                Some(U256::MAX.to_be_bytes().to_vec())
+                            );
                             cursor.cost_signed_terms[0].signature.as_ref().unwrap()
                         }
                         2 => &cursor.cost_stacks[0].cells[0],

@@ -211,7 +211,9 @@ fn the_residue_of_a_system_body_records_its_caller() {
     let introduction = seal(vec![paid.clone(), genesis.clone()]);
     let caller = RegionOwner {
         signature: sig_to_cost_signature(&payer(2)).expect("ground caller converts"),
-        price: 11,
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): token amounts are U256 (D1), so
+        // the literal amounts widen. It was: `price: 11,`
+        price: U256::from_u64(11),
     };
     assert_eq!(
         system_residue_authority_with_caller(&introduction, &deploy_id, None)
@@ -227,7 +229,9 @@ fn the_residue_of_a_system_body_records_its_caller() {
             CostRegion {
                 caller: Some(CostCaller {
                     signature: Some(caller.signature.clone()),
-                    price: 11,
+                    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): token amounts are
+                    // U256 (D1), so the literal amounts widen. It was: `price: 11,`
+                    price: stored_price_bytes(U256::from_u64(11)),
                 }),
                 ..residue
             },

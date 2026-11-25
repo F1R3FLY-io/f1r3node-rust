@@ -13,6 +13,10 @@ use crate::helper::offered_deploy as construct_deploy;
 use crate::helper::test_node::TestNode;
 use crate::util::genesis_builder::GenesisBuilder;
 
+// Unchanged by the dev merge of 2026-11-18 (DR-138, P-SEED): dev derives a
+// body-only deploy's names with `Tools::deploy_name_rng` (its name seed, PR
+// #1025). An offered deploy seeds its names from its identity, so this
+// derivation stays.
 // Changed by DR-134 (DR-66 item 1): an offered deploy seeds its names from its
 // identity (`Tools::user_envelope_rng`).
 // fn calculate_unforgeable_name(timestamp: i64) -> String {
@@ -72,7 +76,12 @@ in {
     // seal that the offer measures holds one more field, and the measured
     // phlo grows from 199_102 to 199_154 (measured on 2026-10-19).
     // assert_eq!(signed_block.body.deploys[0].cost().cost, 199_102);
-    assert_eq!(signed_block.body.deploys[0].cost().cost, 199_154);
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): every stored price has exactly 32
+    // bytes (D4), so each price field of a measured seal has 34 bytes. A zero price, which the old
+    // uint64 field left out, adds 34 bytes, and a price below 128 adds 32 bytes. The measured phlo
+    // grows from 199_154 to 207_348 (measured on 2026-11-24).
+    // assert_eq!(signed_block.body.deploys[0].cost().cost, 199_154);
+    assert_eq!(signed_block.body.deploys[0].cost().cost, 207_348);
 
     let expected_timestamp = signed_block.header.timestamp;
     let expected = format!(
@@ -120,7 +129,7 @@ async fn our_build_system_should_execute_the_genesis_block() {
 
         vaults.push(Vault {
             vault_address: rev_address,
-            initial_balance: i as u128,
+            initial_balance: (i as u64).into(),
         });
     }
 

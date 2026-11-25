@@ -107,13 +107,17 @@ fn wire_family_consent_preserves_original_sources_and_rejects_every_cap_violatio
         );
         for index in 0..3 {
             let mut reduced = policies;
-            reduced[index].hold_cap = 1;
+            // Changed by the dev merge of 2026-11-18 (DR-138 item 22): token amounts are U256 (D1),
+            // so the literal amounts widen. It was: `reduced[index].hold_cap = 1;`
+            reduced[index].hold_cap = U256::ONE;
             assert_eq!(
                 compare(family, intent(&reduced, 6), limits()),
                 Err(PhloConsentError::HoldCapExceeded)
             );
             let mut reduced = policies;
-            reduced[index].debit_cap = 1;
+            // Changed by the dev merge of 2026-11-18 (DR-138 item 22): token amounts are U256 (D1),
+            // so the literal amounts widen. It was: `reduced[index].debit_cap = 1;`
+            reduced[index].debit_cap = U256::ONE;
             assert_eq!(
                 compare(family, intent(&reduced, 6), limits()),
                 Err(PhloConsentError::DebitCapExceeded)
@@ -313,7 +317,10 @@ fn wire_family_consent_checks_later_failed_outcomes_before_selection() {
                 };
                 for _ in 0..2 {
                     let family =
-                        check_phlo_funding_family(&sources, &cases, 2, family_limits).unwrap();
+                        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): token amounts
+                        // are U256 (D1), so the literal amounts widen. It was:
+                        // `check_phlo_funding_family(&sources, &cases, 2, family_limits).unwrap();`
+                        check_phlo_funding_family(&sources, &cases, U256::from_u64(2), family_limits).unwrap();
                     let first_only = [policy(b"a", 2, true, &first_resources)];
                     assert_eq!(
                         compare(&family, intent(&first_only, 2), limits()),
@@ -344,7 +351,10 @@ proptest! {
         let eligible = vec![vec![true, true]; count];
         let assignment: Vec<_> = (0..count).map(|index| vec![u64::from(index == 0), u64::from(index == count - 1)]).collect();
         let mut policies: Vec<_> = entries.iter().zip(&identities).map(|((hold, debit, fee, allowed), custody)|
-            PhloSourceConsent {custody, hold_cap: if valid {2} else {*hold}, debit_cap: if valid {2} else {*debit},
+            // Changed by the dev merge of 2026-11-18 (DR-138 item 22): token amounts are U256 (D1),
+            // so the literal amounts and the generated u64 caps widen. It was: `PhloSourceConsent {custody, hold_cap: if valid
+            // {2} else {*hold}, debit_cap: if valid {2} else {*debit},`
+            PhloSourceConsent {custody, hold_cap: if valid {U256::from_u64(2)} else {U256::from_u64(*hold)}, debit_cap: if valid {U256::from_u64(2)} else {U256::from_u64(*debit)},
                 fee_permitted: valid || *fee, resources: if valid || *allowed {&resources} else {&[]}}).collect();
         let expected = valid || entries.iter().all(|(hold, debit, fee, allowed)| *hold >= 2 && *debit >= 2 && *fee && *allowed);
         policies.rotate_left(offset % count);

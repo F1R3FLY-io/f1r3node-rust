@@ -36,6 +36,7 @@ use rholang::rust::interpreter::util::vault_address::VaultAddress;
 use rspace_plus_plus::rspace::hashing::blake2b256_hash::Blake2b256Hash;
 use rspace_plus_plus::rspace::merger::merging_logic::MergeType;
 use rspace_plus_plus::rspace::trace::event::Event;
+use shared::rust::u256::U256;
 
 // Changed by DR-134 (DR-65 item 5): the later holds of a member.
 // use super::held_capacity::{capture_debits, GuardMember, GuardRole};
@@ -123,13 +124,22 @@ pub struct NativeOfferedPreparedResult {
     pub recording: EncodedNativeRuntimeRecording,
     pub wallet_receipt: Vec<u8>,
     pub wallet_settlement_log_events: usize,
-    pub resource_rev: u128,
-    pub fee_rev: u128,
-    pub rev_spent: u128,
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the REV amounts are U256 token
+    // amounts. They were:
+    // pub resource_rev: u128,
+    // pub fee_rev: u128,
+    // pub rev_spent: u128,
+    pub resource_rev: U256,
+    pub fee_rev: U256,
+    pub rev_spent: U256,
     /// Added by G3 (DR-135, S7): the billed owner phlo and owner REV of the
     /// run (G-4), which the cost evidence commits.
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the owner REV is a U256 token
+    // amount. It was:
+    // pub owner_phlo: u64,
+    // pub owner_rev: u128,
     pub owner_phlo: u64,
-    pub owner_rev: u128,
+    pub owner_rev: U256,
     pub user_log: std::sync::Arc<[Event]>,
     pub grant_drain_log: std::sync::Arc<[Event]>,
     pub settlement_log: Vec<CasperEvent>,
@@ -812,12 +822,22 @@ impl NativeOfferedAttempt<'_, '_> {
         let checked = check_offered_phlo_controls(
             schedule.schedule().environment,
             self.adopted.genesis().minimum_price(),
-            i64::MAX as u64,
+            // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the machine maximum is the
+            // U256 maximum (C2, CE-2). It was:
+            // i64::MAX as u64,
+            U256::MAX,
+            // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the offered price is the
+            // signed U256 token amount, so its i64 conversion and refusal are gone (R3). It was:
+            // PhloOffer {
+            //     limit: i64::try_from(self.preflight.phlo_limit)
+            //         .map_err(|_| invalid("signed phlo limit exceeds native range"))?,
+            //     price: i64::try_from(self.preflight.phlo_price)
+            //         .map_err(|_| invalid("signed phlo price exceeds native range"))?,
+            // },
             PhloOffer {
                 limit: i64::try_from(self.preflight.phlo_limit)
                     .map_err(|_| invalid("signed phlo limit exceeds native range"))?,
-                price: i64::try_from(self.preflight.phlo_price)
-                    .map_err(|_| invalid("signed phlo price exceeds native range"))?,
+                price: self.preflight.phlo_price,
             },
             view.terms(),
             schedule.schedule(),
@@ -876,7 +896,12 @@ impl NativeOfferedAttempt<'_, '_> {
             .map(OwnerSettlement::new)
             .transpose()?;
         let owner_usage = owner_totals.as_ref().map_or(0, |totals| totals.usage);
-        let owner_rev = owners.as_ref().map_or(0, OwnerSettlement::owner_rev);
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): no owner REV is the U256 zero.
+        // It was:
+        // let owner_rev = owners.as_ref().map_or(0, OwnerSettlement::owner_rev);
+        let owner_rev = owners
+            .as_ref()
+            .map_or(U256::ZERO, OwnerSettlement::owner_rev);
         let measured = self
             .adopted
             .native_rules()

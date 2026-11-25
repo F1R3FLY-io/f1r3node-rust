@@ -4,10 +4,12 @@ use crate::rust::interpreter::accounting::monetary_allocation::{
     FundingPolicyResult, FundingSearchError, FundingSearchLimits,
 };
 
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the capacities are U256 REV
+// amounts (D1, R7). They were `u64`.
 #[derive(Clone, Copy, Debug)]
 pub struct PhloObligationFundingInput<'a> {
     pub source_keys: &'a [&'a [u8]],
-    pub capacities: &'a [u64],
+    pub capacities: &'a [U256],
     pub eligible: &'a [Vec<bool>],
     pub canonical_resource_cursor: usize,
     pub canonical_fee_cursor: usize,
@@ -20,23 +22,28 @@ pub struct PhloObligationFundingLimits {
     pub aggregate_key_bytes: usize,
 }
 
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the assignment cells are U256 REV
+// amounts (D1, R7). They were `u64`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PhloObligationFunding {
-    assignment: Vec<Vec<u64>>,
+    assignment: Vec<Vec<U256>>,
     totals: FundingAssignmentTotals,
     resource_next_cursor: Option<usize>,
     fee_next_cursor: Option<usize>,
 }
 
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the assignment cells are U256 REV
+// amounts (D1, R7). They were `u64`.
 #[derive(Clone, Copy, Debug)]
 pub struct PhloObligationFundingProposal<'a> {
-    pub assignment: &'a [Vec<u64>],
+    pub assignment: &'a [Vec<U256>],
     pub resource_next_cursor: Option<usize>,
     pub fee_next_cursor: Option<usize>,
 }
 
 impl PhloObligationFunding {
-    pub fn assignment(&self) -> &[Vec<u64>] { &self.assignment }
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): U256 cells (D1).
+    pub fn assignment(&self) -> &[Vec<U256>] { &self.assignment }
     pub fn totals(&self) -> &FundingAssignmentTotals { &self.totals }
     pub fn resource_next_cursor(&self) -> Option<usize> { self.resource_next_cursor }
     pub fn fee_next_cursor(&self) -> Option<usize> { self.fee_next_cursor }
@@ -91,8 +98,13 @@ impl CheckedPhloObligations<'_> {
         if input.canonical_resource_cursor >= count || input.canonical_fee_cursor >= count {
             return Err(FundingSearchError::InvalidPriorityCursor.into());
         }
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the fee amount is a U256
+        // compared with U256::ONE. It was compared with the literal 1.
         if self.keys.first() != Some(&PhloObligationKey::Fee)
-            || self.amounts.first().is_none_or(|amount| *amount > 1)
+            || self
+                .amounts
+                .first()
+                .is_none_or(|amount| *amount > U256::ONE)
         {
             return Err(FundingSearchError::InvalidResult.into());
         }
@@ -118,8 +130,10 @@ impl CheckedPhloObligations<'_> {
             &keys,
             limits.search,
         )?;
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the unit fee is U256::ONE. It
+        // was the literal 1.
         let (resource_assignment, fee, resource_next_cursor, fee_next_cursor) =
-            if self.amounts[0] == 1 {
+            if self.amounts[0] == U256::ONE {
                 let Some(selected) = problem.select_with_unit_fee(
                     &fee_eligible,
                     input.canonical_resource_cursor,
@@ -155,8 +169,10 @@ impl CheckedPhloObligations<'_> {
             .copied()
             .enumerate()
         {
-            assignment[original] = filled_vec(columns, 0_u64)?;
-            assignment[original][0] = fee.as_ref().map_or(0, |debits| debits[canonical]);
+            // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the cells start at U256::ZERO
+            // and a missing fee is U256::ZERO. Both were the `u64` 0.
+            assignment[original] = filled_vec(columns, U256::ZERO)?;
+            assignment[original][0] = fee.as_ref().map_or(U256::ZERO, |debits| debits[canonical]);
             assignment[original][1..].copy_from_slice(&resource_assignment[original]);
         }
         let totals = self

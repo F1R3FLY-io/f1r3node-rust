@@ -12,9 +12,15 @@ use models::rhoapi::CostSignature;
 use models::rust::cost_deploy_data::DeployData;
 use models::rust::cost_protocol_limits::offered_funded_v6_limits;
 use models::rust::phlo_controls::PhloControlsV1;
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the offered path decodes only the V3
+// intent (decision 2), whose names replaced the V2 names. It was:
+// use models::rust::phlo_intent::{
+//     PhloConversionCompositionV2, PhloFundingIntentV1, PhloFundingIntentV2,
+//     PhloFundingIntentV2Limits,
+// };
 use models::rust::phlo_intent::{
-    PhloConversionCompositionV2, PhloFundingIntentV1, PhloFundingIntentV2,
-    PhloFundingIntentV2Limits,
+    PhloConversionCompositionV3, PhloFundingIntentV1, PhloFundingIntentV3,
+    PhloFundingIntentV3Limits,
 };
 use models::rust::phlo_schedule::{PhloGenesisPolicy, PhloScheduleV1};
 use models::rust::phlo_source::{PhloSourceLimits, PhloSourcePolicyV1};
@@ -30,12 +36,17 @@ use rholang::rust::interpreter::compiler::compiler::Compiler;
 use rholang::rust::interpreter::rho_type::{RhoBigInt, RhoNumber};
 use rholang::rust::interpreter::util::vault_address::VaultAddress;
 use rspace_plus_plus::rspace::history::Either;
+// Added by the dev merge of 2026-11-18 (DR-138 item 22): the token amounts of the offers, the
+// receipts and the vault balances.
+use shared::rust::u256::U256;
 
 use crate::helper::test_node::TestNode;
 use crate::util::genesis_builder::GenesisBuilder;
 
 const COST_TERM: &str = "{% new x in { x!(0) | for (@n <- x) { Nil } } %}[ payer ]";
 
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the schedule price is the U256 two (it
+// was 2).
 fn schedule() -> PhloScheduleV1<'static> {
     let identities: [&[u8]; 4] = [b"compute", b"introduction", b"transfer", b"trace"];
     PhloScheduleV1 {
@@ -50,11 +61,14 @@ fn schedule() -> PhloScheduleV1<'static> {
             .zip(identities)
             .map(|(dimension, identity)| dimension.resource_class(identity, 1))
             .collect(),
-        actual_price: 2,
+        actual_price: U256::from_u64(2),
         compatibility_rule: native_resource_compatibility_rule(),
     }
 }
 
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the offer signs a V3 intent (decision 2)
+// with U256 token amounts: the source caps, the ceilings, the exposure and the price are the U256
+// of the former literals 5_000_000, 2, 4_000_001 and 2.
 fn funded_offer(
     keys: &[(PrivateKey, PublicKey)],
     source_count: usize,
@@ -116,8 +130,8 @@ fn funded_offer(
         .map(|(index, payer)| {
             PhloSourcePolicyV1::new(
                 &payer.custody_key,
-                5_000_000,
-                5_000_000,
+                U256::from_u64(5_000_000),
+                U256::from_u64(5_000_000),
                 index == 0,
                 vec![permissions[index].clone()],
                 PhloSourceLimits {
@@ -129,22 +143,22 @@ fn funded_offer(
             .unwrap()
         })
         .collect();
-    let funding = PhloFundingIntentV2 {
+    let funding = PhloFundingIntentV3 {
         base: PhloFundingIntentV1 {
             controls: PhloControlsV1 {
                 limit: 2_000_000,
-                price_ceiling: 2,
-                required_owner_ceilings: vec![2],
+                price_ceiling: U256::from_u64(2),
+                required_owner_ceilings: vec![U256::from_u64(2)],
                 permitted_schedules: vec![selected.clone()],
             },
             schedule_commitment: selected.digest(PhloGenesisPolicy::LIMITS).unwrap(),
-            total_exposure: 4_000_001,
+            total_exposure: U256::from_u64(4_000_001),
             sources,
         },
         grant_uses: Vec::new(),
-        conversion: PhloConversionCompositionV2::NoConversion,
+        conversion: PhloConversionCompositionV3::NoConversion,
     }
-    .encode(PhloFundingIntentV2Limits {
+    .encode(PhloFundingIntentV3Limits {
         wire: payload_limits.funding.wire,
         base: payload_limits.funding,
         grant_uses: payload_limits.funding.wire.total_bytes / 8,
@@ -162,7 +176,9 @@ fn funded_offer(
         expiration_timestamp: None,
         authority_presentations: Vec::new(),
     };
-    let payload = OfferedFundedDeploy::new(body, funding, 2_000_000, 2, payload_limits).unwrap();
+    let payload =
+        OfferedFundedDeploy::new(body, funding, 2_000_000, U256::from_u64(2), payload_limits)
+            .unwrap();
     let signer_keys = if source_count > protocol.envelope.members.get() {
         &keys[..1]
     } else {
@@ -190,11 +206,14 @@ fn funded_offer(
     OfferedFundedDeploy::to_proto(&signed).unwrap()
 }
 
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): a vault balance is dev's token amount,
+// up to 2^256-1, so the helper returns its U256 (it returned the u64 of the balance; item 22
+// converts no balance to a u64).
 async fn rooted_balance(
     node: &TestNode,
     root: &models::rust::block::state_hash::StateHash,
     address: &VaultAddress,
-) -> u64 {
+) -> U256 {
     let (values, _) = node
         .runtime_manager
         .play_exploratory_deploy(
@@ -202,23 +221,28 @@ async fn rooted_balance(
             root,
             None,
             node.adopted_policy(),
+            Vec::new(),
         )
         .await
         .unwrap();
     assert_eq!(values.len(), 1);
-    u64::try_from(
-        RhoBigInt::unapply(&values[0])
+    U256::try_from(
+        &RhoBigInt::unapply(&values[0])
             .or_else(|| RhoNumber::unapply(&values[0]).map(num_bigint::BigInt::from))
             .unwrap(),
     )
-    .unwrap()
+    .expect("a vault balance is a token amount")
 }
 
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the receipt amounts are U256 token
+// amounts: the paying rows are found with `is_zero` (they were compared with 0), the row sums are
+// checked U256 folds (they were u128 sums), the fee is the U256 one (it was 1), and the resource
+// REV is the checked U256 product of the price two and the phlo (it was a u128 product).
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn offered_funding_uses_all_64_sources_with_one_fee_across_validators() {
     let mut parameters = GenesisBuilder::build_genesis_parameters_with_defaults(None, Some(3));
     parameters.2.version = 6;
-    parameters.2.proof_of_stake.min_phlo_price = 1;
+    parameters.2.proof_of_stake.min_phlo_price = 1.into();
     let forbidden = standard_deploys::system_public_keys();
     let mut index = 10_000u32;
     while parameters.1.len() < 67 {
@@ -232,7 +256,7 @@ async fn offered_funding_uses_all_64_sources_with_one_fee_across_validators() {
         }
         parameters.2.vaults.push(Vault {
             vault_address: VaultAddress::from_public_key(&public).unwrap(),
-            initial_balance: 9_000_000,
+            initial_balance: 9_000_000.into(),
         });
         parameters.1.push((private, public));
     }
@@ -295,30 +319,38 @@ async fn offered_funding_uses_all_64_sources_with_one_fee_across_validators() {
         producer
             .purses
             .iter()
-            .filter(|row| row.resource_rev > 0)
+            .filter(|row| !row.resource_rev.is_zero())
             .count()
             >= 2
     );
     assert_eq!(
-        producer.purses.iter().map(|row| row.fee_rev).sum::<u128>(),
-        1
+        producer
+            .purses
+            .iter()
+            .map(|row| row.fee_rev)
+            .try_fold(U256::ZERO, U256::checked_add),
+        Some(U256::ONE)
     );
-    assert_eq!(producer.fee_rev, 1);
+    assert_eq!(producer.fee_rev, U256::ONE);
     assert_eq!(
         producer
             .purses
             .iter()
             .map(|row| row.resource_rev)
-            .sum::<u128>(),
-        u128::from(producer.fresh_phlo + producer.retained_phlo) * 2
+            .try_fold(U256::ZERO, U256::checked_add),
+        producer
+            .fresh_phlo
+            .checked_add(producer.retained_phlo)
+            .and_then(|phlo| U256::from_u64(2).mul_u64(phlo))
     );
     assert_eq!(
         producer
             .purses
             .iter()
-            .map(|row| row.resource_rev + row.fee_rev)
-            .sum::<u128>(),
-        producer.rev_spent
+            .try_fold(U256::ZERO, |total, row| total
+                .checked_add(row.resource_rev)?
+                .checked_add(row.fee_rev)),
+        Some(producer.rev_spent)
     );
     for (_, public) in funded_keys {
         let address = VaultAddress::from_public_key(public).unwrap();
@@ -379,13 +411,13 @@ async fn offered_funding_uses_all_64_sources_with_one_fee_across_validators() {
             .expect("the validator reads its receipt of the dense offer")
             .expect("the validator has a receipt of the dense offer");
     assert_eq!(dense_producer, dense_validator);
-    assert_eq!(dense_producer.fee_rev, 1);
+    assert_eq!(dense_producer.fee_rev, U256::ONE);
     assert_eq!(
         dense_producer
             .purses
             .iter()
             .map(|row| row.fee_rev)
-            .sum::<u128>(),
-        1
+            .try_fold(U256::ZERO, U256::checked_add),
+        Some(U256::ONE)
     );
 }

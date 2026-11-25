@@ -160,6 +160,11 @@ Proof.
     rewrite clipped. unfold family_narrow_amount. destruct (le_dec maximum maximum); [reflexivity|lia].
 Qed.
 
+(* Changed by DR-138 item 22 (ruling of 2026-11-23): the source amounts are
+   dev's token amounts, [0, 2^256 - 1], and no wider machine type holds their
+   sum with the fee. The bound is therefore computed with a checked addition
+   at the maximum ([family_source_bill_bound_without_wide_accumulator]). The
+   u64 example with a u128 accumulator that it replaces:
 Example family_u64_maximum_plus_fee_fits_u128 :
   let source_maximum := (2 ^ 64 - 1)%N in
   let wide_maximum := (2 ^ 128 - 1)%N in
@@ -167,6 +172,35 @@ Example family_u64_maximum_plus_fee_fits_u128 :
   (source_maximum + 1 <=? wide_maximum)%N = true /\
   N.min source_maximum (source_maximum + 1) = source_maximum.
 Proof. vm_compute. repeat split; reflexivity. Qed.
+*)
+
+(** Added by DR-138 item 22 (ruling of 2026-11-23): the source bill bound of a
+    capacity within the maximum needs no wider accumulator. When the resource
+    total and the fee sum to at most the maximum, the bound is their minimum
+    with the capacity; when the sum exceeds the maximum, which a checked
+    addition at the maximum reports, the bound is the capacity. *)
+Theorem family_source_bill_bound_without_wide_accumulator :
+  forall maximum capacity resource_total unit_fee,
+  capacity <= maximum ->
+  family_source_bill_bound capacity resource_total unit_fee =
+    if resource_total + unit_fee <=? maximum
+    then Nat.min capacity (resource_total + unit_fee)
+    else capacity.
+Proof.
+  intros maximum capacity resource_total unit_fee bounded.
+  unfold family_source_bill_bound.
+  destruct (Nat.leb_spec (resource_total + unit_fee) maximum) as [fits|above];
+    [reflexivity | apply Nat.min_l; lia].
+Qed.
+
+(** Added by DR-138 item 22 (ruling of 2026-11-23): at dev's token maximum, a
+    maximal resource total plus the fee of one exceeds the maximum, and the
+    clipped bound is the maximum. *)
+Example family_token_maximum_plus_fee_clips :
+  let token_maximum := (2 ^ 256 - 1)%N in
+  (token_maximum <? token_maximum + 1)%N = true /\
+  N.min token_maximum (token_maximum + 1) = token_maximum.
+Proof. vm_compute. split; reflexivity. Qed.
 
 Print Assumptions family_optimality_certificate_global.
 Print Assumptions family_improved_incumbent_preserves_certificates.
@@ -177,4 +211,8 @@ Print Assumptions family_clip_before_narrowing_succeeds.
 Print Assumptions family_source_bill_clipping_preserves_large_bills.
 Print Assumptions family_fee_bill_wide_accumulator_sufficient.
 Print Assumptions family_maximum_resource_with_separate_fee_counterexample.
-Print Assumptions family_u64_maximum_plus_fee_fits_u128.
+(* Changed by DR-138 item 22 (ruling of 2026-11-23): the u64 example is
+   replaced by the two results below. Its query was
+   [Print Assumptions family_u64_maximum_plus_fee_fits_u128.] *)
+Print Assumptions family_source_bill_bound_without_wide_accumulator.
+Print Assumptions family_token_maximum_plus_fee_clips.

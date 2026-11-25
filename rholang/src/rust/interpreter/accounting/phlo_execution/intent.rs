@@ -1,9 +1,15 @@
 use std::num::NonZeroUsize;
 
 use crypto::rust::signatures::signed::{Cosigned, CosignedError, Cosigner, ToMessage};
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the offered path decodes the V3
+// intent only (decision 2). The import was:
+// use models::rust::phlo_intent::{
+//     PhloFundingIntentError, PhloFundingIntentLimits, PhloFundingIntentV1, PhloFundingIntentV2Error,
+//     PhloFundingIntentV2Limits, PhloFundingIntentVersioned,
+// };
 use models::rust::phlo_intent::{
-    PhloFundingIntentError, PhloFundingIntentLimits, PhloFundingIntentV1, PhloFundingIntentV2Error,
-    PhloFundingIntentV2Limits, PhloFundingIntentVersioned,
+    PhloFundingIntentError, PhloFundingIntentLimits, PhloFundingIntentV1, PhloFundingIntentV3,
+    PhloFundingIntentV3Error, PhloFundingIntentV3Limits,
 };
 use models::rust::phlo_wire::PhloWireError;
 use models::rust::signed_phlo_deploy::{FundedDeploy, OfferedFundedDeploy};
@@ -77,8 +83,10 @@ pub enum SignedPhloConsentError {
     RecordMismatch,
     #[error(transparent)]
     Record(#[from] PhloFundingIntentError),
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the V3 intent error. It
+    // wrapped `PhloFundingIntentV2Error`.
     #[error(transparent)]
-    VersionedRecord(#[from] PhloFundingIntentV2Error),
+    VersionedRecord(#[from] PhloFundingIntentV3Error),
     #[error(transparent)]
     Signature(#[from] CosignedError),
     #[error(transparent)]
@@ -158,22 +166,34 @@ impl PhloFundingIntentView<'_> {
         }
         let bytes = envelope.data.funding_intent();
         let base = limits.intent;
-        let versioned_limits = PhloFundingIntentV2Limits {
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the offered funding is the
+        // V3 intent only (decision 2), so the V1 branch is gone and the V2 branch reads V3. The
+        // decode was:
+        // let versioned_limits = PhloFundingIntentV2Limits {
+        //     wire: base.wire,
+        //     base,
+        //     grant_uses: base.wire.total_bytes / 8,
+        //     grant_id_bytes: base.wire.field_bytes,
+        //     quote_evidence_bytes: base.wire.field_bytes,
+        // };
+        // let versioned = PhloFundingIntentVersioned::decode(bytes, versioned_limits)?;
+        // let matches = match &versioned {
+        //     PhloFundingIntentVersioned::V1(record) => {
+        //         record == self.record && self.record.encode(limits.intent)? == bytes
+        //     }
+        //     PhloFundingIntentVersioned::V2(record) => {
+        //         &record.base == self.record && record.encode(versioned_limits)? == bytes
+        //     }
+        // };
+        let versioned_limits = PhloFundingIntentV3Limits {
             wire: base.wire,
             base,
             grant_uses: base.wire.total_bytes / 8,
             grant_id_bytes: base.wire.field_bytes,
             quote_evidence_bytes: base.wire.field_bytes,
         };
-        let versioned = PhloFundingIntentVersioned::decode(bytes, versioned_limits)?;
-        let matches = match &versioned {
-            PhloFundingIntentVersioned::V1(record) => {
-                record == self.record && self.record.encode(limits.intent)? == bytes
-            }
-            PhloFundingIntentVersioned::V2(record) => {
-                &record.base == self.record && record.encode(versioned_limits)? == bytes
-            }
-        };
+        let record = PhloFundingIntentV3::decode(bytes, versioned_limits)?;
+        let matches = &record.base == self.record && record.encode(versioned_limits)? == bytes;
         if !matches {
             return Err(SignedPhloConsentError::RecordMismatch);
         }

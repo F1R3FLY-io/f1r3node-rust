@@ -13,7 +13,11 @@ use std::time::Duration;
 // Changed by DR-134 (DR-70): an offered block report needs the Casper state.
 // use casper::rust::reporting_casper;
 use casper::rust::api::block_api::BlockAPI;
+// Added by the dev merge of 2026-11-18 (DR-138): dev's slashing report test.
+use casper::rust::casper::Casper;
 use casper::rust::reporting_casper::{self, ReportContext};
+// Added by the dev merge of 2026-11-18 (DR-138): dev's slashing report test.
+use casper::rust::util::proto_util;
 // Added by DR-134 (DR-66 item 5, DR-70): the genesis and historical-block
 // report tests.
 use casper::rust::util::rholang::costacc::offered_only::{
@@ -29,6 +33,7 @@ use rspace_plus_plus::rspace::reporting_rspace::ReportPhase;
 // use casper::rust::util::construct_deploy;
 use crate::helper::offered_deploy as construct_deploy;
 use crate::helper::test_node::TestNode;
+use crate::slashing::integration_helpers::equivocate_block;
 use crate::util::genesis_builder::GenesisBuilder;
 use crate::util::rholang::resources::mk_test_rnode_store_manager_shared;
 
@@ -72,7 +77,6 @@ async fn reporting_casper_should_behave_the_same_way_as_multi_parent_casper() {
 
     let reporter = reporting_casper::rho_reporter(
         &rspace_store,
-        &node.block_dag_storage,
         node.runtime_manager.replay_lock(),
         ExternalServices::noop(),
     );
@@ -219,7 +223,6 @@ async fn reporting_a_block_with_a_failed_deploy_still_produces_a_report() {
 
     let reporter = reporting_casper::rho_reporter(
         &rspace_store,
-        &node.block_dag_storage,
         node.runtime_manager.replay_lock(),
         ExternalServices::noop(),
     );
@@ -256,8 +259,104 @@ async fn reporting_a_block_with_a_failed_deploy_still_produces_a_report() {
         report
             .receipt
             .as_ref()
-            .is_some_and(|receipt| receipt.phlo_used > 0 && receipt.rev_spent > 0),
+            // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the charge is a U256 token
+            // amount (D1), so the nonzero check uses `is_zero`. It was: `.is_some_and(|receipt|
+            // receipt.phlo_used > 0 && receipt.rev_spent > 0),`
+            .is_some_and(|receipt| receipt.phlo_used > 0 && !receipt.rev_spent.is_zero()),
         "the failed deploy is charged for its COMM"
+    );
+}
+
+/// A block that slashes is reported with the slashes its own evidence proves,
+/// by a node that holds neither block of the evidence.
+#[tokio::test]
+async fn reporting_a_slashing_block_replays_its_own_evidence() {
+    let genesis = GenesisBuilder::new()
+        .build_genesis_with_parameters(Some(
+            GenesisBuilder::build_genesis_parameters_with_defaults(None, Some(3)),
+        ))
+        .await
+        .expect("Failed to build genesis");
+    let shard_id = genesis.genesis_block.shard_id.clone();
+    let mut nodes = TestNode::create_network(genesis.clone(), 3, None, None, None, None)
+        .await
+        .expect("Failed to create network");
+    let deploy = |nonce| {
+        construct_deploy::basic_deploy_data(nonce, None, Some(shard_id.clone())).expect("deploy")
+    };
+
+    let first = nodes[0]
+        .create_block_unsafe(&[deploy(0)])
+        .await
+        .expect("first");
+    let sibling = equivocate_block(&mut nodes[0], &first, vec![deploy(1)])
+        .await
+        .expect("sibling");
+    nodes[1].process_block(first).await.expect("first");
+    nodes[1].process_block(sibling).await.expect("sibling");
+    let slash_block = nodes[1]
+        .add_block_from_deploys(&[deploy(10)])
+        .await
+        .expect("slash block");
+    assert_eq!(
+        proto_util::slash_evidence(&slash_block).count(),
+        1,
+        "premise: the block slashes the equivocator"
+    );
+    for justification in &slash_block.justifications {
+        if !nodes[2]
+            .casper
+            .dag_contains(&justification.latest_block_hash)
+            .expect("dag lookup")
+        {
+            let cited = nodes[1]
+                .block_store
+                .get(&justification.latest_block_hash)
+                .expect("store")
+                .expect("a cited block");
+            nodes[2].process_block(cited).await.expect("cited block");
+        }
+    }
+    assert!(
+        nodes[2]
+            .block_dag_storage
+            .get_representation()
+            .expect("dag")
+            .invalid_blocks()
+            .expect("invalid blocks")
+            .is_empty(),
+        "premise: the reporting node holds no invalid block"
+    );
+
+    let mut rspace_kvm = mk_test_rnode_store_manager_shared(genesis.rspace_scope_id.clone());
+    let rspace_store = rspace_kvm
+        .r_space_stores()
+        .await
+        .expect("Failed to open shared RSpace stores");
+    let reporter = reporting_casper::rho_reporter(
+        &rspace_store,
+        nodes[2].runtime_manager.replay_lock(),
+        ExternalServices::noop(),
+    );
+
+    // Changed by the dev merge of 2026-11-18 (DR-138): the slashing block carries
+    // offered deploys, and an offered block report needs the Casper state
+    // (DR-70), as in the other tests of this file.
+    // let replay = reporter
+    //     .trace(&slash_block)
+    //     .await
+    //     .expect("a slashing block must report");
+    let replay = reporter
+        .trace_in(&slash_block, ReportContext {
+            runtime_manager: &nodes[2].runtime_manager,
+            adopted: nodes[2].casper.adopted_resource_policy.as_ref(),
+        })
+        .await
+        .expect("a slashing block must report");
+    assert_eq!(
+        replay.post_state_hash,
+        slash_block.body.state.post_state_hash.to_vec(),
+        "reporting replay post-state must equal the block's recorded post-state"
     );
 }
 
@@ -291,12 +390,16 @@ async fn reporting_replay_runs_while_a_consensus_replay_runs() {
         .acquire_consensus()
         .await
         .expect("Replay semaphore closed");
-    let reporter = reporting_casper::rho_reporter(
-        &rspace_store,
-        &node.block_dag_storage,
-        replay_lock,
-        ExternalServices::noop(),
-    );
+    // Changed by the dev merge of 2026-11-18 (DR-138): dev's reporter no longer
+    // takes the DAG storage; the offered report still runs in the Casper state.
+    // let reporter = reporting_casper::rho_reporter(
+    //     &rspace_store,
+    //     &node.block_dag_storage,
+    //     replay_lock,
+    //     ExternalServices::noop(),
+    // );
+    let reporter =
+        reporting_casper::rho_reporter(&rspace_store, replay_lock, ExternalServices::noop());
     let replay = tokio::time::timeout(
         Duration::from_secs(30),
         reporter.trace_in(&signed_block, ReportContext {
@@ -374,7 +477,8 @@ async fn genesis_reports_in_the_trusted_install_scope() {
         .expect("Failed to open shared RSpace stores");
     let reporter = reporting_casper::rho_reporter(
         &rspace_store,
-        &node.block_dag_storage,
+        // Changed by the dev merge of 2026-11-18 (DR-138): dev's reporter takes no DAG store.
+        // &node.block_dag_storage,
         node.runtime_manager.replay_lock(),
         ExternalServices::noop(),
     );
@@ -437,7 +541,8 @@ async fn historical_blocks_return_the_compatibility_error_before_any_reset() {
         .expect("Failed to open shared RSpace stores");
     let reporter = reporting_casper::rho_reporter(
         &rspace_store,
-        &node.block_dag_storage,
+        // Changed by the dev merge of 2026-11-18 (DR-138): dev's reporter takes no DAG store.
+        // &node.block_dag_storage,
         node.runtime_manager.replay_lock(),
         ExternalServices::noop(),
     );
@@ -493,13 +598,19 @@ async fn historical_blocks_return_the_compatibility_error_before_any_reset() {
 /// `node/src/rust/web/transaction::transfer_unforgeable` does, so this test
 /// does not depend on the `node` crate.
 fn transfer_unforgeable_channel() -> models::rhoapi::Par {
+    // Changed by the dev merge of 2026-11-18 (DR-138): dev's name seed also
+    // binds the valid-after block number (transaction.rs:63-68).
+    // use casper::rust::genesis::contracts::standard_deploys::{
+    //     to_public, SYSTEM_VAULT_PK, SYSTEM_VAULT_TIMESTAMP,
+    // };
     use casper::rust::genesis::contracts::standard_deploys::{
-        to_public, SYSTEM_VAULT_PK, SYSTEM_VAULT_TIMESTAMP,
+        to_public, GENESIS_VALID_AFTER_BLOCK_NUMBER, SYSTEM_VAULT_PK, SYSTEM_VAULT_TIMESTAMP,
     };
     let system_vault_pub_key = to_public(SYSTEM_VAULT_PK);
     let mut rng = casper::rust::util::rholang::tools::Tools::unforgeable_name_rng(
         &system_vault_pub_key,
         SYSTEM_VAULT_TIMESTAMP,
+        GENESIS_VALID_AFTER_BLOCK_NUMBER,
     );
     for _ in 0..10 {
         rng.next();
@@ -675,7 +786,8 @@ async fn an_offered_vault_transfer_is_reported_in_the_user_batch() {
         .expect("Failed to open shared RSpace stores");
     let reporter = reporting_casper::rho_reporter(
         &rspace_store,
-        &node.block_dag_storage,
+        // Changed by the dev merge of 2026-11-18 (DR-138): dev's reporter takes no DAG store.
+        // &node.block_dag_storage,
         node.runtime_manager.replay_lock(),
         ExternalServices::noop(),
     );

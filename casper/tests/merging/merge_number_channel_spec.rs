@@ -472,6 +472,9 @@ async fn run_test_case(
             )
             .expect("the read term compiles"),
             &final_hash.to_bytes_prost(),
+            // Changed by the dev merge of 2026-11-18 (DR-138): dev added only the
+            // deploy-parameters argument to the exploratory deploy that DR-134
+            // replaced; the strict read takes no parameters.
         )
         .await
         .unwrap();

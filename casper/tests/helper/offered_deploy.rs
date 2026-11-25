@@ -25,9 +25,15 @@ use models::rust::cost_deploy_data::DeployData;
 use models::rust::cost_protocol_limits::offered_funded_v6_limits;
 use models::rust::deploy_envelope::DeployEnvelope;
 use models::rust::phlo_controls::PhloControlsV1;
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the offered path decodes only the V3
+// intent (decision 2), whose names replaced the V2 names. It was:
+// use models::rust::phlo_intent::{
+//     PhloConversionCompositionV2, PhloFundingIntentV1, PhloFundingIntentV2,
+//     PhloFundingIntentV2Limits,
+// };
 use models::rust::phlo_intent::{
-    PhloConversionCompositionV2, PhloFundingIntentV1, PhloFundingIntentV2,
-    PhloFundingIntentV2Limits,
+    PhloConversionCompositionV3, PhloFundingIntentV1, PhloFundingIntentV3,
+    PhloFundingIntentV3Limits,
 };
 use models::rust::phlo_schedule::{PhloGenesisPolicy, PhloScheduleV1};
 use models::rust::phlo_source::{PhloSourceLimits, PhloSourcePolicyV1};
@@ -40,6 +46,8 @@ use rholang::rust::interpreter::accounting::native_phlo_rules::{
 };
 use rholang::rust::interpreter::accounting::phlo_execution::{PhloExecutionLimits, PhloResource};
 use rholang::rust::interpreter::accounting::{principal_ground_v61, SignatureChannel};
+// Added by the dev merge of 2026-11-18 (DR-138 item 22): the token amounts of the offers.
+use shared::rust::u256::U256;
 
 /// The shard of every test genesis and test node.
 pub const TEST_SHARD: &str = "root";
@@ -52,7 +60,10 @@ pub const TEST_SHARD: &str = "root";
 pub const OFFER_PHLO_LIMIT: u64 = 100_000_000;
 
 /// The source cap of each offer, in atomic REV.
-const OFFER_SOURCE_CAP: u64 = 400_000_000;
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the source cap is a U256 token amount.
+// It was:
+// const OFFER_SOURCE_CAP: u64 = 400_000_000;
+const OFFER_SOURCE_CAP: U256 = U256::from_u64(400_000_000);
 
 /// The resource schedule of the test genesis policy.
 pub fn selected_schedule() -> PhloScheduleV1<'static> {
@@ -69,7 +80,10 @@ pub fn selected_schedule() -> PhloScheduleV1<'static> {
             .zip(identities)
             .map(|(dimension, identity)| dimension.resource_class(identity, 1))
             .collect(),
-        actual_price: 2,
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the schedule price is a U256
+        // token amount. It was:
+        // actual_price: 2,
+        actual_price: U256::from_u64(2),
         compatibility_rule: native_resource_compatibility_rule(),
     }
 }
@@ -209,7 +223,10 @@ fn owner_offer_priced_with_lanes(
     // Changed by DR-134 (DR-66 item 1): the schedule is signed at `price`.
     // let schedule = selected_schedule();
     let schedule = PhloScheduleV1 {
-        actual_price: price,
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the schedule price is the U256
+        // of `price`. It was:
+        // actual_price: price,
+        actual_price: U256::from_u64(price),
         ..selected_schedule()
     };
     let acquisition_terms = schedule
@@ -290,7 +307,10 @@ fn owner_offer_priced_with_lanes(
         },
     )
     .expect("the owner's source policy is valid");
-    let funding = PhloFundingIntentV2 {
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the funding is a V3 intent (decision
+    // 2). It was:
+    // let funding = PhloFundingIntentV2 {
+    let funding = PhloFundingIntentV3 {
         base: PhloFundingIntentV1 {
             // Changed by DR-134 (DR-66 item 1): the ceilings follow `price`.
             // controls: PhloControlsV1 {
@@ -301,20 +321,32 @@ fn owner_offer_priced_with_lanes(
             // },
             controls: PhloControlsV1 {
                 limit: phlo_limit,
-                price_ceiling: price,
-                required_owner_ceilings: vec![price],
+                // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the ceilings are the
+                // U256 of `price`. They were:
+                // price_ceiling: price,
+                // required_owner_ceilings: vec![price],
+                price_ceiling: U256::from_u64(price),
+                required_owner_ceilings: vec![U256::from_u64(price)],
                 permitted_schedules: vec![schedule.clone()],
             },
             schedule_commitment: schedule
                 .digest(PhloGenesisPolicy::LIMITS)
                 .expect("the selected schedule digests"),
-            total_exposure: u128::from(OFFER_SOURCE_CAP),
+            // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the source cap is already a
+            // U256 token amount. It was:
+            // total_exposure: u128::from(OFFER_SOURCE_CAP),
+            total_exposure: OFFER_SOURCE_CAP,
             sources: vec![source],
         },
         grant_uses: Vec::new(),
-        conversion: PhloConversionCompositionV2::NoConversion,
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the V3 conversion composition and
+        // limits. It was:
+        //     conversion: PhloConversionCompositionV2::NoConversion,
+        // }
+        // .encode(PhloFundingIntentV2Limits {
+        conversion: PhloConversionCompositionV3::NoConversion,
     }
-    .encode(PhloFundingIntentV2Limits {
+    .encode(PhloFundingIntentV3Limits {
         wire: limits.funding.wire,
         base: limits.funding,
         grant_uses: limits.funding.wire.total_bytes / 8,
@@ -338,7 +370,10 @@ fn owner_offer_priced_with_lanes(
         i64::try_from(phlo_limit).expect("the offer phlo limit fits an i64"),
         // Changed by DR-134 (DR-66 item 1).
         // 2,
-        i64::try_from(price).expect("the offer phlo price fits an i64"),
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the signed price is the U256 of
+        // `price`, so the i64 bound is gone (D1, D3). It was:
+        // i64::try_from(price).expect("the offer phlo price fits an i64"),
+        U256::from_u64(price),
         limits,
     )
     .expect("the offered payload is valid");
@@ -389,7 +424,10 @@ pub fn source_deploy(
     source: String,
     timestamp: i64,
     _phlo_limit: Option<i64>,
-    _phlo_price: Option<i64>,
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the ignored price is a U256 token
+    // amount (D4), as dev's builder takes a token amount (it was an i64).
+    // _phlo_price: Option<i64>,
+    _phlo_price: Option<U256>,
     sec: Option<PrivateKey>,
     valid_after_block_number: Option<i64>,
     shard_id: Option<String>,
@@ -428,7 +466,10 @@ pub fn source_deploy_now(
 pub fn source_deploy_now_full(
     source: String,
     phlo_limit: Option<i64>,
-    phlo_price: Option<i64>,
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the price is a U256 token amount
+    // (D4), as dev's builder takes a token amount (it was an i64).
+    // phlo_price: Option<i64>,
+    phlo_price: Option<U256>,
     sec: Option<PrivateKey>,
     valid_after_block_number: Option<i64>,
     shard_id: Option<String>,

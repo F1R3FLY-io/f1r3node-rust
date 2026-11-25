@@ -23,11 +23,29 @@ fn limits() -> PhloFundingIntentLimits {
     }
 }
 
+// Added by the dev merge of 2026-11-18 (DR-138 item 22): helpers for the U256 token amounts that
+// replaced the u64 ceilings and caps and the u128 exposure.
+fn amount(value: u64) -> U256 { U256::from_u64(value) }
+
+fn incremented(value: U256) -> U256 {
+    value
+        .checked_add(U256::ONE)
+        .expect("a small test amount has room for one more unit")
+}
+
+fn low_bit_flipped(value: U256) -> U256 {
+    let mut bytes = value.to_be_bytes();
+    bytes[31] ^= 1;
+    U256::from_be_bytes(bytes)
+}
+
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the price ceiling, the owner
+// ceilings and the schedule price were the u64 literals 3, `vec![3, 5, 8]` and 2.
 fn controls() -> PhloControlsV1<'static> {
     PhloControlsV1 {
         limit: 10,
-        price_ceiling: 3,
-        required_owner_ceilings: vec![3, 5, 8],
+        price_ceiling: amount(3),
+        required_owner_ceilings: vec![amount(3), amount(5), amount(8)],
         permitted_schedules: vec![PhloScheduleV1 {
             protocol_version: 6,
             network: b"network",
@@ -42,13 +60,14 @@ fn controls() -> PhloControlsV1<'static> {
                 valuation_rule: [2; 32],
                 weight: 1,
             }],
-            actual_price: 2,
+            actual_price: amount(2),
             compatibility_rule: [3; 32],
         }],
     }
 }
 
-fn policy(custody: &[u8], cap: u64) -> PhloSourcePolicyV1<'_> {
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the cap was `cap: u64`.
+fn policy(custody: &[u8], cap: U256) -> PhloSourcePolicyV1<'_> {
     PhloSourcePolicyV1::new(
         custody,
         cap,
@@ -69,6 +88,8 @@ fn policy(custody: &[u8], cap: u64) -> PhloSourcePolicyV1<'_> {
     .unwrap()
 }
 
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the exposure and the caps were the
+// literals 30 and 10.
 fn intent() -> PhloFundingIntentV1<'static> {
     let controls = controls();
     let schedule_commitment = controls.permitted_schedules[0]
@@ -77,8 +98,12 @@ fn intent() -> PhloFundingIntentV1<'static> {
     PhloFundingIntentV1 {
         controls,
         schedule_commitment,
-        total_exposure: 30,
-        sources: vec![policy(b"A", 10), policy(b"B", 10), policy(b"C", 10)],
+        total_exposure: amount(30),
+        sources: vec![
+            policy(b"A", amount(10)),
+            policy(b"B", amount(10)),
+            policy(b"C", amount(10)),
+        ],
     }
 }
 
@@ -112,9 +137,11 @@ fn raw(
     pack(&[domain, controls, schedule, exposure, sources])
 }
 
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the domain was
+// PHLO_FUNDING_INTENT_V1_DOMAIN; the exposure is a 32-byte word.
 fn oracle(intent: &PhloFundingIntentV1<'_>) -> Vec<u8> {
     raw(
-        PHLO_FUNDING_INTENT_V1_DOMAIN,
+        PHLO_FUNDING_INTENT_BASE_V3_DOMAIN,
         &intent.controls.encode(limits().controls()).unwrap(),
         &intent.schedule_commitment,
         &intent.total_exposure.to_be_bytes(),
@@ -122,6 +149,8 @@ fn oracle(intent: &PhloFundingIntentV1<'_>) -> Vec<u8> {
     )
 }
 
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the ceilings and the exposure were
+// raised with `+= 1`, and the changed caps were the literals 9 and 10.
 #[test]
 fn phlo_intent_binds_complete_controls_exposure_schedule_and_source_order() {
     let original = intent();
@@ -136,10 +165,11 @@ fn phlo_intent_binds_complete_controls_exposure_schedule_and_source_order() {
     changed.controls.limit += 1;
     mutations.push(changed);
     let mut changed = original.clone();
-    changed.controls.price_ceiling += 1;
+    changed.controls.price_ceiling = incremented(changed.controls.price_ceiling);
     mutations.push(changed);
     let mut changed = original.clone();
-    changed.controls.required_owner_ceilings[1] += 1;
+    changed.controls.required_owner_ceilings[1] =
+        incremented(changed.controls.required_owner_ceilings[1]);
     mutations.push(changed);
     let mut changed = original.clone();
     changed.controls.permitted_schedules[0].classes[0].weight += 1;
@@ -148,16 +178,16 @@ fn phlo_intent_binds_complete_controls_exposure_schedule_and_source_order() {
     changed.schedule_commitment[31] ^= 1;
     mutations.push(changed);
     let mut changed = original.clone();
-    changed.total_exposure += 1;
+    changed.total_exposure = incremented(changed.total_exposure);
     mutations.push(changed);
     let mut changed = original.clone();
     changed.sources.swap(0, 1);
     mutations.push(changed);
     let mut changed = original.clone();
-    changed.sources[1] = policy(b"B", 9);
+    changed.sources[1] = policy(b"B", amount(9));
     mutations.push(changed);
     let mut changed = original.clone();
-    changed.sources[1] = policy(b"D", 10);
+    changed.sources[1] = policy(b"D", amount(10));
     mutations.push(changed);
     let mut changed = original.clone();
     changed.sources.pop();
@@ -172,10 +202,12 @@ fn phlo_intent_binds_complete_controls_exposure_schedule_and_source_order() {
     }
 }
 
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the duplicate caps were the literals
+// 10 and 20.
 #[test]
 fn phlo_intent_rejects_duplicate_custody_without_coalescing_consents() {
     let mut record = intent();
-    for duplicate in [policy(b"A", 10), policy(b"A", 20)] {
+    for duplicate in [policy(b"A", amount(10)), policy(b"A", amount(20))] {
         record.sources[1] = duplicate;
         assert_eq!(
             record.encode(limits()),
@@ -260,6 +292,9 @@ fn phlo_intent_enforces_cumulative_limits_across_sources_and_nested_controls() {
     }
 }
 
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the domain was
+// PHLO_FUNDING_INTENT_V1_DOMAIN, and the exposure widths 16 (the old width), 31 and 33 join the
+// wrong widths 8 and 17.
 #[test]
 fn phlo_intent_rejects_wrong_widths_domains_forged_counts_and_truncations() {
     let record = intent();
@@ -276,42 +311,63 @@ fn phlo_intent_rejects_wrong_widths_domains_forged_counts_and_truncations() {
             &sources,
         ),
         raw(
-            PHLO_FUNDING_INTENT_V1_DOMAIN,
+            PHLO_FUNDING_INTENT_BASE_V3_DOMAIN,
             &controls,
             &[0; 31],
             &exposure,
             &sources,
         ),
         raw(
-            PHLO_FUNDING_INTENT_V1_DOMAIN,
+            PHLO_FUNDING_INTENT_BASE_V3_DOMAIN,
             &controls,
             &record.schedule_commitment,
             &[0; 8],
             &sources,
         ),
         raw(
-            PHLO_FUNDING_INTENT_V1_DOMAIN,
+            PHLO_FUNDING_INTENT_BASE_V3_DOMAIN,
             &controls,
             &record.schedule_commitment,
             &[0; 17],
             &sources,
         ),
         raw(
-            PHLO_FUNDING_INTENT_V1_DOMAIN,
+            PHLO_FUNDING_INTENT_BASE_V3_DOMAIN,
+            &controls,
+            &record.schedule_commitment,
+            &[0; 16],
+            &sources,
+        ),
+        raw(
+            PHLO_FUNDING_INTENT_BASE_V3_DOMAIN,
+            &controls,
+            &record.schedule_commitment,
+            &[0; 31],
+            &sources,
+        ),
+        raw(
+            PHLO_FUNDING_INTENT_BASE_V3_DOMAIN,
+            &controls,
+            &record.schedule_commitment,
+            &[0; 33],
+            &sources,
+        ),
+        raw(
+            PHLO_FUNDING_INTENT_BASE_V3_DOMAIN,
             &controls,
             &record.schedule_commitment,
             &exposure,
             &pack(&[&u32::MAX.to_be_bytes()]),
         ),
         raw(
-            PHLO_FUNDING_INTENT_V1_DOMAIN,
+            PHLO_FUNDING_INTENT_BASE_V3_DOMAIN,
             &controls,
             &record.schedule_commitment,
             &exposure,
             &pack(&[&0u32.to_be_bytes(), b"extra"]),
         ),
         raw(
-            PHLO_FUNDING_INTENT_V1_DOMAIN,
+            PHLO_FUNDING_INTENT_BASE_V3_DOMAIN,
             &controls,
             &record.schedule_commitment,
             &exposure,
@@ -322,7 +378,7 @@ fn phlo_intent_rejects_wrong_widths_domains_forged_counts_and_truncations() {
         assert!(PhloFundingIntentV1::decode(&bad, limits()).is_err());
     }
     let forged = raw(
-        PHLO_FUNDING_INTENT_V1_DOMAIN,
+        PHLO_FUNDING_INTENT_BASE_V3_DOMAIN,
         &controls,
         &record.schedule_commitment,
         &exposure,
@@ -340,7 +396,7 @@ fn phlo_intent_rejects_wrong_widths_domains_forged_counts_and_truncations() {
     }
     for cut in 0..sources.len() {
         let bad = raw(
-            PHLO_FUNDING_INTENT_V1_DOMAIN,
+            PHLO_FUNDING_INTENT_BASE_V3_DOMAIN,
             &controls,
             &record.schedule_commitment,
             &exposure,
@@ -350,6 +406,8 @@ fn phlo_intent_rejects_wrong_widths_domains_forged_counts_and_truncations() {
     }
 }
 
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the full-width exposure was u128::MAX
+// and the zero cap was the literal 0.
 #[test]
 fn phlo_intent_preserves_large_cohorts_zero_caps_and_full_width_exposure() {
     for count in [0, 1, 2, 3, 64, 129, 1024, 4096] {
@@ -357,8 +415,8 @@ fn phlo_intent_preserves_large_cohorts_zero_caps_and_full_width_exposure() {
             .map(|index| (index as u64).to_be_bytes())
             .collect();
         let mut record = intent();
-        record.sources = ids.iter().map(|id| policy(id, 0)).collect();
-        record.total_exposure = u128::MAX;
+        record.sources = ids.iter().map(|id| policy(id, U256::ZERO)).collect();
+        record.total_exposure = U256::MAX;
         let bytes = record.encode(limits()).unwrap();
         assert_eq!(
             PhloFundingIntentV1::decode(&bytes, limits()).unwrap(),
@@ -367,12 +425,63 @@ fn phlo_intent_preserves_large_cohorts_zero_caps_and_full_width_exposure() {
     }
 }
 
+// Added by the dev merge of 2026-11-18 (DR-138 item 22): the base record of the old format (the
+// ":v1" domain with a 16-byte exposure) is refused by its domain, a 16-byte exposure under the
+// new domain is refused by its width, and the exposure is read as one 32-byte big-endian word.
+#[test]
+fn phlo_intent_refuses_the_old_base_format_and_reads_a_32_byte_exposure() {
+    let record = intent();
+    let controls = record.controls.encode(limits().controls()).unwrap();
+    let sources = source_bytes(&record.sources);
+    let old_format = raw(
+        b"f1r3node:phlo-funding-intent:v1",
+        &controls,
+        &record.schedule_commitment,
+        &30u128.to_be_bytes(),
+        &sources,
+    );
+    assert_eq!(
+        PhloFundingIntentV1::decode(&old_format, limits()),
+        Err(PhloFundingIntentError::FormatDomain)
+    );
+    let old_width = raw(
+        PHLO_FUNDING_INTENT_BASE_V3_DOMAIN,
+        &controls,
+        &record.schedule_commitment,
+        &30u128.to_be_bytes(),
+        &sources,
+    );
+    assert_eq!(
+        PhloFundingIntentV1::decode(&old_width, limits()),
+        Err(PhloFundingIntentError::FieldWidth)
+    );
+    let mut word = [0u8; 32];
+    for (index, byte) in word.iter_mut().enumerate() {
+        *byte = index as u8 + 1;
+    }
+    let ordered = raw(
+        PHLO_FUNDING_INTENT_BASE_V3_DOMAIN,
+        &controls,
+        &record.schedule_commitment,
+        &word,
+        &sources,
+    );
+    let decoded = PhloFundingIntentV1::decode(&ordered, limits()).unwrap();
+    assert_eq!(decoded.total_exposure, U256::from_be_bytes(word));
+    assert_eq!(decoded.encode(limits()).unwrap(), ordered);
+}
+
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(256))]
     #[test]
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the caps, the exposure and the
+    // ceiling range over the full U256 width (they were `any::<u64>()`, `any::<u128>()` and
+    // `any::<u64>()`), and a changed exposure or cap flips its lowest bit (it was `^= 1`).
     fn phlo_intent_generated_roundtrip_mutation_and_accepted_bytes_are_exact(
-        caps in prop::collection::vec(any::<u64>(), 0..130), exposure in any::<u128>(),
-        schedule in any::<[u8; 32]>(), limit in any::<u64>(), ceiling in any::<u64>(),
+        caps in prop::collection::vec(any::<[u8; 32]>().prop_map(U256::from_be_bytes), 0..130),
+        exposure in any::<[u8; 32]>().prop_map(U256::from_be_bytes),
+        schedule in any::<[u8; 32]>(), limit in any::<u64>(),
+        ceiling in any::<[u8; 32]>().prop_map(U256::from_be_bytes),
         position in any::<usize>(), mask in any::<u8>(),
     ) {
         let ids: Vec<_> = (0..caps.len()).map(|index| (index as u64).to_be_bytes()).collect();
@@ -385,10 +494,11 @@ proptest! {
         let decoded = PhloFundingIntentV1::decode(&bytes, limits()).unwrap();
         prop_assert_eq!(&decoded, &record);
         prop_assert_eq!(decoded.encode(limits()).unwrap(), bytes.clone());
-        let mut changed = record.clone(); changed.total_exposure ^= 1;
+        let mut changed = record.clone(); changed.total_exposure = low_bit_flipped(changed.total_exposure);
         prop_assert_ne!(changed.encode(limits()).unwrap(), bytes.clone());
         for index in 0..record.sources.len() {
-            let mut changed = record.clone(); changed.sources[index] = policy(&ids[index], caps[index] ^ 1);
+            let mut changed = record.clone();
+            changed.sources[index] = policy(&ids[index], low_bit_flipped(caps[index]));
             prop_assert_ne!(changed.encode(limits()).unwrap(), bytes.clone());
         }
         let mut mutated = bytes.clone(); mutated[position % bytes.len()] ^= mask;

@@ -18,9 +18,15 @@ use models::rhoapi::CostSignature;
 use models::rust::cost_deploy_data::DeployData;
 use models::rust::cost_protocol_limits::offered_funded_v6_limits;
 use models::rust::phlo_controls::PhloControlsV1;
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the offer signs the V3 intent, the one
+// intent of the offered path (decision 2), and its amounts are U256 token amounts. It was:
+// use models::rust::phlo_intent::{
+//     PhloConversionCompositionV2, PhloFundingIntentV1, PhloFundingIntentV2,
+//     PhloFundingIntentV2Limits,
+// };
 use models::rust::phlo_intent::{
-    PhloConversionCompositionV2, PhloFundingIntentV1, PhloFundingIntentV2,
-    PhloFundingIntentV2Limits,
+    PhloConversionCompositionV3, PhloFundingIntentV1, PhloFundingIntentV3,
+    PhloFundingIntentV3Limits,
 };
 use models::rust::phlo_schedule::{PhloGenesisPolicy, PhloScheduleError, PhloScheduleV1};
 use models::rust::phlo_source::{PhloSourceLimits, PhloSourcePolicyV1};
@@ -32,6 +38,7 @@ use rholang::rust::interpreter::accounting::native_phlo_rules::{
 };
 use rholang::rust::interpreter::accounting::phlo_execution::{PhloExecutionLimits, PhloResource};
 use rholang::rust::interpreter::accounting::{principal_ground_v61, SignatureChannel};
+use shared::rust::u256::U256;
 
 use crate::rust::errors::CasperError;
 use crate::rust::util::rholang::acceptance::FIXED_FEE_REV;
@@ -58,7 +65,10 @@ pub fn default_resource_schedule(shard: &str) -> PhloScheduleV1<'_> {
             .zip(identities)
             .map(|(dimension, identity)| dimension.resource_class(identity, 1))
             .collect(),
-        actual_price: 0,
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the price is a U256 token
+        // amount. It was:
+        // actual_price: 0,
+        actual_price: U256::ZERO,
         compatibility_rule: native_resource_compatibility_rule(),
     }
 }
@@ -83,7 +93,11 @@ pub fn owner_direct_offer(
     owner: &PrivateKey,
     body: DeployData,
     phlo_limit: u64,
-    phlo_price: u64,
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the price is a U256 token amount. It
+    // was:
+    // phlo_price: u64,
+    // genesis_schedule: &PhloScheduleV1<'_>,
+    phlo_price: U256,
     genesis_schedule: &PhloScheduleV1<'_>,
 ) -> Result<DeployDataProto, CasperError> {
     let limits = offered_funded_v6_limits().envelope.payload;
@@ -101,12 +115,21 @@ pub fn owner_direct_offer(
         .map_err(invalid_offer)?;
     let authority = cost_signature_to_sig(&signature).map_err(invalid_offer)?;
     let location = SignatureChannel::from_sig(&authority).par.encode_to_vec();
-    let ceiling = u128::from(phlo_limit)
-        .checked_mul(u128::from(phlo_price))
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the REV ceiling is the U256 product
+    // of the limit and the price plus the fixed fee, and it overflows only above 2^256-1. The
+    // source caps are U256 token amounts, so the ceiling is every source cap with no conversion. It
+    // was:
+    // let ceiling = u128::from(phlo_limit)
+    //     .checked_mul(u128::from(phlo_price))
+    //     .and_then(|amount| amount.checked_add(FIXED_FEE_REV))
+    //     .ok_or_else(|| invalid_offer("the REV ceiling overflows"))?;
+    // let source_cap = u64::try_from(ceiling)
+    //     .map_err(|_| invalid_offer("the REV ceiling exceeds a source cap"))?;
+    let ceiling = phlo_price
+        .mul_u64(phlo_limit)
         .and_then(|amount| amount.checked_add(FIXED_FEE_REV))
         .ok_or_else(|| invalid_offer("the REV ceiling overflows"))?;
-    let source_cap = u64::try_from(ceiling)
-        .map_err(|_| invalid_offer("the REV ceiling exceeds a source cap"))?;
+    let source_cap = ceiling;
     let mut permissions = Vec::with_capacity(schedule.classes.len());
     for class in 0..schedule.classes.len() {
         permissions.push(
@@ -140,7 +163,10 @@ pub fn owner_direct_offer(
     let schedule_commitment = schedule
         .digest(PhloGenesisPolicy::LIMITS)
         .map_err(invalid_offer)?;
-    let funding = PhloFundingIntentV2 {
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the offer signs the V3 intent
+    // (decision 2). It was:
+    // let funding = PhloFundingIntentV2 {
+    let funding = PhloFundingIntentV3 {
         base: PhloFundingIntentV1 {
             controls: PhloControlsV1 {
                 limit: phlo_limit,
@@ -153,9 +179,14 @@ pub fn owner_direct_offer(
             sources: vec![source],
         },
         grant_uses: Vec::new(),
-        conversion: PhloConversionCompositionV2::NoConversion,
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the V3 conversion composition.
+        // It was:
+        // conversion: PhloConversionCompositionV2::NoConversion,
+        //     }
+        //     .encode(PhloFundingIntentV2Limits {
+        conversion: PhloConversionCompositionV3::NoConversion,
     }
-    .encode(PhloFundingIntentV2Limits {
+    .encode(PhloFundingIntentV3Limits {
         wire: limits.funding.wire,
         base: limits.funding,
         grant_uses: limits.funding.wire.total_bytes / 8,
@@ -167,7 +198,10 @@ pub fn owner_direct_offer(
         body,
         funding,
         i64::try_from(phlo_limit).map_err(|_| invalid_offer("the phlo limit exceeds an i64"))?,
-        i64::try_from(phlo_price).map_err(|_| invalid_offer("the phlo price exceeds an i64"))?,
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the offer signs the U256 price
+        // with no conversion. It was:
+        // i64::try_from(phlo_price).map_err(|_| invalid_offer("the phlo price exceeds an i64"))?,
+        phlo_price,
         limits,
     )
     .map_err(invalid_offer)?;
@@ -208,40 +242,93 @@ mod tests {
         );
     }
 
-    // The REV ceiling of two u64 factors fits a u128, because
-    // (2^64 - 1)^2 + 1 < 2^128, so the reachable refusal is the source cap.
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the REV ceiling is a U256 token
+    // amount and the source caps are U256 token amounts, so the reachable refusal is a ceiling
+    // above 2^256-1: the price 2^256-1 at limit 1, 2^255 at limit 2, or 2^255-1 at limit 3. The
+    // price 2^256-2 at limit 1 gives the ceiling 2^256-1, which is signed (plan section 5.3). The
+    // test was:
+    // // The REV ceiling of two u64 factors fits a u128, because
+    // // (2^64 - 1)^2 + 1 < 2^128, so the reachable refusal is the source cap.
+    // #[test]
+    // fn an_owner_direct_offer_refuses_a_ceiling_above_a_source_cap() {
+    //     let (owner, _) = Secp256k1.new_key_pair();
+    //     let schedule = default_resource_schedule("root");
+    //     for (phlo_limit, phlo_price) in [(u64::MAX, u64::MAX), (u64::MAX, 2)] {
+    //         let error = owner_direct_offer(&owner, body(), phlo_limit, phlo_price, &schedule)
+    //             .expect_err("a ceiling above a source cap is refused");
+    //         assert!(
+    //             error.to_string().contains("exceeds a source cap"),
+    //             "{error}"
+    //         );
+    //     }
+    // }
     #[test]
-    fn an_owner_direct_offer_refuses_a_ceiling_above_a_source_cap() {
+    fn an_owner_direct_offer_refuses_a_ceiling_above_2_pow_256_minus_1() {
         let (owner, _) = Secp256k1.new_key_pair();
         let schedule = default_resource_schedule("root");
-        for (phlo_limit, phlo_price) in [(u64::MAX, u64::MAX), (u64::MAX, 2)] {
+        let half = U256::MAX
+            .div_rem_u64(std::num::NonZeroU64::new(2).expect("2 is nonzero"))
+            .0;
+        let two_to_the_255 = half
+            .checked_add(U256::ONE)
+            .expect("2^255 is a token amount");
+        for (phlo_limit, phlo_price) in [
+            (u64::MAX, U256::MAX),
+            (1, U256::MAX),
+            (2, two_to_the_255),
+            (3, half),
+        ] {
             let error = owner_direct_offer(&owner, body(), phlo_limit, phlo_price, &schedule)
-                .expect_err("a ceiling above a source cap is refused");
+                .expect_err("a ceiling above 2^256-1 is refused");
             assert!(
-                error.to_string().contains("exceeds a source cap"),
+                error.to_string().contains("the REV ceiling overflows"),
                 "{error}"
             );
         }
+        let below = U256::MAX
+            .checked_sub(U256::ONE)
+            .expect("2^256-2 is a token amount");
+        owner_direct_offer(&owner, body(), 1, below, &schedule)
+            .expect("the ceiling 2^256-1 of the price 2^256-2 at limit 1 is signed");
     }
 
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the offer signs the U256 price 2
+    // over the V3 intent, which decodes directly (decision 2). The head of the test was:
+    // #[test]
+    // fn an_owner_direct_offer_signs_its_rev_ceiling_as_every_cap() {
+    //     use models::rust::phlo_intent::PhloFundingIntentVersioned;
+    //
+    //     let (owner, owner_public) = Secp256k1.new_key_pair();
+    //     let schedule = default_resource_schedule("root");
+    //     let limits = offered_funded_v6_limits().envelope;
+    //     let proto = owner_direct_offer(&owner, body(), 1_000, 2, &schedule)
+    //         .expect("an owner-direct offer signs");
+    //     let signed = OfferedFundedDeploy::from_proto(proto, limits.payload)
+    //         .expect("the owner-direct offer decodes");
+    //     assert_eq!(signed.data.phlo_limit(), 1_000);
+    //     assert_eq!(signed.data.phlo_price(), 2);
+    //     assert_eq!(signed.primary().pk.bytes, owner_public.bytes);
+    //     let syntax = limits.payload.funding;
+    //     let intent = PhloFundingIntentVersioned::decode(
+    //         signed.data.funding_intent(),
+    //         PhloFundingIntentV2Limits {
     #[test]
     fn an_owner_direct_offer_signs_its_rev_ceiling_as_every_cap() {
-        use models::rust::phlo_intent::PhloFundingIntentVersioned;
-
         let (owner, owner_public) = Secp256k1.new_key_pair();
         let schedule = default_resource_schedule("root");
         let limits = offered_funded_v6_limits().envelope;
-        let proto = owner_direct_offer(&owner, body(), 1_000, 2, &schedule)
+        let price = U256::from_u64(2);
+        let proto = owner_direct_offer(&owner, body(), 1_000, price, &schedule)
             .expect("an owner-direct offer signs");
         let signed = OfferedFundedDeploy::from_proto(proto, limits.payload)
             .expect("the owner-direct offer decodes");
         assert_eq!(signed.data.phlo_limit(), 1_000);
-        assert_eq!(signed.data.phlo_price(), 2);
+        assert_eq!(signed.data.phlo_price(), price);
         assert_eq!(signed.primary().pk.bytes, owner_public.bytes);
         let syntax = limits.payload.funding;
-        let intent = PhloFundingIntentVersioned::decode(
+        let intent = PhloFundingIntentV3::decode(
             signed.data.funding_intent(),
-            PhloFundingIntentV2Limits {
+            PhloFundingIntentV3Limits {
                 wire: syntax.wire,
                 base: syntax,
                 grant_uses: syntax.wire.total_bytes / 8,
@@ -249,22 +336,41 @@ mod tests {
                 quote_evidence_bytes: syntax.wire.field_bytes,
             },
         )
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the V3 intent needs no version
+        // match, and the ceiling, the price and the caps are U256 token amounts. The tail of the
+        // test was:
+        // .expect("the funding intent decodes");
+        // let PhloFundingIntentVersioned::V2(intent) = intent else {
+        //     panic!("an owner-direct offer signs a V2 funding intent");
+        // };
+        // let ceiling = 1_000 * 2 + FIXED_FEE_REV;
+        // assert_eq!(intent.base.total_exposure, ceiling);
+        // assert_eq!(intent.base.controls.limit, 1_000);
+        // assert_eq!(intent.base.controls.price_ceiling, 2);
+        // assert_eq!(intent.base.controls.required_owner_ceilings, vec![2]);
+        // assert_eq!(intent.base.sources.len(), 1);
+        // let source = &intent.base.sources[0];
+        // assert_eq!(u128::from(source.hold_cap()), ceiling);
+        // assert_eq!(u128::from(source.debit_cap()), ceiling);
+        // assert!(matches!(
+        //     intent.conversion,
+        //     PhloConversionCompositionV2::NoConversion
+        // ));
         .expect("the funding intent decodes");
-        let PhloFundingIntentVersioned::V2(intent) = intent else {
-            panic!("an owner-direct offer signs a V2 funding intent");
-        };
-        let ceiling = 1_000 * 2 + FIXED_FEE_REV;
+        let ceiling = U256::from_u64(1_000 * 2)
+            .checked_add(FIXED_FEE_REV)
+            .expect("the ceiling is a token amount");
         assert_eq!(intent.base.total_exposure, ceiling);
         assert_eq!(intent.base.controls.limit, 1_000);
-        assert_eq!(intent.base.controls.price_ceiling, 2);
-        assert_eq!(intent.base.controls.required_owner_ceilings, vec![2]);
+        assert_eq!(intent.base.controls.price_ceiling, price);
+        assert_eq!(intent.base.controls.required_owner_ceilings, vec![price]);
         assert_eq!(intent.base.sources.len(), 1);
         let source = &intent.base.sources[0];
-        assert_eq!(u128::from(source.hold_cap()), ceiling);
-        assert_eq!(u128::from(source.debit_cap()), ceiling);
+        assert_eq!(source.hold_cap(), ceiling);
+        assert_eq!(source.debit_cap(), ceiling);
         assert!(matches!(
             intent.conversion,
-            PhloConversionCompositionV2::NoConversion
+            PhloConversionCompositionV3::NoConversion
         ));
     }
 }

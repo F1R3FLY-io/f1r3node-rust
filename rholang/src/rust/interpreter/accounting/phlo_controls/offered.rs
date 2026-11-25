@@ -1,3 +1,4 @@
+use shared::rust::u256::U256;
 use thiserror::Error;
 
 use super::{
@@ -8,7 +9,10 @@ use super::{
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PhloOffer {
     pub limit: i64,
-    pub price: i64,
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the offered price is the signed
+    // 256-bit token amount of the offered deploy. The field was:
+    // pub price: i64,
+    pub price: U256,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -37,6 +41,9 @@ impl<'a> CheckedPhloControls<'a> {
 pub enum PhloOfferError {
     #[error("offered phlo limit must be nonnegative")]
     NegativeLimit,
+    // Unchanged by the dev merge of 2026-11-18 (DR-138 item 22): no longer produced, because the
+    // offered price is an unsigned token amount; the variant stays so that the error type keeps
+    // its variants (D15).
     #[error("offered phlo price must be nonnegative")]
     NegativePrice,
     #[error("funding limit differs from the offered phlo limit")]
@@ -53,20 +60,29 @@ fn check_offer_fields(
     schedule: PhloSchedule<'_>,
 ) -> Result<(), PhloOfferError> {
     let limit = u64::try_from(offer.limit).map_err(|_| PhloOfferError::NegativeLimit)?;
-    let price = u64::try_from(offer.price).map_err(|_| PhloOfferError::NegativePrice)?;
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the offered price is already an
+    // unsigned token amount, so it is compared with the schedule price directly. The
+    // conversion and comparison were:
+    // let price = u64::try_from(offer.price).map_err(|_| PhloOfferError::NegativePrice)?;
+    // ...
+    // if price != schedule.actual_price {
     if limit != terms.limit {
         return Err(PhloOfferError::LimitMismatch);
     }
-    if price != schedule.actual_price {
+    if offer.price != schedule.actual_price {
         return Err(PhloOfferError::PriceMismatch);
     }
     Ok(())
 }
 
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the minimum price and the machine
+// maximum are token amounts. The parameters were:
+//     minimum_price: u64,
+//     machine_max: u64,
 pub fn check_offered_phlo_controls<'a>(
     environment: PhloEnvironment<'_>,
-    minimum_price: u64,
-    machine_max: u64,
+    minimum_price: U256,
+    machine_max: U256,
     offer: PhloOffer,
     terms: SignedPhloControls<'a>,
     schedule: PhloSchedule<'a>,

@@ -11,7 +11,10 @@ use models::rust::cost_protocol_limits::offered_funded_v6_limits;
 use models::rust::phlo_grant_creation::{
     PhloGrantCreationLimits, PhloGrantCreationV1, VerifiedGrantCreationV1,
 };
-use models::rust::phlo_intent::{PhloFundingIntentV2Limits, PhloFundingIntentVersioned};
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the signed grant intent is the V3 intent
+// (decision 2). It was:
+// use models::rust::phlo_intent::{PhloFundingIntentV2Limits, PhloFundingIntentVersioned};
+use models::rust::phlo_intent::{PhloFundingIntentV3, PhloFundingIntentV3Limits};
 use models::rust::phlo_wire::{PhloWireDecoder, PhloWireEncoder, PhloWireLimits};
 use models::rust::signed_phlo_deploy::OfferedFundedDeploy;
 use models::rust::utils::{new_freevar_par, new_gsys_auth_token_par};
@@ -24,6 +27,7 @@ use rspace_plus_plus::rspace::hashing::stable_hash_provider;
 use rspace_plus_plus::rspace::internal::Datum;
 use rspace_plus_plus::rspace::trace::event::{Event, IOEvent};
 use rspace_plus_plus::rspace::trace::Log;
+use shared::rust::u256::U256;
 
 use crate::rust::errors::CasperError;
 use crate::rust::rholang::runtime::RuntimeOps;
@@ -34,8 +38,13 @@ const GRANT_CHANNEL_DOMAIN: &[u8] = b"f1r3node:offered-grant:v1";
 const ALLOWANCE_KEY_DOMAIN: &[u8] = b"f1r3node:offered-grant:allowance:v1";
 const NONCE_KEY_DOMAIN: &[u8] = b"f1r3node:offered-grant:nonce:v1";
 const REPLACEMENT_DOMAIN: &[u8] = b"f1r3node:offered-grant:replacement:v1";
-const RECORD_VERSION: u8 = 1;
-const RECORD_BYTES: usize = 269;
+// Changed by the dev merge of 2026-11-18 (DR-138 item 22): the record holds its ceiling, its
+// consumption and its maximum draw in 32-byte fields, so it is version 2 of 317 bytes, and a
+// version-1 record of 269 bytes is refused (C14, D5). It was:
+// const RECORD_VERSION: u8 = 1;
+// const RECORD_BYTES: usize = 269;
+const RECORD_VERSION: u8 = 2;
+const RECORD_BYTES: usize = 317;
 const NONCE_VALUE: &[u8] = &[1];
 const GRANT_ISSUE_CALL_DOMAIN: &[u8] = b"f1r3node:offered-grant-issue-call:v1";
 const GRANT_ISSUE_BODY_REF: i64 = 160;
@@ -124,7 +133,24 @@ pub fn grant_issue_definition(limits: GrantIssueCallLimits) -> Definition {
                         ));
                     }
                     let request = datum(call);
-                    let produced = context
+                    // Changed by the dev merge of 2026-11-18 (DR-138): dev removed the
+                    // space from the process context (a0b9aa6b7), and the reducer owns
+                    // it. The journal produce uses that same space, and it stays a raw
+                    // produce, as before the merge.
+                    // let produced = context
+                    //     .space
+                    //     .produce(grant_issue_journal_channel(), request, false)
+                    //     .await
+                    //     .map_err(|error| InterpreterError::ReduceError(error.to_string()))?;
+                    let reducer = context
+                        .dispatcher
+                        .reducer
+                        .get()
+                        .and_then(|reducer| reducer.upgrade())
+                        .ok_or_else(|| {
+                            InterpreterError::BugFoundError("Reducer not initialized".to_string())
+                        })?;
+                    let produced = reducer
                         .space
                         .produce(grant_issue_journal_channel(), request, false)
                         .await
@@ -269,15 +295,23 @@ pub struct OfferedGrantLimits {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct OfferedGrantRecord {
     pub authority_version: u64,
-    pub cumulative_ceiling: u128,
-    pub consumed: u128,
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the ceiling and the consumption are
+    // U256 token amounts (C14). They were:
+    // pub cumulative_ceiling: u128,
+    // pub consumed: u128,
+    pub cumulative_ceiling: U256,
+    pub consumed: U256,
     pub valid_from: Option<u64>,
     pub valid_until: Option<u64>,
     pub issuer_public_key: [u8; 65],
     pub delegate_public_key: [u8; 65],
     pub custody: [u8; 32],
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the maximum draw is a U256 token
+    // amount. It was:
+    // pub context: [u8; 32],
+    // pub max_draw: u128,
     pub context: [u8; 32],
-    pub max_draw: u128,
+    pub max_draw: U256,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -288,11 +322,18 @@ pub struct OfferedGrantDraw<'a> {
     pub context: [u8; 32],
     pub authority_version: u64,
     pub operation_id: [u8; 32],
-    pub max_draw: u128,
-    pub cumulative_ceiling: u128,
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the draw bounds are U256 token
+    // amounts. They were:
+    // pub max_draw: u128,
+    // pub cumulative_ceiling: u128,
+    pub max_draw: U256,
+    pub cumulative_ceiling: U256,
     pub valid_from: Option<u64>,
     pub valid_until: Option<u64>,
-    pub draw: u128,
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the draw is a U256 token amount. It
+    // was:
+    // pub draw: u128,
+    pub draw: U256,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -338,11 +379,19 @@ struct VerifiedGrantSource {
     record: OfferedGrantRecord,
     grant_id: Vec<u8>,
     operation_id: [u8; 32],
-    max_draw: u128,
-    cumulative_ceiling: u128,
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the signed draw bounds and the
+    // source debit cap are U256 token amounts, as the V3 intent and the source policy carry them.
+    // They were:
+    // max_draw: u128,
+    // cumulative_ceiling: u128,
+    // valid_from: Option<u64>,
+    // valid_until: Option<u64>,
+    // source_debit_cap: u64,
+    max_draw: U256,
+    cumulative_ceiling: U256,
     valid_from: Option<u64>,
     valid_until: Option<u64>,
-    source_debit_cap: u64,
+    source_debit_cap: U256,
 }
 
 #[derive(Debug)]
@@ -364,16 +413,30 @@ impl VerifiedOfferedGrantSources {
     /// snapshot root, which is the signed cumulative ceiling of the use minus
     /// the amount that the rooted record has consumed. Settlement checks the
     /// same bound for each draw (`prepare_measured_draws`).
-    pub(crate) fn grant_ceilings(&self) -> Vec<(Vec<u8>, [u8; 32], u128)> {
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the remaining ceiling is the U256
+    // monus of the signed ceiling and the consumption (R2). It was:
+    // pub(crate) fn grant_ceilings(&self) -> Vec<(Vec<u8>, [u8; 32], u128)> {
+    //     self.sources
+    //         .values()
+    //         .map(|source| {
+    //             (
+    //                 source.grant_id.clone(),
+    //                 source.record.custody,
+    //                 source
+    //                     .cumulative_ceiling
+    //                     .saturating_sub(source.record.consumed),
+    //             )
+    //         })
+    //         .collect()
+    // }
+    pub(crate) fn grant_ceilings(&self) -> Vec<(Vec<u8>, [u8; 32], U256)> {
         self.sources
             .values()
             .map(|source| {
                 (
                     source.grant_id.clone(),
                     source.record.custody,
-                    source
-                        .cumulative_ceiling
-                        .saturating_sub(source.record.consumed),
+                    source.cumulative_ceiling.monus(source.record.consumed),
                 )
             })
             .collect()
@@ -396,7 +459,10 @@ fn invalid(reason: &str) -> CasperError {
 
 fn signed_grant_intent<'a>(
     offer: &'a Cosigned<OfferedFundedDeploy>,
-) -> Result<models::rust::phlo_intent::PhloFundingIntentV2<'a>, CasperError> {
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the signed grant intent is the V3
+    // intent. The head was:
+    // ) -> Result<models::rust::phlo_intent::PhloFundingIntentV2<'a>, CasperError> {
+) -> Result<PhloFundingIntentV3<'a>, CasperError> {
     let protocol = offered_funded_v6_limits();
     let bytes = offer.data.funding_intent();
     if bytes.len() > protocol.envelope.payload.funding.wire.total_bytes {
@@ -406,19 +472,31 @@ fn signed_grant_intent<'a>(
         .validate_envelope()
         .map_err(|error| invalid(&format!("invalid offered signature: {error}")))?;
     let base = protocol.envelope.payload.funding;
-    let limits = PhloFundingIntentV2Limits {
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the grant intent decodes as the V3
+    // intent (decision 2), so a V1 or V2 record fails its decode instead of the version check. It
+    // was:
+    // let limits = PhloFundingIntentV2Limits {
+    //     wire: base.wire,
+    //     base,
+    //     grant_uses: base.wire.total_bytes / 8,
+    //     grant_id_bytes: base.wire.field_bytes,
+    //     quote_evidence_bytes: base.wire.field_bytes,
+    // };
+    // match PhloFundingIntentVersioned::decode(bytes, limits)
+    //     .map_err(|error| invalid(&format!("invalid signed grant intent: {error}")))?
+    // {
+    //     PhloFundingIntentVersioned::V2(intent) => Ok(intent),
+    //     PhloFundingIntentVersioned::V1(_) => Err(invalid("signed grant use requires V2 intent")),
+    // }
+    let limits = PhloFundingIntentV3Limits {
         wire: base.wire,
         base,
         grant_uses: base.wire.total_bytes / 8,
         grant_id_bytes: base.wire.field_bytes,
         quote_evidence_bytes: base.wire.field_bytes,
     };
-    match PhloFundingIntentVersioned::decode(bytes, limits)
-        .map_err(|error| invalid(&format!("invalid signed grant intent: {error}")))?
-    {
-        PhloFundingIntentVersioned::V2(intent) => Ok(intent),
-        PhloFundingIntentVersioned::V1(_) => Err(invalid("signed grant use requires V2 intent")),
-    }
+    PhloFundingIntentV3::decode(bytes, limits)
+        .map_err(|error| invalid(&format!("invalid signed grant intent: {error}")))
 }
 
 fn check_id(id: &[u8], limits: OfferedGrantLimits) -> Result<(), CasperError> {
@@ -483,8 +561,12 @@ fn datum(bytes: &[u8]) -> ListParWithRandom {
 }
 
 fn check_record(record: OfferedGrantRecord) -> Result<(), CasperError> {
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): a zero maximum draw is the U256
+    // zero. It was:
+    // if record.consumed > record.cumulative_ceiling
+    //     || record.max_draw == 0
     if record.consumed > record.cumulative_ceiling
-        || record.max_draw == 0
+        || record.max_draw.is_zero()
         || record.max_draw > record.cumulative_ceiling
         || crypto::rust::public_key::PublicKey::validate_secp256k1_bytes(&record.issuer_public_key)
             .is_err()
@@ -538,7 +620,10 @@ impl OfferedGrantRecord {
         let record = Self {
             authority_version: creation.authority_version(),
             cumulative_ceiling: creation.cumulative_ceiling(),
-            consumed: 0,
+            // Changed by the dev merge of 2026-11-18 (DR-138 item 22): a new record has consumed
+            // the U256 zero. It was:
+            // consumed: 0,
+            consumed: U256::ZERO,
             valid_from: creation.valid_from(),
             valid_until: creation.valid_until(),
             issuer_public_key: creation
@@ -565,16 +650,28 @@ impl OfferedGrantRecord {
         check_record(self)?;
         let mut bytes = [0; RECORD_BYTES];
         bytes[0] = RECORD_VERSION;
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the ceiling, the consumption and
+        // the maximum draw take 32-byte fields, so the later fields move (C14). It was:
+        // bytes[1..9].copy_from_slice(&self.authority_version.to_be_bytes());
+        // bytes[9..25].copy_from_slice(&self.cumulative_ceiling.to_be_bytes());
+        // bytes[25..41].copy_from_slice(&self.consumed.to_be_bytes());
+        // bytes[41..50].copy_from_slice(&endpoint(self.valid_from));
+        // bytes[50..59].copy_from_slice(&endpoint(self.valid_until));
+        // bytes[59..124].copy_from_slice(&self.issuer_public_key);
+        // bytes[124..189].copy_from_slice(&self.delegate_public_key);
+        // bytes[189..221].copy_from_slice(&self.custody);
+        // bytes[221..253].copy_from_slice(&self.context);
+        // bytes[253..269].copy_from_slice(&self.max_draw.to_be_bytes());
         bytes[1..9].copy_from_slice(&self.authority_version.to_be_bytes());
-        bytes[9..25].copy_from_slice(&self.cumulative_ceiling.to_be_bytes());
-        bytes[25..41].copy_from_slice(&self.consumed.to_be_bytes());
-        bytes[41..50].copy_from_slice(&endpoint(self.valid_from));
-        bytes[50..59].copy_from_slice(&endpoint(self.valid_until));
-        bytes[59..124].copy_from_slice(&self.issuer_public_key);
-        bytes[124..189].copy_from_slice(&self.delegate_public_key);
-        bytes[189..221].copy_from_slice(&self.custody);
-        bytes[221..253].copy_from_slice(&self.context);
-        bytes[253..269].copy_from_slice(&self.max_draw.to_be_bytes());
+        bytes[9..41].copy_from_slice(&self.cumulative_ceiling.to_be_bytes());
+        bytes[41..73].copy_from_slice(&self.consumed.to_be_bytes());
+        bytes[73..82].copy_from_slice(&endpoint(self.valid_from));
+        bytes[82..91].copy_from_slice(&endpoint(self.valid_until));
+        bytes[91..156].copy_from_slice(&self.issuer_public_key);
+        bytes[156..221].copy_from_slice(&self.delegate_public_key);
+        bytes[221..253].copy_from_slice(&self.custody);
+        bytes[253..285].copy_from_slice(&self.context);
+        bytes[285..317].copy_from_slice(&self.max_draw.to_be_bytes());
         Ok(bytes)
     }
 
@@ -582,17 +679,55 @@ impl OfferedGrantRecord {
         if bytes.len() != RECORD_BYTES || bytes[0] != RECORD_VERSION {
             return Err(invalid("invalid allowance record encoding"));
         }
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the ceiling, the consumption and
+        // the maximum draw are read from 32-byte fields, and the later fields move (C14). It was:
+        // let record = Self {
+        //     authority_version: u64::from_be_bytes(bytes[1..9].try_into().unwrap()),
+        //     cumulative_ceiling: u128::from_be_bytes(bytes[9..25].try_into().unwrap()),
+        //     consumed: u128::from_be_bytes(bytes[25..41].try_into().unwrap()),
+        //     valid_from: decode_endpoint(&bytes[41..50])?,
+        //     valid_until: decode_endpoint(&bytes[50..59])?,
+        //     issuer_public_key: bytes[59..124].try_into().unwrap(),
+        //     delegate_public_key: bytes[124..189].try_into().unwrap(),
+        //     custody: bytes[189..221].try_into().unwrap(),
+        //     context: bytes[221..253].try_into().unwrap(),
+        //     max_draw: u128::from_be_bytes(bytes[253..269].try_into().unwrap()),
+        // };
         let record = Self {
-            authority_version: u64::from_be_bytes(bytes[1..9].try_into().unwrap()),
-            cumulative_ceiling: u128::from_be_bytes(bytes[9..25].try_into().unwrap()),
-            consumed: u128::from_be_bytes(bytes[25..41].try_into().unwrap()),
-            valid_from: decode_endpoint(&bytes[41..50])?,
-            valid_until: decode_endpoint(&bytes[50..59])?,
-            issuer_public_key: bytes[59..124].try_into().unwrap(),
-            delegate_public_key: bytes[124..189].try_into().unwrap(),
-            custody: bytes[189..221].try_into().unwrap(),
-            context: bytes[221..253].try_into().unwrap(),
-            max_draw: u128::from_be_bytes(bytes[253..269].try_into().unwrap()),
+            authority_version: u64::from_be_bytes(
+                bytes[1..9]
+                    .try_into()
+                    .expect("an 8-byte field of a checked record"),
+            ),
+            cumulative_ceiling: U256::from_be_bytes(
+                bytes[9..41]
+                    .try_into()
+                    .expect("a 32-byte field of a checked record"),
+            ),
+            consumed: U256::from_be_bytes(
+                bytes[41..73]
+                    .try_into()
+                    .expect("a 32-byte field of a checked record"),
+            ),
+            valid_from: decode_endpoint(&bytes[73..82])?,
+            valid_until: decode_endpoint(&bytes[82..91])?,
+            issuer_public_key: bytes[91..156]
+                .try_into()
+                .expect("a 65-byte field of a checked record"),
+            delegate_public_key: bytes[156..221]
+                .try_into()
+                .expect("a 65-byte field of a checked record"),
+            custody: bytes[221..253]
+                .try_into()
+                .expect("a 32-byte field of a checked record"),
+            context: bytes[253..285]
+                .try_into()
+                .expect("a 32-byte field of a checked record"),
+            max_draw: U256::from_be_bytes(
+                bytes[285..317]
+                    .try_into()
+                    .expect("a 32-byte field of a checked record"),
+            ),
         };
         check_record(record)?;
         Ok(record)
@@ -691,11 +826,18 @@ impl OfferedGrantSnapshot {
                 .value(allowance)?
                 .ok_or_else(|| invalid("grant allowance is absent"))?;
             let record = OfferedGrantRecord::decode(encoded)?;
+            // Changed by the dev merge of 2026-11-18 (DR-138 item 22): a zero signed maximum draw
+            // is the U256 zero. It was:
+            // if record.delegate_public_key.as_slice() != delegate
+            //     || record.custody.as_slice() != source.custody()
+            //     || record.context != context
+            //     || record.authority_version != use_record.authority_version
+            //     || use_record.max_draw == 0
             if record.delegate_public_key.as_slice() != delegate
                 || record.custody.as_slice() != source.custody()
                 || record.context != context
                 || record.authority_version != use_record.authority_version
-                || use_record.max_draw == 0
+                || use_record.max_draw.is_zero()
                 || use_record.max_draw > record.max_draw
                 || use_record.cumulative_ceiling > record.cumulative_ceiling
                 || use_record.max_draw > use_record.cumulative_ceiling
@@ -754,7 +896,10 @@ impl OfferedGrantSnapshot {
         &self,
         verified: &VerifiedOfferedGrantSources,
         authenticated_time: u64,
-        measured_debits: &[(u32, u128)],
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the measured debits are U256
+        // token amounts. It was:
+        // measured_debits: &[(u32, u128)],
+        measured_debits: &[(u32, U256)],
         limits: OfferedGrantLimits,
     ) -> Result<PreparedOfferedGrants, CasperError> {
         if verified.root != self.root || measured_debits.len() > verified.sources.len() {
@@ -770,10 +915,18 @@ impl OfferedGrantSnapshot {
                 .sources
                 .get(&index)
                 .ok_or_else(|| invalid("measured grant source is absent"))?;
-            if debit > u128::from(source.source_debit_cap) {
+            // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the debit and the source
+            // debit cap are U256 token amounts, compared with no widening. It was:
+            // if debit > u128::from(source.source_debit_cap) {
+            //     return Err(invalid("measured draw exceeds signed source debit cap"));
+            // }
+            // if debit == 0 {
+            //     continue;
+            // }
+            if debit > source.source_debit_cap {
                 return Err(invalid("measured draw exceeds signed source debit cap"));
             }
-            if debit == 0 {
+            if debit.is_zero() {
                 continue;
             }
             draws.push(OfferedGrantDraw {
@@ -907,8 +1060,12 @@ impl OfferedGrantSnapshot {
             {
                 return Err(invalid("grant delegate, custody, or context differs"));
             }
-            if draw.draw == 0
-                || draw.max_draw == 0
+            // Changed by the dev merge of 2026-11-18 (DR-138 item 22): a zero draw and a zero
+            // maximum draw are the U256 zero. It was:
+            // if draw.draw == 0
+            //     || draw.max_draw == 0
+            if draw.draw.is_zero()
+                || draw.max_draw.is_zero()
                 || draw.draw > draw.max_draw
                 || draw.max_draw > record.max_draw
                 || draw.max_draw > draw.cumulative_ceiling
@@ -1381,6 +1538,8 @@ mod tests {
         }
     }
 
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the draw bounds are U256
+    // token amounts of the same literals.
     fn signed_creation() -> Cosigned<PhloGrantCreationV1> {
         let issuer = key(1);
         let principal = rholang::rust::interpreter::accounting::principal_ground_v61(&issuer);
@@ -1398,8 +1557,8 @@ mod tests {
                 shard: b"shard",
                 schedule_commitment: [4; 32],
                 authority_version: 7,
-                max_draw: 10,
-                cumulative_ceiling: 100,
+                max_draw: U256::from_u64(10),
+                cumulative_ceiling: U256::from_u64(100),
                 valid_from: Some(10),
                 valid_until: Some(20),
                 operation_id: [5; 32],
@@ -1450,21 +1609,25 @@ mod tests {
         .is_err());
     }
 
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the ceiling, the consumption
+    // and the maximum draw are U256 token amounts of the same literals.
     fn record() -> OfferedGrantRecord {
         OfferedGrantRecord {
             authority_version: 7,
-            cumulative_ceiling: 100,
-            consumed: 12,
+            cumulative_ceiling: U256::from_u64(100),
+            consumed: U256::from_u64(12),
             valid_from: Some(10),
             valid_until: Some(20),
             issuer_public_key: key(1),
             delegate_public_key: key(2),
             custody: [3; 32],
             context: [4; 32],
-            max_draw: 10,
+            max_draw: U256::from_u64(10),
         }
     }
 
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the draw bounds and the draw
+    // are U256 token amounts of the same literals.
     fn draw<'a>(grant_id: &'a [u8], operation_id: [u8; 32]) -> OfferedGrantDraw<'a> {
         OfferedGrantDraw {
             grant_id,
@@ -1473,11 +1636,11 @@ mod tests {
             context: [4; 32],
             authority_version: 7,
             operation_id,
-            max_draw: 9,
-            cumulative_ceiling: 100,
+            max_draw: U256::from_u64(9),
+            cumulative_ceiling: U256::from_u64(100),
             valid_from: Some(10),
             valid_until: Some(20),
-            draw: 9,
+            draw: U256::from_u64(9),
         }
     }
 
@@ -1684,21 +1847,53 @@ mod tests {
         assert!(!runtime.runtime.take_event_log().await.is_empty());
     }
 
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the version byte 2 is the current
+    // version, so the malformed version is 1, the retired one (D5); the endpoint tag and the
+    // consumption move with the 32-byte fields; a record of the old length 269 is refused; and a
+    // record with amounts beyond u128 round-trips. The test was:
+    // #[test]
+    // fn allowance_record_has_one_canonical_bounded_encoding() {
+    //     let encoded = record().encode().unwrap();
+    //     assert_eq!(OfferedGrantRecord::decode(&encoded).unwrap(), record());
+    //     let mut malformed = encoded;
+    //     malformed[0] = 2;
+    //     assert!(OfferedGrantRecord::decode(&malformed).is_err());
+    //     malformed = encoded;
+    //     malformed[41] = 0;
+    //     assert!(OfferedGrantRecord::decode(&malformed).is_err());
+    //     malformed = encoded;
+    //     malformed[25..41].copy_from_slice(&101u128.to_be_bytes());
+    //     assert!(OfferedGrantRecord::decode(&malformed).is_err());
+    // }
     #[test]
     fn allowance_record_has_one_canonical_bounded_encoding() {
         let encoded = record().encode().unwrap();
         assert_eq!(OfferedGrantRecord::decode(&encoded).unwrap(), record());
         let mut malformed = encoded;
-        malformed[0] = 2;
+        malformed[0] = 1;
         assert!(OfferedGrantRecord::decode(&malformed).is_err());
         malformed = encoded;
-        malformed[41] = 0;
+        malformed[73] = 0;
         assert!(OfferedGrantRecord::decode(&malformed).is_err());
         malformed = encoded;
-        malformed[25..41].copy_from_slice(&101u128.to_be_bytes());
+        malformed[41..73].copy_from_slice(&U256::from_u64(101).to_be_bytes());
         assert!(OfferedGrantRecord::decode(&malformed).is_err());
+        assert!(OfferedGrantRecord::decode(&encoded[..269]).is_err());
+        let wide = OfferedGrantRecord {
+            cumulative_ceiling: U256::MAX,
+            consumed: U256::from_u128(1 << 100),
+            max_draw: U256::MAX,
+            ..record()
+        };
+        let encoded = wide.encode().expect("a record with U256 amounts encodes");
+        assert_eq!(
+            OfferedGrantRecord::decode(&encoded).expect("a record with U256 amounts decodes"),
+            wide
+        );
     }
 
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the draws, the ceiling and the
+    // consumption are U256 token amounts of the same literals.
     #[tokio::test]
     async fn rooted_grant_draw_enforces_version_time_draw_ceiling_and_once_only_nonce() {
         let (manager, mut runtime, root) = seeded().await;
@@ -1719,12 +1914,12 @@ mod tests {
             .prepare_draws(root, 15, &[stale_version], LIMITS)
             .is_err());
         let mut excessive = use_one;
-        excessive.draw = 10;
+        excessive.draw = U256::from_u64(10);
         assert!(snapshot
             .prepare_draws(root, 15, &[excessive], LIMITS)
             .is_err());
         let mut ceiling = use_one;
-        ceiling.cumulative_ceiling = 20;
+        ceiling.cumulative_ceiling = U256::from_u64(20);
         assert!(snapshot
             .prepare_draws(root, 15, &[ceiling], LIMITS)
             .is_err());
@@ -1749,7 +1944,7 @@ mod tests {
             OfferedGrantRecord::decode(allowance.replacement())
                 .unwrap()
                 .consumed,
-            21
+            U256::from_u64(21)
         );
         runtime
             .apply_offered_grant_transitions(&prepared, root, LIMITS)

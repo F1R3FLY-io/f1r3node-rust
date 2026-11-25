@@ -1,3 +1,6 @@
+// Added by the dev merge of 2026-11-18 (DR-138 item 22): dev's token amount.
+use shared::rust::u256::U256;
+
 use super::funding_feasibility::filled_vec;
 use super::{
     check_funding_assignment, solve_funding_feasibility, FundingAssignmentError,
@@ -6,16 +9,23 @@ use super::{
 
 #[derive(Clone, Copy, Debug)]
 pub struct FundingBoxProblem<'a> {
-    pub lower: &'a [u64],
-    pub upper: &'a [u64],
-    pub obligations: &'a [u64],
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the bounds and the obligations are
+    // U256 token amounts (D1).
+    // pub lower: &'a [u64],
+    // pub upper: &'a [u64],
+    // pub obligations: &'a [u64],
+    pub lower: &'a [U256],
+    pub upper: &'a [U256],
+    pub obligations: &'a [U256],
     pub eligible: &'a [Vec<bool>],
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum FundingBoxFeasibility {
     Feasible {
-        assignment: Vec<Vec<u64>>,
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the assignment cells are U256
+        // token amounts (D1). It was: `assignment: Vec<Vec<u64>>,`
+        assignment: Vec<Vec<U256>>,
         totals: FundingAssignmentTotals,
     },
     UpperDeficit {
@@ -50,14 +60,19 @@ impl FundingBoxProblem<'_> {
         }
         self.obligations
             .iter()
-            .try_fold(0_u64, |total, amount| total.checked_add(*amount))
+            // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the obligations are U256
+            // token amounts (D1). Overflow now fires above U256::MAX. It was: `.try_fold(0_u64,
+            // |total, amount| total.checked_add(*amount))`
+            .try_fold(U256::ZERO, |total, amount| total.checked_add(*amount))
             .ok_or(FundingAssignmentError::Overflow)?;
         Ok(())
     }
 
     fn verify_assignment(
         self,
-        assignment: &[Vec<u64>],
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the assignment cells are U256
+        // token amounts (D1). It was: `assignment: &[Vec<u64>],`
+        assignment: &[Vec<U256>],
         limits: FundingSearchLimits,
     ) -> Result<FundingAssignmentTotals, FundingSearchError> {
         check_funding_assignment(
@@ -81,16 +96,31 @@ pub fn check_lower_funding_cut(
     if selected.len() != problem.upper.len() {
         return Err(FundingAssignmentError::InvalidDimensions.into());
     }
-    let requested = problem
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the requested and the available
+    // amounts are U256 token amounts (D1). The requested sum is exact: None means that it exceeds
+    // U256::MAX, which exceeds the available amount, because `validate` bounds the obligations by
+    // U256::MAX. The available sum is a part of those obligations, so its Overflow error stays
+    // unreachable.
+    // let requested = problem
+    //     .lower
+    //     .iter()
+    //     .zip(selected)
+    //     .filter(|(_, chosen)| **chosen)
+    //     .try_fold(0_u128, |sum, (amount, _)| {
+    //         sum.checked_add(u128::from(*amount))
+    //     })
+    //     .ok_or(FundingSearchError::Overflow)?;
+    // let mut available = 0_u128;
+    let Some(requested) = problem
         .lower
         .iter()
         .zip(selected)
         .filter(|(_, chosen)| **chosen)
-        .try_fold(0_u128, |sum, (amount, _)| {
-            sum.checked_add(u128::from(*amount))
-        })
-        .ok_or(FundingSearchError::Overflow)?;
-    let mut available = 0_u128;
+        .try_fold(U256::ZERO, |sum, (amount, _)| sum.checked_add(*amount))
+    else {
+        return Ok(true);
+    };
+    let mut available = U256::ZERO;
     for (j, amount) in problem.obligations.iter().enumerate() {
         if problem
             .eligible
@@ -99,7 +129,9 @@ pub fn check_lower_funding_cut(
             .any(|(row, chosen)| *chosen && row[j])
         {
             available = available
-                .checked_add(u128::from(*amount))
+                // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the obligation is a U256
+                // token amount (D1). It was: `.checked_add(u128::from(*amount))`
+                .checked_add(*amount)
                 .ok_or(FundingSearchError::Overflow)?;
         }
     }
@@ -125,7 +157,9 @@ pub fn solve_box_funding_feasibility(
 
 fn rebalance(
     problem: FundingBoxProblem<'_>,
-    mut assignment: Vec<Vec<u64>>,
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the assignment cells are U256 token
+    // amounts (D1). It was: `mut assignment: Vec<Vec<u64>>,`
+    mut assignment: Vec<Vec<U256>>,
     mut totals: FundingAssignmentTotals,
     limits: FundingSearchLimits,
 ) -> Result<FundingBoxFeasibility, FundingSearchError> {
@@ -165,7 +199,10 @@ fn rebalance(
                 } else {
                     let j = node - sources;
                     for (i, row) in assignment.iter().enumerate() {
-                        if row[j] > 0 && parents[i] == ABSENT {
+                        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the assignment
+                        // cell is a U256 token amount (D1). It was: `if row[j] > 0 && parents[i] ==
+                        // ABSENT {`
+                        if !row[j].is_zero() && parents[i] == ABSENT {
                             parents[i] = node;
                             queue.push(i);
                         }
@@ -184,8 +221,19 @@ fn rebalance(
                     selected_sources: selected,
                 });
             };
-            let mut amount = (problem.lower[receiver] - totals.source_debits()[receiver])
-                .min(totals.source_debits()[donor] - problem.lower[donor]);
+            // Changed by the dev merge of 2026-11-18 (DR-138 item 22): checked U256 differences
+            // (D1). Their guards (the receiver is below its lower bound, and the donor is above its
+            // lower bound) make the checks unreachable.
+            // let mut amount = (problem.lower[receiver] - totals.source_debits()[receiver])
+            //     .min(totals.source_debits()[donor] - problem.lower[donor]);
+            let mut amount = problem.lower[receiver]
+                .checked_sub(totals.source_debits()[receiver])
+                .ok_or(FundingSearchError::InvalidResult)?
+                .min(
+                    totals.source_debits()[donor]
+                        .checked_sub(problem.lower[donor])
+                        .ok_or(FundingSearchError::InvalidResult)?,
+                );
             path.clear();
             let mut node = donor;
             while node != receiver {
@@ -203,7 +251,9 @@ fn rebalance(
                 path.push((prior, j, node));
                 node = prior;
             }
-            if amount == 0 {
+            // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the amount is a U256 token
+            // amount (D1). It was: `if amount == 0 {`
+            if amount.is_zero() {
                 return Err(FundingSearchError::InvalidResult);
             }
             #[cfg(test)]

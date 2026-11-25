@@ -20,7 +20,10 @@ const SCHEDULES: [PhloSchedule<'static>; 1] = [PhloSchedule {
     commitment: [1; 32],
     environment: ENVIRONMENT,
     weights: &[1, 2, 3, 4],
-    actual_price: 2,
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the schedule price is a U256 token
+    // amount.
+    // actual_price: 2,
+    actual_price: U256::from_u64(2),
 }];
 const LIMITS: PhloExecutionLimits = PhloExecutionLimits {
     resource_entries: 8192,
@@ -37,12 +40,20 @@ fn configured<'a>(
 ) -> CheckedPhloControls<'a> {
     check_phlo_controls(
         ENVIRONMENT,
-        0,
-        u64::MAX,
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the minimum price and the
+        // machine maximum are U256 token amounts, and the machine maximum is the U256 maximum, as
+        // the u64 maximum was the maximum of the old type.
+        // 0,
+        // u64::MAX,
+        U256::ZERO,
+        U256::MAX,
         SignedPhloControls {
             limit,
             price_ceiling: schedules[0].actual_price,
-            required_owner_ceilings: &[u64::MAX],
+            // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the owner ceiling is the
+            // U256 maximum (it was the u64 maximum).
+            // required_owner_ceilings: &[u64::MAX],
+            required_owner_ceilings: &[U256::MAX],
             permitted_schedules: schedules,
         },
         schedules[0],
@@ -88,7 +99,13 @@ fn partial_prepaid_funding_preserves_usage_and_charges_only_new_acquisition() {
     assert_eq!(checked.usage(), 5);
     assert_eq!(checked.prepaid_usage(), 2);
     assert_eq!(checked.fresh_usage(), 3);
-    assert_eq!(checked.retained_charge(PhloOutcome::Accepted(&[])), 7);
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): token amounts are U256 (D1), so the
+    // literal amounts widen. It was:
+    // `assert_eq!(checked.retained_charge(PhloOutcome::Accepted(&[])), 7);`
+    assert_eq!(
+        checked.retained_charge(PhloOutcome::Accepted(&[])),
+        Ok(U256::from_u64(7))
+    );
     assert_eq!(checked.controls().resource_bound(), 10);
 }
 
@@ -104,7 +121,13 @@ fn fully_prepaid_use_still_obeys_the_execution_limit() {
     let accepted = check_phlo_execution(controls(11), evidence, LIMITS).unwrap();
     assert_eq!(accepted.prepaid_usage(), 11);
     assert_eq!(accepted.fresh_usage(), 0);
-    assert_eq!(accepted.retained_charge(PhloOutcome::Accepted(&[])), 1);
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): token amounts are U256 (D1), so the
+    // literal amounts widen. It was:
+    // `assert_eq!(accepted.retained_charge(PhloOutcome::Accepted(&[])), 1);`
+    assert_eq!(
+        accepted.retained_charge(PhloOutcome::Accepted(&[])),
+        Ok(U256::ONE)
+    );
 }
 
 #[test]
@@ -248,7 +271,13 @@ fn zero_weights_do_not_bypass_typed_discharge() {
     let valid =
         check_phlo_execution(terms, witness(&[], &required, &[], &[], &required), LIMITS).unwrap();
     assert_eq!(valid.usage(), 0);
-    assert_eq!(valid.retained_charge(PhloOutcome::Accepted(&[])), 1);
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): token amounts are U256 (D1), so the
+    // literal amounts widen. It was: `assert_eq!(valid.retained_charge(PhloOutcome::Accepted(&[])),
+    // 1);`
+    assert_eq!(
+        valid.retained_charge(PhloOutcome::Accepted(&[])),
+        Ok(U256::ONE)
+    );
 }
 
 #[test]
@@ -259,7 +288,10 @@ fn valuation_checks_products_totals_and_resource_bounds_before_settlement() {
     let repeated = [resource(&a); 2];
     let schedules = [PhloSchedule {
         weights: &[u64::MAX],
-        actual_price: 0,
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the schedule price is a U256
+        // token amount.
+        // actual_price: 0,
+        actual_price: U256::ZERO,
         ..SCHEDULES[0]
     }];
     let terms = configured(&schedules, u64::MAX, u64::MAX);
@@ -272,7 +304,13 @@ fn valuation_checks_products_totals_and_resource_bounds_before_settlement() {
     let one = [resource(&a)];
     let maximum = check_phlo_execution(terms, witness(&[], &one, &[], &[], &one), LIMITS).unwrap();
     assert_eq!(maximum.usage(), u64::MAX);
-    assert_eq!(maximum.retained_charge(PhloOutcome::Accepted(&[])), 1);
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): token amounts are U256 (D1), so the
+    // literal amounts widen. It was:
+    // `assert_eq!(maximum.retained_charge(PhloOutcome::Accepted(&[])), 1);`
+    assert_eq!(
+        maximum.retained_charge(PhloOutcome::Accepted(&[])),
+        Ok(U256::ONE)
+    );
     let tighter = configured(&SCHEDULES, 10, 0);
     assert_eq!(
         check_phlo_execution(tighter, witness(&[], &one, &[], &[], &one), LIMITS),
@@ -368,10 +406,18 @@ fn mixed_failure_lists_cancel_all_candidate_charges() {
         LIMITS,
     )
     .unwrap();
-    assert_eq!(checked.retained_charge(PhloOutcome::AdmissionRejected), 0);
+    // Changed by the dev merge of 2026-11-18 (DR-138 item 22): token amounts are U256 (D1), so the
+    // literal amounts widen. It was:
+    // `assert_eq!(checked.retained_charge(PhloOutcome::AdmissionRejected), 0);`
+    assert_eq!(
+        checked.retained_charge(PhloOutcome::AdmissionRejected),
+        Ok(U256::ZERO)
+    );
     assert_eq!(
         checked.retained_charge(PhloOutcome::Accepted(&[PhloFailure::User])),
-        3
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): token amounts are U256 (D1), so
+        // the literal amounts widen. It was: `3`
+        Ok(U256::from_u64(3))
     );
     for bad in [
         PhloFailure::Platform,
@@ -381,7 +427,13 @@ fn mixed_failure_lists_cancel_all_candidate_charges() {
         for position in 0..8 {
             let mut failures = vec![PhloFailure::User; 8];
             failures[position] = bad;
-            assert_eq!(checked.retained_charge(PhloOutcome::Accepted(&failures)), 0);
+            // Changed by the dev merge of 2026-11-18 (DR-138 item 22): token amounts are U256 (D1),
+            // so the literal amounts widen. It was:
+            // `assert_eq!(checked.retained_charge(PhloOutcome::Accepted(&failures)), 0);`
+            assert_eq!(
+                checked.retained_charge(PhloOutcome::Accepted(&failures)),
+                Ok(U256::ZERO)
+            );
         }
     }
 }
@@ -492,7 +544,14 @@ proptest! {
         prop_assert_eq!(checked.prepaid_usage(), expected_prepaid);
         prop_assert_eq!(checked.fresh_usage(), expected_fresh);
         prop_assert_eq!(checked.usage(), checked.prepaid_usage() + checked.fresh_usage());
-        prop_assert_eq!(checked.retained_charge(PhloOutcome::Accepted(&[])), 2 * expected_fresh + 1);
+        // Changed by the dev merge of 2026-11-18 (DR-138 item 22): the retained charge is a checked
+        // U256 token amount (Ok): the price 2 times the fresh usage plus the fee 1, without
+        // overflow (it was the u64 `2 * expected_fresh + 1`).
+        // prop_assert_eq!(checked.retained_charge(PhloOutcome::Accepted(&[])), 2 * expected_fresh + 1);
+        prop_assert_eq!(
+            checked.retained_charge(PhloOutcome::Accepted(&[])),
+            Ok(U256::from_u64(2).mul_u64(expected_fresh).and_then(|charge| charge.checked_add(U256::ONE)).expect("the charge of a test case is a token amount"))
+        );
         let expected_charge = checked.retained_charge(PhloOutcome::Accepted(&[]));
         available.reverse(); required.reverse(); used.reverse(); unused.reverse(); fresh.reverse();
         let reordered = check_phlo_execution(controls(10_000), witness(&available, &required, &used, &unused, &fresh), LIMITS).unwrap();
