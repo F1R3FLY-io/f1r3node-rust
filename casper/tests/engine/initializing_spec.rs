@@ -10,24 +10,26 @@ use casper::rust::engine::engine::transition_to_initializing;
 use casper::rust::engine::engine_cell::EngineCell;
 use casper::rust::engine::initializing::Initializing;
 use casper::rust::engine::lfs_tuple_space_requester;
+use casper::rust::engine::state_export_admission::dag_stream_response;
 use casper::rust::errors::CasperError;
 use comm::rust::rp::protocol_helper::packet_with_content;
 use comm::rust::test_instances::TransportLayerStub;
 use crypto::rust::hash::blake2b256::Blake2b256;
 use crypto::rust::signatures::secp256k1::Secp256k1;
 use crypto::rust::signatures::signatures_alg::SignaturesAlg;
-use models::casper::Signature;
+use models::casper::{Signature, StoreItemsMessageRequestProto};
 use models::routing::protocol::Message as ProtocolMessage;
 use models::rust::casper::protocol::casper_message::{
     ApprovedBlock, ApprovedBlockRequest, BlockMessage, BlockRequest, CasperMessage,
     StoreItemsCursorProtocol, StoreItemsMessage, StoreItemsMessageRequest,
 };
+use models::rust::casper::protocol::packet_type_tag::ToPacket;
 use prost::bytes::Bytes;
 use prost::Message;
 use rspace_plus_plus::rspace::hashing::blake2b256_hash::Blake2b256Hash;
 use rspace_plus_plus::rspace::state::exporters::rspace_exporter_items::RSpaceExporterItems;
 use rspace_plus_plus::rspace::state::instances::rspace_exporter_store::RSpaceExporterStore;
-use rspace_plus_plus::rspace::state::rspace_exporter::RSpaceExporter;
+use rspace_plus_plus::rspace::state::rspace_exporter::{RSpaceExporter, StateTransferFormat};
 use shared::rust::ByteVector;
 use tokio::sync::mpsc;
 
@@ -94,18 +96,17 @@ impl InitializingSpec {
 
         let chunk_size = lfs_tuple_space_requester::PAGE_SIZE;
 
+        type GenesisExportPage = (
+            Vec<(Blake2b256Hash, ByteVector)>,
+            Vec<(Blake2b256Hash, ByteVector)>,
+            Vec<(Blake2b256Hash, Option<u8>)>,
+        );
+
         fn genesis_export(
             genesis_exporter: Arc<dyn RSpaceExporter>,
             start_path: Vec<(Blake2b256Hash, Option<u8>)>,
             exporter_params: &crate::engine::setup::ExporterParams,
-        ) -> Result<
-            (
-                Vec<(Blake2b256Hash, ByteVector)>,
-                Vec<(Blake2b256Hash, ByteVector)>,
-                Vec<(Blake2b256Hash, Option<u8>)>,
-            ),
-            String,
-        > {
+        ) -> Result<GenesisExportPage, String> {
             let (history_store_items, data_store_items) =
                 RSpaceExporterItems::get_history_and_data(
                     genesis_exporter,
@@ -128,6 +129,12 @@ impl InitializingSpec {
         let rspace_store = &fixture.rspace_store;
         let genesis_exporter_impl = RSpaceExporterStore::create(rspace_store.authority());
         let genesis_exporter_arc = Arc::new(genesis_exporter_impl);
+        let transfer_exporter = Arc::clone(&fixture.rspace_state_manager.exporter);
+        let transfer_format = transfer_exporter.transfer_format();
+        let cursor_protocol = match transfer_format {
+            StateTransferFormat::LegacyRadix => StoreItemsCursorProtocol::AuthenticatedTerminal,
+            StateTransferFormat::DagStreamV1 => StoreItemsCursorProtocol::DagStream,
+        };
 
         // Build all StoreItems requests/responses dynamically until exporter indicates completion.
         // The number of chunks can change when genesis tuplespace shape changes.
@@ -145,43 +152,53 @@ impl InitializingSpec {
                 start_path: next_start_path.clone(),
                 skip: 0,
                 take: chunk_size,
-                cursor_protocol: StoreItemsCursorProtocol::AuthenticatedTerminal,
+                cursor_protocol,
             };
 
-            let (history_items, data_items, last_path) = genesis_export(
-                genesis_exporter_arc.clone(),
-                next_start_path.clone(),
-                &fixture.exporter_params,
-            )
-            .expect("Failed to export history and data items");
+            let response = match transfer_format {
+                StateTransferFormat::LegacyRadix => {
+                    let (history_items, data_items, last_path) = genesis_export(
+                        genesis_exporter_arc.clone(),
+                        next_start_path.clone(),
+                        &fixture.exporter_params,
+                    )
+                    .expect("Failed to export history and data items");
 
-            let terminal = last_path.is_empty() || last_path == next_start_path;
-            let response = StoreItemsMessage {
-                start_path: next_start_path.clone(),
-                last_path: if terminal {
-                    next_start_path.clone()
-                } else {
-                    last_path.clone()
-                },
-                history_items: history_items
-                    .into_iter()
-                    .map(|(hash, bytes)| (hash, Bytes::from(bytes)))
-                    .collect(),
-                data_items: data_items
-                    .into_iter()
-                    .map(|(hash, bytes)| (hash, Bytes::from(bytes)))
-                    .collect(),
-                cursor_protocol: StoreItemsCursorProtocol::AuthenticatedTerminal,
-                terminal,
+                    let terminal = last_path.is_empty() || last_path == next_start_path;
+                    StoreItemsMessage {
+                        start_path: next_start_path.clone(),
+                        last_path: if terminal {
+                            next_start_path.clone()
+                        } else {
+                            last_path
+                        },
+                        history_items: history_items
+                            .into_iter()
+                            .map(|(hash, bytes)| (hash, Bytes::from(bytes)))
+                            .collect(),
+                        data_items: data_items
+                            .into_iter()
+                            .map(|(hash, bytes)| (hash, Bytes::from(bytes)))
+                            .collect(),
+                        cursor_protocol: StoreItemsCursorProtocol::AuthenticatedTerminal,
+                        terminal,
+                    }
+                }
+                StateTransferFormat::DagStreamV1 => {
+                    dag_stream_response(transfer_exporter.as_ref(), next_start_path.clone())
+                        .expect("Failed to export a DAG stream page")
+                }
             };
+            let terminal = response.terminal;
+            let continuation_path = response.last_path.clone();
 
             store_request_messages.push(request);
             store_response_messages.push(response);
 
-            if last_path.is_empty() || last_path == next_start_path {
+            if terminal {
                 break;
             }
-            next_start_path = last_path;
+            next_start_path = continuation_path;
 
             assert!(
                 store_request_messages.len() < 1024,
@@ -368,6 +385,34 @@ impl InitializingSpec {
                 "Request packet contents should match expected packet contents (order doesn't matter)"
             );
 
+            let store_items_request_type_id =
+                StoreItemsMessageRequestProto::default().mk_packet().type_id;
+            let recorded_cursor_protocols: Vec<StoreItemsCursorProtocol> = requests
+                .iter()
+                .filter_map(|recorded| match &recorded.msg.message {
+                    Some(ProtocolMessage::Packet(packet))
+                        if packet.type_id == store_items_request_type_id =>
+                    {
+                        Some(packet)
+                    }
+                    _ => None,
+                })
+                .map(|packet| {
+                    StoreItemsMessageRequest::from_proto(
+                        StoreItemsMessageRequestProto::decode(packet.content.as_ref())
+                            .expect("a recorded state-item request must decode"),
+                    )
+                    .expect("a recorded state-item request must be well formed")
+                    .cursor_protocol
+                })
+                .collect();
+            assert_eq!(
+                recorded_cursor_protocols,
+                vec![cursor_protocol; store_request_messages.len()],
+                "every state-item request of the engine must carry the cursor protocol of the \
+                 fixture's transfer format"
+            );
+
             fixture.transport_layer.reset();
 
             let last_approved_block_o = fixture.last_approved_block.lock().unwrap().clone();
@@ -406,6 +451,9 @@ impl InitializingSpec {
     }
 }
 
+type EngineInitAction =
+    Arc<dyn Fn() -> Pin<Box<dyn Future<Output = Result<(), CasperError>> + Send>> + Send + Sync>;
+
 // Creates an Initializing engine using TestFixture's shared stores and managers.
 // This matches Scala's approach where InitializingSpec extends Setup and uses
 // implicit vals from the Setup trait (blockStore, blockDagStorage, runtimeManager, etc.).
@@ -414,9 +462,7 @@ impl InitializingSpec {
 // is imported into the SAME rspace_store instance, preventing storage isolation bugs.
 async fn create_initializing_engine(
     fixture: &TestFixture,
-    the_init: Arc<
-        dyn Fn() -> Pin<Box<dyn Future<Output = Result<(), CasperError>> + Send>> + Send + Sync,
-    >,
+    the_init: EngineInitAction,
     engine_cell: Arc<EngineCell>,
 ) -> Result<Arc<Initializing<TransportLayerStub>>, String> {
     // Create engine-specific channels (each Initializing instance needs its own)

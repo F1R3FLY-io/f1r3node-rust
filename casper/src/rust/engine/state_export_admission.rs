@@ -148,7 +148,7 @@ pub(crate) fn require_verified_root(
     }
 }
 
-pub(crate) fn dag_stream_response(
+pub fn dag_stream_response(
     exporter: &dyn RSpaceExporter,
     start_path: Vec<(Blake2b256Hash, Option<u8>)>,
 ) -> Result<StoreItemsMessage, CasperError> {
