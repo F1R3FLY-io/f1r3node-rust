@@ -20,6 +20,7 @@ mod mutation;
 mod object;
 mod physical;
 pub mod rba1_codec;
+pub mod rba1_stream;
 mod retention;
 mod rewrite;
 mod semantic;

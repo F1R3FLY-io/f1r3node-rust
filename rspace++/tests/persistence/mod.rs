@@ -107,3 +107,4 @@ mod kg_trait_v2;
 mod rba1_generators;
 mod rba1_codec_properties;
 mod durable_root_pins;
+mod rba1_stream_properties;

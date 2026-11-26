@@ -250,7 +250,7 @@ fn decode_rba1_body_at(
     ))
 }
 
-fn read_rba1_frame(
+pub(super) fn read_rba1_frame(
     encoded: &[u8],
     offset: usize,
     field: Rba1Field,
@@ -268,7 +268,7 @@ fn read_rba1_frame(
     }
 }
 
-fn read_rba1_varint(
+pub(super) fn read_rba1_varint(
     encoded: &[u8],
     offset: usize,
     field: Rba1Field,

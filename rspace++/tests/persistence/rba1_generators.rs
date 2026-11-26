@@ -1,5 +1,6 @@
 use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
 use std::sync::{Arc, mpsc};
 
 use pathmap::PathMap;
@@ -15,6 +16,7 @@ use crate::rspace::hashing::blake2b256_hash::Blake2b256Hash;
 use crate::rspace::hashing::stable_hash_provider::StableHashSerialize;
 use crate::rspace::internal::Datum;
 use crate::rspace::pathmap_codec::{CompactTrie, CompactTrieError};
+use crate::rspace::persistence::CanonicalSink;
 use crate::rspace::persistence::rba1_codec::{
     RBA1_MAGIC_AND_VERSION, Rba1Field, Rba1Image, Rba1PrepareError, prepare_rba1_checkpoint,
 };
@@ -796,4 +798,515 @@ fn planted_barriers_retire_through_the_barrier_sink() {
         retirement.outer_act_after_retirement, retirement.outer_act_before_planting,
         "retirement restores the outer trie exactly"
     );
+}
+
+pub(super) fn authority_channel_candidates() -> Vec<String> {
+    let mut candidates = Vec::with_capacity(CHANNEL_NAMES.len() + 2);
+    candidates.extend(CHANNEL_NAMES.iter().map(|name| (*name).to_owned()));
+    candidates.push(LOADED_EMPTY_WITNESS_CHANNEL.to_owned());
+    candidates.push(UNLOADED_CHANNEL.to_owned());
+    candidates
+}
+
+impl AuthorityPlan {
+    pub(super) fn expected_image(&self) -> Rba1Image {
+        Rba1Image {
+            outer_act: self.expected_outer_act(),
+            inner_bag_acts: self.expected_bag_acts_by_marker().into_values().collect(),
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub(super) enum ChunkPartition {
+    Whole,
+    Bytewise,
+    Cyclic {
+        lengths: Vec<usize>,
+    },
+    Fractions {
+        leading_empty: bool,
+        selectors: Vec<Index>,
+        trailing_empty: bool,
+    },
+}
+
+impl ChunkPartition {
+    pub(super) fn split<'bytes>(&self, bytes: &'bytes [u8]) -> Vec<&'bytes [u8]> {
+        match self {
+            Self::Whole => vec![bytes],
+            Self::Bytewise => bytes.chunks(1).collect(),
+            Self::Cyclic { lengths } => split_cyclically(bytes, lengths),
+            Self::Fractions {
+                leading_empty,
+                selectors,
+                trailing_empty,
+            } => split_by_fractions(bytes, *leading_empty, selectors, *trailing_empty),
+        }
+    }
+}
+
+fn split_cyclically<'bytes>(bytes: &'bytes [u8], lengths: &[usize]) -> Vec<&'bytes [u8]> {
+    let cycle_len = lengths.iter().sum::<usize>();
+    if cycle_len == 0 {
+        return vec![bytes];
+    }
+    let mut chunks = Vec::with_capacity((bytes.len() / cycle_len + 1) * lengths.len());
+    let mut cyclic_lengths = lengths.iter().cycle();
+    let mut start = 0usize;
+    while start < bytes.len() {
+        let length = *cyclic_lengths
+            .next()
+            .expect("a cycle over a non-empty length pattern never ends");
+        let end = bytes.len().min(start + length);
+        chunks.push(&bytes[start..end]);
+        start = end;
+    }
+    chunks
+}
+
+fn split_by_fractions<'bytes>(
+    bytes: &'bytes [u8],
+    leading_empty: bool,
+    selectors: &[Index],
+    trailing_empty: bool,
+) -> Vec<&'bytes [u8]> {
+    let mut chunks = Vec::with_capacity(selectors.len() + 3);
+    if leading_empty {
+        chunks.push(&bytes[..0]);
+    }
+    let mut start = 0usize;
+    for selector in selectors {
+        let length = selector.index(bytes.len() - start + 1);
+        chunks.push(&bytes[start..start + length]);
+        start += length;
+    }
+    chunks.push(&bytes[start..]);
+    if trailing_empty {
+        chunks.push(&bytes[bytes.len()..]);
+    }
+    chunks
+}
+
+pub(super) fn arb_chunk_partition() -> impl Strategy<Value = ChunkPartition> {
+    let chunk_length = prop_oneof![1 => Just(0usize), 4 => 1usize..=13];
+    prop_oneof![
+        1 => Just(ChunkPartition::Whole),
+        1 => Just(ChunkPartition::Bytewise),
+        3 => prop::collection::vec(chunk_length, 1..=6)
+            .prop_map(|lengths| ChunkPartition::Cyclic { lengths }),
+        3 => (any::<bool>(), prop::collection::vec(any::<Index>(), 0..=8), any::<bool>()).prop_map(
+            |(leading_empty, selectors, trailing_empty)| ChunkPartition::Fractions {
+                leading_empty,
+                selectors,
+                trailing_empty,
+            }
+        ),
+    ]
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum ByteStep {
+    Collect,
+    Polynomial { multiplier: u64, increment: u64 },
+    PositionWeighted { rotation: u32 },
+    Histogram,
+}
+
+impl ByteStep {
+    pub(super) fn initial_state(self, seed: u64) -> SinkState {
+        match self {
+            Self::Collect => SinkState::Collected(Vec::new()),
+            Self::Polynomial {
+                multiplier,
+                increment,
+            } => SinkState::Polynomial {
+                multiplier,
+                increment,
+                word: seed,
+            },
+            Self::PositionWeighted { rotation } => SinkState::PositionWeighted {
+                rotation,
+                position: 0,
+                accumulator: seed,
+            },
+            Self::Histogram => SinkState::Histogram(vec![0; 256]),
+        }
+    }
+
+    pub(super) fn family(self) -> &'static str {
+        match self {
+            Self::Collect => "collect",
+            Self::Polynomial { .. } => "polynomial",
+            Self::PositionWeighted { .. } => "position-weighted",
+            Self::Histogram => "histogram",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum SinkState {
+    Collected(Vec<u8>),
+    Polynomial {
+        multiplier: u64,
+        increment: u64,
+        word: u64,
+    },
+    PositionWeighted {
+        rotation: u32,
+        position: u64,
+        accumulator: u64,
+    },
+    Histogram(Vec<u64>),
+}
+
+impl SinkState {
+    pub(super) fn step(&mut self, byte: u8) {
+        match self {
+            Self::Collected(bytes) => bytes.push(byte),
+            Self::Polynomial {
+                multiplier,
+                increment,
+                word,
+            } => {
+                *word = word
+                    .wrapping_mul(*multiplier)
+                    .wrapping_add(u64::from(byte).wrapping_add(*increment));
+            }
+            Self::PositionWeighted {
+                rotation,
+                position,
+                accumulator,
+            } => {
+                *accumulator = accumulator.rotate_left(*rotation) ^
+                    (u64::from(byte) + 1).wrapping_mul(*position + 1);
+                *position += 1;
+            }
+            Self::Histogram(counts) => counts[usize::from(byte)] += 1,
+        }
+    }
+
+    pub(super) fn folded(mut self, bytes: &[u8]) -> Self {
+        for &byte in bytes {
+            self.step(byte);
+        }
+        self
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+#[error("the partial-write sink refused write {write}")]
+pub(super) struct SinkRefusal {
+    pub(super) write: usize,
+}
+
+#[derive(Debug)]
+pub(super) struct PartialWriteSink {
+    pub(super) state: SinkState,
+    partition: ChunkPartition,
+    refuse_at_write: Option<usize>,
+    pub(super) write_calls: usize,
+    pub(super) partial_writes: usize,
+    pub(super) empty_partial_writes: usize,
+    pub(super) accepted_bytes: usize,
+    pub(super) refused_at: Option<usize>,
+    pub(super) calls_after_refusal: usize,
+}
+
+impl CanonicalSink for PartialWriteSink {
+    type Error = SinkRefusal;
+
+    fn write_all(&mut self, bytes: &[u8]) -> Result<(), Self::Error> {
+        let write = self.write_calls;
+        self.write_calls += 1;
+        match (self.refused_at, self.refuse_at_write) {
+            (Some(_), _) => {
+                self.calls_after_refusal += 1;
+                return Err(SinkRefusal { write });
+            }
+            (None, Some(refused)) if refused == write => {
+                self.refused_at = Some(write);
+                return Err(SinkRefusal { write });
+            }
+            (None, _) => {}
+        }
+        for piece in self.partition.split(bytes) {
+            self.partial_writes += 1;
+            self.empty_partial_writes += usize::from(piece.is_empty());
+            for &byte in piece {
+                self.state.step(byte);
+            }
+            self.accepted_bytes += piece.len();
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug)]
+pub(super) struct SinkAndChunkPartition {
+    pub(super) step: ByteStep,
+    pub(super) seed: u64,
+    pub(super) partition: ChunkPartition,
+    pub(super) refuse_at_write: Option<usize>,
+}
+
+impl SinkAndChunkPartition {
+    pub(super) fn sink(&self) -> PartialWriteSink {
+        PartialWriteSink {
+            state: self.step.initial_state(self.seed),
+            partition: self.partition.clone(),
+            refuse_at_write: self.refuse_at_write,
+            write_calls: 0,
+            partial_writes: 0,
+            empty_partial_writes: 0,
+            accepted_bytes: 0,
+            refused_at: None,
+            calls_after_refusal: 0,
+        }
+    }
+
+    pub(super) fn contiguous_state(&self, bytes: &[u8]) -> SinkState {
+        self.step.initial_state(self.seed).folded(bytes)
+    }
+}
+
+fn arb_byte_step() -> impl Strategy<Value = ByteStep> {
+    prop_oneof![
+        Just(ByteStep::Collect),
+        (any::<u64>(), any::<u64>()).prop_map(|(multiplier, increment)| ByteStep::Polynomial {
+            multiplier: multiplier | 1,
+            increment,
+        }),
+        (1u32..64).prop_map(|rotation| ByteStep::PositionWeighted { rotation }),
+        Just(ByteStep::Histogram),
+    ]
+}
+
+pub(super) fn arb_sink_and_chunk_partition() -> impl Strategy<Value = SinkAndChunkPartition> {
+    (
+        arb_byte_step(),
+        any::<u64>(),
+        arb_chunk_partition(),
+        prop_oneof![3 => Just(None), 1 => (0usize..16).prop_map(Some)],
+    )
+        .prop_map(|(step, seed, partition, refuse_at_write)| SinkAndChunkPartition {
+            step,
+            seed,
+            partition,
+            refuse_at_write,
+        })
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum DeepShape {
+    LongChannel,
+    LongIdentity,
+    Broom,
+    Comb,
+    Wide,
+}
+
+pub(super) const DEEP_SHAPES: [DeepShape; 5] = [
+    DeepShape::LongChannel,
+    DeepShape::LongIdentity,
+    DeepShape::Broom,
+    DeepShape::Comb,
+    DeepShape::Wide,
+];
+
+pub(super) const DEEP_AUTHORITY_DEPTHS: [usize; 6] = [1, 64, 255, 256, 4096, 65_536];
+
+pub(super) const DEEPEST_AUTHORITY_DEPTH: usize = 65_536;
+
+const WIDE_DEPTH_CAP: usize = 4096;
+
+const DEEP_ALPHABET: &[u8; 26] = b"abcdefghijklmnopqrstuvwxyz";
+
+impl DeepShape {
+    fn fan_out_range(self) -> (usize, usize) {
+        match self {
+            Self::LongChannel | Self::Comb => (1, 1),
+            Self::LongIdentity => (1, 4),
+            Self::Broom => (2, 8),
+            Self::Wide => (8, 32),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct DeepAuthoritySpec {
+    pub(super) shape: DeepShape,
+    pub(super) depth: usize,
+    pub(super) fan_out: usize,
+}
+
+impl DeepAuthoritySpec {
+    pub(super) fn new(shape: DeepShape, depth: usize, fan_out: usize) -> Self {
+        let (minimum_fan_out, maximum_fan_out) = shape.fan_out_range();
+        let depth = match shape {
+            DeepShape::Wide => depth.clamp(1, WIDE_DEPTH_CAP),
+            DeepShape::LongChannel |
+            DeepShape::LongIdentity |
+            DeepShape::Broom |
+            DeepShape::Comb => depth.max(1),
+        };
+        Self {
+            shape,
+            depth,
+            fan_out: fan_out.clamp(minimum_fan_out, maximum_fan_out),
+        }
+    }
+
+    pub(super) fn plan(&self) -> AuthorityPlan {
+        let depth = self.depth;
+        let channels = match self.shape {
+            DeepShape::LongChannel => vec![
+                ChannelPlan {
+                    channel: deep_name(depth, None),
+                    bag: BagPlan::Datums(vec![(0, false, 1), (1, true, 2)]),
+                },
+                ChannelPlan {
+                    channel: "alpha".to_owned(),
+                    bag: BagPlan::LoadedEmpty,
+                },
+            ],
+            DeepShape::LongIdentity => {
+                let mut identities = BTreeMap::new();
+                for variant in 0..self.fan_out {
+                    identities.insert(
+                        deep_bytes(depth, Some((depth - 1, b'A' + variant as u8))),
+                        1 + (variant % 3) as u64,
+                    );
+                }
+                if depth >= 2 {
+                    identities.insert(deep_bytes(depth / 2, None), 2);
+                }
+                vec![ChannelPlan {
+                    channel: "alpha".to_owned(),
+                    bag: BagPlan::RawIdentities {
+                        structure: vec![1, 2],
+                        identities,
+                    },
+                }]
+            }
+            DeepShape::Broom => (0..self.fan_out)
+                .map(|variant| ChannelPlan {
+                    channel: deep_name(depth, Some((depth - 1, b'A' + variant as u8))),
+                    bag: match variant % 2 {
+                        0 => BagPlan::LoadedEmpty,
+                        _ => BagPlan::RawIdentities {
+                            structure: vec![3],
+                            identities: BTreeMap::from([(deep_bytes(depth, None), 1)]),
+                        },
+                    },
+                })
+                .collect(),
+            DeepShape::Comb => {
+                let mut channels = Vec::with_capacity(2 + usize::BITS as usize);
+                channels.push(ChannelPlan {
+                    channel: deep_name(depth, None),
+                    bag: BagPlan::Datums(vec![(2, false, 3)]),
+                });
+                let mut branch = 0usize;
+                while branch < depth {
+                    channels.push(ChannelPlan {
+                        channel: deep_name(depth, Some((branch, b'Z'))),
+                        bag: BagPlan::LoadedEmpty,
+                    });
+                    branch = match branch {
+                        0 => 1,
+                        _ => branch * 2,
+                    };
+                }
+                channels
+            }
+            DeepShape::Wide => (0..self.fan_out)
+                .map(|variant| ChannelPlan {
+                    channel: format!("wide-{variant:03}"),
+                    bag: BagPlan::RawIdentities {
+                        structure: vec![4],
+                        identities: BTreeMap::from([(
+                            [vec![variant as u8], deep_bytes(depth - 1, None)].concat(),
+                            1,
+                        )]),
+                    },
+                })
+                .collect(),
+        };
+        AuthorityPlan { channels }
+    }
+}
+
+fn deep_bytes(length: usize, replacement: Option<(usize, u8)>) -> Vec<u8> {
+    let mut bytes = Vec::with_capacity(length);
+    bytes.extend((0..length).map(|position| DEEP_ALPHABET[position % DEEP_ALPHABET.len()]));
+    if let Some((position, byte)) = replacement {
+        bytes[position] = byte;
+    }
+    bytes
+}
+
+fn deep_name(length: usize, replacement: Option<(usize, u8)>) -> String {
+    String::from_utf8(deep_bytes(length, replacement)).expect("deep channel names are ASCII")
+}
+
+pub(super) struct DeepAuthority {
+    pub(super) spec: DeepAuthoritySpec,
+    pub(super) plan: AuthorityPlan,
+    pub(super) store: AuthorityStore,
+}
+
+impl DeepAuthority {
+    pub(super) fn build(spec: DeepAuthoritySpec) -> Self {
+        let plan = spec.plan();
+        let store = plan.build_store();
+        Self { spec, plan, store }
+    }
+
+    pub(super) fn longest_marker_len(&self) -> usize {
+        self.plan
+            .channels
+            .iter()
+            .map(|channel| channel.marker().len())
+            .max()
+            .unwrap_or(0)
+    }
+}
+
+impl fmt::Debug for DeepAuthority {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("DeepAuthority")
+            .field("spec", &self.spec)
+            .field("channels", &self.plan.channels.len())
+            .field("longest_marker_len", &self.longest_marker_len())
+            .finish_non_exhaustive()
+    }
+}
+
+pub(super) fn arb_deep_authority_spec() -> impl Strategy<Value = DeepAuthoritySpec> {
+    (
+        prop::sample::select(DEEP_SHAPES.to_vec()),
+        prop::sample::select(DEEP_AUTHORITY_DEPTHS.to_vec()),
+    )
+        .prop_flat_map(|(shape, depth)| {
+            let (minimum_fan_out, maximum_fan_out) = shape.fan_out_range();
+            (Just(shape), Just(depth), minimum_fan_out..=maximum_fan_out)
+        })
+        .prop_map(|(shape, depth, fan_out)| DeepAuthoritySpec::new(shape, depth, fan_out))
+}
+
+pub(super) fn arb_deep_authority() -> impl Strategy<Value = DeepAuthority> {
+    arb_deep_authority_spec().prop_map(DeepAuthority::build)
+}
+
+pub(super) fn deep_authority_matrix() -> Vec<DeepAuthoritySpec> {
+    let depths = [1, 256, DEEPEST_AUTHORITY_DEPTH];
+    let mut matrix = Vec::with_capacity(DEEP_SHAPES.len() * depths.len());
+    for shape in DEEP_SHAPES {
+        for depth in depths {
+            matrix.push(DeepAuthoritySpec::new(shape, depth, shape.fan_out_range().1));
+        }
+    }
+    matrix
 }

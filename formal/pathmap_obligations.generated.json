@@ -9056,7 +9056,7 @@
       "checker": "scripts/check-workspace-regression-obligations.py",
       "family": "workspace_regression",
       "manifest": "formal/workspace_regression_obligations.generated.json",
-      "manifest_sha256": "8148ca582cf52752e33772f89b7f339829865fb179c90d11d23c46ff6a61f04f",
+      "manifest_sha256": "3dcb845d303b8fa5ff9d772767581072a89de3282144689fa509bc41704a8a35",
       "obligations": {
         "controls": [
           {
@@ -9284,10 +9284,10 @@
           "formal/tlaplus/stack_safe_pda/RSpaceRecordReplayAuthorityLifecycleSkipResetMutant.cfg": "9a201374994aab4cc7346a6c8c0190c7ddeccc3506fb228021134571d59a93eb",
           "rholang/Cargo.toml": "1cebec5062b235cfb18e24e9fa2932073d5a34295f4d82e2a3a23e94e10bd658",
           "rholang/tests/epathmap_replay_equivalence_spec.rs": "9925b245d2ebe4c6a5d9d0e1193058dcac9565168e7caa351c638c0d1f836849",
-          "rspace++/src/rspace/persistence/mod.rs": "f9b7b1ab47ec5f4fd8fad6255e02489fb8db6eaee291ad39839f7ff56b21a4e8",
+          "rspace++/src/rspace/persistence/mod.rs": "730fb41e6d20e4a75ed60b2b9eee53c9766098c5ec38451c4747b4103bd8c16d",
           "rspace++/src/rspace/state/rspace_state_authority.rs": "f1ae11bbed9157be14ed0abad1d232477ba65c601072a57573499a9e121aa585",
           "rspace++/tests/persistence/generation_checkpoint_properties.rs": "86e59598493abc49d38bebd1c6647523467cc6c35832ac76f279c358f6b3b66b",
-          "rspace++/tests/persistence/mod.rs": "319a0afdff97e5d1da6df33c48e8764e18d15992d9796afe2a2972076e2159a6",
+          "rspace++/tests/persistence/mod.rs": "88c00160aa4c9f9a7ec2cf007d118fdbe0918ab092155c7a5a0290239b307e0c",
           "rspace++/tests/state/atomic_state_authority.rs": "60204064e8d40908db50346e5df00fd9ab1da49b65fc12f4262816c955fc8181",
           "shared/Cargo.toml": "eb329b1f634d0cfbc623f9a28007d221b4f6100cb6d12638023072d73dd229c0",
           "shared/tests/workspace_regression_formal_bindings.rs": "4d7e6f65072f21d219d631f12c5e1bf45fa13c331735c18abb1743087ad804fc"
