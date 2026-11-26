@@ -205,6 +205,12 @@ const ADMISSIBLE_CAP_CLASSES: &[&str] = &[
 
 const CAP_DISPOSITIONS: &[(&str, &str, &str, &str)] = &[
     (
+        "models/src/rust/rholang/admission_live_core.rs",
+        "MONITOR_INITIAL_FRAME_CAPACITY",
+        PREALLOCATION_HINT,
+        "initial capacity of the admission monitor's frame stack, which grows past it",
+    ),
+    (
         "models/src/rust/rholang/bincode_decoder.rs",
         "MAX_PREALLOC_BYTES",
         PREALLOCATION_HINT,

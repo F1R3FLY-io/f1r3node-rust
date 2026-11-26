@@ -293,7 +293,7 @@ fn epathmap_event_hash_legs_are_byte_identical_to_legacy_bincode() {
     let datum = datum_of(par.clone());
     assert_eq!(
         event_hash_bytes_list_par_with_random(&datum),
-        bincode::serialize(&datum).expect("legacy datum oracle must encode")
+        legacy_datum_bytes(&datum)
     );
 
     let pattern = pattern_of(par.clone());
@@ -305,6 +305,34 @@ fn epathmap_event_hash_legs_are_byte_identical_to_legacy_bincode() {
     let continuation = continuation_of(par);
     assert_eq!(
         event_hash_bytes_tagged_continuation(&continuation),
-        bincode::serialize(&continuation).expect("legacy continuation oracle must encode")
+        legacy_continuation_bytes(&continuation)
     );
+}
+
+#[derive(serde::Serialize)]
+struct LegacyDatum<'a> {
+    pars: &'a Vec<Par>,
+    random_state: &'a Vec<u8>,
+}
+
+#[derive(serde::Serialize)]
+struct LegacyContinuation<'a> {
+    guard: &'a Option<Par>,
+    tagged_cont: &'a Option<TaggedCont>,
+}
+
+fn legacy_datum_bytes(datum: &ListParWithRandom) -> Vec<u8> {
+    bincode::serialize(&LegacyDatum {
+        pars: &datum.pars,
+        random_state: &datum.random_state,
+    })
+    .expect("legacy datum oracle must encode")
+}
+
+fn legacy_continuation_bytes(continuation: &TaggedContinuation) -> Vec<u8> {
+    bincode::serialize(&LegacyContinuation {
+        guard: &continuation.guard,
+        tagged_cont: &continuation.tagged_cont,
+    })
+    .expect("legacy continuation oracle must encode")
 }
