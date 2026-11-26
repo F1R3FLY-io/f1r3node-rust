@@ -39,8 +39,8 @@ use crate::rspace::persistence::{
     DurableRSpaceTransactionError, DurableSealedImportV1, DurableStateReadHandleErrorV1,
     DurableStateRootV1, DurableStoreGenesisErrorV1, DurableViewReaderV1, GenerationLeaseRegistryV1,
     OwnerIncarnationV1, RSpaceSemanticProfile, SemanticProfile, TransferBindingV1,
-    TransferImportErrorV1, TransferPageLimitsV1, ViewBaseV1, ViewCheckpointLimitsV1, abort_import,
-    create_empty_store_v1, recover_read_authority,
+    TransferImportErrorV1, TransferObjectRefusalV1, TransferPageLimitsV1, ViewBaseV1,
+    ViewCheckpointLimitsV1, abort_import, create_empty_store_v1, recover_read_authority,
 };
 use crate::rspace::rho_path::RhoPathEncode;
 use crate::rspace::serializers::cold_store_decode::ColdStoreDecode;
@@ -1489,23 +1489,43 @@ where
             .admission
             .per_state_structural;
         match DurableImportSessionV1::resume_import(directory, binding, limits, bounds) {
-            Ok(session) => Ok((session, true)),
-            Err(TransferImportErrorV1::NoStaging { .. }) => {
-                DurableImportSessionV1::begin_import(directory, binding, limits, bounds)
-                    .map(|session| (session, false))
-                    .map_err(Box::new)
-            }
+            Ok(session) => return Ok((session, true)),
+            Err(TransferImportErrorV1::NoStaging { .. }) => {}
             Err(
                 TransferImportErrorV1::BindingMismatch { .. } |
                 TransferImportErrorV1::IncompleteStaging { .. },
+            ) => abort_import(directory).map_err(Box::new)?,
+            Err(
+                damage @ (TransferImportErrorV1::Frontier { .. } |
+                TransferImportErrorV1::UnsupportedTransferVersion { .. } |
+                TransferImportErrorV1::StagedRecordLength { .. } |
+                TransferImportErrorV1::StagedObjectsMissing { .. } |
+                TransferImportErrorV1::StagedObject {
+                    refusal:
+                        TransferObjectRefusalV1::Duplicate { .. } |
+                        TransferObjectRefusalV1::Unreferenced { .. } |
+                        TransferObjectRefusalV1::LengthMismatch { .. } |
+                        TransferObjectRefusalV1::NotCanonical { .. } |
+                        TransferObjectRefusalV1::ForeignManifest { .. } |
+                        TransferObjectRefusalV1::UnexpectedKind { .. } |
+                        TransferObjectRefusalV1::Bound { .. },
+                    ..
+                }),
             ) => {
+                tracing::warn!(
+                    refusal = %damage,
+                    binding = %binding,
+                    store = %directory.display(),
+                    "the import staging cannot be resumed, so it is aborted and a new staging \
+                     begins"
+                );
                 abort_import(directory).map_err(Box::new)?;
-                DurableImportSessionV1::begin_import(directory, binding, limits, bounds)
-                    .map(|session| (session, false))
-                    .map_err(Box::new)
             }
-            Err(refusal) => Err(Box::new(refusal)),
+            Err(refusal) => return Err(Box::new(refusal)),
         }
+        DurableImportSessionV1::begin_import(directory, binding, limits, bounds)
+            .map(|session| (session, false))
+            .map_err(Box::new)
     }
 
     fn seal_transfer_import(

@@ -156,13 +156,11 @@ pub(crate) use transfer_export::{
     TransferPageViewV1, TransferTokenV1,
 };
 pub(crate) use transfer_import::{
-    DurableImportSessionV1, DurableSealedImportV1, TransferImportErrorV1, TransferStagingOutcomeV1,
-    abort_import,
+    DurableImportSessionV1, DurableSealedImportV1, TransferImportErrorV1, TransferObjectRefusalV1,
+    TransferStagingOutcomeV1, abort_import,
 };
 #[cfg(test)]
-pub(crate) use transfer_import::{
-    TransferFrontierFormatErrorV1, TransferImportBoundV1, TransferObjectRefusalV1,
-};
+pub(crate) use transfer_import::{TransferFrontierFormatErrorV1, TransferImportBoundV1};
 pub(crate) use view_reader::DurableViewReaderV1;
 
 /// Restart-recovered semantic authority exposed as a read-only view.

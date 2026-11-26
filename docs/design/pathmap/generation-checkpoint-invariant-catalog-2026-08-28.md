@@ -15079,22 +15079,35 @@ begin_import(spec):
     NoStaging         → return begin_import(b), new
     BindingMismatch   → abort_import; return begin_import(b), new   -- abandoned staging of another binding
     IncompleteStaging → abort_import; return begin_import(b), new   -- an interrupted begin
+    a damaged staging → warn; abort_import; return begin_import(b), new   -- bug 14644, below
     StagingInUse      → refuse StagingInUse                         -- a live session or sealed import
-    any other refusal → refuse DagTransfer(its text)
+    any other refusal → refuse DagTransfer(its text)                -- the staging is kept
   a refusal of abort_import or begin_import → refuse DagTransfer(its text)
   the staging lock is released on return
 ```
 
 Legend: `←` binds a name, `→` gives the outcome of a case, and `--` starts a
-remark.
+remark. A damaged staging is one that `resume_import` refuses with a refusal
+of class (i), which the next paragraph lists, and `warn` logs one warning
+that names the refusal.
 
 `resume_import` locks the staged log before it reads the frontier record, so
 a live staging is never compared with the binding and never removed: while a
 session or a sealed import lives, a second import, of the same root or of
-another, is refused. A damaged staging, with a malformed frontier record, a
-frontier record of another transfer version, or a log that resume cannot
-re-admit, is refused with its text and kept, because it is neither a staging
-of another binding nor an interrupted begin. `resume_path()` of a resumed
+another, is refused. A damaged staging is one that `resume_import` refuses
+for the bytes that it holds, the refusals of class (i): a malformed frontier
+record (`Frontier`), a frontier record of another transfer version
+(`UnsupportedTransferVersion`), or a log that resume cannot re-admit
+(`StagedRecordLength`, `StagedObjectsMissing`, or `StagedObject` with any
+refusal but `Allocation`). This store cannot resume it, and it holds nothing
+that a peer cannot send again, so the begin decision replaces it as it
+replaces a staging of another binding, after one `tracing::warn!` that names
+the refusal, the binding and the store directory (bug 14644, below). Every
+other refusal, of class (ii), is returned and the staging kept byte for
+byte: an `Io` refusal reports the environment (a directory or file that
+cannot be opened, locked, read or synchronized, or one whose type, link
+count, mode or owner the durable I/O layer refuses), which a removal would
+hide, and an `Allocation` refusal is transient. `resume_path()` of a resumed
 session is `dag_transfer_cursor(r, f)` at its current frontier $`f`$, the
 position at which the peer must continue; a session that began a new staging
 returns `None`.
@@ -15224,8 +15237,9 @@ future must be `Send`; neither guard is held across any other await.
 of the stream and $`B`$ for a page's bytes.
 
 - A begin that resumes re-reads and re-hashes the staged log,
-  $`\Theta(S(f))`$; a new staging is a constant number of file operations,
-  and a replaced staging is first removed.
+  $`\Theta(S(f))`$, and a begin that finds a damaged staging has read at
+  most as much when resume refuses it; a new staging is a constant number of
+  file operations, and a replaced staging is first removed.
 - A page costs $`\Theta(B)`$ for the decoding, the digests and the append,
   plus the syncs of the import staging section; the shape and cursor checks
   are $`O(1)`$.
@@ -15326,6 +15340,118 @@ because $`S`$ stays current and the receipt names $`S`$'s generation, and
 the other tests of `transfer_trait_binding`, `transfer_import_adoption` and
 `catalog_slot_rewrite` pass. The three tests are not rows of the property
 manifest.
+
+**A damaged staging (bug 14644, 2026-11-25).** Before the fix the begin
+decision handled three refusals of `resume_import`, `NoStaging`,
+`BindingMismatch` and `IncompleteStaging`, and returned every other one. A
+staging that resume refuses for its own bytes therefore stayed on disk and
+was refused again at every later begin: a damaged frontier record, which
+resume reads before it compares the binding, blocked the import of every
+root, and a damaged log blocked every later import of its root, until an
+operator removed `transfer-import.v1`. The fix sorts every refusal that
+`resume_import` can return into the two classes of the paragraph after the
+begin decision; the table gives each with the step of `transfer_import.rs`
+that returns it.
+
+| Refusal | Returned by | Class | Begin decision |
+|---|---|---|---|
+| `NoStaging` | `StagingDirectoryV1::open`: no staging directory | handled before the fix | `begin_import` |
+| `BindingMismatch` | the frontier record names another root or profile | handled before the fix | `abort_import`, then `begin_import` |
+| `IncompleteStaging` | `open_objects` or `read_frontier`: the log or the frontier record is absent | handled before the fix | `abort_import`, then `begin_import` |
+| `Frontier` with `Length`, `Magic`, `ChecksumOutOfRange` or `Checksum` | `read_frontier`: the record is not 80 bytes long, or its magic, its checksum field or its CRC32C is wrong | (i) | one warning, `abort_import`, then `begin_import` |
+| `UnsupportedTransferVersion` | the frontier record names another transfer version | (i) | as above |
+| `StagedRecordLength` | `readmit_staged_objects`: a staged record declares fewer than 32 bytes or more than the page limit | (i) | as above |
+| `StagedObjectsMissing` | `readmit_staged_objects`: the log is shorter than the records that the frontier acknowledges | (i) | as above |
+| `StagedObject` with `Duplicate`, `Unreferenced`, `LengthMismatch`, `NotCanonical`, `ForeignManifest`, `UnexpectedKind` or `Bound` | `admit` refuses a staged record | (i) | as above |
+| `StagingInUse` | `lock_staged_objects`: a live session or a sealed import holds the log | (ii) | refused as `StagingInUse` (DT-06, TX-13) |
+| `Io` | the store directory, the staging directory, the log or the frontier record cannot be opened, validated, locked, read, cut or synchronized | (ii) | returned |
+| `Allocation`, and `StagedObject` with `Allocation` | a bounded reservation of memory fails | (ii) | returned |
+| `ForeignProfile` | `require_store_profile`; the slot always binds the store's own profile | (ii) | returned |
+
+A refusal of class (i) concerns the staging's own bytes. Every staged
+record was admitted under the importer's page limits and the slot's bounds
+when its page was staged, and a crash leaves an absent file or a whole
+renamed record (DT-07), which give `IncompleteStaging` or a staging that
+resumes. Under an unchanged configuration such a refusal therefore means
+that the bytes differ from those written; after a change of the page limits
+or the bounds it means a staging that this store can no longer resume, as a
+staging of another transfer version is. Removing it loses only objects that
+a peer can send again. A refusal of class (ii) concerns the environment, and
+a refusal is put there when in doubt. An `Io` refusal reports a directory or
+file that cannot be opened, read, locked, cut or synchronized, or a shape
+that this program never writes (a symbolic link, a file of another type, a
+hard link, group or other permission bits, another owner), which the
+durable I/O layer refuses on purpose: removing the staging would hide the
+error, and for most of these shapes `abort_import` meets the same refusal.
+An `Allocation` refusal is transient, and `StagingInUse` is a live staging,
+which is never removed.
+
+The class (i) arm of the begin decision names each refusal, the nested
+refusals of `StagedObject` included, so a refusal variant added later is
+returned until it is classified. The arm logs one `tracing::warn!`, with the
+refusal, the binding and the store directory, before `abort_import`, so a
+failing abort follows the warning that explains it; a refusal of
+`abort_import` or `begin_import` is returned, as for a staging of another
+binding. The removal runs under the staging lock, as that replacement does
+(the locks above), so no new lock is needed. `durable/mod.rs` and
+`persistence/mod.rs` re-export `TransferObjectRefusalV1` to the crate, since
+the arm names the nested refusals. The durable layer is unchanged:
+`resume_import` still refuses a damaged staging and keeps it byte for byte
+(`every_staged_length_and_the_frontier_record_are_untrusted_bounded_and_checked`
+in the import staging section); the begin decision is what removes it. For a
+staging of another transfer version the begin decision now reaches by itself
+the outcome of row E8 of the peer and interruption matrix: resume refused,
+abort, and a fresh session that completes. The TLA+ model
+`RSpaceDagStateTransfer.tla` holds the token as a value, with no bytes that
+could be damaged, and its `Abort` is enabled for every session before
+admission, so the replacement is one of its behaviours, and the model and
+its check are unchanged.
+
+Four tests in `transfer_trait_binding.rs` witness the fix. In the three
+tests of class (i), a source publishes its first state, an exporter serves
+it with one object per page, and a new store imports it under
+`PreserveCurrent`. For each damage in turn a session stages the first two
+pages and is dropped, which leaves a staging at position 2 that the
+production code wrote; the damage is written into `frontier.v1` or
+`objects.v1`, which keep their inode and mode; a direct `resume_import`
+returns exactly the predicted refusal and keeps the damaged file byte for
+byte; and `begin_import` then returns a session without a resume path, whose
+frontier record names the root at position 0 over an empty log, and changes
+no file of the store outside `transfer-import.v1`. After the last damage
+that session stages every exported page with the exporter's receipts, seals
+and publishes, the typed reads equal the model, and no staging is left.
+
+- `a_malformed_frontier_record_is_replaced_by_a_fresh_staging_that_completes_and_seals`:
+  a record of 79 bytes, a flipped magic bit, a checksum field above 32 bits,
+  and a flipped position bit under the old checksum (`Frontier` with
+  `Length`, `Magic`, `ChecksumOutOfRange` and `Checksum`).
+- `a_frontier_record_of_another_transfer_version_is_replaced_by_a_fresh_staging_that_completes_and_seals`:
+  version 2, resealed with a valid CRC32C (`UnsupportedTransferVersion`).
+- `a_corrupted_staged_log_is_replaced_by_a_fresh_staging_that_completes_and_seals`:
+  a log without its last byte (`StagedObjectsMissing`, with two records
+  acknowledged and one staged), a first record that declares 31 bytes
+  (`StagedRecordLength`), and a manifest whose last byte is flipped
+  (`StagedObject` with `Unreferenced`, since its digest is no longer the
+  binding's root).
+- `a_staging_refused_for_an_unsafe_file_mode_is_kept_and_resumed_once_the_mode_is_restored`,
+  of class (ii): the abandoned staging's frontier record gets mode 0640, and
+  `begin_import` is refused with `DagTransfer` of the `Io` refusal
+  `UnsafePermissions` for opening `frontier.v1`; every file of the store and
+  the record's mode stay as they were. With mode 0600 restored,
+  `begin_import` resumes with the cursor of position 2, the rest of the
+  stream stages, and the import publishes. `abort_import` would remove this
+  staging, so the test fails if the begin decision removes a staging on an
+  `Io` refusal.
+
+The red control of the bug restores the begin decision of the base: two
+edits of `rspace_state_authority.rs`, the import of `TransferObjectRefusalV1`
+and the match, give the file as it was before the fix. The three tests of
+class (i) then fail at their first damage, each with
+`a staging with <the damage> was not replaced` and the refusal's text, and
+the test of class (ii) and the other tests of `transfer_trait_binding` pass.
+A further fault, which treats `Io` refusals as damage, fails the test of
+class (ii) alone. The verification record of the bug gives the results. The
+four tests are not rows of the property manifest.
 
 ### RCI2 image bridge with first exact legacy representatives (2026-11-13)
 

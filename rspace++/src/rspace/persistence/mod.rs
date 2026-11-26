@@ -50,9 +50,10 @@ pub(crate) use durable::{
     DurableRSpaceAuthorityV1, DurableRSpacePublicationLimitsV1, DurableRSpaceTransactionError,
     DurableSealedImportV1, DurableStateReadHandleErrorV1, DurableStateRootV1,
     DurableStoreGenesisErrorV1, DurableViewReaderV1, OwnerIncarnationV1, TransferBindingV1,
-    TransferExportErrorV1, TransferImportErrorV1, TransferPageLimitsV1, TransferPageViewV1,
-    TransferStagingOutcomeV1, TransferTokenV1, TrustedSuccessorPolicyV1, ViewBaseV1,
-    ViewCheckpointLimitsV1, abort_import, create_empty_store_v1, recover_read_authority,
+    TransferExportErrorV1, TransferImportErrorV1, TransferObjectRefusalV1, TransferPageLimitsV1,
+    TransferPageViewV1, TransferStagingOutcomeV1, TransferTokenV1, TrustedSuccessorPolicyV1,
+    ViewBaseV1, ViewCheckpointLimitsV1, abort_import, create_empty_store_v1,
+    recover_read_authority,
 };
 pub use durable::{
     CATALOG_IMAGE_LEN, CatalogAuthorityTokenV1, CatalogSlotV1, DurableLimits, ObjectIndexRecordV1,

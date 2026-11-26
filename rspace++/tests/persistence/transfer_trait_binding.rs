@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 use std::fs;
+use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -16,11 +17,13 @@ use crate::rspace::history::durable_history_repository::{
     DAG_TRANSFER_PAGE_MAX_BYTES, DAG_TRANSFER_PAGE_MAX_OBJECTS, DurableRSpaceExporterV1,
 };
 use crate::rspace::persistence::durable::{
-    DurableStateRootV1, TransferBindingV1, TransferImportErrorV1, TransferPageLimitsV1,
-    TransferPageViewV1,
+    DurableImportSessionV1, DurableIoError, DurableIoOperation, DurableStateRootV1,
+    TransferBindingV1, TransferFrontierFormatErrorV1, TransferImportErrorV1,
+    TransferObjectRefusalV1, TransferPageLimitsV1, TransferPageViewV1,
 };
 use crate::rspace::persistence::{
-    CATALOG_IMAGE_LEN, CatalogAuthorityTokenV1, SemanticProfile, SemanticProfileId,
+    CATALOG_IMAGE_LEN, CatalogAuthorityTokenV1, ObjectDigest, SemanticProfile, SemanticProfileId,
+    StructuralValidationLimits,
 };
 use crate::rspace::rspace::RSpace;
 use crate::rspace::rspace_interface::ISpace;
@@ -42,6 +45,8 @@ type Space = RSpace<String, String, String, String>;
 type Slot = Arc<DurableOwnerSlotV1<Profile>>;
 type ExportedPage = (NodePath, StateTransferPage);
 type Item = (Blake2b256Hash, Value);
+type StagingDamageFn = fn(&Path, &[u8], &[u8]) -> (Vec<u8>, TransferImportErrorV1);
+type StagingDamage = (&'static str, &'static str, StagingDamageFn);
 
 const TEST_CRC32C: crc::Crc<u32> = crc::Crc::<u32>::new(&crc::CRC_32_ISCSI);
 const STAGING: &str = "transfer-import.v1";
@@ -61,6 +66,15 @@ const ONE_OBJECT_PAGE_BYTES: u64 = 1 << 20;
 const FOLLOWED_PAGE_BUDGET: usize = 4_096;
 const LEGACY_PAGE_STAGED: &str = "a legacy page was staged by the durable importer";
 const WRONG_CURSOR_STAGED: &str = "a page with a wrong advertised cursor was staged";
+const FRONTIER_VERSION_OFFSET: usize = 8;
+const FRONTIER_CHECKSUM_OFFSET: usize = 72;
+const LENGTH_FIELD_LEN: usize = 8;
+const SHORT_RECORD_LEN: u64 = 31;
+const OTHER_TRANSFER_VERSION: u64 = 2;
+const ABANDONED_PAGES: usize = 2;
+const PERMISSION_BITS: u32 = 0o777;
+const OWNER_ONLY_MODE: u32 = 0o600;
+const GROUP_READABLE_MODE: u32 = 0o640;
 
 struct ImportingStore {
     view: Space,
@@ -833,6 +847,256 @@ fn an_abandoned_staging_of_another_root_is_replaced_and_a_live_one_is_not() {
         activation: None,
     });
     assert_eq!(observe_root(&target.slot, root_a), expected(contents_a));
+    assert!(!staging_path.exists(), "the adoption left its staging behind");
+}
+
+fn little_endian_u64_at(bytes: &[u8], offset: usize) -> u64 {
+    u64::from_le_bytes(
+        bytes[offset..offset + size_of::<u64>()]
+            .try_into()
+            .expect("an eight-byte little-endian field"),
+    )
+}
+
+fn malformed_frontier(
+    staging: &Path,
+    error: TransferFrontierFormatErrorV1,
+) -> TransferImportErrorV1 {
+    TransferImportErrorV1::Frontier {
+        path: staging.join(FRONTIER),
+        error,
+    }
+}
+
+fn resealed(mut record: Vec<u8>) -> Vec<u8> {
+    let checksum = TEST_CRC32C.checksum(&record[..FRONTIER_CHECKSUM_OFFSET]);
+    record[FRONTIER_CHECKSUM_OFFSET..].copy_from_slice(&u64::from(checksum).to_le_bytes());
+    record
+}
+
+fn outside_staging(store: &Path) -> BTreeMap<String, Vec<u8>> {
+    let staged = format!("{STAGING}/");
+    let mut image = tree_image(store);
+    image.retain(|name, _| !name.starts_with(&staged));
+    image
+}
+
+fn permission_bits(path: &Path) -> u32 {
+    fs::metadata(path)
+        .expect("read the metadata of a staged file")
+        .permissions()
+        .mode() &
+        PERMISSION_BITS
+}
+
+fn damaged_stagings_are_replaced(prefix: &str, damages: &[StagingDamage]) {
+    let (source, states) = published_states(&[&first_operations()]);
+    let (root, contents) = &states[0];
+    let exporter =
+        DurableRSpaceExporterV1::with_limits(source.slot.published_core(), one_object_pages());
+    let pages = exported_state(&exporter, root);
+    let frontier = position(&pages[ABANDONED_PAGES].0);
+    let scratch = trial_scratch(prefix);
+    let staging_path = scratch.path().join(STAGING);
+    let target = ImportingStore::open(scratch.path());
+    let importer = target.importer();
+    let spec = one_root(root, StateImportPublicationMode::PreserveCurrent);
+    let mut session = importer
+        .begin_import(spec.clone())
+        .expect("an empty durable store begins an import");
+    for (case, file, damage) in damages {
+        stage_pages(session.as_mut(), root, &pages[..ABANDONED_PAGES]);
+        drop(session);
+        assert_eq!(staged_frontier(scratch.path()), (root.bytes(), frontier));
+        let record = fs::read(staging_path.join(FRONTIER)).expect("read the staged frontier");
+        let log = fs::read(staging_path.join(OBJECTS)).expect("read the staged log");
+        let (damaged, refusal) = damage(&staging_path, &record, &log);
+        let damaged_path = staging_path.join(file);
+        fs::write(&damaged_path, &damaged).expect("damage the abandoned staging");
+        let resumed = DurableImportSessionV1::<Profile>::resume_import(
+            scratch.path(),
+            binding_of(root),
+            importer_page_limits(),
+            StructuralValidationLimits::unbounded(),
+        );
+        assert_eq!(
+            resumed.err().map(|error| error.to_string()),
+            Some(refusal.to_string()),
+            "a staging with {case} is not refused as the damage predicts"
+        );
+        assert_eq!(
+            fs::read(&damaged_path).expect("read the damaged staging file"),
+            damaged,
+            "the refused resume changed the staging with {case}"
+        );
+        let outside = outside_staging(scratch.path());
+        session = importer
+            .begin_import(spec.clone())
+            .unwrap_or_else(|refusal| panic!("a staging with {case} was not replaced: {refusal}"));
+        assert_eq!(
+            outside_staging(scratch.path()),
+            outside,
+            "the replacement of the staging with {case} changed the store outside its staging"
+        );
+        assert_eq!(session.resume_path(), None, "a staging with {case} was resumed");
+        assert_eq!(
+            (staged_frontier(scratch.path()), staged_log_len(scratch.path())),
+            ((root.bytes(), 0), 0),
+            "the staging with {case} was not replaced by a fresh one"
+        );
+    }
+    assert_eq!(
+        stage_pages(session.as_mut(), root, &pages),
+        expected_receipts(&pages),
+        "the fresh staging does not follow the exported cursors"
+    );
+    assert_eq!(publish(session, &spec), preserved(root));
+    assert_eq!(observe_root(&target.slot, root), expected(contents));
+    assert!(!staging_path.exists(), "the adoption left its staging behind");
+}
+
+#[test]
+fn a_malformed_frontier_record_is_replaced_by_a_fresh_staging_that_completes_and_seals() {
+    damaged_stagings_are_replaced("transfer-trait-malformed-frontier-", &[
+        ("a frontier record one byte short", FRONTIER, |staging, record, _| {
+            let short = record[..record.len() - 1].to_vec();
+            let len = u64::try_from(short.len()).expect("a frontier record length fits u64");
+            (short, malformed_frontier(staging, TransferFrontierFormatErrorV1::Length { len }))
+        }),
+        ("a frontier record with a flipped magic bit", FRONTIER, |staging, record, _| {
+            let mut damaged = record.to_vec();
+            damaged[0] ^= 1;
+            (damaged, malformed_frontier(staging, TransferFrontierFormatErrorV1::Magic))
+        }),
+        ("a frontier checksum field above 32 bits", FRONTIER, |staging, record, _| {
+            let mut damaged = record.to_vec();
+            damaged[FRONTIER_CHECKSUM_OFFSET + CHECKSUM_LEN - 1] ^= 1;
+            let field = little_endian_u64_at(&damaged, FRONTIER_CHECKSUM_OFFSET);
+            let error = TransferFrontierFormatErrorV1::ChecksumOutOfRange(field);
+            (damaged, malformed_frontier(staging, error))
+        }),
+        ("a frontier record with a flipped position bit", FRONTIER, |staging, record, _| {
+            let mut damaged = record.to_vec();
+            damaged[FRONTIER_POSITION_OFFSET] ^= 1;
+            let error = TransferFrontierFormatErrorV1::Checksum {
+                expected: u32::try_from(little_endian_u64_at(record, FRONTIER_CHECKSUM_OFFSET))
+                    .expect("a sealed frontier checksum fits 32 bits"),
+                actual: TEST_CRC32C.checksum(&damaged[..FRONTIER_CHECKSUM_OFFSET]),
+            };
+            (damaged, malformed_frontier(staging, error))
+        }),
+    ]);
+}
+
+#[test]
+fn a_frontier_record_of_another_transfer_version_is_replaced_by_a_fresh_staging_that_completes_and_seals()
+ {
+    damaged_stagings_are_replaced("transfer-trait-other-version-", &[(
+        "a frontier record of another transfer version",
+        FRONTIER,
+        |_, record, _| {
+            let mut other = record.to_vec();
+            other[FRONTIER_VERSION_OFFSET..FRONTIER_ROOT_OFFSET]
+                .copy_from_slice(&OTHER_TRANSFER_VERSION.to_le_bytes());
+            let refusal = TransferImportErrorV1::UnsupportedTransferVersion {
+                version: OTHER_TRANSFER_VERSION,
+            };
+            (resealed(other), refusal)
+        },
+    )]);
+}
+
+#[test]
+fn a_corrupted_staged_log_is_replaced_by_a_fresh_staging_that_completes_and_seals() {
+    damaged_stagings_are_replaced("transfer-trait-corrupted-log-", &[
+        ("a staged log cut by one byte", OBJECTS, |_, record, log| {
+            let frontier = little_endian_u64_at(record, FRONTIER_POSITION_OFFSET);
+            let refusal = TransferImportErrorV1::StagedObjectsMissing {
+                frontier,
+                staged: frontier - 1,
+            };
+            (log[..log.len() - 1].to_vec(), refusal)
+        }),
+        ("a first staged record that declares 31 bytes", OBJECTS, |_, _, log| {
+            let mut damaged = log.to_vec();
+            damaged[..LENGTH_FIELD_LEN].copy_from_slice(&SHORT_RECORD_LEN.to_le_bytes());
+            let refusal = TransferImportErrorV1::StagedRecordLength {
+                position: 0,
+                len: SHORT_RECORD_LEN,
+                max_page_bytes: importer_page_limits().max_page_bytes(),
+            };
+            (damaged, refusal)
+        }),
+        ("a staged manifest with a flipped byte", OBJECTS, |_, _, log| {
+            let manifest_len = usize::try_from(little_endian_u64_at(log, 0))
+                .expect("a staged record length fits usize");
+            let manifest = LENGTH_FIELD_LEN..LENGTH_FIELD_LEN + manifest_len;
+            let mut damaged = log.to_vec();
+            damaged[manifest.end - 1] ^= 1;
+            let refusal = TransferImportErrorV1::StagedObject {
+                position: 0,
+                refusal: TransferObjectRefusalV1::Unreferenced {
+                    digest: ObjectDigest::of_canonical_bytes(&damaged[manifest]),
+                },
+            };
+            (damaged, refusal)
+        }),
+    ]);
+}
+
+#[test]
+fn a_staging_refused_for_an_unsafe_file_mode_is_kept_and_resumed_once_the_mode_is_restored() {
+    let (source, states) = published_states(&[&first_operations()]);
+    let (root, contents) = &states[0];
+    let exporter =
+        DurableRSpaceExporterV1::with_limits(source.slot.published_core(), one_object_pages());
+    let pages = exported_state(&exporter, root);
+    let frontier = position(&pages[ABANDONED_PAGES].0);
+    let scratch = trial_scratch("transfer-trait-unsafe-mode-");
+    let staging_path = scratch.path().join(STAGING);
+    let frontier_path = staging_path.join(FRONTIER);
+    let target = ImportingStore::open(scratch.path());
+    let importer = target.importer();
+    let spec = one_root(root, StateImportPublicationMode::PreserveCurrent);
+    let mut abandoned = importer
+        .begin_import(spec.clone())
+        .expect("an empty durable store begins an import");
+    stage_pages(abandoned.as_mut(), root, &pages[..ABANDONED_PAGES]);
+    drop(abandoned);
+    assert_eq!(staged_frontier(scratch.path()), (root.bytes(), frontier));
+    fs::set_permissions(&frontier_path, fs::Permissions::from_mode(GROUP_READABLE_MODE))
+        .expect("grant the group read access to the staged frontier");
+    let mode = fs::metadata(&frontier_path)
+        .expect("read the metadata of the staged frontier")
+        .permissions()
+        .mode();
+    let store = tree_image(scratch.path());
+    assert_eq!(
+        importer.begin_import(spec.clone()).err(),
+        Some(transfer_refusal(TransferImportErrorV1::Io(DurableIoError::UnsafePermissions {
+            operation: DurableIoOperation::OpenFile,
+            path: frontier_path.clone(),
+            mode,
+        }))),
+        "a staging that the store refuses to open was not refused"
+    );
+    assert_eq!(
+        (tree_image(scratch.path()), permission_bits(&frontier_path)),
+        (store, GROUP_READABLE_MODE),
+        "the refused begin changed the store"
+    );
+    fs::set_permissions(&frontier_path, fs::Permissions::from_mode(OWNER_ONLY_MODE))
+        .expect("restore the owner-only mode of the staged frontier");
+    let mut resumed = importer
+        .begin_import(spec.clone())
+        .expect("the kept staging resumes once its mode is restored");
+    assert_eq!(resumed.resume_path(), Some(dag_transfer_cursor(root, frontier)));
+    assert_eq!(
+        stage_pages(resumed.as_mut(), root, &pages[ABANDONED_PAGES..]),
+        expected_receipts(&pages[ABANDONED_PAGES..])
+    );
+    assert_eq!(publish(resumed, &spec), preserved(root));
+    assert_eq!(observe_root(&target.slot, root), expected(contents));
     assert!(!staging_path.exists(), "the adoption left its staging behind");
 }
 
