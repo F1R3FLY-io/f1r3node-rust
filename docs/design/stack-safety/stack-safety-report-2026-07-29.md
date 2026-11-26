@@ -13764,8 +13764,11 @@ comparison; a `PreserveCurrent` session cannot move that authority. Aborting eit
 the capability without publication. The process FFI preserves those ownership states with distinct
 opaque open and sealed handles and exports no independent mutator compatibility shim.
 
-Tuple-space bootstrap owns one `Activate(root)` session. Horizon synchronization owns one
-`PreserveCurrent` session spanning all missing roots. Request states accept only the exact live
+Tuple-space bootstrap owns one `Activate(root)` session. Horizon synchronization against a
+`LegacyRadix` importer owns one `PreserveCurrent` session spanning all missing roots; against a
+`DagStreamV1` importer (the durable store) it owns one single-root `PreserveCurrent` session at a
+time, takes the missing roots in ascending byte order, and publishes each root's session before it
+begins the next (task 14440). Request states accept only the exact live
 cursor; they stage before retiring it and use only the authenticated staging receipt to schedule the
 successor. Stale, duplicate, or unsolicited pages perform no store mutation and create no new
 request. Seal, publish, transport, and importer failures remain errors in the returned stream, and
@@ -13782,8 +13785,10 @@ input-sized leaf visited set while preserving bounded reuse for shared leaves. T
 frontier is the unresolved graph worklist required by the traversal, not a native-stack slope or a
 second flattened state representation.
 
-Horizon synchronization admits at most 32 live network requests and refills that window as cursors
-complete. Timeouts resend only those bounded outstanding requests. Tuple transfer retains one live
+Horizon synchronization against a `LegacyRadix` importer admits at most 32 live network requests
+and refills that window as cursors complete; against a `DagStreamV1` importer it keeps one request
+live, for the next page of the root in progress. Timeouts resend only those bounded outstanding
+requests. Tuple transfer retains one live
 cursor independent of page count; a 64-page regression holds active request-state cardinality at
 one. Both drivers retain only authenticated cursor/session state, not `Vec<Par>` projections of
 PathMap contents.

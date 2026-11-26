@@ -1,12 +1,15 @@
 //! Forward-horizon RSpace history synchronization.
 //!
 //! Every root missing from the local verified-root catalog is imported under
-//! one affine [`StateImportSession`]. Pages become durable only after their
-//! content-addresses and authenticated export projection have been checked;
-//! roots become authoritative only after the complete multi-root closure is
-//! sealed and published atomically. Forward-horizon synchronization never
-//! changes the repository's active root.
+//! an affine [`StateImportSession`]: a `LegacyRadix` importer gets one session
+//! over all missing roots, and a `DagStreamV1` importer gets one session per
+//! root, in ascending root order, each published before the next begins. Pages
+//! become durable only after their content-addresses and authenticated export
+//! projection have been checked; the roots of a session become authoritative
+//! only after its closure is sealed and published atomically. Forward-horizon
+//! synchronization never changes the repository's active root.
 
+use std::collections::hash_map::Entry;
 use std::collections::{BTreeSet, HashMap};
 use std::hash::Hash;
 use std::sync::Arc;
@@ -20,6 +23,7 @@ use rspace_plus_plus::rspace::state::import_session::{
     StateImportError, StateImportPage, StateImportPublicationMode, StateImportPublicationWitness,
     StateImportSession, StateImportSpec,
 };
+use rspace_plus_plus::rspace::state::rspace_exporter::StateTransferFormat;
 use rspace_plus_plus::rspace::state::rspace_importer::RSpaceImporter;
 use tokio::sync::mpsc;
 
@@ -62,6 +66,22 @@ impl<Key: Hash + Eq + Clone> ST<Key> {
                 .into_iter()
                 .map(|key| (key, ReqStatus::Init))
                 .collect(),
+        }
+    }
+
+    fn with_capacity(capacity: usize) -> Self {
+        Self {
+            d: HashMap::with_capacity(capacity),
+        }
+    }
+
+    fn admit(&mut self, key: Key) -> bool {
+        match self.d.entry(key) {
+            Entry::Occupied(_) => false,
+            Entry::Vacant(slot) => {
+                slot.insert(ReqStatus::Init);
+                true
+            }
         }
     }
 
@@ -149,6 +169,7 @@ struct HorizonStreamProcessor<T: HorizonRequesterOps> {
     target_roots: Vec<Blake2b256Hash>,
     cursor_protocol: StoreItemsCursorProtocol,
     st: ST<StatePartPath>,
+    queued_roots: std::vec::IntoIter<Blake2b256Hash>,
 }
 
 impl<T: HorizonRequesterOps> HorizonStreamProcessor<T> {
@@ -280,6 +301,42 @@ impl<T: HorizonRequesterOps> HorizonStreamProcessor<T> {
         }
         Ok(())
     }
+
+    fn begin_next_root(
+        &mut self,
+        state_importer: &dyn RSpaceImporter,
+    ) -> Result<bool, CasperError> {
+        let Some(root) = self.queued_roots.next() else {
+            return Ok(false);
+        };
+        let spec =
+            StateImportSpec::new([root.clone()], StateImportPublicationMode::PreserveCurrent)?;
+        let session = state_importer.begin_import(spec.clone())?;
+        if session.spec() != &spec {
+            return Err(CasperError::RuntimeError(
+                "LFS forward-horizon: importer returned a session for a different specification"
+                    .to_string(),
+            ));
+        }
+        let start_path = session
+            .resume_path()
+            .unwrap_or_else(|| vec![(root.clone(), None)]);
+        if !self.st.admit(start_path) {
+            return Err(CasperError::RuntimeError(
+                "LFS forward-horizon: the start cursor of the next root is already tracked"
+                    .to_string(),
+            ));
+        }
+        self.session = Some(session);
+        self.target_roots.clear();
+        self.target_roots.push(root);
+        tracing::info!(
+            "LFS forward-horizon: importing root {} of {} in its own session",
+            self.st.len(),
+            self.st.len() + self.queued_roots.len()
+        );
+        Ok(true)
+    }
 }
 
 fn cursor_root(path: &StatePartPath) -> Result<&Blake2b256Hash, CasperError> {
@@ -288,7 +345,9 @@ fn cursor_root(path: &StatePartPath) -> Result<&Blake2b256Hash, CasperError> {
     })
 }
 
-/// Synchronize all missing forward-horizon roots through one affine import.
+/// Synchronize all missing forward-horizon roots through affine imports: one
+/// import over all of them for a `LegacyRadix` importer, one import per root
+/// for a `DagStreamV1` importer.
 ///
 /// The returned try-stream yields request-state snapshots and surfaces every
 /// transport, validation, closure, and publication failure as an `Err` item.
@@ -336,29 +395,46 @@ pub async fn stream<T: HorizonRequesterOps>(
     let processor = if missing_roots.is_empty() {
         None
     } else {
-        let spec = StateImportSpec::new(
-            missing_roots.iter().cloned(),
-            StateImportPublicationMode::PreserveCurrent,
-        )?;
-        let session = state_importer.begin_import(spec.clone())?;
-        if session.spec() != &spec {
-            return Err(CasperError::RuntimeError(
-                "LFS forward-horizon: importer returned a session for a different specification"
-                    .to_string(),
-            ));
+        match state_importer.transfer_format() {
+            StateTransferFormat::LegacyRadix => {
+                let spec = StateImportSpec::new(
+                    missing_roots.iter().cloned(),
+                    StateImportPublicationMode::PreserveCurrent,
+                )?;
+                let session = state_importer.begin_import(spec.clone())?;
+                if session.spec() != &spec {
+                    return Err(CasperError::RuntimeError(
+                        "LFS forward-horizon: importer returned a session for a different specification"
+                            .to_string(),
+                    ));
+                }
+                let initial_paths = missing_roots
+                    .iter()
+                    .cloned()
+                    .map(|root| vec![(root, None)])
+                    .collect();
+                Some(HorizonStreamProcessor {
+                    request_ops,
+                    session: Some(session),
+                    target_roots: missing_roots,
+                    cursor_protocol: StoreItemsCursorProtocol::AuthenticatedTerminal,
+                    st: ST::new(initial_paths),
+                    queued_roots: Vec::new().into_iter(),
+                })
+            }
+            StateTransferFormat::DagStreamV1 => {
+                let mut processor = HorizonStreamProcessor {
+                    request_ops,
+                    session: None,
+                    target_roots: Vec::with_capacity(1),
+                    cursor_protocol: StoreItemsCursorProtocol::DagStream,
+                    st: ST::with_capacity(missing_roots.len()),
+                    queued_roots: missing_roots.into_iter(),
+                };
+                processor.begin_next_root(state_importer.as_ref())?;
+                Some(processor)
+            }
         }
-        let initial_paths = missing_roots
-            .iter()
-            .cloned()
-            .map(|root| vec![(root, None)])
-            .collect();
-        Some(HorizonStreamProcessor {
-            request_ops,
-            session: Some(session),
-            target_roots: missing_roots,
-            cursor_protocol: StoreItemsCursorProtocol::AuthenticatedTerminal,
-            st: ST::new(initial_paths),
-        })
     };
 
     let max_request_timeout = Duration::from_secs(128);
@@ -395,6 +471,13 @@ pub async fn stream<T: HorizonRequesterOps>(
 
                     if processor.st.is_finished() {
                         processor.seal_and_publish()?;
+                        if processor.begin_next_root(state_importer.as_ref())? {
+                            processor.request_next(false).await?;
+                            current_timeout = request_timeout;
+                            idle_timeout = Box::pin(tokio::time::sleep(current_timeout));
+                            yield processor.st.clone();
+                            continue;
+                        }
                         tracing::info!(
                             "LFS forward-horizon: atomically published {} verified roots without activation",
                             processor.target_roots.len()
@@ -432,7 +515,9 @@ mod tests {
     use std::sync::{Arc, Mutex};
 
     use futures::{StreamExt, TryStreamExt};
+    use prost::bytes::Bytes;
     use rspace_plus_plus::rspace::history::instances::radix_history::RadixHistory;
+    use rspace_plus_plus::rspace::shared::trie_exporter::dag_transfer_cursor;
     use rspace_plus_plus::rspace::state::import_session::{
         SealedStateImport, StateImportActivation, StateImportPageReceipt, StateImportPublication,
     };
@@ -498,10 +583,21 @@ mod tests {
         fail_publish: bool,
         receipt_override: Option<StateImportPageReceipt>,
         publication_override: Option<StateImportPublication>,
+        open_session: bool,
+        session_events: Vec<SessionEvent>,
+    }
+
+    #[derive(Clone, Debug, PartialEq, Eq)]
+    enum SessionEvent {
+        Begun(Blake2b256Hash),
+        Staged(StatePartPath),
+        Published(Vec<Blake2b256Hash>),
     }
 
     struct MockImporter {
         trace: Arc<Mutex<ImportTrace>>,
+        transfer_format: StateTransferFormat,
+        resume_paths: HashMap<Blake2b256Hash, StatePartPath>,
     }
 
     impl MockImporter {
@@ -510,21 +606,68 @@ mod tests {
             (
                 Arc::new(Self {
                     trace: Arc::clone(&trace),
+                    transfer_format: StateTransferFormat::LegacyRadix,
+                    resume_paths: HashMap::new(),
                 }),
                 trace,
             )
         }
+
+        fn durable(
+            resume_paths: HashMap<Blake2b256Hash, StatePartPath>,
+        ) -> (Arc<dyn RSpaceImporter>, Arc<Mutex<ImportTrace>>) {
+            let trace = Arc::new(Mutex::new(ImportTrace::default()));
+            (
+                Arc::new(Self {
+                    trace: Arc::clone(&trace),
+                    transfer_format: StateTransferFormat::DagStreamV1,
+                    resume_paths,
+                }),
+                trace,
+            )
+        }
+
+        fn begin_durable_session(
+            &self,
+            spec: &StateImportSpec,
+        ) -> Result<Option<StatePartPath>, StateImportError> {
+            let root = match spec.roots() {
+                [root] => root,
+                roots => {
+                    return Err(StateImportError::MultipleTargetRoots { roots: roots.len() });
+                }
+            };
+            let mut trace = self
+                .trace
+                .lock()
+                .expect("the import trace lock is not poisoned");
+            let overlapping = std::mem::replace(&mut trace.open_session, true);
+            trace.session_events.push(SessionEvent::Begun(root.clone()));
+            drop(trace);
+            assert!(
+                !overlapping,
+                "a second durable import session was begun while one was open"
+            );
+            Ok(self.resume_paths.get(root).cloned())
+        }
     }
 
     impl RSpaceImporter for MockImporter {
+        fn transfer_format(&self) -> StateTransferFormat { self.transfer_format }
+
         fn begin_import(
             &self,
             spec: StateImportSpec,
         ) -> Result<Box<dyn StateImportSession>, StateImportError> {
             self.trace.lock().unwrap().begin_specs.push(spec.clone());
+            let resume_path = match self.transfer_format {
+                StateTransferFormat::LegacyRadix => None,
+                StateTransferFormat::DagStreamV1 => self.begin_durable_session(&spec)?,
+            };
             Ok(Box::new(MockSession {
                 spec,
                 trace: Arc::clone(&self.trace),
+                resume_path,
             }))
         }
 
@@ -539,10 +682,13 @@ mod tests {
     struct MockSession {
         spec: StateImportSpec,
         trace: Arc<Mutex<ImportTrace>>,
+        resume_path: Option<StatePartPath>,
     }
 
     impl StateImportSession for MockSession {
         fn spec(&self) -> &StateImportSpec { &self.spec }
+
+        fn resume_path(&self) -> Option<StatePartPath> { self.resume_path.clone() }
 
         fn validate_and_stage_page(
             &mut self,
@@ -561,6 +707,9 @@ mod tests {
                 history_objects_staged: page.history_items.len(),
                 cold_leaves_staged: page.data_items.len(),
             };
+            trace
+                .session_events
+                .push(SessionEvent::Staged(page.start_path.clone()));
             trace.pages.push(page);
             Ok(trace.receipt_override.take().unwrap_or(default_receipt))
         }
@@ -593,12 +742,16 @@ mod tests {
         ) -> Result<StateImportPublication, StateImportError> {
             let mut trace = self.trace.lock().unwrap();
             trace.publish_count += 1;
+            trace.open_session = false;
             if trace.fail_publish {
                 return Err(StateImportError::InternalInvariant(
                     "injected publication rejection".to_string(),
                 ));
             }
             witness.record_authoritative_publication();
+            trace
+                .session_events
+                .push(SessionEvent::Published(self.spec.roots().to_vec()));
             Ok(trace
                 .publication_override
                 .clone()
@@ -616,6 +769,7 @@ mod tests {
         barrier_limit: usize,
         request_ordinal: Arc<AtomicUsize>,
         fail_requests: bool,
+        expects_dag_stream: bool,
     }
 
     impl MockOps {
@@ -623,6 +777,13 @@ mod tests {
             Self {
                 barrier: Some(Arc::new(Barrier::new(participants))),
                 barrier_limit: participants,
+                ..Self::default()
+            }
+        }
+
+        fn dag_stream() -> Self {
+            Self {
+                expects_dag_stream: true,
                 ..Self::default()
             }
         }
@@ -637,10 +798,11 @@ mod tests {
             cursor_protocol: StoreItemsCursorProtocol,
         ) -> Result<(), CasperError> {
             assert_eq!(page_size, PAGE_SIZE);
-            assert_eq!(
-                cursor_protocol,
-                StoreItemsCursorProtocol::AuthenticatedTerminal
-            );
+            let expected_protocol = match self.expects_dag_stream {
+                true => StoreItemsCursorProtocol::DagStream,
+                false => StoreItemsCursorProtocol::AuthenticatedTerminal,
+            };
+            assert_eq!(cursor_protocol, expected_protocol);
             self.sends.lock().unwrap().push(path.clone());
             if self.fail_requests {
                 return Err(CasperError::RuntimeError(
@@ -686,6 +848,34 @@ mod tests {
     async fn drain<S>(stream: S) -> Result<Vec<ST<StatePartPath>>, CasperError>
     where S: Stream<Item = Result<ST<StatePartPath>, CasperError>> {
         Box::pin(stream).try_collect().await
+    }
+
+    fn dag_response(root: &Blake2b256Hash, start: u64, next: u64) -> StoreItemsMessage {
+        StoreItemsMessage {
+            start_path: dag_transfer_cursor(root, start),
+            last_path: dag_transfer_cursor(root, next),
+            history_items: vec![(root.clone(), Bytes::from_static(b"DAG transfer page"))],
+            data_items: Vec::new(),
+            cursor_protocol: StoreItemsCursorProtocol::DagStream,
+            terminal: start == next,
+        }
+    }
+
+    fn single_root_spec(root: &Blake2b256Hash) -> StateImportSpec {
+        StateImportSpec::new([root.clone()], StateImportPublicationMode::PreserveCurrent)
+            .expect("one 32-byte root is a valid import specification")
+    }
+
+    async fn queue_responses(
+        responses: Vec<StoreItemsMessage>,
+    ) -> test_mpsc::Receiver<StoreItemsMessage> {
+        let (tx, rx) = test_mpsc::channel(responses.len());
+        for response in responses {
+            tx.send(response)
+                .await
+                .expect("the response channel has room for every queued response");
+        }
+        rx
     }
 
     #[tokio::test]
@@ -1290,5 +1480,276 @@ mod tests {
         assert_eq!(second.requested_count(), MAX_IN_FLIGHT_REQUESTS);
         assert_eq!(second.done_count(), 1);
         assert_eq!(sends.lock().unwrap().len(), MAX_IN_FLIGHT_REQUESTS + 1);
+    }
+
+    #[tokio::test]
+    async fn a_durable_importer_gets_one_single_root_session_per_missing_root() {
+        let first = hash_for(50);
+        let present = hash_for(51);
+        let second = hash_for(52);
+        let third = hash_for(53);
+        let resumed_start = dag_transfer_cursor(&second, 7);
+        let (importer, trace) =
+            MockImporter::durable(HashMap::from([(second.clone(), resumed_start.clone())]));
+        let ops = MockOps::dag_stream();
+        let sends = Arc::clone(&ops.sends);
+        let has_root: HasRootFn = {
+            let present = present.clone();
+            Arc::new(move |root| Ok(root == &present))
+        };
+        let rx = queue_responses(vec![
+            dag_response(&first, 0, 3),
+            dag_response(&first, 3, 3),
+            dag_response(&second, 7, 7),
+            dag_response(&third, 0, 2),
+            dag_response(&third, 2, 2),
+        ])
+        .await;
+
+        let states = drain(
+            stream(
+                vec![
+                    third.clone(),
+                    present,
+                    first.clone(),
+                    second.clone(),
+                    first.clone(),
+                ],
+                has_root,
+                importer,
+                ops,
+                rx,
+                Duration::from_secs(1),
+            )
+            .await
+            .expect("the durable horizon sync begins"),
+        )
+        .await
+        .expect("the durable horizon sync completes");
+
+        assert_eq!(
+            states
+                .iter()
+                .map(|state| (state.len(), state.done_count()))
+                .collect::<Vec<_>>(),
+            vec![(1, 0), (1, 0), (2, 1), (3, 2), (3, 2), (3, 3)],
+            "each root must be admitted only after the previous root is done, one cursor at a time"
+        );
+        assert!(states
+            .last()
+            .expect("the sync yields a final state")
+            .is_finished());
+        assert_eq!(
+            sends
+                .lock()
+                .expect("the sent-request lock is not poisoned")
+                .as_slice(),
+            &[
+                dag_transfer_cursor(&first, 0),
+                dag_transfer_cursor(&first, 3),
+                resumed_start,
+                dag_transfer_cursor(&third, 0),
+                dag_transfer_cursor(&third, 2),
+            ]
+        );
+        let trace = trace.lock().expect("the import trace lock is not poisoned");
+        assert_eq!(
+            trace.begin_specs,
+            vec![
+                single_root_spec(&first),
+                single_root_spec(&second),
+                single_root_spec(&third),
+            ],
+            "every missing root, in ascending order, needs a single-root PreserveCurrent session"
+        );
+        assert_eq!((trace.seal_count, trace.publish_count), (3, 3));
+    }
+
+    #[tokio::test]
+    async fn durable_horizon_sessions_never_overlap() {
+        let first = hash_for(60);
+        let second = hash_for(61);
+        let third = hash_for(62);
+        let (importer, trace) = MockImporter::durable(HashMap::new());
+        let rx = queue_responses(vec![
+            dag_response(&first, 0, 4),
+            dag_response(&first, 4, 4),
+            dag_response(&second, 0, 1),
+            dag_response(&second, 1, 1),
+            dag_response(&third, 0, 0),
+        ])
+        .await;
+
+        let states = drain(
+            stream(
+                vec![third.clone(), first.clone(), second.clone()],
+                Arc::new(|_| Ok(false)),
+                importer,
+                MockOps::dag_stream(),
+                rx,
+                Duration::from_secs(1),
+            )
+            .await
+            .expect("the durable horizon sync begins"),
+        )
+        .await
+        .expect("the durable horizon sync completes");
+
+        assert!(states
+            .last()
+            .expect("the sync yields a final state")
+            .is_finished());
+        let trace = trace.lock().expect("the import trace lock is not poisoned");
+        assert_eq!(trace.begin_specs.len(), 3);
+        assert_eq!(
+            trace.session_events,
+            vec![
+                SessionEvent::Begun(first.clone()),
+                SessionEvent::Staged(dag_transfer_cursor(&first, 0)),
+                SessionEvent::Staged(dag_transfer_cursor(&first, 4)),
+                SessionEvent::Published(vec![first]),
+                SessionEvent::Begun(second.clone()),
+                SessionEvent::Staged(dag_transfer_cursor(&second, 0)),
+                SessionEvent::Staged(dag_transfer_cursor(&second, 1)),
+                SessionEvent::Published(vec![second]),
+                SessionEvent::Begun(third.clone()),
+                SessionEvent::Staged(dag_transfer_cursor(&third, 0)),
+                SessionEvent::Published(vec![third]),
+            ],
+            "each root's session must be published before the next root's session is begun"
+        );
+        assert!(!trace.open_session);
+    }
+
+    #[tokio::test]
+    async fn a_durable_horizon_publication_must_not_activate_a_root() {
+        let first = hash_for(70);
+        let second = hash_for(71);
+        let (importer, trace) = MockImporter::durable(HashMap::new());
+        trace
+            .lock()
+            .expect("the import trace lock is not poisoned")
+            .publication_override = Some(StateImportPublication {
+            verified_roots: vec![first.clone()],
+            activation: Some(StateImportActivation {
+                root: first.clone(),
+                generation: 1,
+            }),
+        });
+        let ops = MockOps::dag_stream();
+        let sends = Arc::clone(&ops.sends);
+        let rx = queue_responses(vec![dag_response(&first, 0, 0)]).await;
+
+        let error = drain(
+            stream(
+                vec![second, first.clone()],
+                Arc::new(|_| Ok(false)),
+                importer,
+                ops,
+                rx,
+                Duration::from_secs(1),
+            )
+            .await
+            .expect("the durable horizon sync begins"),
+        )
+        .await
+        .expect_err("an activating publication must stop the sync");
+
+        assert!(error.to_string().contains("unexpectedly activated"));
+        assert_eq!(
+            sends
+                .lock()
+                .expect("the sent-request lock is not poisoned")
+                .as_slice(),
+            &[dag_transfer_cursor(&first, 0)]
+        );
+        let trace = trace.lock().expect("the import trace lock is not poisoned");
+        assert_eq!(trace.begin_specs, vec![single_root_spec(&first)]);
+        assert_eq!(trace.publish_count, 1);
+    }
+
+    #[tokio::test]
+    async fn a_refused_durable_horizon_page_stops_the_sync_without_publication() {
+        let first = hash_for(80);
+        let second = hash_for(81);
+        let third = hash_for(82);
+        let (importer, trace) = MockImporter::durable(HashMap::new());
+        let ops = MockOps::dag_stream();
+        let sends = Arc::clone(&ops.sends);
+        let rx = queue_responses(vec![
+            dag_response(&first, 0, 0),
+            dag_response(&second, 0, 2),
+        ])
+        .await;
+        let stream = stream(
+            vec![third, second.clone(), first.clone()],
+            Arc::new(|_| Ok(false)),
+            importer,
+            ops,
+            rx,
+            Duration::from_secs(1),
+        )
+        .await
+        .expect("the durable horizon sync begins");
+        let mut stream = Box::pin(stream);
+
+        let initial = stream
+            .try_next()
+            .await
+            .expect("the first root's request is sent")
+            .expect("the initial state");
+        assert_eq!((initial.len(), initial.done_count()), (1, 0));
+        let after_first_root = stream
+            .try_next()
+            .await
+            .expect("the first root is published")
+            .expect("the state after the first root");
+        assert_eq!(
+            (after_first_root.len(), after_first_root.done_count()),
+            (2, 1)
+        );
+
+        trace
+            .lock()
+            .expect("the import trace lock is not poisoned")
+            .fail_stage = true;
+        let refusal = stream
+            .try_next()
+            .await
+            .expect_err("the refused page must end the sync with an error");
+        assert_eq!(
+            refusal,
+            CasperError::StateImportError(StateImportError::InvalidPagination(
+                "injected page rejection".to_string()
+            ))
+        );
+        assert!(stream
+            .try_next()
+            .await
+            .expect("nothing follows the refusal")
+            .is_none());
+
+        assert_eq!(
+            sends
+                .lock()
+                .expect("the sent-request lock is not poisoned")
+                .as_slice(),
+            &[
+                dag_transfer_cursor(&first, 0),
+                dag_transfer_cursor(&second, 0)
+            ]
+        );
+        let trace = trace.lock().expect("the import trace lock is not poisoned");
+        assert_eq!(trace.begin_specs, vec![
+            single_root_spec(&first),
+            single_root_spec(&second)
+        ]);
+        assert_eq!((trace.seal_count, trace.publish_count), (1, 1));
+        assert_eq!(trace.session_events, vec![
+            SessionEvent::Begun(first.clone()),
+            SessionEvent::Staged(dag_transfer_cursor(&first, 0)),
+            SessionEvent::Published(vec![first]),
+            SessionEvent::Begun(second),
+        ]);
     }
 }
