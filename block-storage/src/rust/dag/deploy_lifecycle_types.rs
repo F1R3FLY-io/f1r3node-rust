@@ -211,6 +211,30 @@ impl DeployLifecycleTables {
         items: Vec<(ByteString, Option<i64>, LifecycleEvent)>,
         timing: &mut AppendTiming,
     ) -> Result<(), KvStoreError> {
+        let writes = self.pending_event_rows(items, timing)?;
+        if writes.is_empty() {
+            return Ok(());
+        }
+        let started = Instant::now();
+        let result = self.events.put(writes);
+        timing.put += started.elapsed();
+        result
+    }
+
+    pub fn encode_event_rows(
+        &self,
+        rows: &[(ByteString, LifecycleEvents)],
+    ) -> Result<Vec<(Vec<u8>, Vec<u8>)>, KvStoreError> {
+        rows.iter()
+            .map(|(sig, row)| Ok((self.events.encode_key(sig)?, self.events.encode_value(row)?)))
+            .collect()
+    }
+
+    pub fn pending_event_rows(
+        &self,
+        items: Vec<(ByteString, Option<i64>, LifecycleEvent)>,
+        timing: &mut AppendTiming,
+    ) -> Result<Vec<(ByteString, LifecycleEvents)>, KvStoreError> {
         let mut rows: BTreeMap<ByteString, (Option<LifecycleEvents>, bool, bool)> = BTreeMap::new();
         for (sig, valid_after, event) in items {
             let (row, terminal, dirty) = match rows.entry(sig) {
@@ -252,13 +276,7 @@ impl DeployLifecycleTables {
                 }
             })
             .collect();
-        if writes.is_empty() {
-            return Ok(());
-        }
-        let started = Instant::now();
-        let result = self.events.put(writes);
-        timing.put += started.elapsed();
-        result
+        Ok(writes)
     }
 
     pub fn get_terminal(&self, sig: &[u8]) -> Result<Option<TerminalRecord>, KvStoreError> {

@@ -56,7 +56,7 @@ use super::block_metadata_store::BlockMetadataStore;
 use super::carrier_index::CarrierIndex;
 use super::dag_gc_store::DagGcStore;
 use super::dag_history_index::{DagHistoryIndex, HistoryPage};
-use super::dag_persistence::DagPersistence;
+use super::dag_persistence::{DagPersistence, CARRIERS, LIFECYCLE_EVENTS, SEED_CARRIERS};
 use super::deploy_lifecycle_types::{
     AppendTiming, DeployLifecycleTables, LifecycleEvent, LifecycleEventKind, LifecycleEvents,
     TerminalRecord,
@@ -1693,12 +1693,14 @@ impl BlockDagKeyValueStorage {
         let carrier_index_seeds_kv_store = kvm.store("carrier-index-seeds".to_string()).await?;
         let carrier_index_meta_kv_store = kvm.store("carrier-index-meta".to_string()).await?;
         let carrier_index_tables = CarrierIndex::new(
-            carrier_index_kv_store,
-            carrier_index_seeds_kv_store,
+            carrier_index_kv_store.clone(),
+            carrier_index_seeds_kv_store.clone(),
             carrier_index_meta_kv_store,
         );
-        let lifecycle_tables =
-            DeployLifecycleTables::new(lifecycle_events_kv_store, lifecycle_terminal_kv_store);
+        let lifecycle_tables = DeployLifecycleTables::new(
+            lifecycle_events_kv_store.clone(),
+            lifecycle_terminal_kv_store,
+        );
 
         let genesis_hash_kv_store = kvm.store("genesis-hash".to_string()).await?;
         let genesis_hash_db: KeyValueTypedStoreImpl<String, BlockHashSerde> =
@@ -1720,6 +1722,9 @@ impl BlockDagKeyValueStorage {
         ] {
             atomic_stores.push(kvm.store(name.to_string()).await?);
         }
+        atomic_stores.push(carrier_index_kv_store);
+        atomic_stores.push(carrier_index_seeds_kv_store);
+        atomic_stores.push(lifecycle_events_kv_store);
         let membership_store = atomic_stores[4].clone();
         let persistence = Arc::new(DagPersistence::new(
             Arc::new(AtomicStoreGroup::new(atomic_stores)?),
@@ -2113,14 +2118,11 @@ impl BlockDagKeyValueStorage {
     /// lifecycle rows. Each append is deduplicated per block and kind, so a
     /// repeat writes nothing.
     pub fn record_deploy_events(&self, block: &BlockMessage) -> Result<(), KvStoreError> {
-        self.record_deploy_events_steps(block, &mut InsertSteps::default())
+        lifecycle_write(&self.lifecycle, "record_deploy_events")
+            .append_events_once_batch(Self::deploy_event_items(block))
     }
 
-    fn record_deploy_events_steps(
-        &self,
-        block: &BlockMessage,
-        steps: &mut InsertSteps,
-    ) -> Result<(), KvStoreError> {
+    fn deploy_event_items(block: &BlockMessage) -> Vec<(Vec<u8>, Option<i64>, LifecycleEvent)> {
         let block_number = block.body.state.block_number;
         let included = block.body.deploys.iter().map(|pd| {
             (
@@ -2144,15 +2146,7 @@ impl BlockDagKeyValueStorage {
                 },
             })
         });
-        let items = included.chain(rejected).collect();
-        let tables = timed_step(&mut steps.events_lock, || {
-            lifecycle_write(&self.lifecycle, "record_deploy_events")
-        });
-        let mut timing = AppendTiming::default();
-        let result = tables.append_events_once_batch_timed(items, &mut timing);
-        steps.events_reads += timing.reads;
-        steps.events_put += timing.put;
-        result
+        included.chain(rejected).collect()
     }
 
     /// Internal method to insert without acquiring lock.
@@ -2345,11 +2339,11 @@ impl BlockDagKeyValueStorage {
             }
 
             // Carrier-index ingest: every body sig — valid, invalid, and
-            // settled alike — is recorded BEFORE the metadata-index add, so
-            // the completeness invariant behind the repeat-deploy fast path
-            // holds at every crash point: a crash here leaves orphan
-            // carrier entries (harmless — a hit just routes to the exact
-            // scan), never a DAG-visible block with unindexed sigs. Every
+            // settled alike — is recorded in the same transaction as the
+            // persisted metadata publication, or before the metadata-index
+            // add without persistence, so the completeness invariant behind
+            // the repeat-deploy fast path holds at every crash point: never
+            // a DAG-visible block with unindexed sigs. Every
             // insert path (validated, proposed, genesis, LFS, fixtures)
             // flows through here, so coverage is total by construction
             // from the watermark onward. `body.deploys` sigs are
@@ -2357,6 +2351,9 @@ impl BlockDagKeyValueStorage {
             // `rejected_deploys` sigs are deliberately NOT recorded — the
             // ancestor scan never reads them, and the carrier index must
             // not ingest attacker-chosen keys.
+            let mut staged_rows: Vec<(usize, Vec<u8>, Vec<u8>)> = Vec::new();
+            let carrier = self.carrier_index.write();
+            let mut lifecycle_tables = None;
             {
                 let deploys: Vec<_> = block
                     .body
@@ -2369,23 +2366,62 @@ impl BlockDagKeyValueStorage {
                         )
                     })
                     .collect();
-                timed_step(&mut steps.carrier, || {
-                    self.carrier_index.write().record_block(
-                        block.body.state.block_number,
-                        &block.block_hash.to_vec(),
-                        &deploys,
-                    )
-                })?;
+                let block_number = block.body.state.block_number;
+                let block_key = block.block_hash.to_vec();
+                if self.persistence.is_some() {
+                    let encoded = timed_step(&mut steps.carrier, || {
+                        carrier
+                            .block_rows(block_number, &block_key, &deploys)
+                            .and_then(|rows| carrier.encode_rows(rows))
+                    })?;
+                    staged_rows.extend(
+                        encoded
+                            .seeds
+                            .into_iter()
+                            .map(|(key, value)| (SEED_CARRIERS, key, value)),
+                    );
+                    staged_rows.extend(
+                        encoded
+                            .sigs
+                            .into_iter()
+                            .map(|(key, value)| (CARRIERS, key, value)),
+                    );
+                } else {
+                    timed_step(&mut steps.carrier, || {
+                        carrier.record_block(block_number, &block_key, &deploys)
+                    })?;
+                }
             }
 
-            // Lifecycle event ingest, before the block is DAG-visible: a
-            // crash here leaves the block undelivered, and its redelivery
-            // re-runs this pass. An equivocation stored by validation has
+            // Lifecycle event ingest, in the same transaction as the persisted
+            // metadata publication, or before the block is DAG-visible
+            // without persistence. An equivocation stored by validation has
             // contents nobody has judged, so its events wait for
             // `record_deploy_events` after a judgement finds them valid.
             if !matches!(mode, InsertMode::Equivocation { .. }) {
                 let events_started = std::time::Instant::now();
-                let recorded = self.record_deploy_events_steps(block, steps);
+                let tables = timed_step(&mut steps.events_lock, || {
+                    lifecycle_write(&self.lifecycle, "insert")
+                });
+                let mut timing = AppendTiming::default();
+                let items = Self::deploy_event_items(block);
+                let recorded = if self.persistence.is_some() {
+                    tables
+                        .pending_event_rows(items, &mut timing)
+                        .and_then(|rows| tables.encode_event_rows(&rows))
+                        .map(|encoded| {
+                            staged_rows.extend(
+                                encoded
+                                    .into_iter()
+                                    .map(|(key, value)| (LIFECYCLE_EVENTS, key, value)),
+                            )
+                        })
+                } else {
+                    tables.append_events_once_batch_timed(items, &mut timing)
+                };
+                lifecycle_tables = Some(tables);
+                steps.events_reads += timing.reads;
+                steps.events_put += timing.put;
                 steps.events += events_started.elapsed();
                 recorded?;
             }
@@ -2457,8 +2493,15 @@ impl BlockDagKeyValueStorage {
             steps.latest += latest_started.elapsed();
             if let Some(persistence) = &self.persistence {
                 let (metadata, progress, _) = timed_step(&mut steps.publish, || {
-                    persistence.publish(&block_metadata, &latest_to_publish, approved)
+                    persistence.publish_with(
+                        &block_metadata,
+                        &latest_to_publish,
+                        approved,
+                        staged_rows,
+                    )
                 })?;
+                drop(lifecycle_tables.take());
+                drop(carrier);
                 self.dag_generation.fetch_add(1, Ordering::Relaxed);
                 timed_step(&mut steps.committed, || {
                     self.block_metadata_index
