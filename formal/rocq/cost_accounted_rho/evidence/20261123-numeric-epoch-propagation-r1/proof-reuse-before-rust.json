@@ -1,0 +1,69 @@
+{
+  "task": 14601,
+  "public_id": "mettail-m1-numeric-merge-epoch-propagation",
+  "stage": "before_rust",
+  "recorded_utc": "2026-11-23T20:24:40.730195+00:00",
+  "scheduler_revision": 3293,
+  "reuse": [
+    {
+      "model": "formal/rocq/cost_accounted_rho/theories/EpochBoundHistoryIndex.v",
+      "receipt": "formal/rocq/cost_accounted_rho/evidence/20261123-merger-epoch-joins-r1/proof-before-rust.json",
+      "checks": "coqc and importing coqchk passed",
+      "laws": [
+        "ordinary_key_is_epoch_independent",
+        "legacy_rejects_cost_bearing_channel",
+        "cost_key_never_aliases_ordinary_preimage",
+        "typed_and_authenticated_by_hash_read_agree"
+      ]
+    },
+    {
+      "model": "formal/rocq/cost_accounted_rho/theories/NativeSourceEncoding.v",
+      "recorded_receipt": {
+        "task": 11449,
+        "progress": 24932,
+        "commit": "4f1167bfa",
+        "historical_path": "target/verification/resume-253006b4/logs/m1-replay-epoch-formal",
+        "raw_logs_present": false,
+        "checks": "Recorded coqc, 18 closed assumption queries, and coqchk passed for this exact source hash"
+      },
+      "laws": [
+        "successful_encoding_preserves_bytes",
+        "equal_encodings_preserve_identity",
+        "binding_retains_authenticated_epoch_and_preimage",
+        "binding_preserves_any_hash_identity",
+        "independently_bounded_routes_preserve_source_binding",
+        "cost_epochs_reuse_the_same_domain"
+      ]
+    }
+  ],
+  "source_sha256": {
+    "casper/src/rust/rholang/runtime.rs": "d33c2b5ccd250d813885eb5a771f219081a777cdb40f1a113fd1312059a91c87",
+    "casper/src/rust/util/rholang/runtime_manager.rs": "ee88395bae0af1290c15cc8fa76c109fa16e6fc81d941c86553401799297ca79",
+    "casper/src/rust/util/rholang/interpreter_util.rs": "d801a181718675e028188e38c80b110e2cb8e218fd2d5ef391d93a678189a451",
+    "casper/src/rust/merging/dag_merger.rs": "faad2a4cfc874ae7b3061a404eacb52f82933c3eb0ba32ddc36f101eb20abbaa",
+    "rspace++/src/rspace/history/history_reader.rs": "8002e331254eb3aaf8f126a652685250e99cc51ed17571dadd87d02bfa65187e",
+    "casper/src/rust/util/rholang/costacc/v6_merge/ledger.rs": "286682d3902fe2c4bc3f2427c2a9c3fb0b58379b79a2c634a03661556c7b5093",
+    "casper/src/rust/util/rholang/costacc/v6_merge/fast.rs": "263d7faadad3f4342a77299d7c1e69e7542afe60af361f04aebefb4cfa286539",
+    "casper/src/rust/util/rholang/costacc/v6_merge/compose.rs": "0ae8e344ed0ceeba177d9da3f63b0652f76af61d9fad8fd0a5a469da2dd19b02",
+    "casper/src/rust/util/rholang/costacc/v6_merge/claims.rs": "65069e5b37d5387ac71871be0cd6bcfada94c922155e69fa777cfd2422fed184",
+    "casper/src/rust/util/rholang/costacc/v6_merge/tests.rs": "dfd2c728f11d0e15794529a1c2536a54f31f3bd82bf344186c5af6bddc8e2d58",
+    "casper/src/rust/util/rholang/costacc/v6_merge/order.rs": "2a096bf4ee85c7c9639b4d7707f6e2036054826e84f5ab3c8930639d6e52b7ab",
+    "casper/src/rust/util/rholang/costacc/v6_merge/ordered.rs": "e2cf16d2eb4db0d86b8bdee1dd5ee5305e1c044a83c0902abb0d48621b363208",
+    "casper/src/rust/util/rholang/costacc/v6_merge/evidence.rs": "21f57d5e53cbb281a2b331b1650194c2c7ed32f904a4fd95d20ea0a1bf298be5",
+    "casper/src/rust/util/rholang/costacc/v6_merge/mod.rs": "ee4674e198b8a0ece29aeed49737cf3e4aa3d30b043dcf96da8ccea8b9a88941",
+    "casper/tests/merging/merge_number_channel_spec.rs": "25c19d8340fa1fd44d6cb54d4afe353c90e563b8406ade2d91282afe52c31dd5",
+    "casper/tests/batch2/recovery_cycle_spec.rs": "3620496ce9548464e6ba0916433010958972089cdb9d2f9817c9aaa5dabc3ec5",
+    "casper/tests/util/rholang/cost_vault_settlement_test.rs": "54bae3f338ab764175ab6697bf6a6798a3ca1a13fa120ef986a8d70a08dbd5ab",
+    "formal/rocq/cost_accounted_rho/theories/EpochBoundHistoryIndex.v": "66f8af74b123cfefd7073d3f0625c604593a98d994c32546a025ba043149bb07",
+    "formal/rocq/cost_accounted_rho/theories/NativeSourceEncoding.v": "896174f5641b6e4712de22f0f3f81b914158a0a4f6463a7beae85350483273a7",
+    "formal/rocq/cost_accounted_rho/evidence/20261123-merger-epoch-joins-r1/proof-before-rust.json": "e01f2f807af4882a6ef3ade3ac048a18528cfdb4dc47e87a724b50d65b522df7"
+  },
+  "plan": "Use the immutable runtime or adopted event epoch for every numeric key and datum operation. Reuse EpochHistoryReader for typed reads and borrow its existing raw reader for byte-preserving availability and trie actions. Add only a direct immutable raw_reader accessor. Propagate the epoch through existing DAG and v6 paths. Preserve conflict selection, arithmetic, byte deltas, errors, and replay algorithms. No compatibility epoch fallback or new reader adapter.",
+  "required_properties": [
+    "Actual ordinary and metered runtime number-map keys equal actual Produce.channel_hash and find the same checkpoint datum under the bound reader.",
+    "An ordinary fixture must distinguish the old unversioned hash from the event-selected key.",
+    "Existing numeric merge regression cases and v6 fast/ordered parity controls run in the shared batch."
+  ],
+  "proof_limits": "The reused models establish source encoding and epoch/key correspondence. They do not prove the full DAG conflict algorithm or end-to-end replay equality. Those existing algorithms are unchanged; full replay checks remain14588 and12038.",
+  "rust_checks": "pending_shared_batch"
+}

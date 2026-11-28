@@ -2621,3 +2621,35 @@ fn generated_scenarios_exercise_both_paths() {
         );
     }
 }
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(64))]
+
+    #[test]
+    fn generated_epoch_reader_retains_exact_raw_reader(
+        value in any::<i64>(), seed in any::<u8>(), duplicate in any::<bool>(),
+    ) {
+        for epoch in [EventCodecEpoch::Legacy, EventCodecEpoch::CostV1, EventCodecEpoch::CostV2] {
+            let repository = history();
+            let channel = hash32(seed);
+            let bytes = number_datum_at_epoch(epoch, &channel, value, seed);
+            let width = if duplicate { 2 } else { 1 };
+            let rows = vec![bytes.clone(); width];
+            let root = state_with(&repository, &[(channel.clone(), rows.clone())]);
+            let raw = repository.get_history_reader(&root).unwrap();
+            let original = raw.as_ref() as *const _;
+            let reader = EpochHistoryReader::new(raw, epoch);
+            prop_assert!(std::ptr::eq(original, reader.raw_reader().as_ref()));
+            prop_assert_eq!(reader.epoch(), epoch);
+            prop_assert_eq!(reader.root(), root.clone());
+            prop_assert_eq!(reader.raw_reader().root(), root);
+            prop_assert_eq!(reader.raw_reader().get_data_proj_binary(&channel).unwrap(), rows);
+            let typed = reader.get_data_by_hash(&channel).unwrap();
+            prop_assert_eq!(typed.len(), width);
+            for datum in typed {
+                prop_assert_eq!(RhoNumber::unapply(&datum.a.pars[0]), Some(value));
+                prop_assert_eq!(serializers::encode_datum_for_epoch(epoch, &datum).unwrap(), bytes.clone());
+            }
+        }
+    }
+}

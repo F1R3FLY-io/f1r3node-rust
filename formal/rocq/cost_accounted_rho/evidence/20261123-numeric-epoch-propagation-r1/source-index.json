@@ -1,0 +1,38 @@
+{
+  "task": 14601,
+  "status": "implemented-scoped-tests-passed",
+  "source_sha256": {
+    "casper/src/rust/merging/dag_merger.rs": "239c34db867f005ced8045484c1070f8ba38523df20a459f14581e360c32f62c",
+    "casper/src/rust/rholang/runtime.rs": "eeb6445ec83306e622ce7bbda85fdc051b45a1137c49fe5fc267d6fdb38d36d4",
+    "casper/src/rust/rholang/runtime/numeric_epoch_tests.rs": "89cd75e0f1ea2f665a508fbf7ba676bcbe588e95ca5f34f96048e3bb09e0775a",
+    "casper/src/rust/util/rholang/costacc/v6_merge/compose.rs": "e6d93743884c2e1086595dc81697d40528fbbf789e7b38395426a2bab8315663",
+    "casper/src/rust/util/rholang/costacc/v6_merge/fast.rs": "03c713941055264030e671d647571c114e30e83fb2f48bf94360dcd50d388f84",
+    "casper/src/rust/util/rholang/costacc/v6_merge/mod.rs": "38ec835e87f43b7cf1c5ae4e122c776658815f6edd3a8246c763e287874db214",
+    "casper/src/rust/util/rholang/costacc/v6_merge/tests.rs": "9141119482d2e96b8914fe1fa3ca8229c7cc1743c15a514da9dbc5c10eb301b0",
+    "casper/src/rust/util/rholang/interpreter_util.rs": "8ccc67f4dbeedb673d61d1fc8dc495b97a8312888fc1d36221e2ee7526ba29df",
+    "casper/src/rust/util/rholang/runtime_manager.rs": "2e67d92dcc3cd242b630e428e21bda284bce96d85f57809010764c3bf13ab425",
+    "casper/tests/batch2/recovery_cycle_spec.rs": "c5f72ce09caaedc42f82604c311a35f4782541dfe1a5742eb77542c416d0b3c5",
+    "casper/tests/merging/finalized_protection_spec.rs": "cc5c4a96aa95617cf690ac8327005c2b2cd1eff4619436d2f52eed13e85eee20",
+    "casper/tests/merging/merge_number_channel_spec.rs": "6d96b4e8b9f95b778c1bf31b8259e80be6d987364b844f4782e1e6f73db9793d",
+    "casper/tests/util/rholang/cost_vault_settlement_test.rs": "e86d5560665ed4388b1c00e39d8e085c4273516c404a92b509931468f0c44848",
+    "rspace++/src/rspace/history/history_reader.rs": "d90120eade63e3477c729dc08df051fb1e1b281a24a0382cbad64a9ec406a2a9"
+  },
+  "proof_reuse_checkpoint": "proof-reuse-before-rust.json",
+  "proof_reuse_checkpoint_sha256": "dd570b32f21bb9459c38c44e336c75c29713be0a43db3aa305d1abf49c60a3d8",
+  "validation_summary": "rust-r3-summary.json",
+  "selected_tests": 68,
+  "supporting_operation_tests": 41,
+  "all_selected_tests": 109,
+  "all_checks_source_unchanged": true,
+  "earlier_attempts": [
+    "rust-r1-check-1.json",
+    "rust-r2-check-1.json"
+  ],
+  "test_only_corrections": [
+    "Use the existing rspace_interface::ISpace import.",
+    "Borrow expected source bytes and number maps in repeated assertions."
+  ],
+  "completion_commit": "The user approved both named commits. This evidence belongs to the task 14601 completion commit.",
+  "remaining_parent_scope": "CostV2 proposed-versus-validated replay root equality remains in tasks 14588 and 12038.",
+  "final_milestone_acceptance": "Not performed. The user requested acceptance after all M1 tasks reach claimed_done."
+}

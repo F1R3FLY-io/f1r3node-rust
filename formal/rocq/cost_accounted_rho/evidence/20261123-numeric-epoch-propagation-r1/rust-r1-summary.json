@@ -1,0 +1,10 @@
+[
+  {
+    "receipt": "/home/dylon/Workspace/f1r3fly.io/f1r3node-rust-f1r3lang/formal/rocq/cost_accounted_rho/evidence/20261123-numeric-epoch-operations-r1/rust-r1-check-1.json",
+    "status": "passed"
+  },
+  {
+    "receipt": "/home/dylon/Workspace/f1r3fly.io/f1r3node-rust-f1r3lang/formal/rocq/cost_accounted_rho/evidence/20261123-numeric-epoch-propagation-r1/rust-r1-check-1.json",
+    "status": "failed"
+  }
+]

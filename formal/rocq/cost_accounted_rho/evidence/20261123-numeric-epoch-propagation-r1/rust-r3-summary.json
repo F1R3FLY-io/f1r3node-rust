@@ -1,0 +1,26 @@
+[
+  {
+    "receipt": "/home/dylon/Workspace/f1r3fly.io/f1r3node-rust-f1r3lang/formal/rocq/cost_accounted_rho/evidence/20261123-numeric-epoch-propagation-r1/rust-r3-check-1.json",
+    "status": "passed"
+  },
+  {
+    "receipt": "/home/dylon/Workspace/f1r3fly.io/f1r3node-rust-f1r3lang/formal/rocq/cost_accounted_rho/evidence/20261123-numeric-epoch-propagation-r1/rust-r3-check-2.json",
+    "status": "passed"
+  },
+  {
+    "receipt": "/home/dylon/Workspace/f1r3fly.io/f1r3node-rust-f1r3lang/formal/rocq/cost_accounted_rho/evidence/20261123-numeric-epoch-propagation-r1/rust-r3-check-3.json",
+    "status": "passed"
+  },
+  {
+    "receipt": "/home/dylon/Workspace/f1r3fly.io/f1r3node-rust-f1r3lang/formal/rocq/cost_accounted_rho/evidence/20261123-numeric-epoch-propagation-r1/rust-r3-check-4.json",
+    "status": "passed"
+  },
+  {
+    "receipt": "/home/dylon/Workspace/f1r3fly.io/f1r3node-rust-f1r3lang/formal/rocq/cost_accounted_rho/evidence/20261123-numeric-epoch-propagation-r1/rust-r3-check-5.json",
+    "status": "passed"
+  },
+  {
+    "receipt": "/home/dylon/Workspace/f1r3fly.io/f1r3node-rust-f1r3lang/formal/rocq/cost_accounted_rho/evidence/20261123-numeric-epoch-propagation-r1/rust-r3-check-6.json",
+    "status": "passed"
+  }
+]

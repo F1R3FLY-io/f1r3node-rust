@@ -1,0 +1,199 @@
+warning: binary `bench_par_branches` should have a kebab-case name
+  |
+1 | /home/dylon/Workspace/f1r3fly.io/f1r3node-rust-f1r3lang/target/.../bench_par_branches
+  |                                                                    ^^^^^^^^^^^^^^^^^^
+  |
+  = note: `cargo::non_kebab_case_bins` is set to `warn` by default
+help: to change the binary name to `bench-par-branches`, convert the file stem
+  |
+1 - src/bin/bench_par_branches.rs
+1 + src/bin/bench-par-branches.rs
+  |
+warning: binary `bench_par_branches_channel_reuse` should have a kebab-case name
+  |
+1 | /home/dylon/Workspace/f1r3fly.io/f1r3node-rust-f1r3lang/target/.../bench_par_branches_channel_reuse
+  |                                                                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  |
+help: to change the binary name to `bench-par-branches-channel-reuse`, convert the file stem
+  |
+1 - src/bin/bench_par_branches_channel_reuse.rs
+1 + src/bin/bench-par-branches-channel-reuse.rs
+  |
+warning: binary `rspace_plus_plus` should have a kebab-case name
+   |
+ 1 | /home/dylon/Workspace/f1r3fly.io/f1r3node-rust-f1r3lang/target/.../rspace_plus_plus
+   |                                                                    ^^^^^^^^^^^^^^^^
+   |
+help: to change the binary name to `rspace-plus-plus`, convert `package.name`
+  --> rspace++/Cargo.toml:2:8
+   |
+ 2 - name = "rspace_plus_plus"
+ 2 + name = "rspace-plus-plus"
+   |
+help: to change the binary name to `rspace-plus-plus`, specify `bin.name`
+  --> rspace++/Cargo.toml:70:35
+   |
+70 ~ # tempfile = { workspace = true }
+71 + [[bin]]
+72 + name = "rspace-plus-plus"
+73 + path = "src/main.rs"
+   |
+warning: `rspace_plus_plus` (manifest) generated 3 warnings
+warning: binary `bench_par_propose` should have a kebab-case name
+   |
+ 1 | /home/dylon/Workspace/f1r3fly.io/f1r3node-rust-f1r3lang/target/.../bench_par_propose
+   |                                                                    ^^^^^^^^^^^^^^^^^
+   |
+   = note: `cargo::non_kebab_case_bins` is set to `warn` by default
+help: to change the binary name to `bench-par-propose`, convert `bin.name`
+  --> rholang/Cargo.toml:22:8
+   |
+22 - name = "bench_par_propose"
+22 + name = "bench-par-propose"
+   |
+warning: binary `bench_par_reducer` should have a kebab-case name
+   |
+ 1 | /home/dylon/Workspace/f1r3fly.io/f1r3node-rust-f1r3lang/target/.../bench_par_reducer
+   |                                                                    ^^^^^^^^^^^^^^^^^
+   |
+help: to change the binary name to `bench-par-reducer`, convert `bin.name`
+  --> rholang/Cargo.toml:18:8
+   |
+18 - name = "bench_par_reducer"
+18 + name = "bench-par-reducer"
+   |
+warning: `rholang` (manifest) generated 2 warnings
+warning: binary `bench_e3_construction` should have a kebab-case name
+    |
+  1 | /home/dylon/Workspace/f1r3fly.io/f1r3node-rust-f1r3lang/target/.../bench_e3_construction
+    |                                                                    ^^^^^^^^^^^^^^^^^^^^^
+    |
+    = note: `cargo::non_kebab_case_bins` is set to `warn` by default
+help: to change the binary name to `bench-e3-construction`, convert `bin.name`
+   --> /home/dylon/Workspace/f1r3fly.io/mettail-module-dev/mettail-rust/rholang-runtime/Cargo.toml:737:8
+    |
+737 - name = "bench_e3_construction"
+737 + name = "bench-e3-construction"
+    |
+warning: binary `bench_e6a_pathmap_driver` should have a kebab-case name
+    |
+  1 | /home/dylon/Workspace/f1r3fly.io/f1r3node-rust-f1r3lang/target/.../bench_e6a_pathmap_driver
+    |                                                                    ^^^^^^^^^^^^^^^^^^^^^^^^
+    |
+help: to change the binary name to `bench-e6a-pathmap-driver`, convert `bin.name`
+   --> /home/dylon/Workspace/f1r3fly.io/mettail-module-dev/mettail-rust/rholang-runtime/Cargo.toml:769:8
+    |
+769 - name = "bench_e6a_pathmap_driver"
+769 + name = "bench-e6a-pathmap-driver"
+    |
+warning: binary `bench_sa_vs_naive_driver` should have a kebab-case name
+    |
+  1 | /home/dylon/Workspace/f1r3fly.io/f1r3node-rust-f1r3lang/target/.../bench_sa_vs_naive_driver
+    |                                                                    ^^^^^^^^^^^^^^^^^^^^^^^^
+    |
+help: to change the binary name to `bench-sa-vs-naive-driver`, convert `bin.name`
+   --> /home/dylon/Workspace/f1r3fly.io/mettail-module-dev/mettail-rust/rholang-runtime/Cargo.toml:721:8
+    |
+721 - name = "bench_sa_vs_naive_driver"
+721 + name = "bench-sa-vs-naive-driver"
+    |
+warning: binary `observation_depth_probe` should have a kebab-case name
+    |
+  1 | /home/dylon/Workspace/f1r3fly.io/f1r3node-rust-f1r3lang/target/.../observation_depth_probe
+    |                                                                    ^^^^^^^^^^^^^^^^^^^^^^^
+    |
+help: to change the binary name to `observation-depth-probe`, convert `bin.name`
+   --> /home/dylon/Workspace/f1r3fly.io/mettail-module-dev/mettail-rust/rholang-runtime/Cargo.toml:945:8
+    |
+945 - name = "observation_depth_probe"
+945 + name = "observation-depth-probe"
+    |
+warning: binary `stack_depth_probe` should have a kebab-case name
+    |
+  1 | /home/dylon/Workspace/f1r3fly.io/f1r3node-rust-f1r3lang/target/.../stack_depth_probe
+    |                                                                    ^^^^^^^^^^^^^^^^^
+    |
+help: to change the binary name to `stack-depth-probe`, convert `bin.name`
+   --> /home/dylon/Workspace/f1r3fly.io/mettail-module-dev/mettail-rust/rholang-runtime/Cargo.toml:937:8
+    |
+937 - name = "stack_depth_probe"
+937 + name = "stack-depth-probe"
+    |
+warning: `rholang-runtime` (manifest) generated 5 warnings
+warning: `package.homepage` is redundant with `package.repository`
+ --> /home/dylon/Workspace/f1r3fly.io/mettail-module-dev/mettail-rust/grammar-core/Cargo.toml:8:1
+  |
+7 | repository.workspace = true
+  | ----------
+8 | homepage.workspace = true
+  | ^^^^^^^^
+  |
+  = note: `cargo::redundant_homepage` is set to `warn` by default
+help: consider removing `package.homepage`
+warning: `mettail-grammar-core` (manifest) generated 1 warning
+   Compiling node v0.4.46 (/home/dylon/Workspace/f1r3fly.io/f1r3node-rust-f1r3lang/node)
+   Compiling casper v0.1.0 (/home/dylon/Workspace/f1r3fly.io/f1r3node-rust-f1r3lang/casper)
+    Finished `test` profile [unoptimized] target(s) in 1m 04s
+     Running unittests src/lib.rs (target/debug/build/casper/91f8ca006819b863/out/casper-91f8ca006819b863)
+
+running 34 tests
+test rust::util::rholang::costacc::v6_merge::tests::base_conflict_takes_slow_path ... ok
+test rust::util::rholang::costacc::v6_merge::tests::branch_net_totals_miss_chain_overflow ... ok
+test rust::util::rholang::costacc::v6_merge::tests::branch_precheck_rejects_without_error ... ok
+test rust::util::rholang::costacc::v6_merge::tests::branch_valid_bounds_user_and_system_parts ... ok
+test rust::util::rholang::costacc::v6_merge::tests::cross_branch_mergetype_mismatch_rejected ... ok
+test rust::util::rholang::costacc::v6_merge::tests::fast_path_equals_dev_merge_when_dev_rejects_nothing ... ok
+test rust::util::rholang::costacc::v6_merge::tests::fast_path_equals_ordered_pass ... ok
+test rust::util::rholang::costacc::v6_merge::tests::fast_path_stamps_chains_like_the_slow_path ... ok
+test rust::util::rholang::costacc::v6_merge::tests::fee_transition_reads_only_the_fee_cursor ... ok
+test rust::util::rholang::costacc::v6_merge::tests::first_unpinned_conflict_loss_names_a_pinned_candidate ... ok
+test rust::util::rholang::costacc::v6_merge::tests::first_unpinned_in_k_not_lost_to_later ... ok
+test rust::util::rholang::costacc::v6_merge::tests::folded_mixing_rejects_plain_change ... ok
+test rust::util::rholang::costacc::v6_merge::tests::generated_epoch_reader_retains_exact_raw_reader ... ok
+test rust::util::rholang::costacc::v6_merge::tests::generated_scenarios_exercise_both_paths ... ok
+test rust::util::rholang::costacc::v6_merge::tests::hashable_set_collapses_equal_cost_copies ... ok
+test rust::util::rholang::costacc::v6_merge::tests::intra_branch_settled_conflict_takes_slow_path ... ok
+test rust::util::rholang::costacc::v6_merge::tests::k_pinned_then_losses_then_height_then_dev_order ... ok
+test rust::util::rholang::costacc::v6_merge::tests::ledger_prevents_compose_overflow ... ok
+test rust::util::rholang::costacc::v6_merge::tests::negative_base_repair_drops_any_contributor ... ok
+test rust::util::rholang::costacc::v6_merge::tests::ordered_pass_permutation_invariant ... ok
+test rust::util::rholang::costacc::v6_merge::tests::overfill_dry_run_matches_apply_time_guard ... ok
+test rust::util::rholang::costacc::v6_merge::tests::p2_requires_fee_next_cursor ... ok
+test rust::util::rholang::costacc::v6_merge::tests::partial_lineage_conflict_is_rechecked ... ok
+test rust::util::rholang::costacc::v6_merge::tests::pinned_branch_kept_unless_forced ... ok
+test rust::util::rholang::costacc::v6_merge::tests::raw_list_detects_equal_cost_copies ... ok
+test rust::util::rholang::costacc::v6_merge::tests::rejection_has_witness ... ok
+test rust::util::rholang::costacc::v6_merge::tests::removal_created_overfill_is_repaired ... ok
+test rust::util::rholang::costacc::v6_merge::tests::repair_loop_terminates_valid ... ok
+test rust::util::rholang::costacc::v6_merge::tests::rule_for_exempts_genesis ... ok
+test rust::util::rholang::costacc::v6_merge::tests::rule_for_keeps_dev_on_legacy_and_system_only_blocks ... ok
+test rust::util::rholang::costacc::v6_merge::tests::rule_for_offered_parent_decides_without_a_store_read ... ok
+test rust::util::rholang::costacc::v6_merge::tests::rule_for_reads_an_offered_scope_block ... ok
+test rust::util::rholang::costacc::v6_merge::tests::rule_for_rejects_a_scope_block_missing_from_the_store ... ok
+test rust::util::rholang::costacc::v6_merge::tests::survivors_conflict_free ... ok
+
+test result: ok. 34 passed; 0 failed; 0 ignored; 0 measured; 699 filtered out; finished in 114.93s
+
+	Command being timed: "cargo test --locked -p casper --lib rust::util::rholang::costacc::v6_merge::tests:: -- --test-threads=1"
+	User time (seconds): 179.27
+	System time (seconds): 2.50
+	Percent of CPU this job got: 101%
+	Elapsed (wall clock) time (h:mm:ss or m:ss): 2:59.28
+	Average shared text size (kbytes): 0
+	Average unshared data size (kbytes): 0
+	Average stack size (kbytes): 0
+	Average total size (kbytes): 0
+	Maximum resident set size (kbytes): 3427956
+	Average resident set size (kbytes): 0
+	Major (requiring I/O) page faults: 429
+	Minor (reclaiming a frame) page faults: 427259
+	Voluntary context switches: 17979
+	Involuntary context switches: 87662
+	Swaps: 0
+	File system inputs: 0
+	File system outputs: 964320
+	Socket messages sent: 0
+	Socket messages received: 0
+	Signals delivered: 0
+	Page size (bytes): 4096
+	Exit status: 0

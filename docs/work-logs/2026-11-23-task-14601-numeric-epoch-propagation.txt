@@ -1,0 +1,67 @@
+Task 14601: Numeric merge epoch propagation
+
+The numeric channel map must use the same key as the actual RSpace event.
+The old producer used the current, unversioned Par encoding.
+RSpace used the encoding selected by its immutable EventCodecEpoch.
+These keys differed even for an ordinary channel.
+EventLogIndex therefore failed to recognize mergeable produces and applied ordinary conflict rejection.
+Four existing numeric merge cases exposed this mismatch at their rejected-deploy assertions.
+Those assertions run before state changes are applied.
+
+The ordinary and metered RuntimeOps methods now use the actual execution space epoch.
+RuntimeManager passes the same epoch when it calculates and saves channel differences.
+The parent-state caller passes its adopted epoch to both existing merge paths.
+DAG availability checks, numeric predicates, and merge actions retain that explicit epoch.
+
+Each merge uses the existing EpochHistoryReader for typed numeric reads.
+The raw_reader method borrows the exact reader already owned by that object.
+Byte-preserving availability checks and trie actions use that borrow.
+The change creates no second reader or alternate codec.
+Task 14600 supplies the existing numeric operations with an explicit epoch parameter.
+
+The conflict algorithm, branch ordering, arithmetic, replay algorithm, and raw byte-delta operations remain unchanged.
+Historical entrypoints pass their actual runtime epoch.
+The numeric helpers do not infer an epoch from payload bytes or the selected merge rule.
+The existing codecs preserve their own refusal behavior.
+The implementation does not promise that every incorrect epoch can be detected from bytes.
+
+Proof reuse
+
+The checkpoint precedes production edits:
+formal/rocq/cost_accounted_rho/evidence/20261123-numeric-epoch-propagation-r1/proof-reuse-before-rust.json
+Its SHA256 is dd570b32f21bb9459c38c44e336c75c29713be0a43db3aa305d1abf49c60a3d8.
+The checkpoint pins the exact checked EpochBoundHistoryIndex and NativeSourceEncoding models.
+The existing models cover epoch routing, source encoding, and authenticated history reads.
+The raw accessor only borrows an existing field.
+No new arithmetic, conflict, or codec theorem is required.
+The generated reader property checks pointer identity, root identity, raw rows, and typed reads across all three epochs.
+The actual runtime property compares both number-map producers with emitted events and checkpoint data.
+
+Validation
+
+The shared batch must run the numeric helper module, actual runtime properties, and DAG merger controls.
+It must also run the existing v6 merge properties and four numeric merge integration cases.
+The v6 fixtures now use explicit CostV1 sources and bytes.
+The DAG fixtures now use explicit Legacy sources and bytes.
+The offered recovery assertion reads the epoch from its actual adopted genesis policy.
+These fixture changes preserve all existing behavioral assertions.
+
+The shared batch passed all 109 selected tests.
+Task 14600 supplied 41 numeric operation tests, including six generated properties.
+Task 14601 supplied one actual runtime property, 25 DAG controls, and 34 v6 merge tests.
+Integration checks passed all four numeric merge cases, two finalized-block controls, and two settlement caller tests.
+The runtime property exercised 16 cases across all three codec epochs.
+The reader property exercised 64 cases across all three codec epochs.
+The original numeric regression assertions remain unchanged.
+
+The first two Casper attempts failed to compile the new test module.
+The corrections changed its trait import and borrowed expected values in repeated assertions.
+Production code and behavioral assertions did not change between these attempts.
+The original failure logs remain in the evidence directory.
+The final R3 receipts report unchanged source hashes throughout each check.
+The batch used one Cargo job and a 14 GiB memory limit with no swap.
+
+The existing proof reuse checkpoint still precedes production edits.
+No duplicate proof run or final milestone acceptance audit was added.
+The evidence and property map record the exact checked sources and remaining scope limits.
+Full proposed-versus-validated CostV2 root equality remains in tasks 14588 and 12038.

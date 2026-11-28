@@ -1,0 +1,77 @@
+{
+  "branch": "feature/f1r3lang-mettail-only",
+  "base_commit": "437271e55c1001f73af0c34af39c52bfb2d53537",
+  "validation": "109 selected tests passed on the combined worktree. No production source changes followed those checks.",
+  "commits": [
+    {
+      "task": 14600,
+      "title": "Use the adopted codec epoch for numeric merges",
+      "completion_boundary": 14600,
+      "supporting_task": 14601,
+      "scope": "All numeric epoch production changes, required caller API migrations, existing fixture migrations, six operation properties, proof reuse and operation evidence.",
+      "source_files": [
+        "casper/src/rust/merging/dag_merger.rs",
+        "casper/src/rust/rholang/runtime.rs",
+        "casper/src/rust/util/rholang/costacc/v6_merge/compose.rs",
+        "casper/src/rust/util/rholang/costacc/v6_merge/fast.rs",
+        "casper/src/rust/util/rholang/costacc/v6_merge/mod.rs",
+        "casper/src/rust/util/rholang/costacc/v6_merge/tests.rs",
+        "casper/src/rust/util/rholang/interpreter_util.rs",
+        "casper/src/rust/util/rholang/runtime_manager.rs",
+        "casper/tests/batch2/recovery_cycle_spec.rs",
+        "casper/tests/merging/finalized_protection_spec.rs",
+        "casper/tests/merging/merge_number_channel_spec.rs",
+        "casper/tests/util/rholang/cost_vault_settlement_test.rs",
+        "rspace++/src/rspace/history/history_reader.rs",
+        "rholang/src/rust/interpreter/merging/rholang_merging_logic.rs",
+        "rholang/src/rust/interpreter/merging/numeric_merge_accounting_tests.rs",
+        "rholang/src/rust/interpreter/merging/numeric_merge_epoch_tests.rs",
+        "rspace++/src/rspace/serializers/serializers.rs"
+      ],
+      "partial_files": [
+        {
+          "path": "casper/src/rust/rholang/runtime.rs",
+          "exclude": "Only the cfg(test) numeric_epoch_tests module registration.",
+          "staged_sha256": "8fe135f26f31a5b6701b9960718a3eaaee988dd9a70cd29a3fabd0084328c3cb"
+        },
+        {
+          "path": "casper/src/rust/util/rholang/costacc/v6_merge/tests.rs",
+          "exclude": "Only the final generated_epoch_reader_retains_exact_raw_reader proptest block.",
+          "staged_sha256": "09cb000fd195941a7822022ef53e86b5f872157d27e50cd83f8eb32733fd0f9c"
+        }
+      ],
+      "documentation": [
+        "docs/work-logs/2026-11-23-task-14600-numeric-epoch-operations.md",
+        "formal/rocq/cost_accounted_rho/property-maps/NumericMergeEpochOperations.json"
+      ],
+      "evidence_directory": "formal/rocq/cost_accounted_rho/evidence/20261123-numeric-epoch-operations-r1/",
+      "validation_receipt": "formal/rocq/cost_accounted_rho/evidence/20261123-numeric-epoch-operations-r1/rust-r1-check-1.json"
+    },
+    {
+      "task": 14601,
+      "title": "Verify numeric merge epoch propagation against runtime events",
+      "completion_boundary": 14601,
+      "scope": "Add the actual runtime property, its module registration, the reader preservation property, caller invariant map, proof reuse, and all caller test evidence.",
+      "source_files": [
+        "casper/src/rust/rholang/runtime.rs",
+        "casper/src/rust/rholang/runtime/numeric_epoch_tests.rs",
+        "casper/src/rust/util/rholang/costacc/v6_merge/tests.rs"
+      ],
+      "documentation": [
+        "docs/work-logs/2026-11-23-task-14601-numeric-epoch-propagation.txt",
+        "formal/rocq/cost_accounted_rho/property-maps/NumericMergeEpochPropagation.json"
+      ],
+      "evidence_directory": "formal/rocq/cost_accounted_rho/evidence/20261123-numeric-epoch-propagation-r1/",
+      "validation_summary": "formal/rocq/cost_accounted_rho/evidence/20261123-numeric-epoch-propagation-r1/rust-r3-summary.json"
+    }
+  ],
+  "integrity": [
+    "The first commit includes every required production caller migration, so its API changes are complete.",
+    "The second commit adds behavioral properties and evidence without changing production behavior.",
+    "Existing regression assertions remain unchanged.",
+    "Unrelated regression seeds, .ri, historical status reports, and other work logs are excluded.",
+    "Preserve failed-attempt receipts and their original log hashes.",
+    "No staging, commit, or push occurred while preparing this plan."
+  ],
+  "authorization": "The user approved both named NODE commits after separate requests under the latest user-supplied AGENTS.md Git Interaction instructions."
+}

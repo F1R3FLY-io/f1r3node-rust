@@ -1,0 +1,103 @@
+{
+  "task": 14601,
+  "public_id": "mettail-m1-numeric-merge-epoch-propagation",
+  "implementation_status": "implemented-scoped-tests-passed",
+  "proof_reuse": "../evidence/20261123-numeric-epoch-propagation-r1/proof-reuse-before-rust.json",
+  "invariants": [
+    {
+      "law": "EpochBoundHistoryIndex.ordinary_key_is_epoch_independent",
+      "property": "generated_runtime_numeric_keys_match_events_and_history",
+      "scope": "Actual emitted ordinary keys and both runtime number maps agree in all three epochs. The ordinary fixture distinguishes the old unversioned hash."
+    },
+    {
+      "law": "EpochBoundHistoryIndex.legacy_rejects_cost_bearing_channel",
+      "property": "generated_runtime_numeric_keys_match_events_and_history",
+      "scope": "Actual Legacy production and both number-map methods reject a cost-bearing channel. Refusal preserves the checkpoint root and emits no event."
+    },
+    {
+      "law": "EpochBoundHistoryIndex.cost_key_never_aliases_ordinary_preimage",
+      "property": "generated_runtime_numeric_keys_match_events_and_history",
+      "scope": "The existing tagged cost route supplies the preimage law. Actual cost-bearing and ordinary source fixtures retain separate entries. No digest injectivity is claimed."
+    },
+    {
+      "law": "EpochBoundHistoryIndex.typed_and_authenticated_by_hash_read_agree",
+      "property": "generated_runtime_numeric_keys_match_events_and_history",
+      "scope": "Typed and authenticated-hash reads return identical complete datum fields at the exact produced checkpoint root."
+    }
+  ],
+  "supporting_properties": [
+    {
+      "name": "generated_epoch_reader_retains_exact_raw_reader",
+      "source": "casper/src/rust/util/rholang/costacc/v6_merge/tests.rs",
+      "cases": 64,
+      "scope": "Moving the raw reader into the existing epoch reader and borrowing it preserves pointer identity, root, row order, duplicates, and typed decode."
+    },
+    {
+      "name": "generated_runtime_numeric_keys_match_events_and_history",
+      "source": "casper/src/rust/rholang/runtime/numeric_epoch_tests.rs",
+      "cases": 16,
+      "scope": "Actual runtime and checkpoints, all epochs, ordinary and cost-bearing inputs, both numeric merge types, negative and nonnegative values, complete source fields, and refusal."
+    }
+  ],
+  "unchanged_model_obligations": [
+    {
+      "law": "EpochBoundHistoryIndex.cache_hit_requires_the_same_epoch",
+      "reason": "No cache code or cache policy changes."
+    },
+    {
+      "law": "EpochBoundHistoryIndex.cache_miss_on_epoch_mismatch",
+      "reason": "No cache code or cache policy changes."
+    }
+  ],
+  "native_source_reuse": {
+    "model": "NativeSourceEncoding.v",
+    "implementation_owner": 14600,
+    "map": "NumericMergeEpochOperations.json",
+    "scope": "Caller propagation supplies the immutable selected epoch to the six applicable existing source-encoding laws mapped by 14600."
+  },
+  "regressions": [
+    {
+      "filter": "rust::interpreter::merging::rholang_merging_logic::",
+      "owner": 14600
+    },
+    {
+      "filter": "rust::merging::dag_merger::tests::",
+      "scope": "Unchanged rejection, availability, arithmetic, and settled-content controls."
+    },
+    {
+      "filter": "rust::util::rholang::costacc::v6_merge::tests::",
+      "scope": "Existing Dev, fast, and ordered path comparison properties under the same explicit epoch."
+    },
+    {
+      "target": "mod",
+      "filter": "merging::merge_number_channel_spec::",
+      "scope": "All four previously failing rejected-deploy assertions and their resulting numeric states."
+    },
+    {
+      "target": "mod",
+      "filter": "merging::finalized_protection_spec::",
+      "scope": "Two existing public merge caller controls."
+    },
+    {
+      "target": "mod",
+      "filter": "util::rholang::cost_vault_settlement_test::",
+      "scope": "Existing settlement difference caller uses the execution space epoch."
+    }
+  ],
+  "checks": {
+    "summary": "../evidence/20261123-numeric-epoch-propagation-r1/rust-r3-summary.json",
+    "status": "passed",
+    "caller_tests": 68,
+    "operation_tests": 41,
+    "total_selected_tests": 109,
+    "source_unchanged_during_checks": true,
+    "prior_attempts": "R1 and R2 compile diagnostics remain immutable. The test-only import and borrow corrections preserve every behavioral assertion."
+  },
+  "limits": [
+    "No new proof run or duplicate proof.",
+    "Existing exact pre-edit proof evidence is linked, with its recorded historical-log limit.",
+    "No general Rust serializer refinement or digest collision proof.",
+    "No claim that every wrong-epoch decode rejects.",
+    "Full proposed-versus-validated CostV2 replay root equality remains in 14588 and 12038."
+  ]
+}

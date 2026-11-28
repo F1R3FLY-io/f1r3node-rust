@@ -1974,6 +1974,8 @@ impl RuntimeOps {
 #[cfg(test)]
 mod settlement_tests;
 
+#[cfg(test)]
+mod numeric_epoch_tests;
 
 #[cfg(test)]
 mod tests {

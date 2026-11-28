@@ -1,0 +1,90 @@
+{
+  "task_ids": [
+    14600,
+    14601
+  ],
+  "command": [
+    "/usr/bin/time",
+    "-v",
+    "cargo",
+    "test",
+    "--locked",
+    "-p",
+    "casper",
+    "--test",
+    "mod",
+    "merging::merge_number_channel_spec::",
+    "--",
+    "--test-threads=1"
+  ],
+  "cwd": "/home/dylon/Workspace/f1r3fly.io/f1r3node-rust-f1r3lang",
+  "started_at": "2026-11-28T05:05:10.214186+00:00",
+  "seconds": 59.38,
+  "exit_code": 0,
+  "passed": 4,
+  "failed": 0,
+  "expected_tests": 4,
+  "test_summary": [
+    [
+      "ok",
+      "4",
+      "0"
+    ]
+  ],
+  "source_sha256": {
+    "/home/dylon/Workspace/f1r3fly.io/f1r3node-rust-f1r3lang/Cargo.lock": "a07c9af8130d000c6f62372b234ab339f1d6b288d3e99a3e58a2da8310874f0b",
+    "/home/dylon/Workspace/f1r3fly.io/f1r3node-rust-f1r3lang/Cargo.toml": "2781b8d7573caa7b5bcd00cda169edfd19a713360a093e93aa2af7193eade409",
+    "/home/dylon/Workspace/f1r3fly.io/f1r3node-rust-f1r3lang/casper/src/rust/merging/dag_merger.rs": "239c34db867f005ced8045484c1070f8ba38523df20a459f14581e360c32f62c",
+    "/home/dylon/Workspace/f1r3fly.io/f1r3node-rust-f1r3lang/casper/src/rust/rholang/runtime.rs": "eeb6445ec83306e622ce7bbda85fdc051b45a1137c49fe5fc267d6fdb38d36d4",
+    "/home/dylon/Workspace/f1r3fly.io/f1r3node-rust-f1r3lang/casper/src/rust/rholang/runtime/numeric_epoch_tests.rs": "89cd75e0f1ea2f665a508fbf7ba676bcbe588e95ca5f34f96048e3bb09e0775a",
+    "/home/dylon/Workspace/f1r3fly.io/f1r3node-rust-f1r3lang/casper/src/rust/util/rholang/costacc/v6_merge/compose.rs": "e6d93743884c2e1086595dc81697d40528fbbf789e7b38395426a2bab8315663",
+    "/home/dylon/Workspace/f1r3fly.io/f1r3node-rust-f1r3lang/casper/src/rust/util/rholang/costacc/v6_merge/fast.rs": "03c713941055264030e671d647571c114e30e83fb2f48bf94360dcd50d388f84",
+    "/home/dylon/Workspace/f1r3fly.io/f1r3node-rust-f1r3lang/casper/src/rust/util/rholang/costacc/v6_merge/mod.rs": "38ec835e87f43b7cf1c5ae4e122c776658815f6edd3a8246c763e287874db214",
+    "/home/dylon/Workspace/f1r3fly.io/f1r3node-rust-f1r3lang/casper/src/rust/util/rholang/costacc/v6_merge/tests.rs": "9141119482d2e96b8914fe1fa3ca8229c7cc1743c15a514da9dbc5c10eb301b0",
+    "/home/dylon/Workspace/f1r3fly.io/f1r3node-rust-f1r3lang/casper/src/rust/util/rholang/interpreter_util.rs": "8ccc67f4dbeedb673d61d1fc8dc495b97a8312888fc1d36221e2ee7526ba29df",
+    "/home/dylon/Workspace/f1r3fly.io/f1r3node-rust-f1r3lang/casper/src/rust/util/rholang/runtime_manager.rs": "2e67d92dcc3cd242b630e428e21bda284bce96d85f57809010764c3bf13ab425",
+    "/home/dylon/Workspace/f1r3fly.io/f1r3node-rust-f1r3lang/casper/tests/batch2/recovery_cycle_spec.rs": "c5f72ce09caaedc42f82604c311a35f4782541dfe1a5742eb77542c416d0b3c5",
+    "/home/dylon/Workspace/f1r3fly.io/f1r3node-rust-f1r3lang/casper/tests/merging/finalized_protection_spec.rs": "cc5c4a96aa95617cf690ac8327005c2b2cd1eff4619436d2f52eed13e85eee20",
+    "/home/dylon/Workspace/f1r3fly.io/f1r3node-rust-f1r3lang/casper/tests/merging/merge_number_channel_spec.rs": "6d96b4e8b9f95b778c1bf31b8259e80be6d987364b844f4782e1e6f73db9793d",
+    "/home/dylon/Workspace/f1r3fly.io/f1r3node-rust-f1r3lang/casper/tests/util/rholang/cost_vault_settlement_test.rs": "e86d5560665ed4388b1c00e39d8e085c4273516c404a92b509931468f0c44848",
+    "/home/dylon/Workspace/f1r3fly.io/f1r3node-rust-f1r3lang/rholang/src/rust/interpreter/merging/numeric_merge_accounting_tests.rs": "76ce99a65fc71a2903306abec8306c213bc2a87b080f8c1520ef6bb18bb82192",
+    "/home/dylon/Workspace/f1r3fly.io/f1r3node-rust-f1r3lang/rholang/src/rust/interpreter/merging/numeric_merge_epoch_tests.rs": "b8f491ab8156b850de4a43f5172f930b51f4d93e149d44fc67a8f059d96b1fd3",
+    "/home/dylon/Workspace/f1r3fly.io/f1r3node-rust-f1r3lang/rholang/src/rust/interpreter/merging/rholang_merging_logic.rs": "e7a3a59239809935b5bde0e74e7c03f5715001e9742fdcb562c77dcd3a3de7e5",
+    "/home/dylon/Workspace/f1r3fly.io/f1r3node-rust-f1r3lang/rspace++/src/rspace/history/history_reader.rs": "d90120eade63e3477c729dc08df051fb1e1b281a24a0382cbad64a9ec406a2a9",
+    "/home/dylon/Workspace/f1r3fly.io/f1r3node-rust-f1r3lang/rspace++/src/rspace/serializers/serializers.rs": "9d5cf582b6678da33cec009c5c4644eb3a5dddb52760221406f6151aa1f23682",
+    "/home/dylon/Workspace/f1r3fly.io/mettail-module-dev/mettail-rust/Cargo.lock": "cbd7085ae27a135bf251dbc06584031c9fbd635b8bcb032f059b2af7cf4f9f74",
+    "/home/dylon/Workspace/f1r3fly.io/mettail-module-dev/mettail-rust/Cargo.toml": "a398ca0a992edb43db054151791a0226bf497ba4a0e7fd3cf83935bf5d4c3c0c",
+    "/home/dylon/Workspace/f1r3fly.io/mettail-module-dev/mettail-rust/grammar-core/src/installed.rs": "7c18d1c2bb07afe28c9b7560093fec2699b6b6ddf8f48ae0300d401d627c6b86",
+    "/home/dylon/Workspace/f1r3fly.io/mettail-module-dev/mettail-rust/grammar-core/src/installed/tests/runtime_backend.rs": "4ed1e71e3f4537c0119b11a5c440839479f5bb2fb20d98e96276300dd7c7dce7",
+    "/home/dylon/Workspace/f1r3fly.io/mettail-module-dev/mettail-rust/grammar-core/src/lib.rs": "22324d74f11b30fdd1cce70ce53acf2c27ab271dbb1594baf175594653268f37",
+    "/home/dylon/Workspace/f1r3fly.io/mettail-module-dev/mettail-rust/grammar-core/src/normalize.rs": "f5756bceae38288df9cf2d508ddd6d7495b349dcfa1e05765af7e190ee65a1f5",
+    "/home/dylon/Workspace/f1r3fly.io/mettail-module-dev/mettail-rust/grammar-core/src/runtime.rs": "5b76e790a89dc68f9da2dd1130fccfe735e9f8671b94e56739ae7d689c06acaa",
+    "/home/dylon/Workspace/f1r3fly.io/mettail-module-dev/mettail-rust/grammar-core/src/runtime_source.rs": "8de53a0f455b60d81daab619e7b56fd43c0c2a2f735a5759bf9f9506830f084a",
+    "/home/dylon/Workspace/f1r3fly.io/mettail-module-dev/mettail-rust/prattail/src/wpda_owned/actions.rs": "5a75d7944548f8881e04eceefa5fe36f756300dda5d3f225191379db7ebd6d14",
+    "/home/dylon/Workspace/f1r3fly.io/mettail-module-dev/mettail-rust/prattail/src/wpda_owned/actions/provider.rs": "a21617a44b47e65559a80b3bf327839d305a3f9e3cd9586c9e6f84da7680fb7f",
+    "/home/dylon/Workspace/f1r3fly.io/mettail-module-dev/mettail-rust/prattail/src/wpda_owned/actions/provider/retained.rs": "db82e56a89520e12055c1cdcedf5f6a9ab10a592e2e08d4f63248f003b18bc79",
+    "/home/dylon/Workspace/f1r3fly.io/mettail-module-dev/mettail-rust/prattail/src/wpda_owned/actions/provider/tests.rs": "d8358b4ee0f2d1303f9f0147a1ed23faffa40f63d069a5f8e833aa098e6977f9",
+    "/home/dylon/Workspace/f1r3fly.io/mettail-module-dev/mettail-rust/prattail/src/wpda_owned/actions/tests.rs": "16da1738dc9549eecf05c3b8055776f483582c11dc6174288ad6dbfc1153c934",
+    "/home/dylon/Workspace/f1r3fly.io/mettail-module-dev/mettail-rust/prattail/src/wpda_owned/backend.rs": "f22756411058b890c467320be7fe4ca88b45aae061b9ebde804dc99553350908",
+    "/home/dylon/Workspace/f1r3fly.io/mettail-module-dev/mettail-rust/prattail/src/wpda_owned/semantic_keys.rs": "998c7f709f9450b866c141cbee1c3881d2db3766c79958ef508ced9395f9c77e",
+    "/home/dylon/Workspace/f1r3fly.io/mettail-module-dev/mettail-rust/prattail/src/wpda_owned/token_bindings/tests.rs": "94b4614217fa5491cf6007c7dc8401ba0f1f6b606894390afd31c6f0f81d1916",
+    "/home/dylon/Workspace/f1r3fly.io/mettail-module-dev/mettail-rust/rholang-codegen/src/dynamic_admission.rs": "d74cf95326f16e3b2c93bf026ddfc5192f0473b54f529e66c8801d0c2e1dceb9"
+  },
+  "source_unchanged": true,
+  "environment_overrides": {
+    "CARGO_BUILD_JOBS": "1",
+    "CARGO_INCREMENTAL": "0",
+    "CARGO_PROFILE_DEV_DEBUG": "0",
+    "CARGO_PROFILE_TEST_DEBUG": "0",
+    "RUST_TEST_THREADS": "1",
+    "TMPDIR": "/home/dylon/Workspace/f1r3fly.io/f1r3node-rust-f1r3lang/target/tmp",
+    "RUST_MIN_STACK": "8388608"
+  },
+  "resource_scope": {
+    "MemoryMax": "14G",
+    "MemorySwapMax": 0
+  },
+  "log": "rust-r3-check-4.log",
+  "log_sha256": "dbfd7a1d1f131afa1333d8f5ad6ada550aef5a7e8a78a258330a54c4dfb1dcc6",
+  "status": "passed"
+}
