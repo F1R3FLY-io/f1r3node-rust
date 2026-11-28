@@ -1397,7 +1397,7 @@ pub struct BlockDagKeyValueStorage {
 }
 
 const LONG_LOCK: std::time::Duration = std::time::Duration::from_millis(500);
-const SLOW_INSERT: std::time::Duration = std::time::Duration::from_secs(1);
+const SLOW_INSERT: std::time::Duration = std::time::Duration::from_millis(500);
 
 struct LockTiming {
     lock: &'static str,
