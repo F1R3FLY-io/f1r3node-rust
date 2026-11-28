@@ -259,6 +259,7 @@ async fn deploy_status(
         .deploy_finalization_status(tonic::Request::new(
             models::casper::DeployFinalizationStatusQuery {
                 deploy_sig: signature,
+                deploy: None,
             },
         ))
         .await
