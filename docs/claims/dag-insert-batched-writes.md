@@ -5,7 +5,7 @@ claim_id: CLAIM-DAG-INSERT-BATCH-001
 artifacts:
   - block-storage/src/rust/dag/carrier_index.rs
   - block-storage/src/rust/dag/block_dag_key_value_storage.rs
-status: pending
+status: discharged
 adapter: embedded
 mechanization: formal/tlaplus/carrier_index/CarrierIndex.tla
 task: issue #1151
@@ -45,12 +45,12 @@ references:
 
 | Property | Tier reached | Evidence |
 |---|---|---|
-| P1 | Source review and binding tests | The persisted path calls one publication transaction. Counting-store tests check the standalone batch writers. |
-| P2 | Binding for the tested inputs | The Rust tests compare the standalone batch writers with copies of the per-deploy and per-event writers. The LMDB regression checks that the persisted path uses the expected row format and does not duplicate rows on redelivery. |
-| P3 | Bounded model and binding tests | TLC checks the carrier projection of atomic publication. The LMDB regression checks abort, retry, and redelivery for DAG membership and the three derived tables. |
+| P1 | Construction and binding | Rocq checks unique dirty keys and the transaction and batch write counts. Counting-store tests check the standalone batch writers. |
+| P2 | Construction and binding | Rocq proves pointwise row equality with the per-item writers for all insert histories. A Rust generator compares persisted insert histories with an independent per-item writer. |
+| P3 | Refutation, construction, and binding | TLC checks the signature-carrier projection. Rocq checks commit, abort, and publication order. The LMDB regression checks rollback, retry, and redelivery for publication and the three derived tables. |
 
 ## Discharge record
 
-The [verification report](../cbc-evidence/runs/dag-insert-atomic-20261128-01/report.json) binds the model and Rust results to the sources. The [prior report](../cbc-evidence/runs/dag-insert-batch-20261125-01/report.json) records the separate table batches.
+The [construction proof](../../formal/rocq/dag_insert/README.md) maps the theorems to the Rust code and states the storage premises. The [construction report](../cbc-evidence/runs/dag-insert-construction-20261128-01/report.json) binds the kernel check and Rust results to their inputs.
 
-The named records for both artifacts remain pending. The construction tier has yet to establish the claims for all permitted block sequences.
+The [atomic publication report](../cbc-evidence/runs/dag-insert-atomic-20261128-01/report.json) records the TLC results and the original LMDB regression comparison. The [separate batch report](../cbc-evidence/runs/dag-insert-batch-20261125-01/report.json) records the prior table batches.

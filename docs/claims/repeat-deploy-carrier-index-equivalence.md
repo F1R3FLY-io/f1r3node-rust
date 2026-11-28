@@ -126,7 +126,9 @@ The clean configuration uses atomic carrier and DAG publication. It requires car
 
 The DAG-first control violates `IndexCompleteForWindow`. The read-failure control uses atomic publication and violates `AbsenceProofSound`.
 
-The [verification report](../cbc-evidence/runs/dag-insert-atomic-20261128-01/report.json) records the bounded results and the LMDB rollback and redelivery regression. Full verdict equivalence and soak evidence remain pending.
+The [construction proof](../../formal/rocq/dag_insert/README.md) establishes completeness and uniqueness over persisted insert histories that satisfy those properties initially. It also establishes that such inserts preserve the absence of orphans when that property holds initially. The [construction report](../cbc-evidence/runs/dag-insert-construction-20261128-01/report.json) binds the proof and the Rust tests to the insert sources.
+
+C5 includes missing ancestry and bodies. The index can exclude every signature before the reference scan reads history. An absence result establishes the signature predicate, and the reference scan also checks whether history is available. Equivalence of the complete typed verdict remains open, along with the soak requirement. See [`Validate::repeat_deploy`](../../casper/src/rust/validate.rs).
 
 ## Production bridge
 

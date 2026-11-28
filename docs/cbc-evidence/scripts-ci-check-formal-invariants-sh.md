@@ -386,3 +386,44 @@ This record retains the Batch E acceptance on dev at `3c6a46d2`. The maintainer 
   "schema": "cbc-claim/v1"
 }
 ```
+
+
+## Claim CLAIM-DAG-INSERT-PROOF-GATE-001
+
+```json
+{
+  "artifact": {
+    "path": "scripts/ci/check-formal-invariants.sh",
+    "commit": "cf77d0ffb343d4f65e8a4b2d56edd683879ecf0e",
+    "id": "scripts-ci-check-formal-invariants-sh",
+    "commit_is_base": true,
+    "working_tree": true
+  },
+  "claim": "docs/claims/dag-insert-proof-gate.md",
+  "adapter": "manual",
+  "status": "discharged",
+  "scope": "dag-insert-construction",
+  "evidence": {
+    "kind": "kernel-and-production-binding",
+    "ref": "docs/cbc-evidence/runs/dag-insert-construction-20261128-01/report.json",
+    "counterexample": null,
+    "detail": "The complete Rocq runner kernel-checked the DAG insert module and verified the eight closed statements. The declaration scan rejected a prohibited declaration. The assumption audit rejected a theorem that relied on an open assumption."
+  },
+  "waiver": null,
+  "verified_at": "2026-11-28T20:23:16Z",
+  "claim_id": "CLAIM-DAG-INSERT-PROOF-GATE-001",
+  "schema": "cbc-claim/v1",
+  "verification_id": "4b2c4c6c-3497-430b-9056-965ca22fc249",
+  "inputs": {
+    "artifact": "scripts/ci/check-formal-invariants.sh",
+    "source_sha256": "66d1185babef35a8596cbb24fd7b9f9a0befe96de65494f122585c7e82901689",
+    "claim": {
+      "path": "docs/claims/dag-insert-proof-gate.md",
+      "sha256": "52b080e6042f1fa03e0af3b3d24c84cdf3951c808af7afbbee4ec75a4e5aa8b9"
+    }
+  },
+  "evidence_files": {
+    "docs/cbc-evidence/runs/dag-insert-construction-20261128-01/report.json": "279eb404ff72cce7e4a1f063d6a145f22cdeb360e64949994742f5f644463e86"
+  }
+}
+```

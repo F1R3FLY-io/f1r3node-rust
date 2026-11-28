@@ -1,18 +1,30 @@
+use std::collections::HashMap;
+
 use block_storage::rust::dag::block_dag_key_value_storage::{BlockDagKeyValueStorage, InsertMode};
 use block_storage::rust::dag::carrier_index::{CarrierEntry, SeedCarrierEntry};
-use block_storage::rust::dag::deploy_lifecycle_types::LifecycleEventKind;
+use block_storage::rust::dag::deploy_lifecycle_types::{
+    LifecycleEvent, LifecycleEventKind, LifecycleEvents, TerminalRecord, TerminalState,
+};
+use crypto::rust::signatures::secp256k1::Secp256k1;
+use crypto::rust::signatures::signatures_alg::SignaturesAlg;
+use crypto::rust::signatures::signed::Signed;
 use models::rust::block_hash::{BlockHash, BlockHashSerde};
 use models::rust::block_implicits::{get_random_block, processed_deploy_gen};
 use models::rust::block_metadata::BlockMetadata;
-use models::rust::casper::protocol::casper_message::BlockMessage;
+use models::rust::casper::protocol::casper_message::{
+    BlockMessage, ProcessedDeploy, RejectedDeploy,
+};
 use models::rust::deploy_seed::deploy_name_seed;
+use proptest::prelude::{any, prop};
 use proptest::strategy::{Strategy, ValueTree};
-use proptest::test_runner::TestRunner;
+use proptest::test_runner::{Config, RngSeed, TestRunner};
+use rspace_plus_plus::rspace::shared::in_mem_store_manager::InMemoryStoreManager;
 use rspace_plus_plus::rspace::shared::key_value_store_manager::KeyValueStoreManager;
 use rspace_plus_plus::rspace::shared::lmdb_dir_store_manager::{
     Db, LmdbDirStoreManager, LmdbEnvConfig,
 };
 use shared::rust::store::key_value_store::KvStoreError;
+use shared::rust::store::key_value_typed_store::KeyValueTypedStore;
 use shared::rust::store::key_value_typed_store_impl::KeyValueTypedStoreImpl;
 
 fn block(height: i64, parents: Vec<BlockHash>) -> BlockMessage {
@@ -500,4 +512,208 @@ async fn invalid_future_and_failed_publication_preserve_the_valid_frontier() {
         .lookup(&BlockHash::from(vec![99; 32]))
         .unwrap()
         .is_none());
+}
+
+type ReferenceEvents = HashMap<Vec<u8>, (Option<i64>, Vec<LifecycleEvent>)>;
+
+fn reference_lifecycle_event(
+    rows: &mut ReferenceEvents,
+    sig: Vec<u8>,
+    terminal_sig: &[u8],
+    start: Option<i64>,
+    event: LifecycleEvent,
+) {
+    if sig == terminal_sig {
+        return;
+    }
+    let (valid_after, events) = rows.entry(sig).or_default();
+    if events.iter().any(|existing| {
+        existing.block_hash == event.block_hash
+            && matches!(
+                (&existing.kind, &event.kind),
+                (
+                    LifecycleEventKind::Included { .. },
+                    LifecycleEventKind::Included { .. }
+                ) | (
+                    LifecycleEventKind::Rejected { .. },
+                    LifecycleEventKind::Rejected { .. }
+                )
+            )
+    }) {
+        return;
+    }
+    *valid_after = valid_after.or(start);
+    events.push(event);
+}
+
+#[test]
+fn persisted_insert_matches_per_item_rows_across_block_histories() {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let mut runner = TestRunner::new(Config {
+        cases: 64,
+        failure_persistence: None,
+        rng_seed: RngSeed::Fixed(1151),
+        ..Config::default()
+    });
+    let example = processed_deploy_gen()
+        .new_tree(&mut runner)
+        .unwrap()
+        .current();
+    let (key, _) = Secp256k1.new_key_pair();
+    let deploys: Vec<_> = (0..4)
+        .map(|index| {
+            let mut data = example.deploy.data.clone();
+            data.term = index.to_string();
+            let mut deploy = ProcessedDeploy::empty(
+                Signed::create(data, Box::new(Secp256k1), key.clone()).unwrap(),
+            );
+            deploy.is_failed = index % 2 == 1;
+            deploy
+        })
+        .collect();
+    let terminal_sig = &deploys[3].deploy.sig;
+    let steps = prop::collection::vec(
+        (
+            prop::collection::vec(0usize..4, 0..8),
+            prop::collection::vec((0usize..4, any::<bool>()), 0..8),
+            any::<bool>(),
+        ),
+        1..9,
+    );
+    runner
+        .run(&steps, |steps| {
+            runtime.block_on(async {
+                let mut manager = InMemoryStoreManager::new();
+                let storage = BlockDagKeyValueStorage::new(&mut manager).await.unwrap();
+                let mut genesis = block(0, vec![]);
+                genesis.body.deploys.clear();
+                genesis.body.rejected_deploys.clear();
+                let genesis_view = storage.insert(&genesis, InsertMode::Approved).unwrap();
+                genesis_view
+                    .put_deploy_terminal_if_absent(terminal_sig, TerminalRecord {
+                        state: TerminalState::Finalized,
+                        rejection_count: 0,
+                        latest_height: 0,
+                        latest_block_hash: genesis.block_hash.to_vec(),
+                    })
+                    .unwrap();
+                let carriers: KeyValueTypedStoreImpl<Vec<u8>, Vec<CarrierEntry>> =
+                    KeyValueTypedStoreImpl::new(
+                        manager.store("carrier-index".into()).await.unwrap(),
+                    );
+                let seeds: KeyValueTypedStoreImpl<Vec<u8>, Vec<SeedCarrierEntry>> =
+                    KeyValueTypedStoreImpl::new(
+                        manager.store("carrier-index-seeds".into()).await.unwrap(),
+                    );
+                let lifecycle: KeyValueTypedStoreImpl<Vec<u8>, LifecycleEvents> =
+                    KeyValueTypedStoreImpl::new(
+                        manager
+                            .store("deploy-lifecycle-events".into())
+                            .await
+                            .unwrap(),
+                    );
+                let mut expected_carriers: HashMap<Vec<u8>, Vec<CarrierEntry>> = HashMap::new();
+                let mut expected_seeds: HashMap<Vec<u8>, Vec<SeedCarrierEntry>> = HashMap::new();
+                let mut expected_events = HashMap::new();
+                let mut parent = genesis.block_hash.clone();
+                for (index, (included, rejected, deferred)) in steps.into_iter().enumerate() {
+                    let height = i64::try_from(index + 1).unwrap();
+                    let mut candidate = block(height, vec![parent.clone()]);
+                    let hash = candidate.block_hash.to_vec();
+                    candidate.body.deploys =
+                        included.into_iter().map(|i| deploys[i].clone()).collect();
+                    candidate.body.rejected_deploys = rejected
+                        .into_iter()
+                        .map(|(i, duplicate)| RejectedDeploy {
+                            sig: deploys[i].deploy.sig.clone(),
+                            duplicate,
+                            carrier: parent.clone(),
+                        })
+                        .collect();
+                    let mode = if deferred {
+                        InsertMode::Equivocation {
+                            sibling: parent.clone(),
+                        }
+                    } else {
+                        InsertMode::SettledHistory
+                    };
+                    let view = storage.insert(&candidate, mode.clone()).unwrap();
+                    for deploy in &candidate.body.deploys {
+                        let sig = deploy.deploy.sig.to_vec();
+                        let seed = deploy_name_seed(&deploy.deploy);
+                        let row = expected_carriers.entry(sig.clone()).or_default();
+                        if !row.iter().any(|entry| entry.block_hash == hash) {
+                            row.push(CarrierEntry {
+                                height,
+                                block_hash: hash.clone(),
+                            });
+                        }
+                        let row = expected_seeds.entry(seed).or_default();
+                        if !row
+                            .iter()
+                            .any(|entry| entry.block_hash == hash && entry.sig == sig)
+                        {
+                            row.push(SeedCarrierEntry {
+                                height,
+                                block_hash: hash.clone(),
+                                sig: sig.clone(),
+                            });
+                        }
+                        if !deferred {
+                            reference_lifecycle_event(
+                                &mut expected_events,
+                                sig,
+                                terminal_sig,
+                                Some(deploy.deploy.data.valid_after_block_number),
+                                LifecycleEvent {
+                                    height,
+                                    block_hash: hash.clone(),
+                                    kind: LifecycleEventKind::Included {
+                                        is_failed: deploy.is_failed,
+                                    },
+                                },
+                            );
+                        }
+                    }
+                    if !deferred {
+                        for record in &candidate.body.rejected_deploys {
+                            reference_lifecycle_event(
+                                &mut expected_events,
+                                record.sig.to_vec(),
+                                terminal_sig,
+                                None,
+                                LifecycleEvent {
+                                    height,
+                                    block_hash: hash.clone(),
+                                    kind: LifecycleEventKind::Rejected {
+                                        duplicate: record.duplicate,
+                                    },
+                                },
+                            );
+                        }
+                        parent = candidate.block_hash.clone();
+                    }
+                    let redelivered = storage.insert(&candidate, mode).unwrap();
+                    proptest::prop_assert_eq!(
+                        view.publication_sequence(),
+                        redelivered.publication_sequence()
+                    );
+                    proptest::prop_assert!(redelivered.contains(&candidate.block_hash).unwrap());
+                    proptest::prop_assert_eq!(&carriers.to_map().unwrap(), &expected_carriers);
+                    proptest::prop_assert_eq!(&seeds.to_map().unwrap(), &expected_seeds);
+                    let events: HashMap<_, _> = lifecycle
+                        .to_map()
+                        .unwrap()
+                        .into_iter()
+                        .map(|(key, value)| (key, (value.valid_after, value.events)))
+                        .collect();
+                    proptest::prop_assert_eq!(&events, &expected_events);
+                }
+                Ok(())
+            })
+        })
+        .unwrap();
 }
