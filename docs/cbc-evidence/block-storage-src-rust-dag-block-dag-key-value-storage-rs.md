@@ -15,34 +15,34 @@ The file changed after each acceptance. The records for 002, 003, and 005 theref
 {
   "artifact": {
     "path": "block-storage/src/rust/dag/block_dag_key_value_storage.rs",
-    "commit": "77f16f7459b852cd1763a3d4dddddf514e6bc5f0",
+    "commit": "75886902ee5865a140422d8f0ccf8d6a67432ca6",
     "id": "block-storage-src-rust-dag-block-dag-key-value-storage-rs"
   },
   "claim": "docs/claims/dag-insert-batched-writes.md",
   "adapter": "embedded",
   "status": "pending",
-  "scope": "binding-tier",
+  "scope": "bounded-refutation-and-binding",
   "evidence": {
-    "kind": "bounded-regression-tests",
-    "ref": "docs/cbc-evidence/runs/dag-insert-batch-20261125-01/report.json",
+    "kind": "model-check-and-lmdb-regression",
+    "ref": "docs/cbc-evidence/runs/dag-insert-atomic-20261128-01/report.json",
     "counterexample": null,
-    "detail": "Binding tier reached. Counting-store tests prove P1, and equivalence tests against test copies of the pre-change writers cover the tested instances of P2. The claim stays pending until the construction tier proves P2 for every block sequence."
+    "detail": "Source review checks the single publication transaction. The LMDB regression detects a leaked carrier row on the parent revision and passes on the atomic path. TLC and the Rust tests provide bounded evidence. The construction tier remains pending."
   },
   "waiver": null,
-  "verified_at": "2026-11-25T15:15:41Z",
+  "verified_at": "2026-11-28T19:42:01Z",
   "claim_id": "CLAIM-DAG-INSERT-BATCH-001",
   "schema": "cbc-claim/v1",
-  "verification_id": "976c88f6-b55c-474d-8e2d-0fdf482b25e2",
+  "verification_id": "7216da5f-2473-49bd-ad12-21aa08764a61",
   "inputs": {
     "artifact": "block-storage/src/rust/dag/block_dag_key_value_storage.rs",
-    "source_sha256": "a247350dda3ee9a9e6e355cd3d7f709e9f13ce23dddace5f4bf80b47c8b23d6a",
+    "source_sha256": "0acd4bcf90630c87b5b6a3e09cc70cf0b6e9765c6b4cce37f7e321243babcf8b",
     "claim": {
       "path": "docs/claims/dag-insert-batched-writes.md",
-      "sha256": "3561abaa0464cd19d172d1306644448edc65831f045750c5a2386f558e4e605b"
+      "sha256": "5ed03eaa836d8b99e0e0993078315bbd43219d7833213050c75736a8c08ab601"
     }
   },
   "evidence_files": {
-    "docs/cbc-evidence/runs/dag-insert-batch-20261125-01/report.json": "5323bb409bfa3f4f68768546c287cbc5dcf92e59090aa7c555738163d2908a77"
+    "docs/cbc-evidence/runs/dag-insert-atomic-20261128-01/report.json": "b72375bc84adce490d783e346e87586a69c147f16d93b9bdc758ad25690d9161"
   }
 }
 ```
@@ -426,6 +426,45 @@ The file changed after each acceptance. The records for 002, 003, and 005 theref
   },
   "evidence_files": {
     "docs/cbc-evidence/runs/observer-report-recovery-20261125-01/report.json": "de3d0e11d1bf16d47a36dcdbede273e3602c7db689d3b8466a0740ce375a1b5f"
+  }
+}
+```
+
+
+## Claim CLAIM-FINALITY-002
+
+```json
+{
+  "artifact": {
+    "path": "block-storage/src/rust/dag/block_dag_key_value_storage.rs",
+    "commit": "75886902ee5865a140422d8f0ccf8d6a67432ca6",
+    "id": "block-storage-src-rust-dag-block-dag-key-value-storage-rs"
+  },
+  "claim": "docs/claims/repeat-deploy-carrier-index-equivalence.md",
+  "adapter": "agentic",
+  "status": "pending",
+  "scope": "bounded-refutation-and-binding",
+  "evidence": {
+    "kind": "model-check-and-lmdb-regression",
+    "ref": "docs/cbc-evidence/runs/dag-insert-atomic-20261128-01/report.json",
+    "counterexample": null,
+    "detail": "The updated carrier model and the LMDB rollback and redelivery regression support C1. Full verdict equivalence, construction evidence, and the qualifying soak remain pending."
+  },
+  "waiver": null,
+  "verified_at": "2026-11-28T19:42:01Z",
+  "claim_id": "CLAIM-FINALITY-002",
+  "schema": "cbc-claim/v1",
+  "verification_id": "dbd978dc-58e6-4db0-b61b-1a922efee163",
+  "inputs": {
+    "artifact": "block-storage/src/rust/dag/block_dag_key_value_storage.rs",
+    "source_sha256": "0acd4bcf90630c87b5b6a3e09cc70cf0b6e9765c6b4cce37f7e321243babcf8b",
+    "claim": {
+      "path": "docs/claims/repeat-deploy-carrier-index-equivalence.md",
+      "sha256": "bccc1ed4055f867bb6db46f64fa1a36de740d25231154f36f1fd08efa7b2c60e"
+    }
+  },
+  "evidence_files": {
+    "docs/cbc-evidence/runs/dag-insert-atomic-20261128-01/report.json": "b72375bc84adce490d783e346e87586a69c147f16d93b9bdc758ad25690d9161"
   }
 }
 ```

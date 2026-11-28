@@ -1,8 +1,13 @@
 use block_storage::rust::dag::block_dag_key_value_storage::{BlockDagKeyValueStorage, InsertMode};
+use block_storage::rust::dag::carrier_index::{CarrierEntry, SeedCarrierEntry};
+use block_storage::rust::dag::deploy_lifecycle_types::LifecycleEventKind;
 use models::rust::block_hash::{BlockHash, BlockHashSerde};
-use models::rust::block_implicits::get_random_block;
+use models::rust::block_implicits::{get_random_block, processed_deploy_gen};
 use models::rust::block_metadata::BlockMetadata;
 use models::rust::casper::protocol::casper_message::BlockMessage;
+use models::rust::deploy_seed::deploy_name_seed;
+use proptest::strategy::{Strategy, ValueTree};
+use proptest::test_runner::TestRunner;
 use rspace_plus_plus::rspace::shared::key_value_store_manager::KeyValueStoreManager;
 use rspace_plus_plus::rspace::shared::lmdb_dir_store_manager::{
     Db, LmdbDirStoreManager, LmdbEnvConfig,
@@ -279,10 +284,6 @@ async fn insertion_cost_grows_linearly_with_history() {
 
 #[tokio::test]
 async fn a_deploy_whose_carrier_left_memory_keeps_its_canonical_appearance() {
-    use models::rust::block_implicits::processed_deploy_gen;
-    use proptest::strategy::{Strategy, ValueTree};
-    use proptest::test_runner::TestRunner;
-
     let deploy = processed_deploy_gen()
         .new_tree(&mut TestRunner::default())
         .unwrap()
@@ -419,8 +420,23 @@ async fn invalid_future_and_failed_publication_preserve_the_valid_frontier() {
     state
         .put(vec![(b"gc.discovery".to_vec(), vec![255])])
         .unwrap();
-    let candidate = block(1, vec![genesis.block_hash.clone()]);
-    assert!(storage.insert(&candidate, InsertMode::Normal).is_err());
+    let deploy = processed_deploy_gen()
+        .new_tree(&mut TestRunner::deterministic())
+        .unwrap()
+        .current();
+    let sig = deploy.deploy.sig.to_vec();
+    let seed = deploy_name_seed(&deploy.deploy);
+    let is_failed = deploy.is_failed;
+    let carriers: KeyValueTypedStoreImpl<Vec<u8>, Vec<CarrierEntry>> =
+        KeyValueTypedStoreImpl::new(manager.store("carrier-index".into()).await.unwrap());
+    let seed_carriers: KeyValueTypedStoreImpl<Vec<u8>, Vec<SeedCarrierEntry>> =
+        KeyValueTypedStoreImpl::new(manager.store("carrier-index-seeds".into()).await.unwrap());
+    let mut candidate = block(1, vec![genesis.block_hash.clone()]);
+    candidate.body.deploys = vec![deploy];
+    assert!(matches!(
+        storage.insert(&candidate, InsertMode::Normal),
+        Err(KvStoreError::SerializationError(_))
+    ));
     let after = storage.get_representation().unwrap();
     assert_eq!(after.publication_sequence(), before.publication_sequence());
     assert_eq!(
@@ -436,6 +452,12 @@ async fn invalid_future_and_failed_publication_preserve_the_valid_frontier() {
     let metadata = manager.store("block-metadata".into()).await.unwrap();
     let candidate_key = bincode::serialize(&BlockHashSerde(candidate.block_hash.clone())).unwrap();
     assert!(metadata.get(&vec![candidate_key]).unwrap()[0].is_none());
+    assert!(
+        carriers.get_one(&sig).unwrap().is_none(),
+        "aborted carrier row"
+    );
+    assert!(seed_carriers.get_one(&seed).unwrap().is_none());
+    assert!(after.deploy_lifecycle_events(&sig).unwrap().is_none());
     state.delete(vec![b"gc.discovery".to_vec()]).unwrap();
     let recovered = storage.insert(&candidate, InsertMode::Normal).unwrap();
     assert_eq!(
@@ -443,6 +465,31 @@ async fn invalid_future_and_failed_publication_preserve_the_valid_frontier() {
         before.publication_sequence() + 1
     );
     assert!(recovered.contains(&candidate.block_hash).unwrap());
+    let carrier_rows = carriers.get_one(&sig).unwrap().unwrap();
+    assert_eq!(carrier_rows.len(), 1);
+    assert_eq!(carrier_rows[0].block_hash, candidate.block_hash.to_vec());
+    assert_eq!(carrier_rows[0].height, 1);
+    let seed_rows = seed_carriers.get_one(&seed).unwrap().unwrap();
+    assert_eq!(seed_rows.len(), 1);
+    assert_eq!(seed_rows[0].block_hash, candidate.block_hash.to_vec());
+    assert_eq!(seed_rows[0].sig, sig);
+    assert_eq!(seed_rows[0].height, 1);
+    let events = recovered.deploy_lifecycle_events(&sig).unwrap().unwrap();
+    assert_eq!(events.events.len(), 1);
+    assert_eq!(events.events[0].block_hash, candidate.block_hash.to_vec());
+    assert_eq!(events.events[0].height, 1);
+    assert_eq!(events.events[0].kind, LifecycleEventKind::Included {
+        is_failed
+    });
+    let redelivered = storage.insert(&candidate, InsertMode::Normal).unwrap();
+    assert_eq!(
+        redelivered.publication_sequence(),
+        recovered.publication_sequence()
+    );
+    assert_eq!(carriers.get_one(&sig).unwrap(), Some(carrier_rows));
+    assert_eq!(seed_carriers.get_one(&seed).unwrap(), Some(seed_rows));
+    let redelivered_events = redelivered.deploy_lifecycle_events(&sig).unwrap().unwrap();
+    assert_eq!(redelivered_events.events, events.events);
     let invalid_key = bincode::serialize(&BlockHashSerde(invalid.block_hash.clone())).unwrap();
     metadata.delete(vec![invalid_key]).unwrap();
     assert!(matches!(

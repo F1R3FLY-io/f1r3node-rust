@@ -42,11 +42,11 @@ The reference path returns `BlockNotHeld` when required ancestry or a required b
 
 ### C1 — Complete carrier recording
 
-Every DAG-visible block at or above watermark `W` has one carrier entry for each signature in `block.body.deploys`.
+Every DAG-visible block at or above watermark `W` and prune cutoff `P` has one carrier entry for each distinct signature in `block.body.deploys`.
 
-A carrier write must finish before the corresponding block becomes DAG-visible.
+For a new block with DAG persistence, the same transaction commits the carrier rows and DAG membership. If the transaction aborts, neither change takes effect.
 
-A failed carrier write must prevent DAG visibility. A completed carrier write followed by a failed DAG write is safe.
+Without DAG persistence, the carrier write must finish before the block becomes DAG-visible. A later failure can leave an orphan carrier. A hit on that carrier uses the reference scan.
 
 Redelivery must not create a second entry for the same signature and block hash.
 
@@ -120,17 +120,13 @@ They must not change block validity, admission, parent selection, merge output, 
 
 ## Formal model
 
-`formal/tlaplus/carrier_index/CarrierIndex.tla` models carrier writes, DAG publication, crashes, read failures, and pruning.
+The [carrier-index model](../../formal/tlaplus/carrier_index/README.md) covers carrier writes, DAG publication, crashes, read failures, and pruning.
 
-The post-fix configuration requires index-first publication and fallback after read failure.
+The clean configuration uses atomic carrier and DAG publication. It requires carrier completeness, no unpublished carrier in the initially empty model, and sound absence proofs.
 
-Two negative controls permit DAG-first publication or treat a read failure as absence. Each control must violate absence soundness.
+The DAG-first control violates `IndexCompleteForWindow`. The read-failure control uses atomic publication and violates `AbsenceProofSound`.
 
-The baseline configuration completed 222 distinct states with no error. It models carrier safety that production already has.
-
-The DAG-first control violated `IndexCompleteForWindow`. The read-failure control violated `AbsenceProofSound`.
-
-These results do not verify the residual issue #24 repair. The model proves the abstract carrier state machine only.
+The [verification report](../cbc-evidence/runs/dag-insert-atomic-20261128-01/report.json) records the bounded results and the LMDB rollback and redelivery regression. Full verdict equivalence and soak evidence remain pending.
 
 ## Production bridge
 
@@ -161,7 +157,8 @@ The DAG generator must vary these inputs:
 - fresh signatures, repeated signatures, and repeated signatures on another fork
 - missing ancestor metadata and missing block bodies
 - index-row and watermark read failures
-- crash after carrier write but before DAG publication
+- abort of the persisted carrier and DAG publication transaction
+- interruption between separate carrier and DAG writes when DAG persistence is absent
 - pruning before and after the scan start advances
 - insertion and parent-order permutations
 
