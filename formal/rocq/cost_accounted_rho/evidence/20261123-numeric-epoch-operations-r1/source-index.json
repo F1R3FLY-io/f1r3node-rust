@@ -1,0 +1,49 @@
+{
+  "task": 14600,
+  "status": "implemented-scoped-tests-passed",
+  "source_sha256": {
+    "rholang/src/rust/interpreter/merging/rholang_merging_logic.rs": "e7a3a59239809935b5bde0e74e7c03f5715001e9742fdcb562c77dcd3a3de7e5",
+    "rholang/src/rust/interpreter/merging/numeric_merge_accounting_tests.rs": "76ce99a65fc71a2903306abec8306c213bc2a87b080f8c1520ef6bb18bb82192",
+    "rholang/src/rust/interpreter/merging/numeric_merge_epoch_tests.rs": "b8f491ab8156b850de4a43f5172f930b51f4d93e149d44fc67a8f059d96b1fd3",
+    "rspace++/src/rspace/serializers/serializers.rs": "9d5cf582b6678da33cec009c5c4644eb3a5dddb52760221406f6151aa1f23682",
+    "docs/work-logs/2026-11-23-task-14600-numeric-epoch-operations.md": "38537794a2054269390861c8d8799cd5f602792e2440ea36a5158d47b4952b6c",
+    "formal/rocq/cost_accounted_rho/property-maps/NumericMergeEpochOperations.json": "b5973e17112a5d879f11e7cd07783f0711ccc455adc4cc53b23fbd2a4b366669"
+  },
+  "proof_reuse_checkpoint_sha256": "2c3760137d21522a06104088b14e55f5dc49c0be8f07dc5cf7b37cb50de66b50",
+  "cargo_started": true,
+  "completed_check": {
+    "receipt": "rust-r1-check-1.json",
+    "receipt_sha256": "77379f547979dec32448c99d1a5954ffe0533658bd83b99cc4d3d0dc3751488b",
+    "log": "rust-r1-check-1.log",
+    "log_sha256": "7317aff2341afc7ac1c8f71e2165efee636a75121cf40514bfae49e4485dd4b1",
+    "command": [
+      "/usr/bin/time",
+      "-v",
+      "cargo",
+      "test",
+      "--locked",
+      "-p",
+      "rholang",
+      "--lib",
+      "rust::interpreter::merging::rholang_merging_logic::",
+      "--",
+      "--test-threads=1"
+    ],
+    "passed": 41,
+    "failed": 0,
+    "ignored": 0,
+    "exit_code": 0,
+    "component_rust_sources_match_receipt": true,
+    "scope": "Numeric helper module only. Task 14601 caller checks remain separate."
+  },
+  "final_acceptance_audit": "deferred",
+  "caller_checks": {
+    "owner": 14601,
+    "status": "passed",
+    "summary": "../20261123-numeric-epoch-propagation-r1/rust-r3-summary.json",
+    "summary_sha256": "e6f7ad75d9f33e7699b1289dae9351b8e2f52f8416f7c82b7128312e371b5714",
+    "passed": 68,
+    "failed": 0,
+    "combined_distinct_passes": 109
+  }
+}

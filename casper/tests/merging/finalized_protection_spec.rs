@@ -224,6 +224,7 @@ async fn a_finalized_siblings_deploy_is_never_rejected_by_cost_adjudication() {
     let contender_for_index_hash = contender.clone();
 
     let (_state, rejected, _mergeable, _applied) = dag_merger::merge(
+        rspace_plus_plus::rspace::hashing::stable_hash_provider::EventCodecEpoch::Legacy,
         &dag,
         &base,
         &base_post_state,
@@ -306,6 +307,7 @@ async fn a_settled_carriers_closed_window_deploy_is_not_window_rejected() {
     let late_contender_for_index = late_contender.clone();
 
     let (_state, rejected, _mergeable, _applied) = dag_merger::merge(
+        rspace_plus_plus::rspace::hashing::stable_hash_provider::EventCodecEpoch::Legacy,
         &dag,
         &base,
         &base_post_state,

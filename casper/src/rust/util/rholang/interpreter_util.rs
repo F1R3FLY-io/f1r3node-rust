@@ -2131,6 +2131,7 @@ pub async fn compute_parents_post_state_for_epoch(
             let merge_rule = v6_merge::rule_for(&parents, &visible_blocks, block_store)?;
             if let MergeRule::OfferedV6 = merge_rule {
                 if let Some(composed) = try_compose(&FastPathInputs {
+                    event_epoch,
                     dag: &s.dag,
                     block_store,
                     history_repository: &runtime_manager.history_repo,
@@ -2151,6 +2152,7 @@ pub async fn compute_parents_post_state_for_epoch(
             }
             let merge_started = std::time::Instant::now();
             let merger_result = dag_merger::merge_with_rule(
+                event_epoch,
                 merge_rule,
                 &s.dag,
                 &scope_anchor_hash,

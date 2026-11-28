@@ -11,6 +11,7 @@ use prost::bytes::Bytes;
 use rholang::rust::interpreter::merging::rholang_merging_logic::RholangMergingLogic;
 use rholang::rust::interpreter::rho_runtime::RhoHistoryRepository;
 use rspace_plus_plus::rspace::hashing::blake2b256_hash::Blake2b256Hash;
+use rspace_plus_plus::rspace::hashing::stable_hash_provider::EventCodecEpoch;
 use rspace_plus_plus::rspace::internal::Datum;
 use rspace_plus_plus::rspace::merger::channel_change::ChannelChange;
 use rspace_plus_plus::rspace::merger::merging_logic::{self, NumberChannelsDiff};
@@ -53,18 +54,23 @@ fn remove_from_available(available: &mut Vec<Vec<u8>>, removed: &[Vec<u8>]) -> b
     true
 }
 
-fn binary_data_is_single_number(data: &[Vec<u8>]) -> bool {
+fn binary_data_is_single_number(epoch: EventCodecEpoch, data: &[Vec<u8>]) -> bool {
     if data.len() != 1 {
         return false;
     }
-    RholangMergingLogic::encoded_datum_is_number(&data[0])
+    RholangMergingLogic::encoded_datum_is_number(epoch, &data[0])
 }
 
-fn numeric_cell_would_overfill(base: &[Vec<u8>], current: &[Vec<u8>], added: &[Vec<u8>]) -> bool {
+fn numeric_cell_would_overfill(
+    epoch: EventCodecEpoch,
+    base: &[Vec<u8>],
+    current: &[Vec<u8>],
+    added: &[Vec<u8>],
+) -> bool {
     if added.is_empty() {
         return false;
     }
-    if binary_data_is_single_number(base) {
+    if binary_data_is_single_number(epoch, base) {
         return current.len() + added.len() > 1;
     }
     // A base-empty channel only reads as a single-value cell when MULTIPLE
@@ -77,7 +83,7 @@ fn numeric_cell_would_overfill(base: &[Vec<u8>], current: &[Vec<u8>], added: &[V
         && current
             .iter()
             .chain(added.iter())
-            .all(|bytes| RholangMergingLogic::encoded_datum_is_number(bytes))
+            .all(|bytes| RholangMergingLogic::encoded_datum_is_number(epoch, bytes))
 }
 
 fn dependency_ordered_branch_items<'a>(
@@ -164,6 +170,7 @@ fn branch_mergeable_channels(
 }
 
 pub(crate) fn split_unavailable_branch_consumes(
+    epoch: EventCodecEpoch,
     branch: HashableSet<DeployChainIndex>,
     depends: &impl Fn(&DeployChainIndex, &DeployChainIndex) -> bool,
     state_changes: &impl Fn(
@@ -297,7 +304,7 @@ pub(crate) fn split_unavailable_branch_consumes(
                 }
                 let base = base_data(channel)?;
                 let current = next_data.get(channel).unwrap();
-                if numeric_cell_would_overfill(&base, current, added) {
+                if numeric_cell_would_overfill(epoch, &base, current, added) {
                     tracing::debug!(
                         target: "f1r3.trace.unavail",
                         channel = ?channel,
@@ -351,6 +358,7 @@ pub(crate) fn split_unavailable_branch_consumes(
 }
 
 fn split_unavailable_resolved_branches(
+    epoch: EventCodecEpoch,
     resolved: &mut conflict_set_merger::ResolvedConflicts<DeployChainIndex>,
     depends: &impl Fn(&DeployChainIndex, &DeployChainIndex) -> bool,
     state_changes: &impl Fn(
@@ -373,6 +381,7 @@ fn split_unavailable_resolved_branches(
 
     for branch in std::mem::take(&mut resolved.to_merge) {
         let (kept, rejected) = split_unavailable_branch_consumes(
+            epoch,
             branch,
             depends,
             state_changes,
@@ -408,6 +417,7 @@ fn split_unavailable_resolved_branches(
 // False positive on `pinned`: DeployChainIndex's Hash/Eq use only immutable fields.
 #[allow(clippy::mutable_key_type)]
 fn split_overfilled_single_value_cells(
+    epoch: EventCodecEpoch,
     resolved: &mut conflict_set_merger::ResolvedConflicts<DeployChainIndex>,
     depends: &impl Fn(&DeployChainIndex, &DeployChainIndex) -> bool,
     mergeable_channels: &impl Fn(&DeployChainIndex) -> NumberChannelsDiff,
@@ -487,7 +497,7 @@ fn split_overfilled_single_value_cells(
             && chg
                 .added
                 .iter()
-                .all(|bytes| RholangMergingLogic::encoded_datum_is_number(bytes));
+                .all(|bytes| RholangMergingLogic::encoded_datum_is_number(epoch, bytes));
         if !is_single_number && !empty_numeric_cell {
             continue;
         }
@@ -813,6 +823,7 @@ pub fn partition_base_conflicts(
 
 /// Added by DR-120 (gap G9): dev's signature, which merges under dev's rule.
 pub fn merge(
+    epoch: EventCodecEpoch,
     dag: &KeyValueDagRepresentation,
     base: &BlockHash,
     base_post_state: &Blake2b256Hash,
@@ -836,6 +847,7 @@ pub fn merge(
     CasperError,
 > {
     merge_with_rule(
+        epoch,
         MergeRule::Dev,
         dag,
         base,
@@ -861,6 +873,7 @@ pub fn merge(
 /// floor; the merge only ever needed a committed state to build on and the
 /// block hash that names it.
 pub fn merge_with_rule(
+    epoch: EventCodecEpoch,
     rule: MergeRule,
     dag: &KeyValueDagRepresentation,
     base: &BlockHash,
@@ -1490,7 +1503,7 @@ pub fn merge_with_rule(
     // Create history reader for base state
     let history_reader = Arc::new(
         history_repository
-            .get_history_reader(base_post_state)
+            .get_history_reader_for_epoch(base_post_state, epoch)
             .map_err(|e| CasperError::HistoryError(e))?,
     );
 
@@ -1577,13 +1590,14 @@ pub fn merge_with_rule(
             }
             let trie_actions = state_change_merger::compute_trie_actions(
                 &changes,
-                &*reader,
+                reader.raw_reader(),
                 &mergeable_chs,
                 |hash: &Blake2b256Hash, channel_changes, number_chs: &NumberChannelsDiff| {
                     if let Some(number_ch_val) = number_chs.get(hash) {
                         let (diff, merge_type) = *number_ch_val;
-                        let base_get_data = |h: &Blake2b256Hash| reader.get_data(h);
+                        let base_get_data = |h: &Blake2b256Hash| reader.get_data_by_hash(h);
                         Ok(Some(RholangMergingLogic::calculate_number_channel_merge(
+                            epoch,
                             hash,
                             diff,
                             merge_type,
@@ -1605,10 +1619,11 @@ pub fn merge_with_rule(
                         // channel is not a single-value cell. Overfill on a base-empty
                         // channel is only a cross-writer accumulation phenomenon.
                         if !channel_changes.added.is_empty() {
-                            let base = reader.get_data(hash)?;
+                            let base = reader.get_data_by_hash(hash)?;
                             if !base.is_empty() || multi_writer_channels.contains(hash) {
-                                let base_bin = reader.get_data_proj_binary(hash)?;
+                                let base_bin = reader.raw_reader().get_data_proj_binary(hash)?;
                                 RholangMergingLogic::check_single_value_cell_not_overfilled(
+                                    epoch,
                                     hash,
                                     &base,
                                     &base_bin,
@@ -1644,7 +1659,7 @@ pub fn merge_with_rule(
             .map_err(|e| e.into())
     };
 
-    let get_data_fn = |hash| history_reader.get_data(&hash).map_err(|e| e.into());
+    let get_data_fn = |hash| history_reader.get_data_by_hash(&hash).map_err(|e| e.into());
 
     // Build the conflict map for branches. Combines event-log conflicts
     // (races, potential COMMs, produces touching base joins) with the
@@ -1830,27 +1845,31 @@ pub fn merge_with_rule(
     let split_unavailable =
         |resolved: &mut conflict_set_merger::ResolvedConflicts<DeployChainIndex>| {
             let mut rejected = split_unavailable_resolved_branches(
+                epoch,
                 resolved,
                 &depends_fn,
                 &state_changes_fn,
                 &mergeable_channels_fn,
-                &|channel| history_reader.get_data_proj_binary(channel),
+                &|channel| history_reader.raw_reader().get_data_proj_binary(channel),
                 &|consume_channels| {
                     let history_pointer =
                         rspace_plus_plus::rspace::hashing::stable_hash_provider::hash_from_hashes(
                             consume_channels,
                         );
-                    history_reader.get_continuations_proj_binary(&history_pointer)
+                    history_reader
+                        .raw_reader()
+                        .get_continuations_proj_binary(&history_pointer)
                 },
             )?;
             // §3c keep-one: drop losing writers to an over-filled single-value
             // cell (recovery re-proposes them) instead of failing the merge.
             let overfilled = split_overfilled_single_value_cells(
+                epoch,
                 resolved,
                 &depends_fn,
                 &mergeable_channels_fn,
-                &|channel| history_reader.get_data(channel),
-                &|channel| history_reader.get_data_proj_binary(channel),
+                &|channel| history_reader.get_data_by_hash(channel),
+                &|channel| history_reader.raw_reader().get_data_proj_binary(channel),
                 &pinned,
             )?;
             for chain in overfilled.0 {
@@ -2401,8 +2420,13 @@ mod tests {
             random_state: rnd.to_bytes(),
             ..Default::default()
         };
-        let data_hash =
-            stable_hash_provider::hash_produce(channel_hash.bytes(), &par_with_rnd, false);
+        let data_hash = stable_hash_provider::hash_produce_for_epoch(
+            EventCodecEpoch::Legacy,
+            channel_hash,
+            &par_with_rnd,
+            false,
+        )
+        .unwrap();
         let produce = Produce {
             channel_hash: channel_hash.clone(),
             hash: data_hash,
@@ -2411,11 +2435,12 @@ mod tests {
             output_value: vec![],
             failed: false,
         };
-        serializers::encode_datum(&Datum {
+        serializers::encode_datum_for_epoch(EventCodecEpoch::Legacy, &Datum {
             a: Arc::new(par_with_rnd),
             persist: false,
             source: produce,
         })
+        .unwrap()
     }
 
     fn split_branch(
@@ -2440,6 +2465,7 @@ mod tests {
         HashableSet<DeployChainIndex>,
     ) {
         split_unavailable_branch_consumes(
+            EventCodecEpoch::Legacy,
             branch,
             &depends,
             &|chain| Ok(chain.state_changes.clone()),
@@ -2578,6 +2604,7 @@ mod tests {
         };
 
         let rejected = split_overfilled_single_value_cells(
+            EventCodecEpoch::Legacy,
             &mut resolved,
             &|_, _| false,
             &|_| BTreeMap::new(),
@@ -2636,6 +2663,7 @@ mod tests {
         };
 
         let rejected = split_overfilled_single_value_cells(
+            EventCodecEpoch::Legacy,
             &mut resolved,
             &|_, _| false,
             &|_| BTreeMap::new(),
@@ -2698,6 +2726,7 @@ mod tests {
         };
 
         let rejected = split_overfilled_single_value_cells(
+            EventCodecEpoch::Legacy,
             &mut resolved,
             &|_, _| false,
             &|_| BTreeMap::new(),
@@ -2774,6 +2803,7 @@ mod tests {
                 rejection_options_time: std::time::Duration::ZERO,
             };
             let rejected = split_overfilled_single_value_cells(
+                EventCodecEpoch::Legacy,
                 &mut resolved,
                 &|_, _| false,
                 &|_| BTreeMap::new(),
@@ -2977,6 +3007,7 @@ mod tests {
                 rejection_options_time: std::time::Duration::ZERO,
             };
             let rejected = split_overfilled_single_value_cells(
+                EventCodecEpoch::Legacy,
                 &mut resolved,
                 &|_, _| false,
                 &|_| BTreeMap::new(),
@@ -3082,6 +3113,7 @@ mod tests {
         };
 
         let rejected = split_overfilled_single_value_cells(
+            EventCodecEpoch::Legacy,
             &mut resolved,
             &|_, _| false,
             &|chain| chain.event_log_index.number_channels_data.clone(),
@@ -3427,6 +3459,7 @@ mod tests {
         let pinned: HashSet<DeployChainIndex> = HashSet::from([main_parent_chain.clone()]);
 
         let rejected = split_overfilled_single_value_cells(
+            EventCodecEpoch::Legacy,
             &mut resolved,
             &|_, _| false,
             &|_| BTreeMap::new(),
@@ -3514,6 +3547,7 @@ mod tests {
         let split_unavailable =
             |resolved: &mut conflict_set_merger::ResolvedConflicts<DeployChainIndex>| {
                 split_unavailable_resolved_branches(
+                    EventCodecEpoch::Legacy,
                     resolved,
                     &|_, _| false,
                     &|chain| Ok(chain.state_changes.clone()),
@@ -3682,6 +3716,7 @@ mod tests {
             let split_unavailable =
                 |resolved: &mut conflict_set_merger::ResolvedConflicts<DeployChainIndex>| {
                     let mut rejected = split_unavailable_resolved_branches(
+                        EventCodecEpoch::Legacy,
                         resolved,
                         &depends_fn,
                         &|c| Ok(c.state_changes.clone()),
@@ -3690,6 +3725,7 @@ mod tests {
                         &|_| Ok(Vec::new()),
                     )?;
                     let overfilled = split_overfilled_single_value_cells(
+                        EventCodecEpoch::Legacy,
                         resolved,
                         &depends_fn,
                         &mergeable_fn,
@@ -3721,6 +3757,7 @@ mod tests {
             // availability check `make_trie_action` implicitly relies on.
             for chain in &survivors {
                 let (kept, rejected) = split_unavailable_branch_consumes(
+                    EventCodecEpoch::Legacy,
                     HashableSet(HashSet::from([chain.clone()])),
                     &depends_fn,
                     &|c| Ok(c.state_changes.clone()),
@@ -3840,6 +3877,7 @@ mod tests {
         // backed by the producer accepted immediately before it.
         let mut together = resolve(vec![producer.clone(), consumer.clone()]);
         split_unavailable_resolved_branches(
+            EventCodecEpoch::Legacy,
             &mut together,
             &|_, _| false,
             &state_changes_fn,
@@ -3861,6 +3899,7 @@ mod tests {
         // longer valid: the consumer's removal is unbacked at the base.
         let mut after_expansion = resolve(vec![consumer.clone()]);
         split_unavailable_resolved_branches(
+            EventCodecEpoch::Legacy,
             &mut after_expansion,
             &|_, _| false,
             &state_changes_fn,
@@ -3961,6 +4000,7 @@ mod tests {
         let split_unavailable =
             |resolved: &mut conflict_set_merger::ResolvedConflicts<DeployChainIndex>| {
                 split_unavailable_resolved_branches(
+                    EventCodecEpoch::Legacy,
                     resolved,
                     &depends,
                     &|chain| Ok(chain.state_changes.clone()),

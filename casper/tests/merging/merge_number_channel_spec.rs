@@ -161,7 +161,11 @@ async fn test_case(
         let end_checkpoint = runtime.create_checkpoint().await;
         let (log_vec, num_chan_abs) = eval_results.into_iter().unzip::<_, _, Vec<_>, Vec<_>>();
         let num_chan_diffs = rm
-            .convert_number_channels_to_diff(num_chan_abs, &pre_state)
+            .convert_number_channels_to_diff(
+                runtime.reducer.space.codec_epoch(),
+                num_chan_abs,
+                &pre_state,
+            )
             .expect("convert_number_channels_to_diff should succeed");
 
         let event_log_indices: Vec<DeployIndex> = log_vec
@@ -302,7 +306,9 @@ async fn test_case(
             )
         };
 
-    let base_reader = history_repo.get_history_reader(&base_cp.root).unwrap();
+    let base_reader = history_repo
+        .get_history_reader_for_epoch(&base_cp.root, runtime.reducer.space.codec_epoch())
+        .unwrap();
 
     let override_trie_action =
         |hash: &Blake2b256Hash,
@@ -312,11 +318,12 @@ async fn test_case(
                 Some(number_channel_diff) => {
                     let (diff, merge_type) = *number_channel_diff;
                     Ok(Some(RholangMergingLogic::calculate_number_channel_merge(
+                        base_reader.epoch(),
                         hash,
                         diff,
                         merge_type,
                         changes,
-                        |_hash| base_reader.get_data(_hash),
+                        |_hash| base_reader.get_data_by_hash(_hash),
                     )?))
                 }
                 None => Ok(None),
@@ -326,7 +333,7 @@ async fn test_case(
     let compute_trie_actions = |changes: StateChange, mergeable_chs: NumberChannelsDiff| {
         state_change_merger::compute_trie_actions(
             &changes,
-            &base_reader,
+            base_reader.raw_reader(),
             &mergeable_chs,
             |_hash, _changes, _number_channels| {
                 override_trie_action(_hash, _changes, _number_channels)
@@ -361,7 +368,7 @@ async fn test_case(
         |r| r.event_log_index.number_channels_data.clone(),
         compute_trie_actions,
         apply_trie_actions,
-        |x| base_reader.get_data(&x),
+        |x| base_reader.get_data_by_hash(&x),
         // Group merge_set into branches via event-indexed depends map.
         |merge_set: &HashableSet<DeployChainIndex>| {
             let chains_vec: Vec<DeployChainIndex> = merge_set.0.iter().cloned().collect();

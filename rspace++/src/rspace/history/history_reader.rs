@@ -120,6 +120,8 @@ impl<C: Clone, P: Clone, A: Clone, K: Clone> EpochHistoryReader<C, P, A, K> {
     pub fn epoch(&self) -> EventCodecEpoch { self.epoch }
 
     pub fn root(&self) -> Blake2b256Hash { self.reader.root() }
+
+    pub fn raw_reader(&self) -> &Box<dyn HistoryReader<Blake2b256Hash, C, P, A, K>> { &self.reader }
 }
 
 impl<C, P, A, K> EpochHistoryReader<C, P, A, K>

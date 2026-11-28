@@ -52,7 +52,8 @@ use rholang::rust::interpreter::external_services::ExternalServices;
 use rholang::rust::interpreter::rho_runtime::RhoHistoryRepository;
 use rholang::rust::interpreter::rho_type::RhoNumber;
 use rspace_plus_plus::rspace::hashing::blake2b256_hash::Blake2b256Hash;
-use rspace_plus_plus::rspace::hashing::stable_hash_provider;
+use rspace_plus_plus::rspace::hashing::stable_hash_provider::{self, EventCodecEpoch};
+use rspace_plus_plus::rspace::history::history_reader::EpochHistoryReader;
 use rspace_plus_plus::rspace::hot_store_trie_action::{
     HotStoreTrieAction, TrieInsertAction, TrieInsertBinaryProduce,
 };
@@ -85,6 +86,7 @@ use crate::rust::util::rholang::runtime_manager::RuntimeManager;
 
 /// The genesis block of every test DAG.
 const GENESIS: u8 = 0x00;
+const TEST_EPOCH: EventCodecEpoch = EventCodecEpoch::CostV1;
 /// The merge base of every test DAG: the main parent, at height 1.
 const BASE: u8 = 0xB0;
 /// The floor and the validity window of every scenario. A chain is late when
@@ -131,14 +133,25 @@ fn consume(channel: u8, salt: u8) -> Consume {
 /// An encoded numeric datum on `channel`; `seed` gives it its own random
 /// state, so two datums with one value still differ.
 fn number_datum(channel: &Blake2b256Hash, value: i64, seed: u8) -> Vec<u8> {
+    number_datum_at_epoch(TEST_EPOCH, channel, value, seed)
+}
+
+fn number_datum_at_epoch(
+    event_epoch: EventCodecEpoch,
+    channel: &Blake2b256Hash,
+    value: i64,
+    seed: u8,
+) -> Vec<u8> {
     let rnd = Blake2b512Random::create_from_bytes(&[seed; 32]);
     let par_with_rnd = ListParWithRandom {
         pars: vec![RhoNumber::create_par(value)],
         random_state: rnd.to_bytes(),
         ..Default::default()
     };
-    let data_hash = stable_hash_provider::hash_produce(channel.bytes(), &par_with_rnd, false);
-    serializers::encode_datum(&Datum {
+    let data_hash =
+        stable_hash_provider::hash_produce_for_epoch(event_epoch, channel, &par_with_rnd, false)
+            .unwrap();
+    serializers::encode_datum_for_epoch(event_epoch, &Datum {
         // Changed by the merge of feature/cost-accounted-rho (finding R3-09):
         // F1R3Lang's `Datum` shares its payload by `Arc`.
         // a: par_with_rnd,
@@ -153,6 +166,7 @@ fn number_datum(channel: &Blake2b256Hash, value: i64, seed: u8) -> Vec<u8> {
             failed: false,
         },
     })
+    .unwrap()
 }
 
 /// The data that one chain describes.
@@ -508,6 +522,7 @@ impl World {
 
     fn merge(&self, rule: MergeRule) -> Result<MergeOutcome, CasperError> {
         dag_merger::merge_with_rule(
+            TEST_EPOCH,
             rule,
             &self.dag,
             &block_hash(BASE),
@@ -527,6 +542,7 @@ impl World {
 
     fn fast(&self) -> Result<Option<FastPathOutcome>, CasperError> {
         fast::try_compose(&FastPathInputs {
+            event_epoch: TEST_EPOCH,
             dag: &self.dag,
             block_store: &self.block_store,
             history_repository: &self.repository,
@@ -544,7 +560,7 @@ impl World {
 
     fn reader(&self) -> RhoHistoryReader {
         self.repository
-            .get_history_reader(&self.base_state)
+            .get_history_reader_for_epoch(&self.base_state, TEST_EPOCH)
             .expect("the base state has a reader")
     }
 
@@ -1098,13 +1114,13 @@ fn folded_mixing_rejects_plain_change() {
     // The control: composing both keeps one datum, base + folded diff, and
     // drops the plain write.
     let both = resolved_with(vec![vec![folding], vec![plain]]);
-    let state = compose::compose(&world.repository, &world.base_state, &both)
+    let state = compose::compose(TEST_EPOCH, &world.repository, &world.base_state, &both)
         .expect("the number override composes");
     let data = world
         .repository
-        .get_history_reader(&state)
+        .get_history_reader_for_epoch(&state, TEST_EPOCH)
         .expect("reader")
-        .get_data(&channel)
+        .get_data_by_hash(&channel)
         .expect("read");
     let values: Vec<i64> = data
         .iter()
@@ -1329,7 +1345,7 @@ fn cross_branch_mergetype_mismatch_rejected() {
     assert_eq!(rejected_ids(&merged), BTreeSet::from([0x42]));
     // The control: composing both aborts on the mismatch.
     let both = resolved_with(vec![vec![adding], vec![masking]]);
-    assert!(compose::compose(&world.repository, &world.base_state, &both).is_err());
+    assert!(compose::compose(TEST_EPOCH, &world.repository, &world.base_state, &both).is_err());
 }
 
 /// HIGH-1: with a negative base and only positive contributors, a repair that
@@ -1471,6 +1487,7 @@ fn overfill_dry_run_matches_apply_time_guard() {
         Some(cell.clone())
     );
     assert!(compose::compose(
+        TEST_EPOCH,
         &world.repository,
         &world.base_state,
         &resolved_with(vec![vec![first.clone()], vec![second]])
@@ -1481,6 +1498,7 @@ fn overfill_dry_run_matches_apply_time_guard() {
         None
     );
     assert!(compose::compose(
+        TEST_EPOCH,
         &world.repository,
         &world.base_state,
         &resolved_with(vec![vec![first]])
@@ -1505,6 +1523,7 @@ fn overfill_dry_run_matches_apply_time_guard() {
         None
     );
     assert!(compose::compose(
+        TEST_EPOCH,
         &world.repository,
         &world.base_state,
         &resolved_with(vec![vec![producer, consumer]])
@@ -1612,6 +1631,7 @@ fn removal_created_overfill_is_repaired() {
     assert!(matches!(witness_of(&witnesses, 0x84), Some(Witness::Overfill(ch)) if *ch == cell));
     // The control: after the lineage removal, the two writers overfill.
     assert!(compose::compose(
+        TEST_EPOCH,
         &world.repository,
         &world.base_state,
         &resolved_with(vec![vec![writer], vec![other]])
@@ -2159,7 +2179,8 @@ fn assert_valid_kept_set(world: &World, resolved: &ResolvedConflicts<DeployChain
         None,
         "survivors overfill"
     );
-    compose::compose(&world.repository, &world.base_state, resolved).expect("survivors compose");
+    compose::compose(TEST_EPOCH, &world.repository, &world.base_state, resolved)
+        .expect("survivors compose");
 }
 
 /// The candidates of S1 to S3, recomputed: the late chains and their

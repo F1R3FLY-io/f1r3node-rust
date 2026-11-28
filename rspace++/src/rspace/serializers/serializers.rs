@@ -260,6 +260,18 @@ pub fn encode_datums<A: Clone + Serialize>(datums: &Vec<Datum<A>>) -> Vec<u8> {
     bincode::serialize(&serialized_datums).expect("Serializers: Unable to serialize datums")
 }
 
+pub fn encode_datum_for_epoch<A: Clone + StableHashSerialize>(
+    epoch: EventCodecEpoch,
+    datum: &Datum<A>,
+) -> Result<Vec<u8>, RSpaceError> {
+    let mut bytes = event_leg_bytes_for_epoch(epoch, datum.a.as_ref())?;
+    bytes.extend(
+        bincode::serialize(&(datum.persist, &datum.source))
+            .expect("bounded datum tail serialization"),
+    );
+    Ok(bytes)
+}
+
 /// Epoch-selected positional cold leaf. A stored datum has no channel value,
 /// so its `source` must have been constructed under this same authenticated
 /// epoch before insertion; `Datum::create_for_epoch` is that admission API.
@@ -269,12 +281,7 @@ pub fn encode_datums_for_epoch<A: Clone + StableHashSerialize>(
 ) -> Result<Vec<u8>, RSpaceError> {
     let mut encoded = Vec::with_capacity(datums.len());
     for datum in datums {
-        let mut bytes = event_leg_bytes_for_epoch(epoch, datum.a.as_ref())?;
-        bytes.extend(
-            bincode::serialize(&(datum.persist, &datum.source))
-                .expect("bounded datum tail serialization"),
-        );
-        encoded.push(bytes);
+        encoded.push(encode_datum_for_epoch(epoch, datum)?);
     }
     encoded.sort_by(compare_byte_vectors);
     Ok(bincode::serialize(&encoded).expect("datum leaf serialization"))

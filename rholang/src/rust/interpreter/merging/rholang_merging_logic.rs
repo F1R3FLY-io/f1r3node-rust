@@ -8,7 +8,7 @@ use indexmap::IndexSet;
 use models::rhoapi::{BindPattern, CostAuthority, ListParWithRandom, Par, TaggedContinuation};
 use rspace_plus_plus::rspace::errors::HistoryError;
 use rspace_plus_plus::rspace::hashing::blake2b256_hash::Blake2b256Hash;
-use rspace_plus_plus::rspace::hashing::stable_hash_provider;
+use rspace_plus_plus::rspace::hashing::stable_hash_provider::{self, EventCodecEpoch};
 use rspace_plus_plus::rspace::hot_store_trie_action::{
     HotStoreTrieAction, TrieInsertAction, TrieInsertBinaryProduce,
 };
@@ -100,6 +100,7 @@ impl RholangMergingLogic {
      * @param getBaseData Base state value reader
      */
     pub fn calculate_number_channel_merge(
+        epoch: EventCodecEpoch,
         channel_hash: &Blake2b256Hash,
         diff: i64,
         merge_type: MergeType,
@@ -139,21 +140,31 @@ impl RholangMergingLogic {
             .added
             .iter()
             .map(|bytes| {
-                serializers::decode_datum::<ListParWithRandom>(bytes).map_err(|error| {
-                    HistoryError::MergeError(format!("Invalid numeric merge datum: {error}"))
-                })
+                serializers::decode_datum_for_epoch::<ListParWithRandom>(epoch, bytes).map_err(
+                    |error| {
+                        HistoryError::MergeError(format!("Invalid numeric merge datum: {error}"))
+                    },
+                )
             })
             .collect::<Result<Vec<_>, _>>()?;
         let base_binary = base_data
             .iter()
-            .map(serializers::encode_datum)
-            .collect::<Vec<_>>();
+            .map(|datum| {
+                serializers::encode_datum_for_epoch(epoch, datum).map_err(|error| {
+                    HistoryError::MergeError(format!("Invalid numeric merge base datum: {error}"))
+                })
+            })
+            .collect::<Result<Vec<_>, _>>()?;
         let retained_base = StateChange::multiset_diff(&base_binary, &changes.removed)
             .iter()
             .map(|bytes| {
-                serializers::decode_datum::<ListParWithRandom>(bytes).map_err(|error| {
-                    HistoryError::MergeError(format!("Invalid numeric merge base datum: {error}"))
-                })
+                serializers::decode_datum_for_epoch::<ListParWithRandom>(epoch, bytes).map_err(
+                    |error| {
+                        HistoryError::MergeError(format!(
+                            "Invalid numeric merge base datum: {error}"
+                        ))
+                    },
+                )
             })
             .collect::<Result<Vec<_>, _>>()?;
         let mut authorities = Vec::new();
@@ -178,13 +189,13 @@ impl RholangMergingLogic {
         // Calculate merged random generator (use only unique changes as input)
         let new_rnd = if changes.added.iter().collect::<HashSet<_>>().len() == 1 {
             // Single branch, just use available random generator
-            Self::decode_rnd(changes.added.first().unwrap())?
+            Self::decode_rnd(epoch, changes.added.first().unwrap())?
         } else {
             // Multiple branches, merge random generators
             let rnd_added_sorted = changes
                 .added
                 .iter()
-                .map(|bytes| Self::decode_rnd(bytes))
+                .map(|bytes| Self::decode_rnd(epoch, bytes))
                 .collect::<Result<HashSet<_>, HistoryError>>()?
                 .into_iter()
                 .map(|rnd| (rnd.clone(), rnd.to_bytes()))
@@ -209,7 +220,7 @@ impl RholangMergingLogic {
 
         // Create final merged value
         let datum_encoded =
-            Self::create_datum_encoded(channel_hash, new_val, new_rnd, cost_authority);
+            Self::create_datum_encoded(epoch, channel_hash, new_val, new_rnd, cost_authority)?;
 
         // Create update store action
         Ok(HotStoreTrieAction::TrieInsertAction(
@@ -229,9 +240,13 @@ impl RholangMergingLogic {
     /// decoder `.expect(..)`d and a malformed or too-deep datum aborted the
     /// process here — permanently, since the same bytes are re-read on every
     /// restart. Rejecting the merge is the correct disposition.
-    fn decode_rnd(par_with_rnd_encoded: &[u8]) -> Result<Blake2b512Random, HistoryError> {
-        let datum: Datum<ListParWithRandom> = serializers::decode_datum(par_with_rnd_encoded)
-            .map_err(|e| HistoryError::DecodeError(e.to_string()))?;
+    fn decode_rnd(
+        epoch: EventCodecEpoch,
+        par_with_rnd_encoded: &[u8],
+    ) -> Result<Blake2b512Random, HistoryError> {
+        let datum: Datum<ListParWithRandom> =
+            serializers::decode_datum_for_epoch(epoch, par_with_rnd_encoded)
+                .map_err(|e| HistoryError::DecodeError(e.to_string()))?;
 
         Ok(Blake2b512Random::from_bytes(&datum.a.random_state))
     }
@@ -252,6 +267,7 @@ impl RholangMergingLogic {
     /// must reject, rather than persist a state the RhoVM rejects at read time
     /// (the IntegerAdd single-value invariant), which halts block production.
     pub fn check_single_value_cell_not_overfilled(
+        epoch: EventCodecEpoch,
         channel_hash: &Blake2b256Hash,
         base_data: &[Datum<ListParWithRandom>],
         base_binary: &[Vec<u8>],
@@ -266,7 +282,7 @@ impl RholangMergingLogic {
         let added_are_numbers = changes
             .added
             .iter()
-            .all(|bytes| Self::encoded_datum_is_number(bytes));
+            .all(|bytes| Self::encoded_datum_is_number(epoch, bytes));
         if !base_is_single_number && !(base_data.is_empty() && added_are_numbers) {
             return Ok(());
         }
@@ -302,19 +318,20 @@ impl RholangMergingLogic {
         })
     }
 
-    pub fn encoded_datum_is_number(bytes: &[u8]) -> bool {
-        serializers::decode_datum::<ListParWithRandom>(bytes)
+    pub fn encoded_datum_is_number(epoch: EventCodecEpoch, bytes: &[u8]) -> bool {
+        serializers::decode_datum_for_epoch::<ListParWithRandom>(epoch, bytes)
             .ok()
             .and_then(|datum| Self::try_get_number_with_rnd(&datum.a))
             .is_some()
     }
 
     fn create_datum_encoded(
+        epoch: EventCodecEpoch,
         channel_hash: &Blake2b256Hash,
         num: i64,
         rnd: Blake2b512Random,
         cost_authority: Option<CostAuthority>,
-    ) -> Vec<u8> {
+    ) -> Result<Vec<u8>, HistoryError> {
         // Create value with random generator
         let num_par = RhoNumber::create_par(num);
         let par_with_rnd = ListParWithRandom {
@@ -326,7 +343,10 @@ impl RholangMergingLogic {
 
         // Create hash of the data
         let data_hash =
-            stable_hash_provider::hash_produce(channel_hash.bytes(), &par_with_rnd, false);
+            stable_hash_provider::hash_produce_for_epoch(epoch, channel_hash, &par_with_rnd, false)
+                .map_err(|error| {
+                    HistoryError::MergeError(format!("Invalid numeric merge source: {error}"))
+                })?;
 
         // Create produce
         let produce = Produce {
@@ -346,7 +366,9 @@ impl RholangMergingLogic {
         };
 
         // Encode datum
-        serializers::encode_datum(&datum)
+        serializers::encode_datum_for_epoch(epoch, &datum).map_err(|error| {
+            HistoryError::MergeError(format!("Invalid numeric merge datum: {error}"))
+        })
     }
 
     /// Adapter from a fallible channel-data reader to a fallible single-number
@@ -402,6 +424,10 @@ pub struct NumberChannel {
 mod numeric_merge_accounting_tests;
 
 #[cfg(test)]
+#[path = "numeric_merge_epoch_tests.rs"]
+mod numeric_merge_epoch_tests;
+
+#[cfg(test)]
 mod tests {
     use std::collections::HashMap;
 
@@ -414,7 +440,7 @@ mod tests {
             cost_authority: None,
             cost_stack: None,
         };
-        Datum::create(&"chan".to_string(), lpwr, false)
+        Datum::create_for_epoch(EventCodecEpoch::Legacy, &"chan".to_string(), lpwr, false).unwrap()
     }
 
     fn non_numeric_datum() -> Datum<ListParWithRandom> {
@@ -425,7 +451,7 @@ mod tests {
             cost_authority: None,
             cost_stack: None,
         };
-        Datum::create(&"chan".to_string(), lpwr, false)
+        Datum::create_for_epoch(EventCodecEpoch::Legacy, &"chan".to_string(), lpwr, false).unwrap()
     }
 
     fn change(added: Vec<Vec<u8>>, removed: Vec<Vec<u8>>) -> ChannelChange<Vec<u8>> {
@@ -440,6 +466,7 @@ mod tests {
         let base = vec![num_datum(0)];
         let base_bin = vec![vec![0x00u8]];
         let res = RholangMergingLogic::check_single_value_cell_not_overfilled(
+            EventCodecEpoch::Legacy,
             &ch,
             &base,
             &base_bin,
@@ -459,6 +486,7 @@ mod tests {
         let base = vec![num_datum(0)];
         let base_bin = vec![vec![0x00u8]];
         let res = RholangMergingLogic::check_single_value_cell_not_overfilled(
+            EventCodecEpoch::Legacy,
             &ch,
             &base,
             &base_bin,
@@ -470,9 +498,12 @@ mod tests {
     #[test]
     fn empty_numeric_cell_multiple_produces_are_rejected() {
         let ch = Blake2b256Hash::from_bytes(vec![0x0d; 32]);
-        let added_a = serializers::encode_datum(&num_datum(0));
-        let added_b = serializers::encode_datum(&num_datum(0));
+        let added_a =
+            serializers::encode_datum_for_epoch(EventCodecEpoch::Legacy, &num_datum(0)).unwrap();
+        let added_b =
+            serializers::encode_datum_for_epoch(EventCodecEpoch::Legacy, &num_datum(0)).unwrap();
         let res = RholangMergingLogic::check_single_value_cell_not_overfilled(
+            EventCodecEpoch::Legacy,
             &ch,
             &[],
             &[],
@@ -484,8 +515,10 @@ mod tests {
     #[test]
     fn empty_numeric_cell_single_produce_is_allowed() {
         let ch = Blake2b256Hash::from_bytes(vec![0x0d; 32]);
-        let added = serializers::encode_datum(&num_datum(0));
+        let added =
+            serializers::encode_datum_for_epoch(EventCodecEpoch::Legacy, &num_datum(0)).unwrap();
         let res = RholangMergingLogic::check_single_value_cell_not_overfilled(
+            EventCodecEpoch::Legacy,
             &ch,
             &[],
             &[],
@@ -502,6 +535,7 @@ mod tests {
         let base = vec![non_numeric_datum()];
         let base_bin = vec![vec![0x00u8]];
         let res = RholangMergingLogic::check_single_value_cell_not_overfilled(
+            EventCodecEpoch::Legacy,
             &ch,
             &base,
             &base_bin,
@@ -542,6 +576,7 @@ mod tests {
         let base = vec![num_datum(0)];
         let base_bin = vec![vec![0x00u8]];
         let res = RholangMergingLogic::check_single_value_cell_not_overfilled(
+            EventCodecEpoch::Legacy,
             &ch,
             &base,
             &base_bin,
@@ -561,7 +596,7 @@ mod tests {
         use rspace_plus_plus::rspace::hashing::blake2b256_hash::Blake2b256Hash;
         use rspace_plus_plus::rspace::merger::state_change::StateChange;
 
-        use super::{change, num_datum, RholangMergingLogic};
+        use super::{change, num_datum, EventCodecEpoch, RholangMergingLogic};
 
         proptest! {
             #![proptest_config(ProptestConfig::with_cases(400))]
@@ -591,6 +626,7 @@ mod tests {
                 let cell_after = kept.len() + added.len();
 
                 let res = RholangMergingLogic::check_single_value_cell_not_overfilled(
+                    EventCodecEpoch::Legacy,
                     &ch, &base, &base_bin, &changes,
                 );
                 // Reject IFF the merged cell would hold more than one value.
@@ -734,13 +770,30 @@ mod tests {
     // production encode path (create_datum_encoded) then decoded back, so the base
     // reader sees precisely what a real pre-state would.
     fn num_base_data(n: i64) -> Vec<Datum<ListParWithRandom>> {
-        let encoded = RholangMergingLogic::create_datum_encoded(&test_hash(), n, test_rnd(), None);
-        vec![serializers::decode_datum(&encoded).expect("encoded number-channel datum")]
+        let encoded = RholangMergingLogic::create_datum_encoded(
+            EventCodecEpoch::Legacy,
+            &test_hash(),
+            n,
+            test_rnd(),
+            None,
+        )
+        .unwrap();
+        vec![
+            serializers::decode_datum_for_epoch(EventCodecEpoch::Legacy, &encoded)
+                .expect("encoded number-channel datum"),
+        ]
     }
 
     // One valid added-change entry so the RNG merge on an ACCEPTED path has input.
     fn one_change() -> ChannelChange<Vec<u8>> {
-        let encoded = RholangMergingLogic::create_datum_encoded(&test_hash(), 0, test_rnd(), None);
+        let encoded = RholangMergingLogic::create_datum_encoded(
+            EventCodecEpoch::Legacy,
+            &test_hash(),
+            0,
+            test_rnd(),
+            None,
+        )
+        .unwrap();
         ChannelChange {
             added: vec![encoded],
             removed: vec![],
@@ -752,6 +805,7 @@ mod tests {
         // base = i64::MAX, diff = +1 -> checked_add overflows -> loud Err.
         // (The old wrapping_add silently committed i64::MIN to consensus state.)
         let res = RholangMergingLogic::calculate_number_channel_merge(
+            EventCodecEpoch::Legacy,
             &test_hash(),
             1,
             MergeType::IntegerAdd,
@@ -770,6 +824,7 @@ mod tests {
         // non-negative launder is structurally impossible for base >= 0, so the `>= 0`
         // rejection is the "never return a wrong Ok" guard.
         let res = RholangMergingLogic::calculate_number_channel_merge(
+            EventCodecEpoch::Legacy,
             &test_hash(),
             -1,
             MergeType::IntegerAdd,
@@ -783,6 +838,7 @@ mod tests {
     fn merge_integer_add_happy_path_writes_action() {
         // base = 10, diff = +5 -> 15, non-negative & in range -> Ok(write action).
         let res = RholangMergingLogic::calculate_number_channel_merge(
+            EventCodecEpoch::Legacy,
             &test_hash(),
             5,
             MergeType::IntegerAdd,
@@ -801,6 +857,7 @@ mod tests {
     fn merge_bitmask_or_unaffected_by_overflow_check() {
         // BitmaskOr never overflows; base = i64::MAX, diff = 1 -> Ok (no rejection).
         let res = RholangMergingLogic::calculate_number_channel_merge(
+            EventCodecEpoch::Legacy,
             &test_hash(),
             1,
             MergeType::BitmaskOr,

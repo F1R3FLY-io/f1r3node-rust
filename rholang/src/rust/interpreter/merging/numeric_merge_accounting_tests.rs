@@ -38,7 +38,13 @@ fn datum(
     };
     Datum {
         source: Produce {
-            hash: stable_hash_provider::hash_produce(channel.bytes(), &data, false),
+            hash: stable_hash_provider::hash_produce_for_epoch(
+                EventCodecEpoch::CostV2,
+                &channel,
+                &data,
+                false,
+            )
+            .unwrap(),
             channel_hash: channel,
             persistent: false,
             is_deterministic: true,
@@ -64,14 +70,18 @@ fn accounted_datum(unit: bool, stack: bool) -> Datum<ListParWithRandom> {
     )
 }
 
+fn encode_datum(datum: &Datum<ListParWithRandom>) -> Vec<u8> {
+    serializers::encode_datum_for_epoch(EventCodecEpoch::CostV2, datum).unwrap()
+}
+
 fn merge_single(
     original: &Datum<ListParWithRandom>,
     merge_type: MergeType,
 ) -> Datum<ListParWithRandom> {
     let base = datum(10, None, None);
     let changes = ChannelChange {
-        added: vec![serializers::encode_datum(original)],
-        removed: vec![serializers::encode_datum(&base)],
+        added: vec![encode_datum(original)],
+        removed: vec![encode_datum(&base)],
     };
     merge_changes(vec![base], changes, 5, merge_type).unwrap()
 }
@@ -83,6 +93,7 @@ fn merge_changes(
     merge_type: MergeType,
 ) -> Result<Datum<ListParWithRandom>, HistoryError> {
     let action = RholangMergingLogic::calculate_number_channel_merge(
+        EventCodecEpoch::CostV2,
         &datum(0, None, None).source.channel_hash,
         diff,
         merge_type,
@@ -92,7 +103,10 @@ fn merge_changes(
     match action {
         HotStoreTrieAction::TrieInsertAction(TrieInsertAction::TrieInsertBinaryProduce(action)) => {
             assert_eq!(action.data.len(), 1);
-            Ok(serializers::decode_datum(&action.data[0]).expect("encoded merge datum"))
+            Ok(
+                serializers::decode_datum_for_epoch(EventCodecEpoch::CostV2, &action.data[0])
+                    .expect("encoded merge datum"),
+            )
         }
         other => panic!("unexpected numeric merge action: {other:?}"),
     }
@@ -105,8 +119,8 @@ fn merge_outputs(
     merge_type: MergeType,
 ) -> Result<Datum<ListParWithRandom>, HistoryError> {
     let changes = ChannelChange {
-        added: outputs.iter().map(serializers::encode_datum).collect(),
-        removed: vec![serializers::encode_datum(&base)],
+        added: outputs.iter().map(encode_datum).collect(),
+        removed: vec![encode_datum(&base)],
     };
     merge_changes(vec![base], changes, diff, merge_type)
 }
@@ -199,11 +213,13 @@ fn numeric_merge_distinct_datums_with_one_random_state_return_checked_error() {
     let left = accounted_datum(false, false);
     let mut right = accounted_datum(true, false);
     Arc::make_mut(&mut right.a).random_state = left.a.random_state.clone();
-    right.source.hash = stable_hash_provider::hash_produce(
-        right.source.channel_hash.bytes(),
+    right.source.hash = stable_hash_provider::hash_produce_for_epoch(
+        EventCodecEpoch::CostV2,
+        &right.source.channel_hash,
         right.a.as_ref(),
         false,
-    );
+    )
+    .unwrap();
     assert!(matches!(
         merge_outputs(
             datum(10, None, None),
@@ -248,14 +264,8 @@ fn numeric_merge_netted_intermediate_authority_does_not_return() {
     let intermediate = accounted_datum(false, false);
     let final_output = datum(15, Some(CostAuthority::default()), None);
     let changes = ChannelChange {
-        added: vec![
-            serializers::encode_datum(&intermediate),
-            serializers::encode_datum(&final_output),
-        ],
-        removed: vec![
-            serializers::encode_datum(&base),
-            serializers::encode_datum(&intermediate),
-        ],
+        added: vec![encode_datum(&intermediate), encode_datum(&final_output)],
+        removed: vec![encode_datum(&base), encode_datum(&intermediate)],
     }
     .normalized();
     let merged = merge_changes(vec![base], changes, 5, MergeType::IntegerAdd).unwrap();
@@ -493,12 +503,14 @@ fn numeric_merge_single_writer_retains_following_comm_byte_charge() {
             let original = accounted_datum(unit, false);
             let merged = merge_single(&original, merge_type);
             let comm = COMM {
-                consume: Consume::create(
+                consume: Consume::create_for_epoch(
+                    EventCodecEpoch::CostV2,
                     &vec!["channel"],
                     &vec!["pattern"],
                     &"continuation",
                     false,
-                ),
+                )
+                .unwrap(),
                 produces: vec![original.source.clone()],
                 peeks: BTreeSet::new(),
                 times_repeated: BTreeMap::new(),

@@ -1,0 +1,129 @@
+{
+  "task": 14600,
+  "public_id": "mettail-m1-numeric-merge-epoch-operations",
+  "implementation_status": "implemented-scoped-tests-passed",
+  "proof_reuse": "../evidence/20261123-numeric-epoch-operations-r1/proof-reuse-before-rust.json",
+  "invariants": [
+    {
+      "law": "NativeSourceEncoding.successful_encoding_preserves_bytes",
+      "property": "generated_numeric_epoch_scalar_and_leaf_bytes",
+      "scope": "Exact scalar body extraction. The property compares bytes against the existing explicit model encoder. Historical resource counters are not claimed."
+    },
+    {
+      "law": "NativeSourceEncoding.equal_encodings_preserve_identity",
+      "property": "generated_numeric_epoch_output_matches_actual_event_constructor",
+      "scope": "Equal selected event preimages use the existing hash. No hash injectivity claim."
+    },
+    {
+      "law": "NativeSourceEncoding.binding_retains_authenticated_epoch_and_preimage",
+      "property": "generated_numeric_epoch_output_matches_actual_event_constructor",
+      "scope": "The caller supplies the epoch. Complete output source fields match the actual epoch constructor."
+    },
+    {
+      "law": "NativeSourceEncoding.binding_preserves_any_hash_identity",
+      "property": "generated_numeric_epoch_output_matches_actual_event_constructor",
+      "scope": "The same source and epoch preserve the source identity. Complete fields are checked separately from Produce equality."
+    },
+    {
+      "law": "NativeSourceEncoding.independently_bounded_routes_preserve_source_binding",
+      "property": "generated_numeric_epoch_scalar_and_leaf_bytes",
+      "scope": "Reuse only the same-source/same-epoch byte conclusion. Historical host budget bounds are excluded."
+    },
+    {
+      "law": "NativeSourceEncoding.cost_epochs_reuse_the_same_domain",
+      "property": "generated_numeric_epoch_output_matches_actual_event_constructor",
+      "scope": "Existing CostV1 and CostV2 constructors select the existing event domain. Different payload layouts are not equated."
+    }
+  ],
+  "additional_behavioral_controls": [
+    {
+      "property": "generated_numeric_epoch_retained_base_uses_exact_bytes",
+      "scope": "Retained base removal uses exact selected bytes and preserves authority policy."
+    },
+    {
+      "property": "generated_numeric_epoch_random_order_and_duplicates",
+      "scope": "Existing random-state sorting and deduplication remain unchanged."
+    },
+    {
+      "property": "generated_numeric_epoch_overfill_and_decode_refusal",
+      "scope": "Existing cardinality and malformed-input refusal remain unchanged."
+    },
+    {
+      "property": "generated_numeric_epoch_cost_layout_refusals",
+      "scope": "Existing cost layout and numeric resource-stack refusals remain unchanged."
+    }
+  ],
+  "properties": {
+    "source": "rholang/src/rust/interpreter/merging/numeric_merge_epoch_tests.rs",
+    "cases_per_property": 64,
+    "names": [
+      "generated_numeric_epoch_scalar_and_leaf_bytes",
+      "generated_numeric_epoch_output_matches_actual_event_constructor",
+      "generated_numeric_epoch_retained_base_uses_exact_bytes",
+      "generated_numeric_epoch_random_order_and_duplicates",
+      "generated_numeric_epoch_overfill_and_decode_refusal",
+      "generated_numeric_epoch_cost_layout_refusals"
+    ],
+    "status": "passed"
+  },
+  "regressions": {
+    "filter": "rust::interpreter::merging::rholang_merging_logic::",
+    "status": "passed",
+    "scope": "Existing numeric accounting and arithmetic controls plus six generated epoch properties.",
+    "passed": 41,
+    "failed": 0
+  },
+  "limits": [
+    "No new theorem or verification run.",
+    "No claim that every wrong epoch decoder rejects.",
+    "No full Rust serializer refinement or hash injectivity.",
+    "Production epoch propagation belongs to14601.",
+    "Actual CostV2 replay root equality remains14588/12038."
+  ],
+  "caller_reuse": [
+    {
+      "law": "EpochBoundHistoryIndex.ordinary_key_is_epoch_independent",
+      "scope": "An ordinary channel uses the existing epoch constructor. Production caller routing belongs to14601.",
+      "related_control": "generated_numeric_epoch_output_matches_actual_event_constructor",
+      "implementation_owner": 14601
+    },
+    {
+      "law": "EpochBoundHistoryIndex.legacy_rejects_cost_bearing_channel",
+      "scope": "The routing law is a caller premise. This property directly checks the related existing datum codec refusal, not a new channel classifier.",
+      "related_control": "generated_numeric_epoch_cost_layout_refusals",
+      "implementation_owner": 14601
+    },
+    {
+      "law": "EpochBoundHistoryIndex.cost_key_never_aliases_ordinary_preimage",
+      "scope": "Caller premise for14601. This leaf does not claim a digest-injectivity test.",
+      "related_control": "generated_numeric_epoch_output_matches_actual_event_constructor",
+      "implementation_owner": 14601
+    },
+    {
+      "law": "EpochBoundHistoryIndex.typed_and_authenticated_by_hash_read_agree",
+      "scope": "Caller premise for14601. This leaf checks retained-base encode/decode at the same epoch, not a replacement history reader.",
+      "related_control": "generated_numeric_epoch_retained_base_uses_exact_bytes",
+      "implementation_owner": 14601
+    }
+  ],
+  "rust_verification": {
+    "receipt": "../evidence/20261123-numeric-epoch-operations-r1/rust-r1-check-1.json",
+    "receipt_sha256": "77379f547979dec32448c99d1a5954ffe0533658bd83b99cc4d3d0dc3751488b",
+    "log": "../evidence/20261123-numeric-epoch-operations-r1/rust-r1-check-1.log",
+    "log_sha256": "7317aff2341afc7ac1c8f71e2165efee636a75121cf40514bfae49e4485dd4b1",
+    "passed": 41,
+    "failed": 0,
+    "ignored": 0,
+    "generated_properties_passed": 6,
+    "configured_cases_per_property": 64,
+    "component_rust_sources_match_receipt": true,
+    "caller_checks_owner": 14601,
+    "caller_checks_status": "passed",
+    "final_acceptance_audit": "deferred",
+    "caller_checks_summary": "../evidence/20261123-numeric-epoch-propagation-r1/rust-r3-summary.json",
+    "caller_checks_summary_sha256": "e6f7ad75d9f33e7699b1289dae9351b8e2f52f8416f7c82b7128312e371b5714",
+    "caller_checks_passed": 68,
+    "caller_checks_failed": 0,
+    "combined_distinct_passes": 109
+  }
+}

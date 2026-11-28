@@ -86,14 +86,22 @@ fn assert_touched_integer_add_channels_single_valued(
     }
 
     let root = Blake2b256Hash::from_bytes_prost(state_hash);
+    let epoch = node
+        .casper
+        .adopted_resource_policy
+        .as_ref()
+        .expect("offered genesis policy")
+        .event_codec_epoch();
     let reader = node
         .runtime_manager
         .get_history_repo()
-        .get_history_reader(&root)
+        .get_history_reader_for_epoch(&root, epoch)
         .expect("history reader");
 
     for (hash, _) in channels {
-        let data = reader.get_data(&hash).expect("get mergeable channel data");
+        let data = reader
+            .get_data_by_hash(&hash)
+            .expect("get mergeable channel data");
         let values: Vec<i64> = data
             .iter()
             .filter_map(|datum| {

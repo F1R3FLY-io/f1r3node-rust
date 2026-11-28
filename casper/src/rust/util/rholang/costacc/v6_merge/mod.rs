@@ -24,9 +24,6 @@ pub(crate) mod ordered;
 #[cfg(test)]
 mod tests;
 
-#[cfg(test)]
-pub(crate) use tests::offered_deploy as test_offered_deploy;
-
 use std::collections::HashSet;
 
 use block_storage::rust::key_value_block_store::KeyValueBlockStore;
@@ -36,9 +33,11 @@ use models::rust::casper::protocol::casper_message::{BlockMessage, ProcessedUser
 use rspace_plus_plus::rspace::errors::HistoryError;
 use rspace_plus_plus::rspace::hashing::blake2b256_hash::Blake2b256Hash;
 use rspace_plus_plus::rspace::hashing::stable_hash_provider;
-use rspace_plus_plus::rspace::history::history_reader::HistoryReader;
+use rspace_plus_plus::rspace::history::history_reader::EpochHistoryReader;
 use rspace_plus_plus::rspace::merger::merging_logic;
 use shared::rust::hashable_set::HashableSet;
+#[cfg(test)]
+pub(crate) use tests::offered_deploy as test_offered_deploy;
 
 use crate::rust::errors::CasperError;
 use crate::rust::merging::dag_merger;
@@ -47,7 +46,7 @@ use crate::rust::merging::deploy_chain_index::DeployChainIndex;
 /// The reader of a committed state, as `dag_merger::merge` builds it
 /// (dag_merger.rs:1447-1451).
 pub(crate) type RhoHistoryReader =
-    Box<dyn HistoryReader<Blake2b256Hash, Par, BindPattern, ListParWithRandom, TaggedContinuation>>;
+    EpochHistoryReader<Par, BindPattern, ListParWithRandom, TaggedContinuation>;
 
 /// The merge rule of a shard.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -126,14 +125,17 @@ pub(crate) fn walk_branch(
     HistoryError,
 > {
     dag_merger::split_unavailable_branch_consumes(
+        history_reader.epoch(),
         branch,
         &depends,
         &|chain: &DeployChainIndex| Ok(chain.state_changes.clone()),
         &|chain: &DeployChainIndex| chain.event_log_index.number_channels_data.clone(),
-        &|channel: &Blake2b256Hash| history_reader.get_data_proj_binary(channel),
+        &|channel: &Blake2b256Hash| history_reader.raw_reader().get_data_proj_binary(channel),
         &|consume_channels: &Vec<Blake2b256Hash>| {
             let history_pointer = stable_hash_provider::hash_from_hashes(consume_channels);
-            history_reader.get_continuations_proj_binary(&history_pointer)
+            history_reader
+                .raw_reader()
+                .get_continuations_proj_binary(&history_pointer)
         },
     )
 }

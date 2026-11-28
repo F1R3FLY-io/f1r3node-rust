@@ -21,6 +21,7 @@ use rholang::rust::interpreter::merging::rholang_merging_logic::RholangMergingLo
 use rholang::rust::interpreter::rho_runtime::RhoHistoryRepository;
 use rspace_plus_plus::rspace::errors::HistoryError;
 use rspace_plus_plus::rspace::hashing::blake2b256_hash::Blake2b256Hash;
+use rspace_plus_plus::rspace::hashing::stable_hash_provider::EventCodecEpoch;
 use rspace_plus_plus::rspace::merger::event_log_index::EventLogIndex;
 use rspace_plus_plus::rspace::merger::merging_logic;
 use shared::rust::hashable_set::HashableSet;
@@ -38,6 +39,7 @@ use crate::rust::util::rholang::runtime_manager::MergedPreState;
 /// The inputs of the fast path: the same consensus inputs that dev's merge
 /// receives, plus the anchor's floor test.
 pub(crate) struct FastPathInputs<'a> {
+    pub event_epoch: EventCodecEpoch,
     pub dag: &'a KeyValueDagRepresentation,
     pub block_store: &'a KeyValueBlockStore,
     pub history_repository: &'a RhoHistoryRepository,
@@ -134,8 +136,9 @@ pub(crate) fn base_number(
     reader: &RhoHistoryReader,
     channel: &Blake2b256Hash,
 ) -> Result<i64, HistoryError> {
-    let read_number =
-        RholangMergingLogic::convert_to_read_number(|hash: &Blake2b256Hash| reader.get_data(hash));
+    let read_number = RholangMergingLogic::convert_to_read_number(|hash: &Blake2b256Hash| {
+        reader.get_data_by_hash(hash)
+    });
     Ok(read_number(channel)?.unwrap_or(0))
 }
 
@@ -204,7 +207,7 @@ pub(crate) fn try_compose(i: &FastPathInputs<'_>) -> Result<Option<FastPathOutco
     // F11 (P6): dev's availability walk rejects nothing.
     let history_reader = i
         .history_repository
-        .get_history_reader(i.base_post_state)
+        .get_history_reader_for_epoch(i.base_post_state, i.event_epoch)
         .map_err(CasperError::HistoryError)?;
     for branch in &branches {
         let (_, unavailable) = walk_branch((**branch).clone(), &chain_depends, &history_reader)
@@ -266,7 +269,12 @@ pub(crate) fn try_compose(i: &FastPathInputs<'_>) -> Result<Option<FastPathOutco
         conflicts_map_time: std::time::Duration::ZERO,
         rejection_options_time: std::time::Duration::ZERO,
     };
-    let state = compose::compose(i.history_repository, i.base_post_state, &resolved)?;
+    let state = compose::compose(
+        i.event_epoch,
+        i.history_repository,
+        i.base_post_state,
+        &resolved,
+    )?;
     tracing::debug!(
         target: "f1r3fly.merge.cpps",
         step = "v6_merge.FAST_PATH",

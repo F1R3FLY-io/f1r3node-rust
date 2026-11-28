@@ -804,6 +804,7 @@ impl RuntimeManager {
 
         // Save mergeable channels to store
         self.save_mergeable_channels(
+            runtime_ops.runtime.reducer.space.codec_epoch(),
             post_state_hash,
             sender.bytes.clone(),
             seq_num,
@@ -1123,6 +1124,7 @@ impl RuntimeManager {
 
         // Save mergeable channels to store
         self.save_mergeable_channels(
+            epoch,
             post_state_hash,
             sender.bytes.clone(),
             seq_num,
@@ -1198,6 +1200,7 @@ impl RuntimeManager {
 
         // Save mergeable channels to store
         self.save_mergeable_channels(
+            runtime_ops.runtime.reducer.space.codec_epoch(),
             post_state_hash,
             prost::bytes::Bytes::new(),
             0,
@@ -1336,6 +1339,7 @@ impl RuntimeManager {
         // the whole node).
         let save_start = std::time::Instant::now();
         let save_result = self.save_mergeable_channels(
+            epoch,
             state_hash.clone(),
             sender.bytes,
             seq_num,
@@ -1996,6 +2000,7 @@ impl RuntimeManager {
      */
     fn save_mergeable_channels(
         &self,
+        epoch: EventCodecEpoch,
         post_state_hash: Blake2b256Hash,
         creator: prost::bytes::Bytes,
         seq_num: i32,
@@ -2004,7 +2009,7 @@ impl RuntimeManager {
         pre_state_hash: &Blake2b256Hash,
     ) -> Result<(), CasperError> {
         // Calculate difference values from final values on number channels
-        let diffs = self.convert_number_channels_to_diff(channels_data, pre_state_hash)?;
+        let diffs = self.convert_number_channels_to_diff(epoch, channels_data, pre_state_hash)?;
 
         // Convert to storage types
         let deploy_channels = diffs
@@ -2136,13 +2141,14 @@ impl RuntimeManager {
      */
     pub fn convert_number_channels_to_diff(
         &self,
+        epoch: EventCodecEpoch,
         channels_data: Vec<NumberChannelsEndVal>,
         // Used to calculate value difference from final values
         pre_state_hash: &Blake2b256Hash,
     ) -> Result<Vec<NumberChannelsDiff>, CasperError> {
         let history_repo = self.history_repo.clone();
         let reader = history_repo
-            .get_history_reader(pre_state_hash)
+            .get_history_reader_for_epoch(pre_state_hash, epoch)
             .map_err(|e| {
                 CasperError::RuntimeError(format!(
                     "Failed to get history reader for pre-state hash: {:?}",
@@ -2157,7 +2163,7 @@ impl RuntimeManager {
             .collect::<std::collections::BTreeSet<_>>();
         let mut initial_values: BTreeMap<Blake2b256Hash, i64> = BTreeMap::new();
         for ch in unique_channels {
-            let data = reader.get_data(&ch).map_err(|e| {
+            let data = reader.get_data_by_hash(&ch).map_err(|e| {
                 CasperError::RuntimeError(format!(
                     "Error getting data for channel {:?}: {:?}",
                     ch, e

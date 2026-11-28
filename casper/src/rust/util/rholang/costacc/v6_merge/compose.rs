@@ -13,6 +13,7 @@ use rholang::rust::interpreter::merging::rholang_merging_logic::RholangMergingLo
 use rholang::rust::interpreter::rho_runtime::RhoHistoryRepository;
 use rspace_plus_plus::rspace::errors::HistoryError;
 use rspace_plus_plus::rspace::hashing::blake2b256_hash::Blake2b256Hash;
+use rspace_plus_plus::rspace::hashing::stable_hash_provider::EventCodecEpoch;
 use rspace_plus_plus::rspace::hot_store_trie_action::HotStoreTrieAction;
 use rspace_plus_plus::rspace::merger::channel_change::ChannelChange;
 use rspace_plus_plus::rspace::merger::merging_logic::NumberChannelsDiff;
@@ -38,8 +39,9 @@ pub(crate) fn guarded_channel_action(
 ) -> Result<Option<RhoTrieAction>, HistoryError> {
     if let Some(number_ch_val) = number_chs.get(hash) {
         let (diff, merge_type) = *number_ch_val;
-        let base_get_data = |h: &Blake2b256Hash| reader.get_data(h);
+        let base_get_data = |h: &Blake2b256Hash| reader.get_data_by_hash(h);
         Ok(Some(RholangMergingLogic::calculate_number_channel_merge(
+            reader.epoch(),
             hash,
             diff,
             merge_type,
@@ -48,10 +50,11 @@ pub(crate) fn guarded_channel_action(
         )?))
     } else {
         if !channel_changes.added.is_empty() {
-            let base = reader.get_data(hash)?;
+            let base = reader.get_data_by_hash(hash)?;
             if !base.is_empty() || multi_writer_channels.contains(hash) {
-                let base_bin = reader.get_data_proj_binary(hash)?;
+                let base_bin = reader.raw_reader().get_data_proj_binary(hash)?;
                 RholangMergingLogic::check_single_value_cell_not_overfilled(
+                    reader.epoch(),
                     hash,
                     &base,
                     &base_bin,
@@ -89,18 +92,19 @@ pub(crate) fn multi_writer_channel_set<'a>(
 /// dag_merger.rs:2024-2051 does with the copies above, the reader of
 /// dag_merger.rs:1447-1451 and the apply closure of dag_merger.rs:1595-1601.
 pub(crate) fn compose(
+    event_epoch: EventCodecEpoch,
     history_repository: &RhoHistoryRepository,
     base_post_state: &Blake2b256Hash,
     resolved: &ResolvedConflicts<DeployChainIndex>,
 ) -> Result<Blake2b256Hash, CasperError> {
     let history_reader = history_repository
-        .get_history_reader(base_post_state)
+        .get_history_reader_for_epoch(base_post_state, event_epoch)
         .map_err(CasperError::HistoryError)?;
     let multi_writer_channels = multi_writer_channel_set(&resolved.to_merge);
     let compute_trie_actions_fn = |changes: StateChange, mergeable_chs: NumberChannelsDiff| {
         state_change_merger::compute_trie_actions(
             &changes,
-            &history_reader,
+            history_reader.raw_reader(),
             &mergeable_chs,
             |hash: &Blake2b256Hash, channel_changes, number_chs: &NumberChannelsDiff| {
                 guarded_channel_action(
@@ -158,11 +162,15 @@ pub(crate) fn first_overfill(
         if folded.contains(hash) || changes.added.is_empty() {
             continue;
         }
-        let base = reader.get_data(hash)?;
+        let base = reader.get_data_by_hash(hash)?;
         if !base.is_empty() || multi_writer_channels.contains(hash) {
-            let base_bin = reader.get_data_proj_binary(hash)?;
+            let base_bin = reader.raw_reader().get_data_proj_binary(hash)?;
             let guard = RholangMergingLogic::check_single_value_cell_not_overfilled(
-                hash, &base, &base_bin, changes,
+                reader.epoch(),
+                hash,
+                &base,
+                &base_bin,
+                changes,
             );
             if guard.is_err() {
                 return Ok(Some(hash.clone()));

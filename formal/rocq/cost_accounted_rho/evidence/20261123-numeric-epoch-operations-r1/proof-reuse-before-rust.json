@@ -1,0 +1,49 @@
+{
+  "task": 14600,
+  "public_id": "mettail-m1-numeric-merge-epoch-operations",
+  "stage": "before_rust",
+  "recorded_utc": "2026-11-23T20:15:22.789819+00:00",
+  "scheduler_revision": 3292,
+  "source_sha256": {
+    "rholang/src/rust/interpreter/merging/rholang_merging_logic.rs": "92e628acb6a2ad91c89290e785445bbcb3a3637617d29db8b8610528740192ce",
+    "rholang/src/rust/interpreter/merging/numeric_merge_accounting_tests.rs": "8f811fa33643abeeef9b0177018841fd915e4e8ca2293367093e6b400794133b",
+    "rspace++/src/rspace/serializers/serializers.rs": "b93aea3d44143499a6a54690c52e2ede09a9852d4e414010b31b9fbb27437122",
+    "formal/rocq/cost_accounted_rho/theories/EpochBoundHistoryIndex.v": "66f8af74b123cfefd7073d3f0625c604593a98d994c32546a025ba043149bb07",
+    "formal/rocq/cost_accounted_rho/theories/NativeSourceEncoding.v": "896174f5641b6e4712de22f0f3f81b914158a0a4f6463a7beae85350483273a7",
+    "formal/rocq/cost_accounted_rho/evidence/20261123-merger-epoch-joins-r1/proof-before-rust.json": "e01f2f807af4882a6ef3ade3ac048a18528cfdb4dc47e87a724b50d65b522df7"
+  },
+  "reuse": [
+    {
+      "model": "formal/rocq/cost_accounted_rho/theories/EpochBoundHistoryIndex.v",
+      "receipt": "formal/rocq/cost_accounted_rho/evidence/20261123-merger-epoch-joins-r1/proof-before-rust.json",
+      "checks": "coqc and importing coqchk passed",
+      "laws": [
+        "ordinary_key_is_epoch_independent",
+        "legacy_rejects_cost_bearing_channel",
+        "cost_key_never_aliases_ordinary_preimage",
+        "typed_and_authenticated_by_hash_read_agree"
+      ]
+    },
+    {
+      "model": "formal/rocq/cost_accounted_rho/theories/NativeSourceEncoding.v",
+      "recorded_receipt": {
+        "task": 11449,
+        "progress": 24932,
+        "commit": "4f1167bfa",
+        "historical_path": "target/verification/resume-253006b4/logs/m1-replay-epoch-formal",
+        "raw_logs_present": false,
+        "checks": "Recorded coqc, 18 closed assumption queries, and coqchk passed for this exact source hash"
+      },
+      "laws": [
+        "successful_encoding_preserves_bytes",
+        "equal_encodings_preserve_identity",
+        "binding_retains_authenticated_epoch_and_preimage",
+        "binding_preserves_any_hash_identity",
+        "independently_bounded_routes_preserve_source_binding",
+        "cost_epochs_reuse_the_same_domain"
+      ]
+    }
+  ],
+  "scope": "Require the same explicit epoch at existing scalar decode, source hash, and datum encode sites. Preserve arithmetic, authority, RNG and refusal policies. No new theorem or parser/codec algorithm. Historical host-work limits and hash injectivity are not claimed.",
+  "rust_checks": "pending_shared_batch"
+}

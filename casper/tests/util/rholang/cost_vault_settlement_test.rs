@@ -379,7 +379,11 @@ async fn play_indexed(
     };
     let pre_state = Blake2b256Hash::from_bytes_prost(root);
     let diff = manager
-        .convert_number_channels_to_diff(vec![mergeable_channels], &pre_state)
+        .convert_number_channels_to_diff(
+            runtime.runtime.reducer.space.codec_epoch(),
+            vec![mergeable_channels],
+            &pre_state,
+        )
         .expect("the number channels convert")
         .pop()
         .expect("one diff for one settlement");

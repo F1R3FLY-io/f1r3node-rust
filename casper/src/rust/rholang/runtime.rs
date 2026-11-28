@@ -839,7 +839,12 @@ impl RuntimeOps {
                     "offered mergeable channels exceed protocol byte limit".to_string(),
                 ));
             }
-            ordered.push((stable_hash_provider::hash(channel), channel, *merge_type));
+            let hash = stable_hash_provider::channel_hash_for_epoch(
+                self.runtime.reducer.space.codec_epoch(),
+                channel,
+            )
+            .map_err(InterpreterError::RSpaceError)?;
+            ordered.push((hash, channel, *merge_type));
         }
         ordered.sort_unstable_by(|left, right| left.0.cmp(&right.0));
         if ordered.windows(2).any(|pair| pair[0].0 == pair[1].0) {
@@ -898,7 +903,11 @@ impl RuntimeOps {
         if ch_values.is_empty() {
             Ok(None)
         } else {
-            let ch_hash = stable_hash_provider::hash(channel);
+            let ch_hash = stable_hash_provider::channel_hash_for_epoch(
+                self.runtime.reducer.space.codec_epoch(),
+                channel,
+            )
+            .map_err(InterpreterError::RSpaceError)?;
             if ch_values.len() != 1 {
                 let nums: Vec<i64> = ch_values
                     .iter()
@@ -1964,6 +1973,7 @@ impl RuntimeOps {
 
 #[cfg(test)]
 mod settlement_tests;
+
 
 #[cfg(test)]
 mod tests {

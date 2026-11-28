@@ -1,0 +1,271 @@
+warning: binary `bench_par_branches` should have a kebab-case name
+  |
+1 | /home/dylon/Workspace/f1r3fly.io/f1r3node-rust-f1r3lang/target/.../bench_par_branches
+  |                                                                    ^^^^^^^^^^^^^^^^^^
+  |
+  = note: `cargo::non_kebab_case_bins` is set to `warn` by default
+help: to change the binary name to `bench-par-branches`, convert the file stem
+  |
+1 - src/bin/bench_par_branches.rs
+1 + src/bin/bench-par-branches.rs
+  |
+warning: binary `bench_par_branches_channel_reuse` should have a kebab-case name
+  |
+1 | /home/dylon/Workspace/f1r3fly.io/f1r3node-rust-f1r3lang/target/.../bench_par_branches_channel_reuse
+  |                                                                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  |
+help: to change the binary name to `bench-par-branches-channel-reuse`, convert the file stem
+  |
+1 - src/bin/bench_par_branches_channel_reuse.rs
+1 + src/bin/bench-par-branches-channel-reuse.rs
+  |
+warning: binary `rspace_plus_plus` should have a kebab-case name
+   |
+ 1 | /home/dylon/Workspace/f1r3fly.io/f1r3node-rust-f1r3lang/target/.../rspace_plus_plus
+   |                                                                    ^^^^^^^^^^^^^^^^
+   |
+help: to change the binary name to `rspace-plus-plus`, convert `package.name`
+  --> rspace++/Cargo.toml:2:8
+   |
+ 2 - name = "rspace_plus_plus"
+ 2 + name = "rspace-plus-plus"
+   |
+help: to change the binary name to `rspace-plus-plus`, specify `bin.name`
+  --> rspace++/Cargo.toml:70:35
+   |
+70 ~ # tempfile = { workspace = true }
+71 + [[bin]]
+72 + name = "rspace-plus-plus"
+73 + path = "src/main.rs"
+   |
+warning: `rspace_plus_plus` (manifest) generated 3 warnings
+warning: binary `bench_par_propose` should have a kebab-case name
+   |
+ 1 | /home/dylon/Workspace/f1r3fly.io/f1r3node-rust-f1r3lang/target/.../bench_par_propose
+   |                                                                    ^^^^^^^^^^^^^^^^^
+   |
+   = note: `cargo::non_kebab_case_bins` is set to `warn` by default
+help: to change the binary name to `bench-par-propose`, convert `bin.name`
+  --> rholang/Cargo.toml:22:8
+   |
+22 - name = "bench_par_propose"
+22 + name = "bench-par-propose"
+   |
+warning: binary `bench_par_reducer` should have a kebab-case name
+   |
+ 1 | /home/dylon/Workspace/f1r3fly.io/f1r3node-rust-f1r3lang/target/.../bench_par_reducer
+   |                                                                    ^^^^^^^^^^^^^^^^^
+   |
+help: to change the binary name to `bench-par-reducer`, convert `bin.name`
+  --> rholang/Cargo.toml:18:8
+   |
+18 - name = "bench_par_reducer"
+18 + name = "bench-par-reducer"
+   |
+warning: `rholang` (manifest) generated 2 warnings
+warning: binary `bench_e3_construction` should have a kebab-case name
+    |
+  1 | /home/dylon/Workspace/f1r3fly.io/f1r3node-rust-f1r3lang/target/.../bench_e3_construction
+    |                                                                    ^^^^^^^^^^^^^^^^^^^^^
+    |
+    = note: `cargo::non_kebab_case_bins` is set to `warn` by default
+help: to change the binary name to `bench-e3-construction`, convert `bin.name`
+   --> /home/dylon/Workspace/f1r3fly.io/mettail-module-dev/mettail-rust/rholang-runtime/Cargo.toml:737:8
+    |
+737 - name = "bench_e3_construction"
+737 + name = "bench-e3-construction"
+    |
+warning: binary `bench_e6a_pathmap_driver` should have a kebab-case name
+    |
+  1 | /home/dylon/Workspace/f1r3fly.io/f1r3node-rust-f1r3lang/target/.../bench_e6a_pathmap_driver
+    |                                                                    ^^^^^^^^^^^^^^^^^^^^^^^^
+    |
+help: to change the binary name to `bench-e6a-pathmap-driver`, convert `bin.name`
+   --> /home/dylon/Workspace/f1r3fly.io/mettail-module-dev/mettail-rust/rholang-runtime/Cargo.toml:769:8
+    |
+769 - name = "bench_e6a_pathmap_driver"
+769 + name = "bench-e6a-pathmap-driver"
+    |
+warning: binary `bench_sa_vs_naive_driver` should have a kebab-case name
+    |
+  1 | /home/dylon/Workspace/f1r3fly.io/f1r3node-rust-f1r3lang/target/.../bench_sa_vs_naive_driver
+    |                                                                    ^^^^^^^^^^^^^^^^^^^^^^^^
+    |
+help: to change the binary name to `bench-sa-vs-naive-driver`, convert `bin.name`
+   --> /home/dylon/Workspace/f1r3fly.io/mettail-module-dev/mettail-rust/rholang-runtime/Cargo.toml:721:8
+    |
+721 - name = "bench_sa_vs_naive_driver"
+721 + name = "bench-sa-vs-naive-driver"
+    |
+warning: binary `observation_depth_probe` should have a kebab-case name
+    |
+  1 | /home/dylon/Workspace/f1r3fly.io/f1r3node-rust-f1r3lang/target/.../observation_depth_probe
+    |                                                                    ^^^^^^^^^^^^^^^^^^^^^^^
+    |
+help: to change the binary name to `observation-depth-probe`, convert `bin.name`
+   --> /home/dylon/Workspace/f1r3fly.io/mettail-module-dev/mettail-rust/rholang-runtime/Cargo.toml:945:8
+    |
+945 - name = "observation_depth_probe"
+945 + name = "observation-depth-probe"
+    |
+warning: binary `stack_depth_probe` should have a kebab-case name
+    |
+  1 | /home/dylon/Workspace/f1r3fly.io/f1r3node-rust-f1r3lang/target/.../stack_depth_probe
+    |                                                                    ^^^^^^^^^^^^^^^^^
+    |
+help: to change the binary name to `stack-depth-probe`, convert `bin.name`
+   --> /home/dylon/Workspace/f1r3fly.io/mettail-module-dev/mettail-rust/rholang-runtime/Cargo.toml:937:8
+    |
+937 - name = "stack_depth_probe"
+937 + name = "stack-depth-probe"
+    |
+warning: `rholang-runtime` (manifest) generated 5 warnings
+warning: `package.homepage` is redundant with `package.repository`
+ --> /home/dylon/Workspace/f1r3fly.io/mettail-module-dev/mettail-rust/grammar-core/Cargo.toml:8:1
+  |
+7 | repository.workspace = true
+  | ----------
+8 | homepage.workspace = true
+  | ^^^^^^^^
+  |
+  = note: `cargo::redundant_homepage` is set to `warn` by default
+help: consider removing `package.homepage`
+warning: `mettail-grammar-core` (manifest) generated 1 warning
+   Compiling tokio v1.53.2
+   Compiling futures-util v0.3.34
+   Compiling tokio-util v0.7.19
+   Compiling h2 v0.4.19
+   Compiling hyper v1.11.1
+   Compiling displaydoc v0.2.7
+   Compiling hyper-util v0.1.21
+   Compiling tower v0.5.3
+   Compiling rand_chacha v0.9.0
+   Compiling tinystr v0.8.4
+   Compiling icu_locale_core v2.3.0
+   Compiling rand v0.9.5
+   Compiling zerotrie v0.2.5
+   Compiling icu_collections v2.3.0
+   Compiling icu_provider v2.3.1
+   Compiling axum v0.8.9
+   Compiling tracing-subscriber v0.3.23
+   Compiling native-tls v0.2.18
+   Compiling hyper-timeout v0.5.2
+   Compiling tokio-stream v0.1.19
+   Compiling futures-executor v0.3.34
+   Compiling heed-types v0.21.0
+   Compiling tonic v0.14.6
+   Compiling futures v0.3.34
+   Compiling icu_normalizer v2.3.0
+   Compiling icu_properties v2.3.0
+   Compiling regex v1.13.1
+   Compiling tracing-appender v0.2.5
+   Compiling heed v0.22.1
+   Compiling idna_adapter v1.2.2
+   Compiling shared v0.1.0 (/home/dylon/Workspace/f1r3fly.io/f1r3node-rust-f1r3lang/shared)
+   Compiling idna v1.1.0
+   Compiling tree-sitter v0.25.10
+   Compiling tokio-native-tls v0.3.1
+   Compiling mime_guess v2.0.5
+   Compiling rstest v0.19.0
+   Compiling rholang-parser v0.1.0 (/home/dylon/Workspace/f1r3fly.io/mettail-module-dev/rholang-rs-mettail/rholang-parser)
+   Compiling proptest v1.11.0
+   Compiling x509-certificate v0.23.1
+   Compiling rcgen v0.13.2
+   Compiling url v2.5.8
+   Compiling psm v0.1.32
+   Compiling sha1 v0.10.7
+   Compiling generator v0.8.9
+   Compiling crypto v0.1.0 (/home/dylon/Workspace/f1r3fly.io/f1r3node-rust-f1r3lang/crypto)
+   Compiling tungstenite v0.28.0
+   Compiling rspace_plus_plus v0.1.0 (/home/dylon/Workspace/f1r3fly.io/f1r3node-rust-f1r3lang/rspace++)
+   Compiling utoipa v5.5.0
+   Compiling tower-http v0.6.11
+   Compiling hyper-tls v0.6.0
+   Compiling tonic-prost v0.14.6
+   Compiling tree-sitter-rust v0.24.2
+   Compiling stacker v0.1.25
+   Compiling models v0.1.0 (/home/dylon/Workspace/f1r3fly.io/f1r3node-rust-f1r3lang/models)
+   Compiling reqwest v0.12.28
+   Compiling tokio-tungstenite v0.28.0
+   Compiling tinytemplate v1.2.1
+   Compiling is-terminal v0.4.17
+   Compiling yansi v1.0.1
+   Compiling diff v0.1.13
+   Compiling pretty_assertions v1.4.1
+   Compiling loom v0.7.2
+   Compiling criterion v0.5.1
+   Compiling console v0.16.6
+   Compiling rho-pure-eval v0.1.0 (/home/dylon/Workspace/f1r3fly.io/f1r3node-rust-f1r3lang/rho-pure-eval)
+   Compiling openai-api-rs v6.0.13
+   Compiling rholang v0.1.0 (/home/dylon/Workspace/f1r3fly.io/f1r3node-rust-f1r3lang/rholang)
+    Finished `test` profile [unoptimized] target(s) in 1m 59s
+     Running unittests src/lib.rs (target/debug/build/rholang/be7eda108f6af219/out/rholang-be7eda108f6af219)
+
+running 41 tests
+test rust::interpreter::merging::rholang_merging_logic::numeric_merge_accounting_tests::numeric_merge_authority_matches_distinct_retained_identities ... ok
+test rust::interpreter::merging::rholang_merging_logic::numeric_merge_accounting_tests::numeric_merge_distinct_datums_with_one_random_state_return_checked_error ... ok
+test rust::interpreter::merging::rholang_merging_logic::numeric_merge_accounting_tests::numeric_merge_empty_additions_return_checked_error ... ok
+test rust::interpreter::merging::rholang_merging_logic::numeric_merge_accounting_tests::numeric_merge_following_native_comm_and_replay_preserve_accounting ... ok
+test rust::interpreter::merging::rholang_merging_logic::numeric_merge_accounting_tests::numeric_merge_funding_conserves_each_wallet_and_rejects_one_unit_short ... ok
+test rust::interpreter::merging::rholang_merging_logic::numeric_merge_accounting_tests::numeric_merge_malformed_encoding_returns_checked_error ... ok
+test rust::interpreter::merging::rholang_merging_logic::numeric_merge_accounting_tests::numeric_merge_netted_intermediate_authority_does_not_return ... ok
+test rust::interpreter::merging::rholang_merging_logic::numeric_merge_accounting_tests::numeric_merge_preserves_compound_quote_and_name_metadata ... ok
+test rust::interpreter::merging::rholang_merging_logic::numeric_merge_accounting_tests::numeric_merge_rejects_conflicting_region_bindings ... ok
+test rust::interpreter::merging::rholang_merging_logic::numeric_merge_accounting_tests::numeric_merge_rejects_numeric_stack_hybrids ... ok
+test rust::interpreter::merging::rholang_merging_logic::numeric_merge_accounting_tests::numeric_merge_replacement_history_does_not_grow_live_authority ... ok
+test rust::interpreter::merging::rholang_merging_logic::numeric_merge_accounting_tests::numeric_merge_retains_distinct_regions_for_the_same_signature ... ok
+test rust::interpreter::merging::rholang_merging_logic::numeric_merge_accounting_tests::numeric_merge_retains_explicit_empty_authority ... ok
+test rust::interpreter::merging::rholang_merging_logic::numeric_merge_accounting_tests::numeric_merge_single_writer_retains_following_comm_byte_charge ... ok
+test rust::interpreter::merging::rholang_merging_logic::numeric_merge_accounting_tests::numeric_merge_single_writer_retains_funding_demand ... ok
+test rust::interpreter::merging::rholang_merging_logic::numeric_merge_accounting_tests::numeric_merge_single_writer_retains_unaccounted_datum ... ok
+test rust::interpreter::merging::rholang_merging_logic::numeric_merge_accounting_tests::numeric_merge_single_writer_retains_unit_authority ... ok
+test rust::interpreter::merging::rholang_merging_logic::numeric_merge_accounting_tests::numeric_merge_wide_authority_preserves_live_region_bound ... ok
+test rust::interpreter::merging::rholang_merging_logic::numeric_merge_accounting_tests::numeric_merge_zero_difference_does_not_restore_consumed_authority ... ok
+test rust::interpreter::merging::rholang_merging_logic::numeric_merge_epoch_tests::generated_numeric_epoch_cost_layout_refusals ... ok
+test rust::interpreter::merging::rholang_merging_logic::numeric_merge_epoch_tests::generated_numeric_epoch_output_matches_actual_event_constructor ... ok
+test rust::interpreter::merging::rholang_merging_logic::numeric_merge_epoch_tests::generated_numeric_epoch_overfill_and_decode_refusal ... ok
+test rust::interpreter::merging::rholang_merging_logic::numeric_merge_epoch_tests::generated_numeric_epoch_random_order_and_duplicates ... ok
+test rust::interpreter::merging::rholang_merging_logic::numeric_merge_epoch_tests::generated_numeric_epoch_retained_base_uses_exact_bytes ... ok
+test rust::interpreter::merging::rholang_merging_logic::numeric_merge_epoch_tests::generated_numeric_epoch_scalar_and_leaf_bytes ... ok
+test rust::interpreter::merging::rholang_merging_logic::tests::a_single_map_par_is_not_a_number ... ok
+test rust::interpreter::merging::rholang_merging_logic::tests::diff_integer_add_recovers_wrapped_delta ... ok
+test rust::interpreter::merging::rholang_merging_logic::tests::empty_numeric_cell_multiple_produces_are_rejected ... ok
+test rust::interpreter::merging::rholang_merging_logic::tests::empty_numeric_cell_single_produce_is_allowed ... ok
+test rust::interpreter::merging::rholang_merging_logic::tests::merge_bitmask_or_unaffected_by_overflow_check ... ok
+test rust::interpreter::merging::rholang_merging_logic::tests::merge_integer_add_happy_path_writes_action ... ok
+test rust::interpreter::merging::rholang_merging_logic::tests::merge_integer_add_negative_result_is_rejected ... ok
+test rust::interpreter::merging::rholang_merging_logic::tests::merge_integer_add_overflow_is_rejected ... ok
+test rust::interpreter::merging::rholang_merging_logic::tests::no_produce_is_allowed ... ok
+test rust::interpreter::merging::rholang_merging_logic::tests::non_numeric_base_registry_merges_freely ... ok
+test rust::interpreter::merging::rholang_merging_logic::tests::single_value_cell_produce_only_is_rejected ... ok
+test rust::interpreter::merging::rholang_merging_logic::tests::single_value_cell_read_modify_write_is_allowed ... ok
+test rust::interpreter::merging::rholang_merging_logic::tests::svc_guard_property::svc_guard_rejects_iff_result_len_gt_one ... ok
+test rust::interpreter::merging::rholang_merging_logic::tests::test_calculate_num_channel_diff ... ok
+test rust::interpreter::merging::rholang_merging_logic::tests::test_calculate_num_channel_diff_bitmask ... ok
+test rust::interpreter::merging::rholang_merging_logic::tests::test_calculate_num_channel_diff_bitmask_round_trips_to_or_merge ... ok
+
+test result: ok. 41 passed; 0 failed; 0 ignored; 0 measured; 2480 filtered out; finished in 17.85s
+
+	Command being timed: "cargo test --locked -p rholang --lib rust::interpreter::merging::rholang_merging_logic:: -- --test-threads=1"
+	User time (seconds): 129.63
+	System time (seconds): 6.33
+	Percent of CPU this job got: 98%
+	Elapsed (wall clock) time (h:mm:ss or m:ss): 2:17.88
+	Average shared text size (kbytes): 0
+	Average unshared data size (kbytes): 0
+	Average stack size (kbytes): 0
+	Average total size (kbytes): 0
+	Maximum resident set size (kbytes): 4054916
+	Average resident set size (kbytes): 0
+	Major (requiring I/O) page faults: 6811
+	Minor (reclaiming a frame) page faults: 1210381
+	Voluntary context switches: 26509
+	Involuntary context switches: 42577
+	Swaps: 0
+	File system inputs: 1253200
+	File system outputs: 1728432
+	Socket messages sent: 0
+	Socket messages received: 0
+	Signals delivered: 0
+	Page size (bytes): 4096
+	Exit status: 0
