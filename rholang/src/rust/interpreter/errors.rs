@@ -120,6 +120,10 @@ pub enum InterpreterError {
     },
     /// Raised during replay when we encounter a failed non-deterministic produce that we cannot replay.
     CanNotReplayFailedNonDeterministicProcess,
+    /// Raised at COMM time, before dispatch and in play and replay alike, when a
+    /// persistent produce matches a non-deterministic system process. Its reply
+    /// has to be recorded per produce event, and a persistent send re-issues the
+    /// same produce, so the events cannot be told apart on replay.
     PersistentSendToNonDeterministicProcess,
 }
 
