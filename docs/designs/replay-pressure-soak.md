@@ -31,10 +31,20 @@ Qualify the Protocol 7 candidate for liveness and A-LIN under that load.
 Report the work that each shard completed, so that a latency difference can be checked against the work done.
 
 The paired run measures a difference between two pinned builds.
-It does not replace the issue #24 gate on `dev`.
-It does not replace the 60-hour soak that gates a `ca-release` tag.
-Those gates keep their current criteria.
-See [issue #24](https://github.com/F1R3FLY-io/f1r3node-rust/issues/24), [issue #764](https://github.com/F1R3FLY-io/f1r3node-rust/issues/764), and [soak gates](../ci.md#soak-gates).
+
+### The meaning of "better"
+
+The maintainer decided on 2026-11-29 that "better" means asymptotic performance.
+The A-LIN path of the candidate must scale as O(n).
+The merge of the regular train scales as O(n²).
+The value n is the number of deploys in the merge scope of each block.
+For the candidate, n is the number of deploys in the linearization scope of each block.
+The quadratic steps of the regular train are `branches` and `conflicts_map` (see the original analysis in [issue #24](https://github.com/F1R3FLY-io/f1r3node-rust/issues/24)).
+
+Issue #24 closes when this comparison shows that the candidate is better.
+[Issue #1213](https://github.com/F1R3FLY-io/f1r3node-rust/issues/1213) tracks the comparison runs and their results.
+The 60-hour soak that gates a `ca-release` tag keeps its current criteria.
+See [soak gates](../ci.md#soak-gates).
 
 ## Status
 
@@ -72,8 +82,10 @@ flowchart TD
     S --> R[Candidate ramp: choose the shared rate]
     R --> F[Fixed-rate run: candidate]
     R --> B[Fixed-rate run: baseline]
+    R --> N[Scaling ramp over n: both roles]
     F --> V[Per-provider verdicts]
     B --> V
+    N --> V
     G -- ceremony fails --> X[blocked]
     I -- wrong or missing identity --> X
     S -- setup does not settle --> X
@@ -122,6 +134,17 @@ Before the paired runs, the plan pins these values:
 
 Both roles use the same values within one provider pair.
 
+### Scaling ramp over n
+
+The rate ramp chooses one rate, so it cannot show how the time grows with n.
+A separate scaling ramp runs both roles at a sequence of n values.
+These rules are proposals until the maintainer confirms them:
+
+- The ramp has at least 4 values of n.
+- The largest value is at least 8 times the smallest value.
+- Each step runs long enough to collect samples on every required node.
+- Both roles use the same n values, workload mix, seed, and topology within one provider pair.
+
 ## Workload
 
 The workload is the capacity harness `test_capacity_ramp` at the pinned suite, with `CAPACITY_WORKLOAD=mix` and `CAPACITY_RESUBMIT=1`.
@@ -148,6 +171,10 @@ The run keeps the effective policy and limits with the evidence.
 | Liveness | LFB height for each node over time, stalls and their durations, drain and convergence results |
 | Replay and execution work | The stage metrics that `scripts/bench/extend-issue24-metrics.sh` adds |
 | A-LIN | `v6.linearizer.alin-holds` and `finalizer.commit.alin-violations` on the candidate |
+| Scaling time | For each block: n, and the time of `linearizer.advance` on the candidate. For each merge: n, and the sum of `dag.merge.branches.time`, `dag.merge.conflicts-map.time`, and `dag.merge.rejection-options.time` on the baseline. |
+
+The node has no timer for `linearizer.advance` now.
+The candidate needs one before the scaling ramp can give a result.
 
 A missing sample is unknown.
 It never becomes zero latency, zero work, or a passing value.
@@ -181,6 +208,18 @@ It uses these outcomes:
 
 A Protocol 6 diagnostic cannot give a Protocol 7 verdict.
 A local subprocess run gives evidence for the subprocess provider only.
+
+### Scaling verdict
+
+The scaling verdict decides whether the candidate is better.
+For each role and each provider, the run fits the slope of log(time) against log(n) over the scaling ramp.
+These limits are proposals until the maintainer confirms them:
+
+- The candidate slope is at most 1.2.
+- The baseline slope is at least 1.8 under the same workload.
+- The candidate is also `qualified`: no A-LIN event and no liveness failure.
+
+A step without samples makes the scaling verdict `incomplete`.
 
 ## Implementation
 
@@ -229,3 +268,7 @@ The paired comparison waits for a candidate that passes the setup smoke.
 4. Select the run duration and the phase durations for the paired runs.
 5. Select whether the Docker pair runs on the same host as the subprocess pair.
 6. Create the story and epic entries in the task tracker for this profile.
+7. Confirm the scaling ramp rules and the slope limits of the scaling verdict.
+
+Decided on 2026-11-29: the meaning of "better" (O(n) against O(n²)) and the value of n (deploys in the merge scope of each block).
+[Issue #1213](https://github.com/F1R3FLY-io/f1r3node-rust/issues/1213) records these decisions.
