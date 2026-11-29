@@ -4252,6 +4252,21 @@ tasks:
       - "Scope checks stop at the first matching deploy through any."
       - "Snapshot, admission, quarantine, retry, and metric regression tests pass."
       - "The pull request targets dev and records the test results and claim evidence."
+  - id: TASK-012-34
+    title: "Report the chain quarantine length in the epoch API"
+    status: in_progress
+    issues: [1111]
+    pr_base_branch: dev
+    branch: fix/1111-chain-quarantine-length
+    claimed_by: codex-session-chain-quarantine-length
+    claimed_at: 2026-11-29
+    notes: "Nineteen focused tests, Clippy for Casper and node with all targets and warnings denied, and workspace formatting pass. CLAIM-CHAIN-QUARANTINE-LENGTH-001 remains pending formal verification and independent acceptance."
+    acceptance:
+      - "Startup reads the quarantine length from the approved chain state and adopts it over local configuration."
+      - "The epoch API reports the adopted quarantine length for finalized and explicitly selected blocks."
+      - "The existing PoS contract getters and consensus tuple remain unchanged."
+      - "Regression tests cover divergent local settings, zero, malformed results, and integer bounds."
+      - "Focused tests, formatting, compilation, and Clippy pass."
 ---
 ```
 
