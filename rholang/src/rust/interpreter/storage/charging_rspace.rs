@@ -368,7 +368,7 @@ impl ChargingRSpace {
         space.require_search_charging();
         let search_charger: SearchCharger = {
             let cost = cost.clone();
-            Arc::new(move |work| cost.charge(search_cost(work)).is_ok())
+            Arc::new(move |work| cost.searches_are_free() || cost.charge(search_cost(work)).is_ok())
         };
         ChargingRSpace {
             space,

@@ -1040,6 +1040,10 @@ impl RuntimeOps {
 
         let wrapper_pre = wrapper_pre_start.elapsed();
         self.runtime.cost.comm_ledger().reset();
+        let _free_searches = system_deploy
+            .as_any()
+            .downcast_ref::<CloseBlockDeploy>()
+            .map(|_| self.runtime.cost.free_searches());
         let eval_result = self.evaluate_system_source(system_deploy).await?;
         if let Some(rss_kb) = crate::rust::util::rholang::mem_profiler::read_vm_rss_kb() {
             tracing::debug!(target: "f1r3fly.casper.mem_profile", step = "after_evaluate_system_source", rss_kb);
