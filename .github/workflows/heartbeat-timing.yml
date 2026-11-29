@@ -208,6 +208,7 @@ jobs:
     timeout-minutes: 100
     env:
       F1R3FLY_NODE_IMAGE: heartbeat-timing:${{ github.run_id }}-${{ github.run_attempt }}
+      F1R3FLY_TEST_VALIDATOR_FIRST_USE: "1"
       HEARTBEAT_TIMING_REPS: ${{ needs.await_approval.outputs.repetitions }}
     steps:
       - name: Checkout benchmark controls
