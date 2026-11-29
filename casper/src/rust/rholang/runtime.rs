@@ -538,7 +538,9 @@ impl RuntimeOps {
                         metrics::histogram!(BLOCK_PLAY_DEPLOY_EVALUATE_TIME_METRIC, "source" => CASPER_METRICS_SOURCE)
                             .record(evaluate_start.elapsed().as_secs_f64());
                         let deploy_log = mem::take(&mut pd.deploy_log);
+                        let user_log_start = eval_collector_state.event_log.len();
                         eval_collector_state.add(deploy_log, mc);
+                        pd.user_log = user_log_start..eval_collector_state.event_log.len();
                         pd
                     }
                 };
@@ -682,6 +684,7 @@ impl RuntimeOps {
         let deploy_result = ProcessedDeploy {
             deploy,
             cost: Cost::to_proto(eval_result.cost),
+            user_log: 0..deploy_log.len(),
             deploy_log: deploy_log
                 .into_iter()
                 .map(|event| event_converter::to_casper_event(event))
@@ -1037,6 +1040,10 @@ impl RuntimeOps {
 
         let wrapper_pre = wrapper_pre_start.elapsed();
         self.runtime.cost.comm_ledger().reset();
+        let _free_searches = system_deploy
+            .as_any()
+            .downcast_ref::<CloseBlockDeploy>()
+            .map(|_| self.runtime.cost.free_searches());
         let eval_result = self.evaluate_system_source(system_deploy).await?;
         if let Some(rss_kb) = crate::rust::util::rholang::mem_profiler::read_vm_rss_kb() {
             tracing::debug!(target: "f1r3fly.casper.mem_profile", step = "after_evaluate_system_source", rss_kb);
