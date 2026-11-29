@@ -679,15 +679,17 @@ impl BlockAPI {
     /// pre-check and the mid-walk catch (issue #1164) so the two paths
     /// agree on the value they publish.
     ///
-    /// Returns `None` before the node has an LFB — no retention sweep
-    /// can have run yet, so no block's state is below the floor.
-    async fn current_state_retention_floor(casper: &dyn MultiParentCasper) -> Option<i64> {
+    /// Archive readers have no history floor. A pruning node needs a local
+    /// finalized block to anchor its floor.
+    pub(super) async fn current_state_retention_floor(
+        casper: &dyn MultiParentCasper,
+    ) -> Option<i64> {
+        let conf = casper.casper_shard_conf();
+        if !conf.enable_history_pruning {
+            return None;
+        }
         let lfb = casper.last_finalized_block().await.ok()?;
-        Some(
-            casper
-                .casper_shard_conf()
-                .state_retention_floor(lfb.body.state.block_number),
-        )
+        Some(conf.state_retention_floor(lfb.body.state.block_number))
     }
 
     /// Issue #1157: deterministic retention-floor check for state-reading
@@ -706,7 +708,7 @@ impl BlockAPI {
     ///
     /// Boundary: the GC retains blocks whose `height ≥ state_retention_floor`
     /// (see `compute_gc_retention_roots`), so only `target_height < floor`
-    /// means the state has been swept. Genesis at `height = 0` with
+    /// falls outside the guaranteed retention window. Genesis at `height = 0` with
     /// `floor = 0` is retained.
     async fn pre_check_state_retention(
         casper: &dyn MultiParentCasper,
@@ -753,9 +755,9 @@ impl BlockAPI {
         if !eyre_chain_has_missing_node(&report) {
             return report;
         }
-        let floor = Self::current_state_retention_floor(casper)
-            .await
-            .unwrap_or(0);
+        let Some(floor) = Self::current_state_retention_floor(casper).await else {
+            return report;
+        };
         eyre::Report::new(PrunedStateError {
             target_block_hash: target_block.block_hash.clone(),
             target_block_height: target_block.body.state.block_number,
@@ -2289,27 +2291,80 @@ impl BlockAPI {
         // verdicts were determined at their threshold crossings by
         // `finality::deploy_lifecycle` and persisted write-once — no
         // per-query parameters.
-        match crate::rust::api::deploy_finalization_status::resolve(
+        crate::rust::api::deploy_finalization_status::resolve(
             &dag,
             casper.block_store(),
             sig,
             known_block_hash,
-        ) {
-            Ok(status) => Ok(status),
-            Err(err) => {
-                // Convert the known-block inconsistency (a caller-claimed
-                // block whose body does not list the sig) to
-                // `pending_unknown` so HTTP/gRPC callers see a tractable
-                // response. Genuine I/O failures keep propagating.
-                if err
-                    .downcast_ref::<crate::rust::api::deploy_finalization_status::DeployFinalizationCorruption>()
-                    .is_some()
-                {
-                    Ok(crate::rust::api::deploy_finalization_status::DeployFinalizationStatus::pending_unknown())
-                } else {
-                    Err(err)
-                }
-            }
+        )
+        .or_else(Self::corruption_to_pending)
+    }
+
+    /// Resolve a deploy's finalization status, reconciling a
+    /// never-observed sig from the caller's saved signed deploy (#1103).
+    ///
+    /// Lookup-first: any register record answers as before, and a sig-only
+    /// query (`deploy` = `None`) keeps the exact
+    /// [`Self::deploy_finalization_status`] behavior. For a sig neither
+    /// register table names, a supplied deploy — signature-verified by the
+    /// decode path, shard-checked and sig-matched here — is judged against
+    /// the floor of the adopted last finalized block:
+    /// [`super::deploy_reconciliation`] states the rules and their fail-closed
+    /// `Pending` cases. The response names that basis so a fail-closed
+    /// caller can use it as evidence.
+    pub async fn deploy_finalization_status_reconciled(
+        engine_cell: &EngineCell,
+        sig: &[u8],
+        deploy: Option<&Signed<DeployData>>,
+        shard_id: &str,
+    ) -> ApiErr<crate::rust::api::deploy_reconciliation::ReconciledStatus> {
+        let Some(deploy) = deploy else {
+            return Self::deploy_finalization_status(engine_cell, sig)
+                .await
+                .map(crate::rust::api::deploy_reconciliation::ReconciledStatus::from_lookup);
+        };
+        if deploy.sig != sig {
+            return Err(eyre::Report::new(DeployValidationError {
+                message: "deploy.sig does not match the queried deploySig".to_string(),
+            }));
+        }
+        if deploy.data.shard_id != shard_id {
+            return Err(eyre::Report::new(DeployValidationError {
+                message: "deploy shardId does not match the network shard".to_string(),
+            }));
+        }
+        let error_message =
+            "Could not compute deploy finalization status, casper instance was not available yet.";
+        let eng = engine_cell.get().await;
+        let Some(casper) = eng.with_casper() else {
+            tracing::warn!("{}", error_message);
+            return Err(eyre::eyre!("Error: {}", error_message));
+        };
+
+        let dag = casper.block_dag().await?;
+        crate::rust::api::deploy_reconciliation::reconcile(
+            &dag,
+            casper.block_store(),
+            casper.casper_shard_conf(),
+            casper.effective_anchor_number(),
+            deploy,
+        )
+        .await
+    }
+
+    /// The known-block inconsistency (a caller-claimed block whose body does
+    /// not list the sig) converts to `pending_unknown` so HTTP/gRPC callers
+    /// see a tractable response; genuine I/O failures keep propagating.
+    fn corruption_to_pending(
+        err: eyre::Report,
+    ) -> ApiErr<crate::rust::api::deploy_finalization_status::DeployFinalizationStatus> {
+        if err
+            .downcast_ref::<crate::rust::api::deploy_finalization_status::DeployFinalizationCorruption>()
+            .is_some()
+        {
+            Ok(crate::rust::api::deploy_finalization_status::DeployFinalizationStatus::pending_unknown())
+        } else {
+            Err(err)
         }
     }
 
