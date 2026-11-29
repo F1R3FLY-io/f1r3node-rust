@@ -56,6 +56,8 @@ tasks:
       - "After a diagnostic-tool fix, a second fresh-genesis run passed the complete harness with exit zero, including final state verification at height 68 and stopped-store inspection. The earlier diagnostic failure remains recorded."
       - "Evidence, proof gaps, and release gates are recorded in docs/cbc-evidence/cold-store-compression-2026-11-26.md."
       - "On 2026-11-27, the user requested removal of redundant hashing on improvement-proposal/storage-only-compression. Raw reads retain structural checks; typed checkpoint leaves reuse their generated hashes. Generic writes and compressed reads retain hash validation."
+      - "On 2026-11-29, the user requested PR #1195 review fixes. Work covers backend presence checks, physical GC scans, the fuzz lockfile, and missing evidence links."
+      - "Review fixes and regressions pass locally. RSpace tests, Clippy, the node build check, dependency scans, and local links pass. Formal acceptance remains pending."
 ```
 
 - **Heartbeat H1 coordination (2026-10-19).** `pi-session-heartbeat-h1-cbc` owns H1 implementation and TASK-021-28 after the runtime handoff. `claude-session-f1r3node-rust-71` runs the outside-sandbox checks. F1/F2 are the baseline at `ed9b3c996`. The [design](designs/deploy-heartbeat-wake.md) records the H1 prototype. Local coordination uses `docs/handoffs/channel-deploy-heartbeat-wake-2026-10-18.md`, not a published reference.

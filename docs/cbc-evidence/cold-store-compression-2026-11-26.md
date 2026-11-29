@@ -5,6 +5,9 @@ Status: evidence prepared; maintainer acceptance pending.
 Claim: [CLAIM-RSPACE-COLD-COMPRESSION-001](../claims/rspace-cold-store-compression.md).
 Branch: `improvement-proposals/storage-only-compression`.
 
+This document records historical runs, not validation of subsequent revisions.
+The text log copies replace the local checkout path with `/workspace/f1r3node-rust` where needed.
+
 ## Formal Checks
 
 The [focused runner](../../scripts/ci/check-cold-store-compression.sh) passed with TLC 1.7.4 and Coq 8.16.1.
@@ -21,7 +24,7 @@ The TLC artifact SHA-256 is `936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96
 | TLC-gate regression | All 103 registered negative controls classified correctly; routing and registration checks passed |
 
 The [TLA+ scope](../../formal/tlaplus/cold_store_compression/README.md) and [Coq scope](../../formal/rocq/cold_store_compression/README.md) define the abstractions and trusted components.
-The [formal report](runs/cold-store-compression-20261126/formal/report.json), [source manifest](runs/cold-store-compression-20261126/formal/sources.sha256), [kernel log](runs/cold-store-compression-20261126/formal/coqchk.log.gz), and [assumption audit](runs/cold-store-compression-20261126/formal/assumptions.log) preserve the executed evidence.
+The [formal report](runs/cold-store-compression-20261126/formal/report.json), [source manifest](runs/cold-store-compression-20261126/formal/sources.sha256), [kernel log](runs/cold-store-compression-20261126/formal/coqchk.log.gz), and [assumption audit](runs/cold-store-compression-20261126/formal/assumptions.txt) preserve the executed evidence.
 The complete repository Coq gate did not finish on this host.
 It stopped in the existing `node_observation/b11` project because Coq 8.16.1 cannot resolve that project's newer `Stdlib` imports.
 The focused codec project passed independently. No unrelated proof source was changed to bypass the tool-version mismatch.
@@ -41,7 +44,7 @@ Two new property tests used 128 generated cases each:
 The existing deterministic race tests check representation replacement and different-value preservation during conditional deletion.
 The [integration suite](../../rspace++/tests/cold_store_compression.rs) compares canonical roots, exports, imported state, LMDB reopen behavior, and replay effects.
 RSpace Clippy checks passed with warnings denied.
-The [Rust test log](runs/cold-store-compression-20261126/rust-binding.log) preserves the successful binding and integration run.
+The [Rust test log](runs/cold-store-compression-20261126/rust-binding.txt) preserves the successful binding and integration run.
 
 ## Disposable Shard Procedure
 
@@ -81,7 +84,7 @@ Finalization then advanced from the recovery-check height of 58 to height 68.
 A further [common-block state check](runs/cold-store-compression-20261126/clean-run/final-verification.json), after the 60-second observation period, still returned exactly `[100, 100, 100000]`.
 All five nodes ended at finalized height 68 and DAG height 71, with no OOM kill or automatic restart.
 The offline inventories passed within the same command, and cleanup removed the disposable containers and network.
-The [clean-run source manifest](runs/cold-store-compression-20261126/clean-run/sources.sha256) matches the current code and validation tools.
+The [clean-run source manifest](runs/cold-store-compression-20261126/clean-run/sources.sha256) identifies the code and validation tools used for that run.
 
 ### Initial Validated Workload
 
@@ -117,12 +120,12 @@ The diagnostic fix commits that read-only opening transaction before scanning.
 It does not change node storage behavior.
 
 A dedicated regression failed before this fix and passed after it.
-The [red log](runs/cold-store-compression-20261126/inventory-red.log) and [green log](runs/cold-store-compression-20261126/inventory-green.log) preserve both outcomes.
+The [red log](runs/cold-store-compression-20261126/inventory-red.txt) and [green log](runs/cold-store-compression-20261126/inventory-green.txt) preserve both outcomes.
 The corrected inspector then checked the same stopped databases successfully.
 Checksums before and after inspection were identical for all four `data.mdb` files.
 The recorded live result and successful offline retry are separate; no clean exit is claimed for the original combined command.
 The subsequent clean run above confirmed the corrected combined command end to end.
-The earlier source manifest remains a record of that earlier harness version; use the clean-run manifest for the current tools.
+The two source manifests identify different harness versions used on that date.
 
 | Store | Rows | Compressed rows | Canonical row bytes | Physical row bytes | Live LMDB page bytes |
 | --- | ---: | ---: | ---: | ---: | ---: |
@@ -141,7 +144,7 @@ The persistent test contract contains deliberately repetitive data. These saving
 Earlier disposable attempts stopped on harness configuration, transport, timestamp, or query-interface errors.
 Each attempt used fresh genesis state and a different generated namespace.
 No workload was resubmitted into the existing shard.
-The timestamp allocator now has a [concurrent uniqueness regression](runs/cold-store-compression-20261126/client-tests.log).
+The timestamp allocator now has a [concurrent uniqueness regression](runs/cold-store-compression-20261126/client-tests.txt).
 
 ## Reproduction
 

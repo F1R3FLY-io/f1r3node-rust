@@ -739,6 +739,9 @@ where
     }
 
     fn cold_gc_sweep(&self) -> Result<crate::rspace::history::cold_gc::SweepReport, HistoryError> {
+        if let Some(codec) = self.leaf_store.as_any().downcast_ref::<ColdStoreCodec>() {
+            return codec.sweep_unreferenced(self.cold_gc.as_ref());
+        }
         self.cold_gc.sweep(self.leaf_store.as_ref())
     }
     // (Trait returns `AuditReport` and `SweepReport`; full paths

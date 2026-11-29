@@ -25,7 +25,7 @@ This claim covers the adapter and its integration, not the existing consensus al
 
 1. A successful logical read returns the exact canonical value encoded by a valid physical record.
 2. Physical compression does not change leaf hashes, keys, exported canonical values, or resulting checkpoint roots.
-3. Corrupt compressed records and malformed raw envelopes return errors rather than absence, empty state, or lower-priority fallback.
+3. Value reads of corrupt compressed records and malformed raw envelopes return errors rather than absence, empty state, or lower-priority fallback.
 4. Active compression and decompression reservations respect the shared operation and accounted scratch limits.
 5. A successful conditional deletion removes only a physical row whose canonical value matches the expected value.
 6. A concurrent representation replacement cannot cause an unconditional deletion of a different value.
@@ -41,6 +41,12 @@ Successful compressed decoding verifies byte identity through lengths, the canon
 Raw reads check structure and key encoding without recalculating the content hash.
 They trust the existing raw store; they do not detect a structurally valid payload replacement or an incorrect but well-formed hash key.
 Generic writes still validate their inputs before storage.
+
+Presence checks report backend membership without value validation.
+GC scans physical rows through a restricted adapter method and deletes by the existing reference-count rules.
+Neither operation certifies stored value integrity or consumes codec scratch.
+Canonical value reads and conditional deletion retain their existing validation.
+
 Checkpoint writes accept a private owned value from the same producer that computes its key and serializes its bytes.
 The producer's correspondence between the key and bytes is trusted and covered by regression tests, not a Rust construction proof.
 This does not provide authenticity against an attacker who can rewrite both values and their trusted references.
@@ -62,6 +68,9 @@ Two operation-trace tests compare the production adapter with independent logica
 Hash-count regressions fail on the original implementation and pass after the 2026-11-27 correction.
 They check raw reads, new and repeated conditional batches, and native and binary checkpoint leaves.
 The earlier source-bound formal and live reports do not certify this changed implementation.
+The 2026-11-29 review regressions cover zero-hash repeated checkpoints and paged GC with corrupt rows and exhausted codec scratch.
+GC must preserve retained rows, including damaged rows whose later value reads still fail.
+These tests do not prove the complete retention algorithm or crash safety.
 
 | Property | Refutation and binding | Construction status |
 | --- | --- | --- |

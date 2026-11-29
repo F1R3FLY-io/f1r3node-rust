@@ -10,7 +10,9 @@ use shared::rust::ByteBuffer;
 use shared::rust::store::key_value_store::{KeyValueStore, KvStoreError, StorePage};
 use shared::rust::store::lmdb_key_value_store::LmdbKeyValueStore;
 
+use super::cold_gc::{ColdGc, SweepReport};
 use super::history_repository_impl::CheckpointLeaf;
+use crate::rspace::errors::HistoryError;
 
 const MAGIC: [u8; 8] = *b"F1CLZ4\0\0";
 const HEADER_LEN: usize = 60;
@@ -384,6 +386,10 @@ impl ColdStoreCodec {
         Ok(canonical)
     }
 
+    pub(super) fn sweep_unreferenced(&self, gc: &dyn ColdGc) -> Result<SweepReport, HistoryError> {
+        gc.sweep(self.inner.as_ref())
+    }
+
     pub(super) fn put_checkpoint_if_absent(
         &self,
         leaves: Vec<CheckpointLeaf>,
@@ -416,6 +422,10 @@ impl ColdStoreCodec {
 
 impl KeyValueStore for ColdStoreCodec {
     fn as_any(&self) -> &dyn std::any::Any { self }
+
+    fn contains(&self, keys: &Vec<ByteBuffer>) -> Result<Vec<bool>, KvStoreError> {
+        self.inner.contains(keys)
+    }
 
     fn get(&self, keys: &Vec<ByteBuffer>) -> Result<Vec<Option<ByteBuffer>>, KvStoreError> {
         self.inner

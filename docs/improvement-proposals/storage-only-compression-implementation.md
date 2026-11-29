@@ -1,7 +1,7 @@
 # Cold-Store Compression Implementation
 
 Status: experimental implementation. Production rollout and formal acceptance remain pending.
-Updated: 2026-11-27.
+Updated: 2026-11-29.
 
 ## Scope
 
@@ -77,7 +77,9 @@ Checkpoint creation already computes the leaf hash from the exact value it seria
 Only that private producer can construct `CheckpointLeaf`; its fields and construction are not public APIs.
 The adapter accepts this owned value through a history-module-only path and does not repeat its hash calculation.
 External callers cannot supply an unchecked key/value pair through this path.
-Existing compressed rows still undergo full validation during the conditional-insert presence check.
+Presence checks delegate to the backend without decoding, hashing, or acquiring codec scratch.
+They establish physical membership, not value integrity.
+An existing corrupt row remains unchanged during conditional insertion and still fails a subsequent value read.
 Raw conditional deletion retains its hash check before comparing and deleting the physical row.
 
 The implementation uses the locked `lz4_flex` version, 0.11.6.
@@ -120,7 +122,7 @@ Recheck workspace accounting when updating the compression dependency.
 ## Interface and Transactions
 
 Point reads, iteration, scans, and maps return canonical values.
-Presence queries retain decode-error propagation.
+Presence queries retain backend-error propagation but do not inspect stored values.
 Page cursors and backend ordering remain unchanged.
 `size_bytes` reports physical storage rather than expanded canonical bytes.
 For LMDB, it uses this database's branch, leaf, and overflow pages.
@@ -143,6 +145,16 @@ A different canonical value remains intact.
 The wrapper exposes itself through `as_any`, not its LMDB backend.
 Optimized callers therefore cannot downcast through it and write unencoded values accidentally.
 The history and roots stores remain unwrapped, preserving their existing atomic checkpoint publication path.
+
+Cold-GC sweep uses a history-module-only adapter method to scan the physical backend.
+The sweep uses keys and reference counts, not decoded leaf values.
+This avoids codec waits and hash checks while the existing exclusive prune guard is held.
+The backend still copies physical values through its existing paged interface.
+
+No public raw-store accessor or change to canonical `scan_page` is introduced.
+Retention preconditions, key normalization, paging, deletion rules, and guard ownership remain unchanged.
+Corrupt unreferenced rows can be deleted without decoding.
+Referenced corrupt rows remain stored and still fail value reads.
 
 ## Metrics
 
@@ -177,6 +189,8 @@ The [codec tests](../../rspace++/src/rspace/history/cold_store_codec/tests.rs) c
 - Store iteration, paging, presence checks, cloning, insertion, and conditional deletion.
 - Concurrent insertion, representation replacement, budget sharing, and reservation release.
 - Deterministic hash counts for raw reads, generic conditional batches, and all six checkpoint insertion variants.
+- Presence checks with no codec budget, including missing, duplicate, raw, compressed, and corrupt rows.
+- Paged GC with corrupt rows and exhausted scratch, with zero codec hash checks and unchanged retained rows.
 - Wrong-hash batch rejection and compressed-record verification with compressed writes disabled.
 
 The [integration tests](../../rspace++/tests/cold_store_compression.rs) cover:
@@ -221,6 +235,25 @@ A second fresh-genesis run completed the corrected combined harness with exit co
 See the validation record for the source-bound results, recorded failure, and scope limits.
 The existing CbC gate still reports missing evidence for the changed history-repository factory.
 No existing verification policy or waiver is changed by this implementation.
+
+### PR 1195 Review Checks
+
+On 2026-11-29, six review-focused regressions failed before the fix and passed afterward.
+Repeated checkpoints and a sweep of 20 compressed leaves now perform zero codec leaf-hash checks.
+The GC regression also covers 1,027 mixed-format orphans, corrupt retained rows, exhausted scratch, and the empty-retention safety precondition.
+The LMDB integration checks preserve readable state across a sweep and reopen.
+
+The full RSpace library and integration run reported 545 passes and seven existing ignores.
+That count includes repeated targets and one compact-copy test that returned early because `mdb_copy` was unavailable.
+The final focused codec run passed all 30 tests.
+RSpace Clippy, the node all-targets build check, and local documentation link checks passed.
+The pinned supply-chain scanner passed all three dependency graphs, including the fuzz workspace with `--locked`.
+Existing advisory exceptions produced review-deadline warnings, not failures.
+
+The strict CbC discharge check still reports no accepted record for `history_repository_impl.rs`.
+Formal acceptance remains pending, and no waiver was added.
+No formal model, proof, benchmark, or live-shard run was repeated for this review.
+The existing shard remained stopped.
 
 ## Offline Benchmark
 

@@ -141,6 +141,13 @@ fn cold_gc_factory_preserves_compression_and_installs_decoder_after_reopen() {
                 .any(|v| v.starts_with(b"F1CLZ4\0\0"))
         );
         assert_eq!(next.cold_gc_audit().unwrap().divergence_total, 0);
+        let before = physical.cold.to_map().unwrap();
+        let sweep = next.cold_gc_sweep().unwrap();
+        assert_eq!(sweep.scanned, before.len());
+        assert_eq!(sweep.deleted, 0);
+        assert!(!sweep.skipped_preconditions_not_met);
+        assert_eq!(physical.cold.to_map().unwrap(), before);
+        assert_readable(next.as_ref());
     }
     let stores = lmdb_stores(dir.path());
     let repo: Repository = HistoryRepositoryInstances::lmdb_repository_with_cold_gc(
@@ -167,6 +174,11 @@ fn cold_gc_factory_preserves_compression_and_installs_decoder_after_reopen() {
     assert_eq!(next.root(), root);
     assert_readable(next.as_ref());
     assert_eq!(next.cold_gc_audit().unwrap().divergence_total, 0);
+    let sweep = next.cold_gc_sweep().unwrap();
+    assert_eq!(sweep.scanned, 3);
+    assert_eq!(sweep.deleted, 0);
+    assert!(!sweep.skipped_preconditions_not_met);
+    assert_readable(next.as_ref());
 }
 
 #[test]

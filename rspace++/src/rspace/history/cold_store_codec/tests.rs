@@ -100,6 +100,147 @@ fn raw_reads_do_not_rehash_leaf_payloads() {
 }
 
 #[test]
+fn presence_checks_need_no_codec_budget_or_value_validation() {
+    for enabled in [false, true] {
+        for serialized_key in [false, true] {
+            let mut store = codec(enabled);
+            let raw = fixture(1, vec![1; 8192], serialized_key);
+            let compressed = fixture(2, vec![2; 8192], serialized_key);
+            let corrupt = fixture(2, vec![3; 8192], serialized_key);
+            let missing = fixture(2, vec![4; 8192], serialized_key).0;
+            let mut damaged = frame(&corrupt.1);
+            change_header(&mut damaged, |header| header.codec = 255);
+            let physical = BTreeMap::from([
+                raw.clone(),
+                (compressed.0.clone(), frame(&compressed.1)),
+                (corrupt.0.clone(), damaged),
+            ]);
+            store
+                .inner
+                .put(physical.clone().into_iter().collect())
+                .unwrap();
+            store.budget = Arc::new(CodecBudget::new(0, 0));
+            LEAF_HASH_CHECKS.set(0);
+            assert!(store.contains(&vec![]).unwrap().is_empty());
+            let keys =
+                vec![compressed.0.clone(), missing, raw.0, corrupt.0.clone(), compressed.0.clone()];
+            assert_eq!(store.contains(&keys).unwrap(), vec![true, false, true, true, true]);
+            assert_eq!(LEAF_HASH_CHECKS.get(), 0);
+            assert_eq!(store.inner.to_map().unwrap(), physical);
+            assert!(store.get_one(&compressed.0).is_err());
+            assert!(store.get_one(&corrupt.0).is_err());
+        }
+    }
+}
+
+#[test]
+fn cold_gc_sweeps_physical_rows_without_decoding() {
+    use shared::rust::store::key_value_store::SCAN_PAGE_LIMIT_MAX;
+    use shared::rust::store::memory_key_value_store::MemoryEnvironment;
+
+    use crate::rspace::history::cold_gc_lmdb::LmdbColdGc;
+    use crate::rspace::history::history_repository::HistoryRepositoryInstances;
+    use crate::rspace::hot_store_trie_action::{
+        HotStoreTrieAction, TrieInsertAction, TrieInsertBinaryConsume,
+    };
+
+    for enabled in [false, true] {
+        let env = Arc::new(MemoryEnvironment::new());
+        let gc =
+            Arc::new(LmdbColdGc::new(Arc::new(env.create_store()), Arc::new(env.create_store())));
+        let store = Arc::new(codec(enabled));
+        let repo = HistoryRepositoryInstances::<String, String, String, String>::lmdb_repository_with_cold_gc(
+            Arc::new(env.create_store()),
+            Arc::new(env.create_store()),
+            store.clone(),
+            gc,
+        ).unwrap();
+        let untracked_key = fixture(2, vec![255; 8192], true).0;
+        store
+            .inner
+            .put_one(untracked_key.clone(), MAGIC.to_vec())
+            .unwrap();
+        let report = repo.cold_gc_sweep().unwrap();
+        assert!(report.skipped_preconditions_not_met);
+        assert_eq!(report.scanned, 0);
+        assert_eq!(report.deleted, 0);
+        assert_eq!(store.inner.get_one(&untracked_key).unwrap(), Some(MAGIC.to_vec()));
+        store.inner.delete(vec![untracked_key]).unwrap();
+        let actions = (0u8..20)
+            .map(|i| {
+                HotStoreTrieAction::TrieInsertAction(TrieInsertAction::TrieInsertBinaryConsume(
+                    TrieInsertBinaryConsume {
+                        hash: Blake2b256Hash::new(&[i]),
+                        continuations: vec![vec![i; 8192]],
+                    },
+                ))
+            })
+            .collect();
+        let checkpoint = repo.do_checkpoint(actions);
+        let root = checkpoint.root();
+        let mut retained = store.inner.to_map().unwrap();
+        assert_eq!(retained.len(), 20);
+        assert_eq!(
+            retained
+                .values()
+                .filter(|value| value.starts_with(&MAGIC))
+                .count(),
+            if enabled { 20 } else { 0 }
+        );
+        LEAF_HASH_CHECKS.set(0);
+        let report = checkpoint.cold_gc_sweep().unwrap();
+        assert_eq!(report.scanned, 20);
+        assert_eq!(report.deleted, 0);
+        assert_eq!(LEAF_HASH_CHECKS.get(), 0);
+
+        let orphan_count = SCAN_PAGE_LIMIT_MAX + 3;
+        for i in 0..orphan_count {
+            let (key, canonical) =
+                fixture((i % 3) as u8, (i as u64).to_le_bytes().repeat(128), i % 2 == 0);
+            assert!(!retained.contains_key(&key));
+            let physical = match i % 3 {
+                0 => canonical,
+                1 => frame(&canonical),
+                _ => MAGIC.to_vec(),
+            };
+            store.inner.put_one(key, physical).unwrap();
+        }
+        let corrupt_key = retained.keys().next().unwrap().clone();
+        retained.insert(corrupt_key.clone(), MAGIC.to_vec());
+        store
+            .inner
+            .put_one(corrupt_key.clone(), MAGIC.to_vec())
+            .unwrap();
+        let permit = store
+            .budget
+            .acquire(MAX_SCRATCH_BYTES, false)
+            .unwrap()
+            .unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let sweep = std::thread::spawn(move || {
+            LEAF_HASH_CHECKS.set(0);
+            let report = checkpoint.cold_gc_sweep();
+            tx.send((report, LEAF_HASH_CHECKS.get())).unwrap();
+            checkpoint
+        });
+        let result = rx.recv_timeout(std::time::Duration::from_secs(5));
+        drop(permit);
+        let checkpoint = sweep.join().unwrap();
+        let (report, checks) = result.expect("GC must not wait for codec scratch");
+        let report = report.unwrap();
+        assert_eq!(report.scanned, 20 + orphan_count);
+        assert_eq!(report.deleted, orphan_count);
+        assert_eq!(report.batches, 2);
+        assert!(!report.skipped_preconditions_not_met);
+        assert_eq!(checks, 0);
+        assert_eq!(store.inner.to_map().unwrap(), retained);
+        assert_eq!(checkpoint.root(), root);
+        assert_eq!(checkpoint.cold_gc_audit().unwrap().divergence_total, 0);
+        assert!(store.get_one(&corrupt_key).is_err());
+    }
+}
+
+#[test]
 fn conditional_batches_validate_each_input_only_once() {
     for enabled in [false, true] {
         let store = codec(enabled);
@@ -111,7 +252,7 @@ fn conditional_batches_validate_each_input_only_once() {
         assert_eq!(LEAF_HASH_CHECKS.get(), 3);
         LEAF_HASH_CHECKS.set(0);
         store.put_if_absent(pairs).unwrap();
-        assert_eq!(LEAF_HASH_CHECKS.get(), 3 + usize::from(enabled));
+        assert_eq!(LEAF_HASH_CHECKS.get(), 3);
     }
 }
 
@@ -144,10 +285,12 @@ fn disabled_writes_still_verify_compressed_reads() {
     assert_eq!(LEAF_HASH_CHECKS.get(), 1);
     let mut damaged = physical.clone();
     change_header(&mut damaged, |header| header.digest[0] ^= 1);
-    store.inner.put_one(key.clone(), damaged).unwrap();
+    store.inner.put_one(key.clone(), damaged.clone()).unwrap();
     assert!(store.get_one(&key).is_err());
-    assert!(store.contains(&vec![key.clone()]).is_err());
-    assert!(store.put_if_absent(vec![(key.clone(), canonical)]).is_err());
+    assert_eq!(store.contains(&vec![key.clone()]).unwrap(), vec![true]);
+    store.put_if_absent(vec![(key.clone(), canonical)]).unwrap();
+    assert_eq!(store.inner.get_one(&key).unwrap(), Some(damaged));
+    assert!(store.get_one(&key).is_err());
     let mut wrong_key = key;
     *wrong_key.last_mut().unwrap() ^= 1;
     store.inner.put_one(wrong_key.clone(), physical).unwrap();
@@ -219,7 +362,7 @@ fn checkpoint_leaves_reuse_generated_hashes() {
         }
         LEAF_HASH_CHECKS.set(0);
         assert_eq!(checkpoint.do_checkpoint(actions).root(), checkpoint.root());
-        assert_eq!(LEAF_HASH_CHECKS.get(), usize::from(enabled));
+        assert_eq!(LEAF_HASH_CHECKS.get(), 0);
         assert_eq!(backing.to_map().unwrap(), physical);
 
         let channel = "native-data".to_string();
@@ -257,7 +400,7 @@ fn checkpoint_leaves_reuse_generated_hashes() {
         assert_eq!(reader.base().get_joins(&channel).len(), 1);
         LEAF_HASH_CHECKS.set(0);
         assert_eq!(native_checkpoint.checkpoint(native.clone()).root(), native_checkpoint.root());
-        assert_eq!(LEAF_HASH_CHECKS.get(), usize::from(enabled));
+        assert_eq!(LEAF_HASH_CHECKS.get(), 0);
         for (key, canonical) in store.to_map().unwrap() {
             validate_canonical(&key, &canonical).unwrap();
         }
@@ -275,11 +418,11 @@ fn checkpoint_leaves_reuse_generated_hashes() {
         let mut damaged = frame(&canonical);
         change_header(&mut damaged, |header| header.digest[0] ^= 1);
         backing.put_one(key.clone(), damaged.clone()).unwrap();
-        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            native_checkpoint.checkpoint(native)
-        }));
-        assert!(result.is_err());
+        LEAF_HASH_CHECKS.set(0);
+        assert_eq!(native_checkpoint.checkpoint(native).root(), native_checkpoint.root());
+        assert_eq!(LEAF_HASH_CHECKS.get(), 0);
         assert_eq!(backing.get_one(&key).unwrap(), Some(damaged));
+        assert!(store.get_one(&key).is_err());
     }
 }
 
@@ -468,21 +611,22 @@ fn every_store_read_exposes_canonical_bytes_and_preserves_pages() {
 }
 
 #[test]
-fn corruption_propagates_from_all_logical_reads_and_conditional_deletion() {
+fn corruption_propagates_from_value_reads_and_conditional_deletion() {
     let store = codec(true);
     let (key, canonical) = fixture(2, vec![1; 8192], false);
     let mut physical = frame(&canonical);
     change_header(&mut physical, |h| h.codec = 255);
-    store.inner.put_one(key.clone(), physical).unwrap();
+    store.inner.put_one(key.clone(), physical.clone()).unwrap();
     assert!(store.get_one(&key).is_err());
-    assert!(store.contains(&vec![key.clone()]).is_err());
+    assert_eq!(store.contains(&vec![key.clone()]).unwrap(), vec![true]);
     assert!(store.to_map().is_err());
     assert!(store.scan_page(None, 1).is_err());
     assert!(store.iterate(|_, _| {}).is_err());
     assert!(store.iterate_while(&mut |_, _| Ok(true)).is_err());
     assert!(store.delete_if_value(&key, &canonical).is_err());
-    assert!(store.put_if_absent(vec![(key.clone(), canonical)]).is_err());
-    assert!(store.inner.get_one(&key).unwrap().is_some());
+    store.put_if_absent(vec![(key.clone(), canonical)]).unwrap();
+    assert_eq!(store.inner.get_one(&key).unwrap(), Some(physical));
+    assert!(store.get_one(&key).is_err());
 }
 
 #[test]
