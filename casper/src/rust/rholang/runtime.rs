@@ -93,6 +93,7 @@ pub struct ConsensusParameters {
     pub deploy_lifespan: i64,
     pub min_phlo_price: TokenAmount,
     pub epoch_length: i32,
+    pub quarantine_length: i32,
     pub max_phlo_limit: i64,
 }
 
@@ -1683,15 +1684,67 @@ impl RuntimeOps {
                         "maxPhloLimit out of range [1, i64::MAX]: {max_phlo_limit}"
                     )));
                 }
+                let quarantine_length = self.get_quarantine_length(start_hash).await?;
                 Ok(Some(ConsensusParameters {
                     max_parent_depth: mpd as i32,
                     deploy_lifespan: lifespan,
                     min_phlo_price: min_phlo,
                     epoch_length: epoch_length as i32,
+                    quarantine_length,
                     max_phlo_limit,
                 }))
             }
             other => Err(bad(&format!("expected a 5-tuple, got {other:?}"))),
+        }
+    }
+
+    async fn get_quarantine_length(&mut self, start_hash: &StateHash) -> Result<i32, CasperError> {
+        static QUERY: OnceLock<Par> = OnceLock::new();
+        let query = QUERY.get_or_init(|| {
+            Compiler::source_to_adt(
+                r#"
+                  new return, rl(`rho:registry:lookup`), poSCh in {
+                    rl!(`rho:system:pos`, *poSCh) |
+                    for(@(_, PoS) <- poSCh) {
+                      @PoS!("getQuarantineLength", *return)
+                    }
+                  }
+                "#,
+            )
+            .expect("Failed to compile quarantine length query source")
+        });
+        let pars = self
+            .play_exploratory_par_strict(query.clone(), start_hash)
+            .await?;
+        Self::parse_quarantine_length(&pars, start_hash)
+    }
+
+    fn parse_quarantine_length(pars: &[Par], start_hash: &StateHash) -> Result<i32, CasperError> {
+        if pars.len() != 1 {
+            return Err(CasperError::RuntimeError(format!(
+                "Incorrect number of results from getQuarantineLength query in state {}: {}",
+                PrettyPrinter::build_string_bytes(start_hash),
+                pars.len()
+            )));
+        }
+        let par = &pars[0];
+        match par
+            .exprs
+            .first()
+            .and_then(|expr| expr.expr_instance.as_ref())
+        {
+            Some(ExprInstance::GInt(length)) if par.exprs.len() == 1 => i32::try_from(*length)
+                .map_err(|_| {
+                    CasperError::RuntimeError(format!(
+                        "quarantineLength out of range [i32::MIN, i32::MAX] in state {}: {}",
+                        PrettyPrinter::build_string_bytes(start_hash),
+                        length
+                    ))
+                }),
+            _ => Err(CasperError::RuntimeError(format!(
+                "getQuarantineLength returned a non-integer value in state {}",
+                PrettyPrinter::build_string_bytes(start_hash)
+            ))),
         }
     }
 
@@ -1880,6 +1933,53 @@ impl RuntimeOps {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn quarantine_length_preserves_the_existing_integer_domain() {
+        let hash = StateHash::from(vec![0; 32]);
+        for value in [i32::MIN, -1, 0, 23, i32::MAX] {
+            let par = models::rust::utils::new_gint_par(i64::from(value), Vec::new(), false);
+            assert_eq!(
+                RuntimeOps::parse_quarantine_length(&[par], &hash).unwrap(),
+                value
+            );
+        }
+    }
+
+    #[test]
+    fn quarantine_length_rejects_integer_overflow() {
+        let hash = StateHash::from(vec![0; 32]);
+        for value in [
+            i64::MIN,
+            i64::from(i32::MIN) - 1,
+            i64::from(i32::MAX) + 1,
+            i64::MAX,
+        ] {
+            let par = models::rust::utils::new_gint_par(value, Vec::new(), false);
+            assert!(RuntimeOps::parse_quarantine_length(&[par], &hash).is_err());
+        }
+    }
+
+    #[test]
+    fn quarantine_length_rejects_missing_duplicate_and_non_integer_results() {
+        let hash = StateHash::from(vec![0; 32]);
+        let integer = models::rust::utils::new_gint_par(23, Vec::new(), false);
+        let mut compound = integer.clone();
+        compound.exprs.extend(integer.exprs.clone());
+        for pars in [
+            Vec::new(),
+            vec![integer.clone(), integer],
+            vec![Par::default()],
+            vec![models::rust::utils::new_gstring_par(
+                "23".into(),
+                Vec::new(),
+                false,
+            )],
+            vec![compound],
+        ] {
+            assert!(RuntimeOps::parse_quarantine_length(&pars, &hash).is_err());
+        }
+    }
 
     #[test]
     fn fold_bitmask_or_empty_returns_none() {
