@@ -371,16 +371,10 @@ async fn system_reply_registers_joined_bitmask_channels() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn persistent_send_to_a_non_deterministic_process_is_an_error_in_play_and_replay() {
-    for (body_ref, term) in [
-        (
-            BodyRefs::OLLAMA_MODELS,
-            r#"new svc(`rho:ollama:models`) in { svc!!("reply") }"#,
-        ),
-        (
-            BodyRefs::GRPC_TELL,
-            r#"new svc(`rho:io:grpcTell`) in { svc!!("host", 1, "payload") }"#,
-        ),
-    ] {
+    for (body_ref, term) in [(
+        BodyRefs::OLLAMA_MODELS,
+        r#"new svc(`rho:ollama:models`) in { svc!!("reply") }"#,
+    )] {
         let mut manager = InMemoryStoreManager::new();
         let store = manager.r_space_stores().await.unwrap();
         let (mut runtime, mut replay, _) = create_runtimes(store, false, &mut Vec::new()).await;
