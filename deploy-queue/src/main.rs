@@ -16,6 +16,8 @@ use tokio::sync::mpsc;
 use tonic::transport::{Endpoint, Server};
 use tracing_subscriber::EnvFilter;
 
+mod admin;
+
 /// A per-validator deploy queue. Clients deploy to it in place of the node;
 /// it releases deploys to the node as fast as the validator takes them.
 #[derive(Parser, Debug)]
@@ -36,6 +38,11 @@ struct Args {
     /// Directory for the queue's durable store.
     #[arg(long)]
     data_dir: PathBuf,
+    #[arg(
+        long,
+        help = "Optional Unix socket for operator commands, in a private directory"
+    )]
+    admin_socket: Option<PathBuf>,
 }
 
 #[tokio::main]
@@ -64,6 +71,21 @@ async fn run(args: Args) -> Result<(), Box<dyn std::error::Error + Send + Sync>>
     let (commands, command_receiver) = mpsc::channel(COMMAND_BUFFER);
     let engine = Engine::new(store, node_http.clone(), commands.clone())?;
     let handle = EngineHandle::new(commands.clone());
+    let admin = match args.admin_socket.as_deref() {
+        Some(path) => Some(admin::bind(path).await?),
+        None => None,
+    };
+    let admin_handle = handle.clone();
+    let admin_server = async move {
+        match admin {
+            Some((listener, _path)) => {
+                axum::serve(listener, admin::router(admin_handle))
+                    .with_graceful_shutdown(shutdown_signal())
+                    .await
+            }
+            None => std::future::pending().await,
+        }
+    };
 
     let reflection = tonic_reflection::server::Builder::configure()
         .register_encoded_file_descriptor_set(models::FILE_DESCRIPTOR_SET)
@@ -108,6 +130,7 @@ async fn run(args: Args) -> Result<(), Box<dyn std::error::Error + Send + Sync>>
         biased;
         served = grpc_server => served.map_err(Into::into),
         served = http_server => served.map_err(Into::into),
+        served = admin_server => served.map_err(Into::into),
         stopped = engine => match stopped {
             Ok(Ok(())) => Err("deploy queue engine stopped".into()),
             Ok(Err(e)) => Err(e.into()),

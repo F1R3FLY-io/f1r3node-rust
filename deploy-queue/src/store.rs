@@ -6,7 +6,7 @@ use shared::rust::blocking::in_blocking;
 use shared::rust::store::key_value_store::{KeyValueStore, KvStoreError};
 use shared::rust::store::lmdb_key_value_store::LmdbKeyValueStore;
 
-use crate::record::{QueueRecord, Sig};
+use crate::record::{Eviction, QueueRecord, Sig};
 
 /// LMDB reserves the map as address space; disk use follows the records.
 const MAP_SIZE: usize = 16 << 30;
@@ -48,6 +48,7 @@ pub enum StoreError {
 pub struct QueueStore {
     kv: LmdbKeyValueStore,
     payloads: LmdbKeyValueStore,
+    evictions: LmdbKeyValueStore,
 }
 
 /// One batch of changes, written in one transaction.
@@ -57,6 +58,8 @@ pub struct Batch<'a> {
     pub payloads: Vec<(&'a Sig, &'a [u8])>,
     pub removed_records: &'a [Sig],
     pub removed_payloads: &'a [Sig],
+    pub(crate) evictions: Vec<(&'a Sig, &'a Eviction)>,
+    pub(crate) removed_evictions: &'a [Sig],
 }
 
 impl QueueStore {
@@ -64,13 +67,14 @@ impl QueueStore {
         std::fs::create_dir_all(dir)?;
         let mut options = EnvOpenOptions::new();
         options.map_size(MAP_SIZE);
-        options.max_dbs(3);
+        options.max_dbs(4);
         // SAFETY: the queue is the only process that opens this directory,
         // and it opens it once.
         let env = Arc::new(unsafe { options.open(dir)? });
         let mut wtxn = env.write_txn()?;
         let records = env.create_database(&mut wtxn, Some("records"))?;
         let payloads = env.create_database(&mut wtxn, Some("payloads"))?;
+        let evictions = env.create_database(&mut wtxn, Some("evictions"))?;
         let meta: heed::Database<heed::types::Bytes, heed::types::Bytes> =
             env.create_database(&mut wtxn, Some("meta"))?;
         let expected = FORMAT_VERSION.to_be_bytes();
@@ -95,7 +99,8 @@ impl QueueStore {
         wtxn.commit()?;
         Ok(Self {
             kv: LmdbKeyValueStore::new(env.clone(), records),
-            payloads: LmdbKeyValueStore::new(env, payloads),
+            payloads: LmdbKeyValueStore::new(env.clone(), payloads),
+            evictions: LmdbKeyValueStore::new(env, evictions),
         })
     }
 
@@ -106,6 +111,11 @@ impl QueueStore {
             .records
             .iter()
             .map(|(sig, record)| Ok(((*sig).clone(), encode(record)?)))
+            .collect::<Result<Vec<_>, StoreError>>()?;
+        let evictions = batch
+            .evictions
+            .iter()
+            .map(|&(sig, entry)| Ok((sig, bincode::serialize(entry).map_err(StoreError::Encode)?)))
             .collect::<Result<Vec<_>, StoreError>>()?;
         in_blocking(|| {
             let mut writer = self.kv.env.write_txn()?;
@@ -121,6 +131,12 @@ impl QueueStore {
             }
             for (sig, bytes) in &batch.payloads {
                 self.payloads.db.put(&mut writer, sig, &bytes.to_vec())?;
+            }
+            for sig in batch.removed_evictions {
+                self.evictions.db.delete(&mut writer, sig)?;
+            }
+            for (sig, bytes) in &evictions {
+                self.evictions.db.put(&mut writer, sig, bytes)?;
             }
             writer.commit()?;
             Ok(())
@@ -142,6 +158,20 @@ impl QueueStore {
                     reason: e.to_string(),
                 })?;
                 Ok((sig, record))
+            })
+            .collect()
+    }
+
+    pub(crate) fn load_evictions(&self) -> Result<Vec<(Sig, Eviction)>, StoreError> {
+        self.evictions
+            .to_map()?
+            .into_iter()
+            .map(|(sig, bytes)| {
+                let entry = bincode::deserialize(&bytes).map_err(|e| StoreError::Corrupt {
+                    sig: hex::encode(&sig),
+                    reason: e.to_string(),
+                })?;
+                Ok((sig, entry))
             })
             .collect()
     }

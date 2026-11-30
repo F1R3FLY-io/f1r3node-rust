@@ -203,11 +203,15 @@ async fn watch(mut socket: WebSocket, engine: EngineHandle, sigs: Vec<Sig>) {
     while !open.is_empty() {
         match updates.recv().await {
             Ok(transition) if open.contains(&transition.sig) => {
-                if transition.view.state.is_terminal() {
+                if transition
+                    .view
+                    .as_ref()
+                    .is_none_or(|view| view.state.is_terminal())
+                {
                     open.remove(&transition.sig);
                 }
                 if socket
-                    .send(transition_message(&transition.sig, Some(transition.view)))
+                    .send(transition_message(&transition.sig, transition.view))
                     .await
                     .is_err()
                 {

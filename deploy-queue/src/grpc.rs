@@ -117,7 +117,8 @@ impl DeployService for QueueGrpc {
                 error @ (IntakeError::IllegalArgument(_)
                 | IntakeError::DeployExpired(_)
                 | IntakeError::InvalidDeployWindow(_)
-                | IntakeError::Duplicate(_)),
+                | IntakeError::Duplicate(_)
+                | IntakeError::Evicted),
             ) => deploy_error(error.to_string()),
             Err(
                 error @ (IntakeError::QueueFull { .. } | IntakeError::DeployerShareFull { .. }),
@@ -340,11 +341,15 @@ impl DeployQueue for QueueGrpc {
             while !open.is_empty() {
                 match updates.recv().await {
                     Ok(update) if open.contains(&update.sig) => {
-                        if update.view.state.is_terminal() {
+                        if update
+                            .view
+                            .as_ref()
+                            .is_none_or(|view| view.state.is_terminal())
+                        {
                             open.remove(&update.sig);
                         }
                         if sender
-                            .send(Ok(transition(&update.sig, Some(update.view))))
+                            .send(Ok(transition(&update.sig, update.view)))
                             .await
                             .is_err()
                         {

@@ -856,3 +856,41 @@ async fn the_link_stops_in_front_of_a_node_that_is_not_a_validator() {
         );
     }
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn stopping_retries_keeps_the_validators_slot_until_inclusion_after_restart() {
+    use deploy_queue::engine::EvictionOutcome;
+    let node = FakeNode::new(10, 9);
+    let url = node.clone().serve().await;
+    let dir = tempfile::tempdir().unwrap();
+    let queue = Queue::start(&url, dir.path()).await;
+    let first = queue.handle.intake(deploy(10, "root", 1)).await.unwrap();
+    let next = queue.handle.intake(deploy(10, "root", 2)).await.unwrap();
+    eventually("first deploy reaches the validator", || async {
+        received_sigs(&node) == [first.clone()]
+    })
+    .await;
+    assert_eq!(
+        queue
+            .handle
+            .evict(first.clone(), "stop retries".into())
+            .await
+            .unwrap(),
+        EvictionOutcome::RetriesStopped
+    );
+    assert_eq!(queue.state(&next).await, Some(QueueState::Queued));
+    let old = queue.handle.clone();
+    queue.stop();
+    eventually("old engine stops", || async {
+        old.snapshot().await.is_err()
+    })
+    .await;
+    let reopened = Queue::start(&url, dir.path()).await;
+    assert_eq!(reopened.state(&next).await, Some(QueueState::Queued));
+    node.emit(block_added(11, VALIDATOR, &[&first]));
+    eventually("replacement is sent after inclusion", || async {
+        received_sigs(&node) == [first.clone(), next.clone()]
+    })
+    .await;
+    reopened.stop();
+}

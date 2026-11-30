@@ -6,6 +6,15 @@ use serde::{Deserialize, Serialize};
 
 pub type Sig = Vec<u8>;
 
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub(crate) struct Eviction {
+    pub valid_after: i64,
+    pub attempted: bool,
+    pub occupies_slot: bool,
+    pub reason: String,
+    pub at_ms: i64,
+}
+
 /// Where a deploy is in the queue's lifecycle.
 ///
 /// `Queued` deploys wait in the queue; `Submitted` ones are in the node's
