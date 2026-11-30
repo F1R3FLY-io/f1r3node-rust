@@ -10,7 +10,7 @@ use block_storage::rust::dag::block_dag_key_value_storage::{
     DeployId, InsertMode, KeyValueDagRepresentation,
 };
 use block_storage::rust::deploy::key_value_deploy_storage::{
-    DeployPreparationError, PoolRefusal, PreparedInsertResult,
+    DeployPreparationError, MempoolEviction, PoolRefusal, PreparedInsertResult,
 };
 use crypto::rust::signatures::signed::Signed;
 use models::rust::block_hash::BlockHash;
@@ -52,8 +52,23 @@ pub(crate) fn admit_deploy(
         }));
     }
     let deploy_id = deploy.sig.to_vec();
-    // This fast path avoids parsing known deploys; reserve_deploy performs the authoritative check.
-    if deploy_is_known(this, &deploy_id)? {
+    // A peer can include a locally evicted deploy while its marker still exists.
+    if this
+        .block_dag_storage
+        .deploy_canonical_appearance(&deploy_id)?
+        .is_some()
+    {
+        return Ok(Either::Left(DeployError::duplicate_deploy(deploy_id)));
+    }
+    if this.deploy_storage.is_locally_evicted(&deploy_id)? {
+        return Ok(Either::Left(DeployError::Evicted));
+    }
+    if this.deploy_storage.contains_sig(&deploy_id)?
+        || this
+            .rejected_deploy_buffer
+            .lock()?
+            .contains_sig(&deploy_id)?
+    {
         return Ok(Either::Left(DeployError::duplicate_deploy(deploy_id)));
     }
 
@@ -92,22 +107,21 @@ pub(crate) fn admit_deploy(
     }
 }
 
-fn deploy_is_known(
+pub(crate) fn evict_pending_deploy(
     this: &MultiParentCasperImpl,
-    deploy_id: &DeployId,
-) -> Result<bool, CasperError> {
-    if this.deploy_storage.contains_sig(deploy_id)? {
-        return Ok(true);
+    sig: &[u8],
+) -> Result<MempoolEviction, CasperError> {
+    if this.validator_id.is_none() {
+        return Ok(MempoolEviction::NotFound);
     }
-    if this
-        .block_dag_storage
-        .deploy_canonical_appearance(deploy_id)?
-        .is_some()
-    {
-        return Ok(true);
+    let dag = this.block_dag_storage.get_representation()?;
+    if dag.deploy_canonical_appearance(sig)?.is_some() {
+        return Ok(MempoolEviction::AlreadyIncluded);
     }
-    let rejected_deploys = this.rejected_deploy_buffer.lock()?.clone();
-    rejected_deploys.contains_sig(deploy_id).map_err(Into::into)
+    if dag.deploy_terminal(sig)?.is_some() {
+        return Ok(MempoolEviction::NotFound);
+    }
+    this.deploy_storage.evict_local(sig).map_err(Into::into)
 }
 
 fn reserve_deploy(
@@ -170,6 +184,8 @@ fn reserve_deploy(
             .add_prepared_if_unchanged(prepared, &pool, limits)?
         {
             PreparedInsertResult::Inserted => return Ok(None),
+            PreparedInsertResult::Evicted => return Ok(Some(DeployError::Evicted)),
+            PreparedInsertResult::Expired => return Ok(Some(DeployError::Expired)),
             PreparedInsertResult::AlreadyPresent => {
                 return Ok(Some(DeployError::duplicate_deploy(deploy_id)));
             }

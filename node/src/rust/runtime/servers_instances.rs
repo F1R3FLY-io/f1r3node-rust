@@ -312,6 +312,8 @@ impl ServersInstances {
         // Start admin HTTP server
         let admin_http_addr =
             SocketAddr::from((ip_admin_http, node_conf.api_server.port_admin_http));
+        #[cfg(unix)]
+        let mempool_admin_socket = std::env::var_os(crate::rust::web::mempool_admin::SOCKET_ENV);
 
         let admin_http_server_handle = tokio::task::spawn_blocking(move || {
             let rt = tokio::runtime::Builder::new_current_thread()
@@ -321,6 +323,17 @@ impl ServersInstances {
 
             rt.block_on(async move {
                 let listener = bind_tcp_listener_with_retry(admin_http_addr, "Admin HTTP").await?;
+
+                #[cfg(unix)]
+                if let Some(path) = mempool_admin_socket {
+                    tokio::spawn(async move {
+                        if let Err(error) =
+                            crate::rust::web::mempool_admin::serve(path.into(), admin_web_api).await
+                        {
+                            tracing::error!(%error, "Mempool admin socket stopped");
+                        }
+                    });
+                }
 
                 axum::serve(listener, admin_http_router)
                     .await
