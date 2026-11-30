@@ -4260,7 +4260,7 @@ tasks:
     branch: fix/1111-chain-quarantine-length
     claimed_by: codex-session-chain-quarantine-length
     claimed_at: 2026-11-29
-    notes: "Nineteen focused tests, Clippy for Casper and node with all targets and warnings denied, and workspace formatting pass. CLAIM-CHAIN-QUARANTINE-LENGTH-001 remains pending formal verification and independent acceptance."
+    notes: "The follow-up adds TLA+ refutation, Rocq construction, source digests, and a decoder regression for parallel Rholang terms. Results are in docs/cbc-evidence/runs/chain-quarantine-1212/report.json. CLAIM-CHAIN-QUARANTINE-LENGTH-001 remains pending independent acceptance; the older Casper buffer claim is not discharged."
     acceptance:
       - "Startup reads the quarantine length from the approved chain state and adopts it over local configuration."
       - "The epoch API reports the adopted quarantine length for finalized and explicitly selected blocks."

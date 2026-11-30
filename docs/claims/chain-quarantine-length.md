@@ -13,9 +13,13 @@ artifacts:
   - casper/tests/helper/test_node.rs
   - node/src/rust/api/web_api.rs
   - node/tests/epoch_spec.rs
-refutation: pending
-construction: pending
+  - formal/rocq/chain_quarantine/theories/MainTheorem.v
+  - formal/tlaplus/chain_quarantine/ChainQuarantine.tla
+refutation: formal/tlaplus/chain_quarantine/MC_ChainQuarantine.cfg
+construction: ChainQuarantine.MainTheorem.response_is_chain_value
+construction_assumptions: 0
 binding: pending
+independent_acceptance: pending
 ```
 
 ## Scope
@@ -43,11 +47,14 @@ The runtime tests must read real genesis state and verify adoption over a differ
 Boundary tests must reject malformed query results and values outside the existing integer representation.
 
 This registration precedes implementation.
-Formal evidence and independent acceptance are pending.
+The [formal package](../../formal/rocq/chain_quarantine/README.md) records the model, theorem correspondence, and assumptions.
+Independent acceptance is pending.
 Passing Rust tests alone does not discharge this claim.
 
 ### Rust results
 
+The original implementation recorded the following checks at commit
+`2b603d680e963e0bb7694dc3ad55264178482af9`.
 The three HTTP regression tests failed before the production fix because the response used the local quarantine length.
 All three pass after the fix.
 
@@ -67,8 +74,26 @@ These are focused checks, not a full workspace test run or a live multi-node dep
 
 ### Formal status
 
-The strict CbC discharge check reports no current proof records for `casper/src/rust/casper.rs`.
+The added TLA+ model passed its clean configuration with 210 distinct states.
+All five negative controls exited with code 12 on their expected invariant.
+Rocq 9.1.1 compiled the construction model and its kernel checker accepted the module.
+All 14 theorem assumption sets were closed under the global context.
+The CI gates now register these models and checks.
+These results verify the models under the assumptions in the formal package.
+The Rust binding results and independent review remain separate obligations.
+
+### Review follow-up
+
+The [verification report](../cbc-evidence/runs/chain-quarantine-1212/report.json)
+and [source digests](../cbc-evidence/runs/chain-quarantine-1212/sources.sha256)
+identify the follow-up proof package and decoder correction.
+The decoder now rejects an integer combined with another Rholang process.
+Its new regression failed before that correction and passed afterward.
+The formal gate inventory includes the new Rocq sources and detects changes to them.
+
+The strict CbC discharge check still has unresolved claims for `casper/src/rust/casper.rs`.
 Its claim set retains `CLAIM-CASPER-BUFFER-001` and adds this claim.
 Both claims require current evidence before that check can pass.
-The Rust regression results above do not supply the missing refutation, construction, or independent acceptance records.
+This package supplies refutation, construction, and proposed Rust binding evidence for the quarantine claim.
+It does not provide independent maintainer acceptance or discharge the older buffer claim.
 The implementation and the mandatory proof requirement therefore remain separate review items.

@@ -1733,14 +1733,25 @@ impl RuntimeOps {
             .first()
             .and_then(|expr| expr.expr_instance.as_ref())
         {
-            Some(ExprInstance::GInt(length)) if par.exprs.len() == 1 => i32::try_from(*length)
-                .map_err(|_| {
+            Some(ExprInstance::GInt(length))
+                if par.exprs.len() == 1
+                    && par.sends.is_empty()
+                    && par.receives.is_empty()
+                    && par.news.is_empty()
+                    && par.matches.is_empty()
+                    && par.unforgeables.is_empty()
+                    && par.bundles.is_empty()
+                    && par.connectives.is_empty()
+                    && par.conditionals.is_empty() =>
+            {
+                i32::try_from(*length).map_err(|_| {
                     CasperError::RuntimeError(format!(
                         "quarantineLength out of range [i32::MIN, i32::MAX] in state {}: {}",
                         PrettyPrinter::build_string_bytes(start_hash),
                         length
                     ))
-                }),
+                })
+            }
             _ => Err(CasperError::RuntimeError(format!(
                 "getQuarantineLength returned a non-integer value in state {}",
                 PrettyPrinter::build_string_bytes(start_hash)
@@ -1978,6 +1989,48 @@ mod tests {
             vec![compound],
         ] {
             assert!(RuntimeOps::parse_quarantine_length(&pars, &hash).is_err());
+        }
+    }
+
+    #[test]
+    fn quarantine_length_rejects_integer_with_parallel_terms() {
+        let hash = StateHash::from(vec![0; 32]);
+        let integer = models::rust::utils::new_gint_par(23, Vec::new(), false);
+        for par in [
+            Par {
+                sends: vec![Default::default()],
+                ..integer.clone()
+            },
+            Par {
+                receives: vec![Default::default()],
+                ..integer.clone()
+            },
+            Par {
+                news: vec![Default::default()],
+                ..integer.clone()
+            },
+            Par {
+                matches: vec![Default::default()],
+                ..integer.clone()
+            },
+            Par {
+                unforgeables: vec![Default::default()],
+                ..integer.clone()
+            },
+            Par {
+                bundles: vec![Default::default()],
+                ..integer.clone()
+            },
+            Par {
+                connectives: vec![Default::default()],
+                ..integer.clone()
+            },
+            Par {
+                conditionals: vec![Default::default()],
+                ..integer
+            },
+        ] {
+            assert!(RuntimeOps::parse_quarantine_length(&[par], &hash).is_err());
         }
     }
 
