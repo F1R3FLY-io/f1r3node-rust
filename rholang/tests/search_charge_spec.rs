@@ -119,12 +119,12 @@ fn shapes() -> Vec<(&'static str, String)> {
         ),
         (
             "persistent join",
-            "new a, b in { for (@x <= a & @y <- b) { Nil } | a!(1) | b!(1) | b!(2) | b!(3) | a!(2) }"
+            "new a, b in { for (@x <= a & @y <= b) { Nil } | a!(1) | b!(1) | b!(2) | b!(3) | a!(2) }"
                 .to_string(),
         ),
         (
             "peek with persistent send",
-            "new c, d in { c!!(1) | d!(0) | for (@x <<- c & @y <- d) { Nil } | for (@z <- c) { Nil } }"
+            "new c, d in { c!!(1) | d!(0) | for (@x <<- c & @y <<- d) { Nil } | for (@z <- c) { Nil } }"
                 .to_string(),
         ),
         ("junk", junk),
