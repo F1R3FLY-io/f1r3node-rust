@@ -6,7 +6,7 @@ artifacts:
   - block-storage/src/rust/dag/carrier_index.rs
   - block-storage/src/rust/dag/block_dag_key_value_storage.rs
 status: discharged
-adapter: embedded
+adapter: manual
 mechanization: formal/tlaplus/carrier_index/CarrierIndex.tla
 task: issue #1151
 references:
@@ -45,7 +45,7 @@ references:
 
 | Property | Tier reached | Evidence |
 |---|---|---|
-| P1 | Construction and binding | Rocq checks unique dirty keys and the transaction and batch write counts. Counting-store tests check the standalone batch writers. |
+| P1 | Construction and binding | Rocq checks unique dirty keys for each table (`dag_insert_one_write_per_table`) and one commit or no change for each insert (`dag_insert_one_commit_or_no_change`). The model does not count `put` calls. One write for each table follows from `DagPersistence::publish_with`, which writes all staged rows in one transaction. Counting-store tests check the standalone batch writers. |
 | P2 | Construction and binding | Rocq proves pointwise row equality with the per-item writers for all insert histories. A Rust generator compares persisted insert histories with an independent per-item writer. |
 | P3 | Refutation, construction, and binding | TLC checks the signature-carrier projection. Rocq checks commit, abort, and publication order. The LMDB regression checks rollback, retry, and redelivery for publication and the three derived tables. |
 

@@ -8,7 +8,7 @@ Each step starts from committed rows and receives the terminal signature set for
 | --- | --- | --- |
 | `stage_step`, `staged`, `dirty_keys` | `CarrierIndex::block_rows` and `DeployLifecycleTables::pending_event_rows` | A pending row shadows the committed row for its key. Clean cache entries are observationally equivalent to rereads while the corresponding guard is held. |
 | `edit_signature`, `edit_seed`, `edit_lifecycle` | Carrier and lifecycle row updates | Preserve order and the first accepted payload for each duplicate key. The seed row includes the signature in its duplicate key. The lifecycle row uses the event kind and block hash. |
-| `prepare`, `atomic_publish` | `insert_internal_steps`, `DagPersistence::publish_with`, and `AtomicStoreGroup::transaction` | The insert holds the guards for row preparation through commit. The LMDB transaction supplies the atomic visibility and rollback contract. Both paths use the same typed key and value encoding. |
+| `prepare`, `atomic_publish` | `insert_internal_steps`, `DagPersistence::publish_with`, and `AtomicStoreGroup::transaction` | With persistence, the insert holds the lifecycle guard, and the carrier guard when the block has deploys, from row preparation through commit. The LMDB transaction supplies the atomic visibility and rollback contract. Both paths use the same typed key and value encoding. |
 | `separate_snapshot` | Insert without DAG persistence | The seed, signature, and lifecycle writes precede DAG membership. The model includes the intermediate states that can remain after a failed write. |
 
 | Claim | Exported theorems |

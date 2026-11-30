@@ -1425,8 +1425,8 @@ impl Drop for LockTiming {
 }
 
 struct TimedLock<G> {
-    timing: LockTiming,
     guard: G,
+    timing: LockTiming,
 }
 
 impl<G: std::ops::Deref> std::ops::Deref for TimedLock<G> {
@@ -1722,8 +1722,11 @@ impl BlockDagKeyValueStorage {
         ] {
             atomic_stores.push(kvm.store(name.to_string()).await?);
         }
+        debug_assert_eq!(atomic_stores.len(), CARRIERS);
         atomic_stores.push(carrier_index_kv_store);
+        debug_assert_eq!(atomic_stores.len(), SEED_CARRIERS);
         atomic_stores.push(carrier_index_seeds_kv_store);
+        debug_assert_eq!(atomic_stores.len(), LIFECYCLE_EVENTS);
         atomic_stores.push(lifecycle_events_kv_store);
         let membership_store = atomic_stores[4].clone();
         let persistence = Arc::new(DagPersistence::new(
@@ -2053,10 +2056,11 @@ impl BlockDagKeyValueStorage {
         let mut steps = InsertSteps::default();
         let result = self.insert_internal_steps(block, mode, &mut steps);
         let total = __insert_start.elapsed();
+        let waited = lock_guard.timing.waited;
+        drop(lock_guard);
         metrics::histogram!("dag.insert.time", "source" => "f1r3fly.casper.block-dag")
             .record(total.as_secs_f64());
         if total >= SLOW_INSERT {
-            let waited = lock_guard.timing.waited;
             tracing::warn!(
                 target: "f1r3fly.block-dag.lock",
                 block_number = block.body.state.block_number,
@@ -2352,27 +2356,28 @@ impl BlockDagKeyValueStorage {
             // ancestor scan never reads them, and the carrier index must
             // not ingest attacker-chosen keys.
             let mut staged_rows: Vec<(usize, Vec<u8>, Vec<u8>)> = Vec::new();
-            let carrier = self.carrier_index.write();
+            let deploys: Vec<_> = block
+                .body
+                .deploys
+                .iter()
+                .map(|pd| {
+                    (
+                        pd.deploy.sig.to_vec(),
+                        models::rust::deploy_seed::deploy_name_seed(&pd.deploy),
+                    )
+                })
+                .collect();
+            let mut carrier = None;
             let mut lifecycle_tables = None;
-            {
-                let deploys: Vec<_> = block
-                    .body
-                    .deploys
-                    .iter()
-                    .map(|pd| {
-                        (
-                            pd.deploy.sig.to_vec(),
-                            models::rust::deploy_seed::deploy_name_seed(&pd.deploy),
-                        )
-                    })
-                    .collect();
+            if !deploys.is_empty() {
+                let index = self.carrier_index.write();
                 let block_number = block.body.state.block_number;
                 let block_key = block.block_hash.to_vec();
                 if self.persistence.is_some() {
                     let encoded = timed_step(&mut steps.carrier, || {
-                        carrier
+                        index
                             .block_rows(block_number, &block_key, &deploys)
-                            .and_then(|rows| carrier.encode_rows(rows))
+                            .and_then(|rows| index.encode_rows(rows))
                     })?;
                     staged_rows.extend(
                         encoded
@@ -2388,9 +2393,10 @@ impl BlockDagKeyValueStorage {
                     );
                 } else {
                     timed_step(&mut steps.carrier, || {
-                        carrier.record_block(block_number, &block_key, &deploys)
+                        index.record_block(block_number, &block_key, &deploys)
                     })?;
                 }
+                carrier = Some(index);
             }
 
             // Lifecycle event ingest, in the same transaction as the persisted
@@ -2424,6 +2430,10 @@ impl BlockDagKeyValueStorage {
                 steps.events_put += timing.put;
                 steps.events += events_started.elapsed();
                 recorded?;
+            }
+            if self.persistence.is_none() {
+                drop(lifecycle_tables.take());
+                drop(carrier.take());
             }
 
             let block_metadata = BlockMetadata::from_block(block, equivocates, None, None);
