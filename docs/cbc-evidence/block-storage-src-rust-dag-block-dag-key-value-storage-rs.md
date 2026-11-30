@@ -15,34 +15,34 @@ The file changed after each acceptance. The records for 002, 003, and 005 theref
 {
   "artifact": {
     "path": "block-storage/src/rust/dag/block_dag_key_value_storage.rs",
-    "commit": "75886902ee5865a140422d8f0ccf8d6a67432ca6",
+    "commit": "53177da44a9000c466ce75380daf5ea531a385e3",
     "id": "block-storage-src-rust-dag-block-dag-key-value-storage-rs"
   },
   "claim": "docs/claims/dag-insert-batched-writes.md",
   "adapter": "manual",
   "status": "discharged",
-  "scope": "dag-insert-construction",
+  "scope": "dag-insert-lock-scope",
   "evidence": {
-    "kind": "kernel-and-production-binding",
-    "ref": "docs/cbc-evidence/runs/dag-insert-construction-20261128-01/report.json",
+    "kind": "production-binding",
+    "ref": "docs/cbc-evidence/runs/dag-insert-lock-scope-20261130-01/report.json",
     "counterexample": null,
-    "detail": "Closed Rocq proofs cover write counts, ordered row equivalence, and publication over unbounded insert histories. The Rust tests bind the per-item reference, committed rows, and LMDB rollback. The atomic-path TLC evidence still applies."
+    "detail": "The insert now takes the carrier guard only for blocks with deploys, and releases the guards before the timing warnings and, without persistence, before the in-memory publication. The Rocq model, TLA+ model, and test sources are unchanged, so the prior construction run still applies to them. The full block-storage release suite passed on the changed source, including the per-item history trace and the LMDB rollback regression."
   },
   "waiver": null,
-  "verified_at": "2026-11-28T20:23:16Z",
+  "verified_at": "2026-11-30T18:29:45Z",
   "claim_id": "CLAIM-DAG-INSERT-BATCH-001",
   "schema": "cbc-claim/v1",
-  "verification_id": "091504a9-e334-49d0-963a-acba6bf1f880",
+  "verification_id": "788e3744-d5f8-4052-823c-17f47af7e389",
   "inputs": {
     "artifact": "block-storage/src/rust/dag/block_dag_key_value_storage.rs",
-    "source_sha256": "0acd4bcf90630c87b5b6a3e09cc70cf0b6e9765c6b4cce37f7e321243babcf8b",
+    "source_sha256": "b663f16213fa8c5653c915b8adb21eac5b5b44755329b1145b3e40780a022b52",
     "claim": {
       "path": "docs/claims/dag-insert-batched-writes.md",
-      "sha256": "705a21403d0e6837d104c706eec77c61a4fc8583507a29a48b2f9a69341607c5"
+      "sha256": "37c31fcb06eb770f16decdbbea04f97b8bf81540281f25b8093a0cca83ab9e0d"
     }
   },
   "evidence_files": {
-    "docs/cbc-evidence/runs/dag-insert-construction-20261128-01/report.json": "279eb404ff72cce7e4a1f063d6a145f22cdeb360e64949994742f5f644463e86"
+    "docs/cbc-evidence/runs/dag-insert-lock-scope-20261130-01/report.json": "808a1194493193a0c628c5991082250050b961f317481532bed401838b33c75a"
   }
 }
 ```
