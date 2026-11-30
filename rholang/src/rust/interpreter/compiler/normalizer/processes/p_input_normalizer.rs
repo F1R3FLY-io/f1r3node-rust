@@ -41,6 +41,22 @@ pub fn normalize_p_input<'ast>(
         ));
     }
 
+    for receipt in receipts {
+        let Some(first_bind) = receipt.first() else {
+            continue;
+        };
+        let first_kind = std::mem::discriminant(first_bind);
+        if receipt
+            .iter()
+            .skip(1)
+            .any(|bind| std::mem::discriminant(bind) != first_kind)
+        {
+            return Err(InterpreterError::ParserError(
+                "A join must use one bind operator".to_string(),
+            ));
+        }
+    }
+
     // Multiple receipt groups (separated by `;`) are desugared into nested
     // for loops, matching Scala's PInputNormalizer behavior.
     //   for (@a <- ch1 where g1; @b <- ch2 where g2) { body }
