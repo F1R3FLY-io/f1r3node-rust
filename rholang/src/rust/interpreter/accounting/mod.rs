@@ -26,6 +26,15 @@ pub struct CostManager {
     max_log_entries: usize,
     comms: comm_ledger::CommLedger,
     storage: Arc<Mutex<Option<storage_rule::LeftInSpace>>>,
+    free_searches: Arc<std::sync::atomic::AtomicUsize>,
+}
+
+pub struct FreeSearches {
+    count: Arc<std::sync::atomic::AtomicUsize>,
+}
+
+impl Drop for FreeSearches {
+    fn drop(&mut self) { self.count.fetch_sub(1, std::sync::atomic::Ordering::SeqCst); }
 }
 
 fn gated_record() -> Option<rev_stack::seal::SealRecord> {
@@ -53,7 +62,20 @@ impl CostManager {
             max_log_entries,
             comms: comm_ledger::CommLedger::default(),
             storage: Arc::new(Mutex::new(None)),
+            free_searches: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
         }
+    }
+
+    pub fn free_searches(&self) -> FreeSearches {
+        self.free_searches
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        FreeSearches {
+            count: self.free_searches.clone(),
+        }
+    }
+
+    pub fn searches_are_free(&self) -> bool {
+        self.free_searches.load(std::sync::atomic::Ordering::SeqCst) > 0
     }
 
     pub fn charge(&self, amount: Cost) -> Result<(), InterpreterError> {
