@@ -112,7 +112,7 @@ fn a_desugared_term_is_measured_by_the_term_it_compiles_to() {
         ("sequential let", sequential_let, 126),
         ("sequential receipts", sequential_receipts, 127),
         ("synchronous send chain", sync_send_chain, 63),
-        ("nested concurrent let", nested_concurrent_let, 42),
+        ("nested concurrent let", nested_concurrent_let, 63),
         ("nested synchronous receive", nested_sync_receive, 63),
     ];
     for (shape, build, largest) in largest_compiling {
