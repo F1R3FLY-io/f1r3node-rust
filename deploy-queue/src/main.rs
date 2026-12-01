@@ -72,7 +72,7 @@ async fn run(args: Args) -> Result<(), Box<dyn std::error::Error + Send + Sync>>
     let engine = Engine::new(store, node_http.clone(), commands.clone())?;
     let handle = EngineHandle::new(commands.clone());
     let admin = match args.admin_socket.as_deref() {
-        Some(path) => Some(admin::bind(path).await?),
+        Some(path) => Some(shared::rust::admin_socket::bind(path).await?),
         None => None,
     };
     let admin_handle = handle.clone();
