@@ -13,6 +13,7 @@ use models::rust::casper::protocol::casper_message::{
     BlockMessage, Body, Bond, DeployData, F1r3flyState, Header, ProcessedDeploy,
 };
 use prost::bytes::Bytes;
+use shared::rust::shared::f1r3fly_event::DeployAdmission;
 use shared::rust::store::key_value_store::KvStoreError;
 
 use super::backend::ExecutionBackend;
@@ -745,27 +746,53 @@ impl<R: ExecutionRecord> V6Engine<R> {
         }
         let records = pack_records(earlier_records, &self.limits);
 
-        let envelopes: Vec<ProcessedDeploy> = if self.admits_envelopes(snapshot, &attestation)? {
-            let pool = self.deploy_storage.read_all()?;
-            let in_scope = |sig: &Bytes| snapshot.deploys_in_scope.contains(sig);
-            select_envelopes(pool, &SelectionContext {
-                next_block_number,
-                deploy_lifespan: conf.deploy_lifespan,
-                now_millis,
-                shard_id: &conf.shard_name,
-                min_phlo_price: effective_price(
-                    &**self.price_hook.read(),
-                    conf.min_phlo_price.clone(),
-                ),
-                in_scope: &in_scope,
-                limits: &self.limits,
-            })
-            .into_iter()
-            .map(ProcessedDeploy::empty)
-            .collect()
-        } else {
-            Vec::new()
-        };
+        let (envelopes, admission): (Vec<ProcessedDeploy>, Option<DeployAdmission>) =
+            if self.admits_envelopes(snapshot, &attestation)? {
+                let pool = self.deploy_storage.read_all()?;
+                let in_scope = |sig: &Bytes| snapshot.deploys_in_scope.contains(sig);
+                let selection = select_envelopes(pool, &SelectionContext {
+                    next_block_number,
+                    deploy_lifespan: conf.deploy_lifespan,
+                    now_millis,
+                    shard_id: &conf.shard_name,
+                    min_phlo_price: effective_price(
+                        &**self.price_hook.read(),
+                        conf.min_phlo_price.clone(),
+                    ),
+                    in_scope: &in_scope,
+                    limits: &self.limits,
+                });
+                let lfb_number = snapshot
+                    .dag
+                    .block_number(&snapshot.last_finalized_block)?
+                    .ok_or_else(|| {
+                        CasperError::RuntimeError(
+                            "the snapshot's last finalized block is not in its DAG".to_string(),
+                        )
+                    })?;
+                let admission = DeployAdmission {
+                    cap: if selection.limited {
+                        selection.envelopes.len()
+                    } else {
+                        self.limits.max_envelopes
+                    },
+                    cap_hit: selection.limited,
+                    byte_cap_hit: false,
+                    cap_source: "normal".to_string(),
+                    backpressure: false,
+                    finality_lag: snapshot.max_block_num - lfb_number,
+                };
+                (
+                    selection
+                        .envelopes
+                        .into_iter()
+                        .map(ProcessedDeploy::empty)
+                        .collect(),
+                    Some(admission),
+                )
+            } else {
+                (Vec::new(), None)
+            };
         let envelopes = screen_offers(
             &*self.inclusion,
             &self.deploy_storage,
@@ -844,7 +871,7 @@ impl<R: ExecutionRecord> V6Engine<R> {
             block,
             attestation.root.clone(),
             attestation.root,
-            None,
+            admission,
         ))
     }
 }

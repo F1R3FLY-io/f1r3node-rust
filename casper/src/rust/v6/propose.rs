@@ -15,7 +15,13 @@ pub struct SelectionContext<'a> {
     pub limits: &'a Limits,
 }
 
-pub fn select_envelopes<I>(pool: I, ctx: &SelectionContext) -> Vec<Signed<DeployData>>
+pub struct Selection {
+    pub envelopes: Vec<Signed<DeployData>>,
+    /// `max_envelopes` or `demand_cap` left an eligible envelope out.
+    pub limited: bool,
+}
+
+pub fn select_envelopes<I>(pool: I, ctx: &SelectionContext) -> Selection
 where I: IntoIterator<Item = Signed<DeployData>> {
     let earliest = ctx.next_block_number - ctx.deploy_lifespan;
     let mut candidates: Vec<Signed<DeployData>> = pool
@@ -29,6 +35,7 @@ where I: IntoIterator<Item = Signed<DeployData>> {
         .filter(|d| !(ctx.in_scope)(&d.sig))
         .collect();
     candidates.sort_by(|a, b| (a.data.time_stamp, &a.sig).cmp(&(b.data.time_stamp, &b.sig)));
+    let eligible = candidates.len();
     let mut demand: i64 = 0;
     let mut out = Vec::new();
     for deploy in candidates {
@@ -43,7 +50,11 @@ where I: IntoIterator<Item = Signed<DeployData>> {
             _ => continue,
         }
     }
-    out
+    let limited = out.len() < eligible;
+    Selection {
+        envelopes: out,
+        limited,
+    }
 }
 
 pub fn pack_records<R: ExecutionRecord>(records: Vec<R>, limits: &Limits) -> Vec<R> {
@@ -117,9 +128,41 @@ mod tests {
             &ctx(&limits, &none),
         );
         assert_eq!(
-            picked.iter().map(|d| d.data.time_stamp).collect::<Vec<_>>(),
+            picked
+                .envelopes
+                .iter()
+                .map(|d| d.data.time_stamp)
+                .collect::<Vec<_>>(),
             vec![1, 2]
         );
+        assert!(picked.limited);
+    }
+
+    #[test]
+    fn the_envelope_count_limit_is_reported() {
+        let limits = Limits {
+            max_envelopes: 2,
+            ..Limits::default()
+        };
+        let none = |_: &Bytes| false;
+        let picked = select_envelopes(
+            vec![deploy(1, 8, 10), deploy(2, 8, 10), deploy(3, 8, 10)],
+            &ctx(&limits, &none),
+        );
+        assert_eq!(picked.envelopes.len(), 2);
+        assert!(picked.limited);
+    }
+
+    #[test]
+    fn a_block_that_takes_every_eligible_envelope_is_not_limited() {
+        let limits = Limits::default();
+        let none = |_: &Bytes| false;
+        let picked = select_envelopes(
+            vec![deploy(1, 8, 10), deploy(2, 8, 10)],
+            &ctx(&limits, &none),
+        );
+        assert_eq!(picked.envelopes.len(), 2);
+        assert!(!picked.limited);
     }
 
     #[test]
@@ -135,7 +178,8 @@ mod tests {
             vec![old, future, scoped, fine.clone()],
             &ctx(&limits, &in_scope),
         );
-        assert_eq!(picked, vec![fine]);
+        assert_eq!(picked.envelopes, vec![fine]);
+        assert!(!picked.limited);
     }
 
     #[test]
