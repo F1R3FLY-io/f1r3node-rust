@@ -58,7 +58,7 @@ Before the merge, the maintainer back-merges and runs `ca-sync`.
 | Role | Revision | Configuration |
 | --- | --- | --- |
 | Accounting candidate | The `ca-canary` commit that contains PR #1118, pinned at the run | Fresh genesis, `protocol-version = 7` through a candidate-only overlay |
-| Regular-train baseline | `master` `395423897` | The stock suite configuration |
+| Regular-train baseline | The `master` head, pinned at the run | The stock suite configuration |
 | Integration suite | system-integration `54f89b68` | The same revision for both roles |
 
 The run records these values for each role:
@@ -72,6 +72,9 @@ A version string is not an identity.
 A build from a source archive reports a version string that does not name its commit.
 The binary digest is the identity.
 
+The run plan pins the candidate and the baseline at the same time, before the rate ramps.
+The pins do not change during a comparison.
+
 ## Run stages
 
 ```mermaid
@@ -79,7 +82,7 @@ flowchart TD
     P[Preflight: pins, config overlay, genesis inputs] --> G[Fresh genesis ceremony]
     G --> I[Identity capture on every node]
     I --> S[Setup smoke]
-    S --> R[Candidate ramp: choose the shared rate]
+    S --> R[Rate ramp on both roles: choose the shared rate]
     R --> F[Fixed-rate run: candidate]
     R --> B[Fixed-rate run: baseline]
     R --> N[Scaling ramp over n: both roles]
@@ -123,8 +126,18 @@ A failed smoke stays in the evidence as a non-passing candidate result.
 
 ### Ramp and fixed rate
 
-A short ramp on the candidate chooses the comparison rate.
-The shared rate is the highest step that both shards sustain without pressure.
+A rate ramp runs on each role.
+Each ramp uses the steps of the capacity harness: 1, 2, 3, 4, 6, and 8 deploys per second.
+Each step holds for 600 seconds.
+The run keeps the pressure signals of each step with the evidence.
+
+Pressure has the meaning of the capacity harness.
+At the end of the step, the LFB spread, the depth from the tip to the LFB, or the block-ingest backlog still grows.
+A step where the submitter falls behind its target rate is not valid.
+A role sustains a valid step that ends without pressure.
+The sustained rate of a role is its highest sustained step.
+The shared rate is the lower of the two sustained rates.
+
 Before the paired runs, the plan pins these values:
 
 - The rate, the workload mix, and its parameters.
@@ -134,16 +147,37 @@ Before the paired runs, the plan pins these values:
 
 Both roles use the same values within one provider pair.
 
+Each fixed-rate run has these phases:
+
+| Phase | Duration |
+| --- | --- |
+| Warmup | 10 minutes |
+| Measured window | 60 minutes |
+| Drain | 10 minutes, or until finality passes every window that the run signed |
+
+At the finalization p95 of 38 to 45 seconds that the regular soaks recorded, a 60-minute window has about 80 latency periods.
+
+### Hosts
+
+The two roles of a provider pair run on the same host, one after the other.
+No other run uses that host while a pair runs.
+The Docker pair and the subprocess pair can run on separate hosts at the same time.
+The verdicts do not compare the two providers, so a difference between the hosts does not change a verdict.
+
 ### Scaling ramp over n
 
 The rate ramp chooses one rate, so it cannot show how the time grows with n.
 A separate scaling ramp runs both roles at a sequence of n values.
-These rules are proposals until the maintainer confirms them:
+The ramp follows these rules:
 
 - The ramp has at least 4 values of n.
 - The largest value is at least 8 times the smallest value.
-- Each step runs long enough to collect samples on every required node.
+- Each step runs for 15 minutes and collects samples on every required node.
 - Both roles use the same n values, workload mix, seed, and topology within one provider pair.
+
+The run controls the deploy rate, not n.
+The value of n for each block is a measurement.
+The fit uses the n that the run records for each block, not the rate of the step.
 
 ## Workload
 
@@ -175,6 +209,7 @@ The run keeps the effective policy and limits with the evidence.
 
 The node has no timer for `linearizer.advance` now.
 The candidate needs one before the scaling ramp can give a result.
+The timer goes in the same `ca/` pull request as the A-LIN counter registration.
 
 A missing sample is unknown.
 It never becomes zero latency, zero work, or a passing value.
@@ -190,7 +225,11 @@ Restarts and counter resets stay visible.
 The counters increase only when their event occurs.
 A clean node can therefore omit both series.
 The preflight must show actual samples for each required series.
-If a clean node omits a series, the profile needs a supported way to expose an explicit zero before it can qualify.
+
+A separate node change on `ca-canary` registers both counters with the value 0 when the node starts.
+That change goes in its own `ca/` pull request from `ca-canary`.
+The profile does not infer a zero from a missing series.
+Until that change merges, a clean candidate cannot qualify.
 On the baseline, the A-LIN verdict is not applicable.
 
 ## Verdicts
@@ -213,11 +252,16 @@ A local subprocess run gives evidence for the subprocess provider only.
 
 The scaling verdict decides whether the candidate is better.
 For each role and each provider, the run fits the slope of log(time) against log(n) over the scaling ramp.
-These limits are proposals until the maintainer confirms them:
+The fit uses the measured n of each block, as the scaling ramp section describes.
+The candidate is better when all these conditions are true:
 
 - The candidate slope is at most 1.2.
 - The baseline slope is at least 1.8 under the same workload.
 - The candidate is also `qualified`: no A-LIN event and no liveness failure.
+
+A fixed cost for each block can make a quadratic curve look flatter at small n.
+At the smallest n of the ramp, the median baseline merge time must be at least 5 times its median for blocks with no deploys.
+If it is not, the ramp starts at a larger n.
 
 A step without samples makes the scaling verdict `incomplete`.
 
@@ -230,6 +274,11 @@ It adds these files:
 - A run adapter that supplies the candidate configuration overlay and the binary paths to the pinned suite.
 - Tests for the identity, coverage, and verdict rules.
 - A new profile claim under `docs/claims/`.
+
+A separate `ca/` pull request from `ca-canary` changes the node:
+
+- It registers `v6.linearizer.alin-holds` and `finalizer.commit.alin-violations` with the value 0 at node start.
+- It adds the `linearizer.advance` timer.
 
 The new claim is under the existing harness contract.
 The [harness claim](../claims/casper-soak-harness.md) supplies the identity, evidence completeness, and verdict rules.
@@ -260,15 +309,19 @@ They do not qualify any build.
 The candidate result is reported on [PR #1118](https://github.com/F1R3FLY-io/f1r3node-rust/pull/1118#issuecomment-7230998214).
 The paired comparison waits for a candidate that passes the setup smoke.
 
-## Open decisions for ratification
-
-1. Confirm the baseline, `master` `395423897`, or re-pin it at the run.
-2. Confirm the shared-rate rule: the highest step that both shards sustain without pressure.
-3. Select the supported way to expose explicit zero A-LIN samples on a clean node.
-4. Select the run duration and the phase durations for the paired runs.
-5. Select whether the Docker pair runs on the same host as the subprocess pair.
-6. Create the story and epic entries in the task tracker for this profile.
-7. Confirm the scaling ramp rules and the slope limits of the scaling verdict.
+## Decisions
 
 Decided on 2026-11-29: the meaning of "better" (O(n) against O(n²)) and the value of n (deploys in the merge scope of each block).
 [Issue #1213](https://github.com/F1R3FLY-io/f1r3node-rust/issues/1213) records these decisions.
+
+The maintainer selected these answers to the open decisions on 2026-12-01:
+
+1. **Baseline.** The run pins the `master` head at the run, at the same time as the candidate.
+2. **Shared rate.** Both roles run a rate ramp, and the shared rate is the lower sustained rate.
+3. **Zero A-LIN samples.** A separate `ca/` pull request from `ca-canary` registers both counters with the value 0 at node start.
+4. **Durations.** A 10-minute warmup, a 60-minute measured window, and a 10-minute drain for each fixed-rate run. Scaling steps of 15 minutes.
+5. **Hosts.** The Docker pair and the subprocess pair can run on separate hosts at the same time. The roles of one pair share one host and run one after the other.
+6. **Tracker.** EPIC-032 and US-016 in the task tracker.
+7. **Scaling verdict.** At least 4 values of n and a span of at least 8 times. A candidate slope of at most 1.2 and a baseline slope of at least 1.8. The fit uses the measured n of each block. The smallest n must give a baseline merge time of at least 5 times its value for blocks with no deploys.
+
+The ratification proof is the approving review comment on [PR #1201](https://github.com/F1R3FLY-io/f1r3node-rust/pull/1201).
