@@ -36,25 +36,47 @@ pub struct GuardSize {
 }
 
 impl SearchWork {
-    /// `count` data, `size` in all, each tried against a pattern of
-    /// `pattern_size` and the receive's `guard`, by `receives` receives.
-    pub(crate) fn of(
-        count: usize,
-        size: usize,
-        pattern_size: usize,
-        guard: Option<GuardSize>,
-        receives: usize,
-    ) -> Self {
+    /// Per-channel pattern-matching work: `count` data totalling `size`
+    /// bytes, each probed against a pattern of `pattern_size`, by
+    /// `receives` receives. No guard component — guard enumeration is
+    /// priced once per receive via [`SearchWork::of_guard`], since it
+    /// scales with the product of per-channel data counts, not their
+    /// sum.
+    pub(crate) fn of(count: usize, size: usize, pattern_size: usize, receives: usize) -> Self {
         let (count, size, receives) = (count as u64, size as u64, receives as u64);
-        let mut per_receive = size.saturating_add(count.saturating_mul(pattern_size as u64));
-        if let Some(guard) = guard {
-            per_receive = per_receive
-                .saturating_add(count.saturating_mul(guard.size as u64))
-                .saturating_add(size.saturating_mul(guard.references as u64 + 1));
-        }
+        let per_receive = size.saturating_add(count.saturating_mul(pattern_size as u64));
         SearchWork {
             candidates: receives.saturating_mul(count),
             bytes: receives.saturating_mul(per_receive),
+        }
+    }
+
+    /// Per-receive guard enumeration work for one receive that has a
+    /// `where` clause. The DFS worst case evaluates the guard once per
+    /// combination of per-channel data, where `combinations` is the
+    /// product of the receive's channels' data counts and `total_size`
+    /// is the sum of those channels' data bytes.
+    ///
+    /// Charged once per receive searched (so `receives` multiplies the
+    /// per-receive cost), mirroring how produce iterates waiting
+    /// continuations on its channel's join groups.
+    pub(crate) fn of_guard(
+        combinations: usize,
+        total_size: usize,
+        guard: GuardSize,
+        receives: usize,
+    ) -> Self {
+        let (combinations, total_size, receives) =
+            (combinations as u64, total_size as u64, receives as u64);
+        // Each guard evaluation walks the guard once and walks each of
+        // its variable references once over the combined bound data.
+        // An extra +1 on the reference count accounts for the initial
+        // bind pass.
+        let per_eval = (guard.size as u64)
+            .saturating_add(total_size.saturating_mul(guard.references as u64 + 1));
+        SearchWork {
+            candidates: receives.saturating_mul(combinations),
+            bytes: receives.saturating_mul(combinations.saturating_mul(per_eval)),
         }
     }
 }
@@ -348,8 +370,13 @@ where
                 .collect();
             for (receive, count) in receives {
                 let sizes = self.sizes_of(&receive);
-                for ((data, size), pattern_size) in totals.iter().zip(sizes.patterns) {
-                    work += SearchWork::of(*data, *size, pattern_size, sizes.guard, count);
+                for ((data, size), pattern_size) in totals.iter().zip(&sizes.patterns) {
+                    work += SearchWork::of(*data, *size, *pattern_size, count);
+                }
+                if let Some(guard) = sizes.guard {
+                    let combinations: usize = totals.iter().map(|(c, _)| *c).product();
+                    let total_size: usize = totals.iter().map(|(_, s)| *s).sum();
+                    work += SearchWork::of_guard(combinations, total_size, guard, count);
                 }
             }
             charges.push(work);
@@ -365,9 +392,16 @@ where
         let group = self.group_of(&consume.hash)?;
         let mut work = SearchWork::default();
         let sizes = self.sizes_of(&consume.hash);
-        for (channel_hash, pattern_size) in group.iter().zip(sizes.patterns) {
+        let mut totals: Vec<(usize, usize)> = Vec::with_capacity(group.len());
+        for (channel_hash, pattern_size) in group.iter().zip(&sizes.patterns) {
             let (count, size) = self.totals(channel_hash)?;
-            work += SearchWork::of(count, size, pattern_size, sizes.guard, 1);
+            work += SearchWork::of(count, size, *pattern_size, 1);
+            totals.push((count, size));
+        }
+        if let Some(guard) = sizes.guard {
+            let combinations: usize = totals.iter().map(|(c, _)| *c).product();
+            let total_size: usize = totals.iter().map(|(_, s)| *s).sum();
+            work += SearchWork::of_guard(combinations, total_size, guard, 1);
         }
         *self
             .receives_on(&group)?
