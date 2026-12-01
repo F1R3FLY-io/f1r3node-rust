@@ -66,6 +66,9 @@ closure="$(bash scripts/ci/soak-cleanup-lock-closure.sh --digest)" || reject 'Th
 rows="$(mktemp)"
 trap 'rm -f "$rows"' EXIT
 checked="|"
+mapfile -t artifacts < <(jq -r '.artifacts|keys[]' "$manifest")
+statuses="$(bash "$cbc" status --batch --json "${artifacts[@]}")"
+[ "$(jq -c 'map(.path)' <<<"$statuses")" = "$(jq -c '[.artifacts|keys[]]' "$manifest")" ] || reject 'The cleanup status batch differs from the manifest.'
 while IFS= read -r path; do
     local_file "$path"
     policy="$(git check-attr cbc cbc-acceptance cbc-acceptance-set -- "$path")"
@@ -74,7 +77,7 @@ while IFS= read -r path; do
     printf '%s\n' "$policy" | grep -qxF "$path: cbc-acceptance-set: $inventory" || reject "Cleanup acceptance does not use the set inventory: $path"
     ledger="$(bash "$cbc" attributes evidence-path "$path")"
     local_file "$ledger"
-    status="$(bash "$cbc" status "$path" --json)"
+    status="$(jq -c --arg path "$path" '.[]|select(.path==$path)' <<<"$statuses")"
     expected="$(jq -c --arg path "$path" '.artifacts[$path]|sort' "$manifest")"
     actual="$(jq -c '.claim_ids|sort' "${ledger%.md}.claims.json")"
     [ "$expected" = "$actual" ] || reject "The declared cleanup claims differ: $path"
