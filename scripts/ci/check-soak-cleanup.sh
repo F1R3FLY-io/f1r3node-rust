@@ -71,7 +71,7 @@ while IFS= read -r path; do
     policy="$(git check-attr cbc cbc-acceptance cbc-acceptance-set -- "$path")"
     printf '%s\n' "$policy" | grep -q ': cbc: mandatory$' || reject "Cleanup verification is not mandatory: $path"
     printf '%s\n' "$policy" | grep -q ': cbc-acceptance: required$' || reject "Cleanup acceptance is not required: $path"
-    printf '%s\n' "$policy" | grep -qF ": cbc-acceptance-set: $inventory" || reject "Cleanup acceptance does not use the set inventory: $path"
+    printf '%s\n' "$policy" | grep -qxF "$path: cbc-acceptance-set: $inventory" || reject "Cleanup acceptance does not use the set inventory: $path"
     ledger="$(bash "$cbc" attributes evidence-path "$path")"
     local_file "$ledger"
     status="$(bash "$cbc" status "$path" --json)"

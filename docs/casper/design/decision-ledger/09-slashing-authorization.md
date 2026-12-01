@@ -38,12 +38,14 @@ The neglect policy and inactive economic neglect slashing stand. [Consensus Prot
 **Status.** Ratified 2026-12-01 by jeffrey-l-turner. Proof: [approving review comment](https://github.com/F1R3FLY-io/f1r3node-rust/pull/1227#pullrequestreview-6132797956).
 
 - Amendment 1 (2026-12-01, after review): the rule for `InvalidTransaction` applies only to a forged block that passes the block-summary checks. Ratified 2026-12-01 by jeffrey-l-turner. Proof: [approving review comment](https://github.com/F1R3FLY-io/f1r3node-rust/pull/1227#pullrequestreview-6133844812).
-- Amendment 2 (2026-12-01, after review): `InvalidTransaction` applies only when validation reaches a state-hash mismatch. Pending ratification.
+- Amendment 2 (2026-12-01, after review): a fixture with copied or invented state hashes must expect `InvalidTransaction` only when validation reaches the state-hash comparison. Other checks can give their own verdict first. Pending ratification.
 
 **Context.** On `dev` (`d7b4feb0f`), `validation_dispatcher.rs` validates a received block in this order:
 
 1. The block summary (`Validate::block_summary`).
-2. The checkpoint (`validate_block_checkpoint`). The node computes the pre-state from the parents and compares it with the block's pre-state hash. If the two are different, the node does not replay the deploys and rejects the block as `InvalidTransaction`. Next, the node compares the rejected deploys of the merge with the block's rejected deploys. A difference gives `InvalidRejectedDeploy`, before any replay. A replay that does not give the block's post-state gives `InvalidTransaction`.
+2. The checkpoint (`validate_block_checkpoint`). The node computes the pre-state from the parents and compares it with the block's pre-state hash. If the two are different, the node does not replay the deploys and rejects the block as `InvalidTransaction`. Next, the node compares the rejected deploys of the merge with the block's rejected deploys. A difference gives `InvalidRejectedDeploy`, before any replay.
+
+   A replay that fails, or that does not give the block's post-state, gives `InvalidTransaction`. A replay can fail for reasons other than state hashes, for example a cost mismatch.
 3. The bonds cache (`Validate::bonds_cache_from_floor`). A mismatch gives `InvalidBondsCache`.
 
 The bonds check runs only when the checkpoint passes.
@@ -58,7 +60,7 @@ The block hash was correct. In the local runs against `dev` `d7b4feb0f`, 409 of 
 
 - The node validation order (block summary, checkpoint, bonds cache) does not change. This decision does not require a node change.
 - Some conformance tests expect a verdict from a check after the checkpoint, for example `InvalidBondsCache`. Such a test must forge its block from a real block with correct state hashes. The test changes only the field under test, then calculates the block hash again and signs the block again.
-- A forged block can have copied or invented state hashes. A test of such a block tests the checkpoint, not the intended check. Such a test must expect `InvalidTransaction` when validation reaches a state-hash mismatch: a pre-state mismatch, or a post-state mismatch after replay. Otherwise it must be removed.
+- A forged block can have copied or invented state hashes. A test of such a block tests the checkpoint, not the intended check. Such a test must expect `InvalidTransaction` when validation reaches the state-hash comparison: the pre-state comparison, or the post-state comparison after replay. Otherwise it must be removed. This rule covers fixtures that test a state-hash mismatch. It does not describe every cause of `InvalidTransaction`.
 - A forged block that fails an earlier check gets the verdict of that check. For example, a wrong sequence number fails in the block-summary checks, and a different set of rejected deploys gives `InvalidRejectedDeploy` in the checkpoint.
 - The method in system-integration: the offending validator proposes a real block while all its peers are paused. The test gets the block over P2P, changes only the bonds field, and signs the block again. The offending validator stays paused, so no node receives the real block. A node that received both blocks would see an equivocation at that sequence number. The other honest nodes judge the forged block.
 - Scope: protocol 1, which system-integration sets in its node configuration (system-integration commit `fc433ccd`). On protocol 7, offences become v6 evidence. Protocol 7 variants are a separate follow-up.
