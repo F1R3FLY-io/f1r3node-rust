@@ -477,6 +477,7 @@ pub const COMMIT_LFB_REFUSALS_METRIC: &str = "finalizer.commit.refusals";
 pub const COMMIT_LFB_ALIN_VIOLATIONS_METRIC: &str = "finalizer.commit.alin-violations";
 pub const V6_VOID_BLOCKS_METRIC: &str = "v6.void-blocks";
 pub const V6_LINEARIZER_ALIN_HOLDS_METRIC: &str = "v6.linearizer.alin-holds";
+pub const V6_LINEARIZER_ADVANCE_TIME_METRIC: &str = "v6.linearizer.advance.time";
 pub const FINALIZATION_EVENTS_REPLAYED_METRIC: &str = "finalizer.events.replayed";
 // Counter: cycles that ended with a trigger pending, so another cycle follows.
 pub const FINALIZER_RUN_RERUNS_METRIC: &str = "finalizer.run.reruns";
@@ -542,3 +543,12 @@ pub const DEPLOY_LIFECYCLE_RELEASE_FAILURES_METRIC: &str = "deploy-lifecycle.rel
 pub const DEPLOY_LIFECYCLE_SETTLE_ROW_FAILURES_METRIC: &str =
     "deploy-lifecycle.settle.row-failures";
 pub const DEPLOY_ADMISSION_REFUSED_METRIC: &str = "deploy-admission.refused";
+
+pub fn register_zero_series() {
+    for name in [
+        V6_LINEARIZER_ALIN_HOLDS_METRIC,
+        COMMIT_LFB_ALIN_VIOLATIONS_METRIC,
+    ] {
+        metrics::counter!(name, "source" => CASPER_METRICS_SOURCE).increment(0);
+    }
+}

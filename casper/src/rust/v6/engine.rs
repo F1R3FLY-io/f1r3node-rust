@@ -575,9 +575,10 @@ impl<R: ExecutionRecord> V6Engine<R> {
         Ok(None)
     }
 
-    pub async fn tick(&self) -> Result<bool, CasperError> {
+    pub fn linearize(&self) -> Result<bool, CasperError> {
         let dag = self.dag_storage.get_representation()?;
         let lfb = self.dag_storage.order_floor()?;
+        let started = std::time::Instant::now();
         let advance = {
             let core = self.core.lock();
             let emitted = |block: &BlockHash| core.is_emitted(block);
@@ -587,8 +588,11 @@ impl<R: ExecutionRecord> V6Engine<R> {
         let mut progressed = false;
         match advance {
             Advance::Emitted(blocks) => {
+                let mut n = 0usize;
+                let mut emitted = Vec::with_capacity(blocks.len());
                 for hash in blocks {
                     let block = self.load(&hash)?;
+                    n += block.body.deploys.len();
                     let records = block
                         .body
                         .v6
@@ -596,7 +600,7 @@ impl<R: ExecutionRecord> V6Engine<R> {
                         .and_then(|b| b.decode_records::<R>().ok())
                         .unwrap_or_default();
                     self.core.lock().emit(EmittedBlock {
-                        hash,
+                        hash: hash.clone(),
                         sender: block.sender.clone(),
                         block_number: block.body.state.block_number,
                         unreadable: block
@@ -614,7 +618,23 @@ impl<R: ExecutionRecord> V6Engine<R> {
                             .collect(),
                         records,
                     });
+                    emitted.push(hash);
                     progressed = true;
+                }
+                if !emitted.is_empty() {
+                    let elapsed = started.elapsed().as_secs_f64();
+                    metrics::histogram!(
+                        crate::rust::metrics_constants::V6_LINEARIZER_ADVANCE_TIME_METRIC,
+                        "source" => crate::rust::metrics_constants::CASPER_METRICS_SOURCE
+                    )
+                    .record(elapsed);
+                    tracing::info!(
+                        target: "f1r3fly.v6",
+                        n,
+                        elapsed_seconds = elapsed,
+                        blocks = %emitted.iter().map(hex::encode).collect::<Vec<_>>().join(","),
+                        "linearized blocks"
+                    );
                 }
             }
             Advance::Hold { previous, proposed } => {
@@ -639,6 +659,11 @@ impl<R: ExecutionRecord> V6Engine<R> {
         if !holding {
             *self.held.lock() = None;
         }
+        Ok(progressed)
+    }
+
+    pub async fn tick(&self) -> Result<bool, CasperError> {
+        let mut progressed = self.linearize()?;
         let (action, fixed_before) = {
             let mut core = self.core.lock();
             let before = core.canonical_len();

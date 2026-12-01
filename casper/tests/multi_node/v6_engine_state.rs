@@ -384,3 +384,159 @@ async fn a_restart_after_an_order_commit_keeps_both_floors_and_the_same_state_fl
         assert!(!touched.contains(hash), "a resumed block was run again");
     }
 }
+
+#[derive(Clone, Default)]
+struct Captured(Arc<parking_lot::Mutex<Vec<u8>>>);
+
+impl std::io::Write for Captured {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> { Ok(()) }
+}
+
+fn field<'a>(line: &'a str, name: &str) -> &'a str {
+    let start = line
+        .find(&format!(" {name}="))
+        .unwrap_or_else(|| panic!("no {name} in {line}"))
+        + name.len()
+        + 2;
+    line[start..].split(' ').next().unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn one_emitting_step_records_one_linearization_sample_with_the_deploys_it_emitted() {
+    let genesis = genesis().await;
+    let shard_id = genesis.genesis_block.shard_id.clone();
+    let mut nodes = TestNode::create_v6_network(genesis, 3).await.unwrap();
+    for round in 0..240 {
+        if engine(&nodes[0]).canonical_len() >= 4 {
+            break;
+        }
+        let deploys: Vec<_> = (0..round % 3)
+            .map(|i| {
+                offer(
+                    &shard_id,
+                    r#"@"pressure"!(1)"#,
+                    now() + (round * 10 + i) as i64,
+                )
+            })
+            .collect();
+        propose_and_broadcast(&mut nodes, round % 3, &deploys).await;
+        settle(&nodes, Duration::from_millis(500)).await;
+    }
+    assert!(engine(&nodes[0]).canonical_len() >= 4);
+
+    let node = &nodes[0];
+    let runtime_manager = Arc::new(node.runtime_manager.clone());
+    let fresh = V6Engine::with_parts(
+        &node.genesis,
+        V6Parts {
+            backend: Arc::new(BlockExecutor::new(runtime_manager.clone(), 2)),
+            validators: Arc::new(AttestedRootValidators::new(runtime_manager.clone())),
+            evidence: Arc::new(MemoryEvidenceSink::new()),
+            inclusion: Arc::new(GateScreen::new(runtime_manager)),
+            store: None,
+            limits: Limits::default(),
+            params: Default::default(),
+            lag_threshold: casper::rust::v6::lag::DEFAULT_LAG_THRESHOLD,
+            conservation: None,
+        },
+        node.block_store.clone(),
+        node.block_dag_storage.clone(),
+        node.deploy_storage.clone(),
+    );
+
+    let recorder = metrics_util::debugging::DebuggingRecorder::new();
+    let snapshotter = recorder.snapshotter();
+    let samples = || -> Vec<f64> {
+        snapshotter
+            .snapshot()
+            .into_vec()
+            .into_iter()
+            .filter(|(key, ..)| {
+                key.key().name()
+                    == casper::rust::metrics_constants::V6_LINEARIZER_ADVANCE_TIME_METRIC
+            })
+            .flat_map(|(.., value)| match value {
+                metrics_util::debugging::DebugValue::Histogram(values) => values
+                    .into_iter()
+                    .map(|v| v.into_inner())
+                    .collect::<Vec<_>>(),
+                other => panic!("not a histogram: {other:?}"),
+            })
+            .collect()
+    };
+    let logs = Captured::default();
+    let subscriber = tracing_subscriber::fmt()
+        .with_ansi(false)
+        .with_writer({
+            let logs = logs.clone();
+            move || logs.clone()
+        })
+        .finish();
+    let dispatch = tracing::Dispatch::new(subscriber);
+    let step = |engine: &V6Engine<BlockRecord>| {
+        tracing::dispatcher::with_default(&dispatch, || {
+            metrics::with_local_recorder(&recorder, || engine.linearize().unwrap())
+        })
+    };
+
+    step(&fresh);
+    let lines: Vec<String> = String::from_utf8(logs.0.lock().clone())
+        .unwrap()
+        .lines()
+        .filter(|line| line.contains("linearized blocks"))
+        .map(str::to_string)
+        .collect();
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    let recorded = samples();
+    assert_eq!(recorded.len(), 1);
+    let line = &lines[0];
+    assert_eq!(
+        field(line, "elapsed_seconds").parse::<f64>().unwrap(),
+        recorded[0]
+    );
+    let emitted: Vec<BlockHash> = field(line, "blocks")
+        .split(',')
+        .map(|hex| hex::decode(hex).unwrap().into())
+        .collect();
+    assert!(emitted.len() >= 2, "{line}");
+    let deploys: usize = emitted
+        .iter()
+        .map(|hash| {
+            node.block_store
+                .get(hash)
+                .unwrap()
+                .unwrap()
+                .body
+                .deploys
+                .len()
+        })
+        .sum();
+    assert!(deploys > 0, "{line}");
+    assert_eq!(field(line, "n").parse::<usize>().unwrap(), deploys);
+
+    let logged = || {
+        String::from_utf8(logs.0.lock().clone())
+            .unwrap()
+            .matches("linearized blocks")
+            .count()
+    };
+    let mut idle = false;
+    for _ in 0..50 {
+        let (samples_before, logged_before) = (samples().len(), logged());
+        step(&fresh);
+        let (added_samples, added_lines) =
+            (samples().len() - samples_before, logged() - logged_before);
+        assert_eq!(added_samples, added_lines);
+        assert!(added_samples <= 1);
+        if added_samples == 0 {
+            idle = true;
+            break;
+        }
+    }
+    assert!(idle, "every step emitted blocks");
+}
