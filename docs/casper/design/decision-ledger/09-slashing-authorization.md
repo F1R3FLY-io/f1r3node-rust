@@ -38,7 +38,7 @@ The neglect policy and inactive economic neglect slashing stand. [Consensus Prot
 **Status.** Ratified 2026-12-01 by jeffrey-l-turner. Proof: [approving review comment](https://github.com/F1R3FLY-io/f1r3node-rust/pull/1227#pullrequestreview-6132797956).
 
 - Amendment 1 (2026-12-01, after review): the rule for `InvalidTransaction` applies only to a forged block that passes the block-summary checks. Ratified 2026-12-01 by jeffrey-l-turner. Proof: [approving review comment](https://github.com/F1R3FLY-io/f1r3node-rust/pull/1227#pullrequestreview-6133844812).
-- Amendment 2 (2026-12-01, after review): a fixture with copied or invented state hashes must expect `InvalidTransaction` only when validation reaches the state-hash comparison. Other checks can give their own verdict first. Pending ratification.
+- Amendment 2 (2026-12-01, after review): a fixture with copied or invented state hashes must expect `InvalidTransaction` only when validation reaches the state-hash comparison. Other checks can give their own verdict first. Ratified 2026-12-01 by jeffrey-l-turner. Proof: [approving review comment](https://github.com/F1R3FLY-io/f1r3node-rust/pull/1227#pullrequestreview-6137288145).
 
 **Context.** On `dev` (`d7b4feb0f`), `validation_dispatcher.rs` validates a received block in this order:
 
