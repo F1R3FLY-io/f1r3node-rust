@@ -108,6 +108,14 @@ cp "$READER" "$TMP/ci-control/.github/scripts/"
 cp "$TMP/control.env" "$TMP/ci-control/.github/oci-validation.env"
 (cd "$TMP" && GITHUB_OUTPUT="$TMP/soak-launcher-output" bash -euo pipefail "$TMP/soak_launcher.sh")
 grep -Fxq "ref=$control" "$TMP/soak-launcher-output"
+cp "$TMP/tag.env" "$TMP/ci-control/.github/oci-validation.env"
+: >"$TMP/soak-launcher-output"
+if (cd "$TMP" && GITHUB_OUTPUT="$TMP/soak-launcher-output" bash -euo pipefail "$TMP/soak_launcher.sh") >/dev/null 2>&1; then
+	printf 'FAIL: the soak launcher accepted a tag pin\n' >&2
+	exit 1
+fi
+[ ! -s "$TMP/soak-launcher-output" ]
+cp "$TMP/control.env" "$TMP/ci-control/.github/oci-validation.env"
 cp "$TMP/data.env" "$TMP/work/.github/oci-validation.env"
 (cd "$TMP/work" && GITHUB_OUTPUT="$TMP/soak-output" bash -euo pipefail "$TMP/soak.sh" >"$TMP/soak-log")
 grep -Fq "this workflow file's own pin is $control" "$TMP/soak-log"

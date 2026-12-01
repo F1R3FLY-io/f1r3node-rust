@@ -1480,6 +1480,10 @@ jobs:
         shell: bash -euo pipefail {0}
         run: |
           pin="$(bash ci-control/.github/scripts/read-system-integration-pin.sh ci-control/.github/oci-validation.env)"
+          if [[ ! "$pin" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::The trusted launcher pin must be a full commit SHA; got '$pin'"
+            exit 1
+          fi
           echo "ref=$pin" >> "$GITHUB_OUTPUT"
 
       - name: Clone trusted runner launcher
