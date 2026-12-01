@@ -5069,9 +5069,9 @@ branch: ca/feature-protocol-7-replay-pressure-soak
 pr_base_branch: ca-canary
 pull_request: 1201
 design: docs/designs/replay-pressure-soak.md
+ratified: "2026-12-01, https://github.com/F1R3FLY-io/f1r3node-rust/pull/1201#pullrequestreview-6133298759"
 blocked_by:
   - "PR #1118 merges into ca-canary, then the back-merge and ca-sync."
-  - "The maintainer ratifies the design with an approving review comment on PR #1201."
 tasks:
   - id: TASK-032-1
     title: "Register the A-LIN counters at zero and add the linearizer.advance timer"

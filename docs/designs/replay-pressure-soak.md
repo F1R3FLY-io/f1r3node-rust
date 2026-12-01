@@ -1,6 +1,6 @@
 ---
-status: draft
-ratification: pending
+status: ratified
+ratification: https://github.com/F1R3FLY-io/f1r3node-rust/pull/1201#pullrequestreview-6133298759
 cross_references:
   - purpose: evidence
     repository: https://github.com/F1R3FLY-io/system-integration
@@ -48,7 +48,7 @@ See [soak gates](../ci.md#soak-gates).
 
 ## Status
 
-This design is a draft until the maintainers ratify it.
+The maintainer ratified this design on 2026-12-01 ([review comment](https://github.com/F1R3FLY-io/f1r3node-rust/pull/1201#pullrequestreview-6133298759)).
 The branch `ca/feature-protocol-7-replay-pressure-soak` targets `ca-canary`.
 It merges after [PR #1118](https://github.com/F1R3FLY-io/f1r3node-rust/pull/1118).
 Before the merge, the maintainer back-merges and runs `ca-sync`.
@@ -324,4 +324,4 @@ The maintainer selected these answers to the open decisions on 2026-12-01:
 6. **Tracker.** EPIC-032 and US-016 in the task tracker.
 7. **Scaling verdict.** At least 4 values of n and a span of at least 8 times. A candidate slope of at most 1.2 and a baseline slope of at least 1.8. The fit uses the measured n of each block. The smallest n must give a baseline merge time of at least 5 times its value for blocks with no deploys.
 
-The ratification proof is the approving review comment on [PR #1201](https://github.com/F1R3FLY-io/f1r3node-rust/pull/1201).
+Ratified 2026-12-01 by jeffrey-l-turner. Proof: [approving review comment](https://github.com/F1R3FLY-io/f1r3node-rust/pull/1201#pullrequestreview-6133298759).
