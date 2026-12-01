@@ -125,16 +125,6 @@ impl ServersInstances {
         startup_events: shared::rust::shared::f1r3fly_events::StartupBuffer,
         kademlia_store: Arc<KademliaStore<T>>,
     ) -> eyre::Result<Self> {
-        #[cfg(unix)]
-        let mempool_admin_socket = match node_conf.api_server.mempool_admin_socket.as_deref() {
-            Some(path) => Some(crate::rust::web::mempool_admin::bind(path).await?),
-            None => None,
-        };
-        #[cfg(not(unix))]
-        if node_conf.api_server.mempool_admin_socket.is_some() {
-            eyre::bail!("The mempool admin socket requires Unix");
-        }
-
         let deploy_limiter =
             crate::rust::api::DeployRequestLimiter::new(node_conf.api_server.deploy_max_inflight)?;
         let deploy_service = api_servers
@@ -331,17 +321,6 @@ impl ServersInstances {
 
             rt.block_on(async move {
                 let listener = bind_tcp_listener_with_retry(admin_http_addr, "Admin HTTP").await?;
-
-                #[cfg(unix)]
-                if let Some(socket) = mempool_admin_socket {
-                    tokio::spawn(async move {
-                        if let Err(error) =
-                            crate::rust::web::mempool_admin::serve(socket, admin_web_api).await
-                        {
-                            tracing::error!(%error, "Mempool admin socket stopped");
-                        }
-                    });
-                }
 
                 axum::serve(listener, admin_http_router)
                     .await
