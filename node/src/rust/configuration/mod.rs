@@ -338,6 +338,10 @@ pub mod builder {
                 gate is part of protocol-7 backpressure and cannot be turned off"
             ));
         }
+        casper::rust::v6::resource_policy::check_protocol_version(
+            node_conf.casper.genesis_block_data.protocol_version,
+        )
+        .map_err(|e| eyre::eyre!("casper.genesis-block-data.protocol-version: {e}"))?;
         if node_conf.casper.genesis_block_data.epoch_length <= 0 {
             return Err(eyre::eyre!(
                 "casper.genesis-block-data.epoch-length ({}) must be positive: epoch \
@@ -1184,6 +1188,19 @@ mod embedded_defaults_tests {
             builder::validate_config(&cfg).expect_err("v6-fallback-distance 0 must fail startup");
         assert!(err.to_string().contains("v6-fallback-distance"));
         assert_eq!(base.casper.v6_fallback_distance, 8);
+
+        let mut cfg = base.clone();
+        cfg.casper.genesis_block_data.protocol_version = 6;
+        let err = builder::validate_config(&cfg).expect_err("protocol-version 6 must fail startup");
+        assert!(err.to_string().contains("protocol-version"), "{err}");
+        assert!(err.to_string().contains("fresh genesis"), "{err}");
+
+        let mut cfg = base.clone();
+        cfg.casper.genesis_block_data.protocol_version = 2;
+        assert!(
+            builder::validate_config(&cfg).is_err(),
+            "protocol-version 2 must fail startup"
+        );
 
         let mut cfg = base.clone();
         cfg.casper.genesis_block_data.epoch_length = 0;

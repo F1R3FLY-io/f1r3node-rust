@@ -212,6 +212,35 @@ async fn a_protocol_7_node_caps_deploy_phlo_at_the_block_demand_cap() {
 }
 
 #[tokio::test]
+async fn a_node_refuses_a_protocol_6_approved_block() {
+    let fixture = TestFixture::at_protocol(Some(6)).await;
+    stored_approved_block(&fixture);
+    let mut rp_conf = fixture.rp_conf_ask.clone();
+    rp_conf.bootstrap = Some(PeerNode {
+        id: rp_conf.local.id.clone(),
+        endpoint: Endpoint::new("rnode.bootstrap".to_string(), 40400, 40404),
+    });
+    fixture.transport_layer.reset();
+    fixture.transport_layer.set_responses(|_peer, _protocol| {
+        Err(CommError::PeerUnavailable(
+            "TCP connection failed".to_string(),
+        ))
+    });
+    let engine_cell = Arc::new(EngineCell::init());
+    let launch = launcher(&fixture, rp_conf, engine_cell.clone());
+
+    tokio::time::pause();
+    let outcome = tokio::time::timeout(Duration::from_secs(60), launch.launch()).await;
+    let err = match outcome {
+        Ok(Err(err)) => err.to_string(),
+        other => panic!("launch must refuse a protocol 6 approved block, got {other:?}"),
+    };
+    assert!(err.contains("protocol 6 is not supported"), "{err}");
+    assert!(err.contains("fresh genesis"), "{err}");
+    assert!(engine_cell.get().await.with_casper().is_none());
+}
+
+#[tokio::test]
 async fn a_node_with_another_bootstrap_still_probes_it_before_resuming() {
     let fixture = TestFixture::new().await;
     stored_approved_block(&fixture);

@@ -557,5 +557,20 @@ async fn a_protocol_1_validator_rejects_a_protocol_7_genesis_candidate() {
     let ctx = TestContext::create_protocol_at(Some(PROTOCOL_V7))
         .await
         .unwrap();
-    assert!(validate_at(&ctx, 1).await.is_err());
+    let err = validate_at(&ctx, 1).await.unwrap_err();
+    assert_eq!(
+        err,
+        format!("Candidate protocol version mismatch: expected 1, got {PROTOCOL_V7}")
+    );
+}
+
+#[tokio::test]
+#[serial]
+async fn a_protocol_7_validator_rejects_a_protocol_1_genesis_candidate() {
+    let ctx = TestContext::create_protocol().await.unwrap();
+    let err = validate_at(&ctx, PROTOCOL_V7).await.unwrap_err();
+    assert_eq!(
+        err,
+        format!("Candidate protocol version mismatch: expected {PROTOCOL_V7}, got 1")
+    );
 }

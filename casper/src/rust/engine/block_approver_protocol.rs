@@ -217,6 +217,12 @@ impl<T: TransportLayer + Send + Sync + 'static> BlockApproverProtocol<T> {
         }
 
         let block = &candidate.block;
+        if block.header.version != protocol_version {
+            return Err(format!(
+                "Candidate protocol version mismatch: expected {}, got {}",
+                protocol_version, block.header.version
+            ));
+        }
         if !block.body.system_deploys.is_empty() {
             return Err("Candidate must not contain system deploys.".to_string());
         }

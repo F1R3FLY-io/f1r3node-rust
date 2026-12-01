@@ -13,7 +13,22 @@ pub const DEFAULT_DEMAND_CAP: i64 = ((DEFAULT_BLOCK_RECORD_BYTES as u64
     - DEFAULT_BLOCK_OVERHEAD_BYTES)
     * 1_000
     / DEFAULT_LOG_MILLIBYTES_PER_PHLO) as i64;
+pub const PROTOCOL_V1: i64 = 1;
 pub const PROTOCOL_V7: i64 = 7;
+
+pub fn check_protocol_version(version: i64) -> Result<(), String> {
+    match version {
+        PROTOCOL_V1 | PROTOCOL_V7 => Ok(()),
+        6 => Err(format!(
+            "protocol 6 is not supported: protocol {PROTOCOL_V7} replaces it, and a shard \
+            moves to protocol {PROTOCOL_V7} only with a fresh genesis"
+        )),
+        other => Err(format!(
+            "protocol {other} is not supported: the supported protocols are {PROTOCOL_V1} \
+            and {PROTOCOL_V7}"
+        )),
+    }
+}
 const ENCODING_VERSION: u8 = 2;
 const ENCODED_LEN: usize = 57;
 
@@ -170,6 +185,21 @@ mod tests {
         assert_eq!(limits.demand_cap, 11);
         assert_eq!(limits.max_record_bytes, 1024);
         assert_eq!(Limits::default().max_records, DEFAULT_BLOCK_RECORDS);
+    }
+
+    #[test]
+    fn only_protocols_1_and_7_are_supported() {
+        assert_eq!(check_protocol_version(PROTOCOL_V1), Ok(()));
+        assert_eq!(check_protocol_version(PROTOCOL_V7), Ok(()));
+        let six = check_protocol_version(6).unwrap_err();
+        assert!(six.contains("fresh genesis"), "{six}");
+        for other in [0, 2, 5, 8, -1] {
+            let err = check_protocol_version(other).unwrap_err();
+            assert!(
+                err.contains(&format!("protocol {other} is not supported")),
+                "{err}"
+            );
+        }
     }
 
     #[test]
