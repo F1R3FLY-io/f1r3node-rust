@@ -467,7 +467,7 @@ env:
   #   every change of system-integration main 074bd62; differs from 9243d3b only in
   #   rust.conf, standalone-dev.conf, consensus-configuration.md, node.py,
   #   subprocess.py, 3 tests and 1 unit test.
-  SYSTEM_INTEGRATION_REF: 633a1c4e2020318cd51019c03e32ef9eb5f2256f
+  SYSTEM_INTEGRATION_REF: 54f89b684fb64aa0357e23d266d734782f17cb62
   # Pinned OCI CLI installer (release tag + sha256). The checksum fails closed
   # if the tag is ever moved. Bump both together when upgrading.
   OCI_CLI_INSTALLER_URL: "https://raw.githubusercontent.com/oracle/oci-cli/v3.89.1/scripts/install/install.sh"
