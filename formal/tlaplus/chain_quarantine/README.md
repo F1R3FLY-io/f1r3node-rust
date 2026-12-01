@@ -5,7 +5,7 @@ The model and all six configurations run in the TLA+ PR gate.
 
 | Action | Rust implementation |
 | --- | --- |
-| `Read` | `RuntimeOps::get_quarantine_length` and `hash_set_casper` |
+| `Read` | `RuntimeOps::get_consensus_parameters` and `hash_set_casper` |
 | `Respond` | `WebApiImpl::get_epoch` for finalized and explicit blocks |
 
 | Switch | Defect introduced when true |

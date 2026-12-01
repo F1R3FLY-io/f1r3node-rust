@@ -3,10 +3,10 @@
 ```yaml
 claim_id: CLAIM-CHAIN-QUARANTINE-LENGTH-001
 status: pending
-registered_by: codex-session-chain-quarantine-length
 registered_at: 2026-11-29
 implementation_baseline: 3cc796622b5e21086d7b30d33818425fa1293458
 artifacts:
+  - casper/src/main/resources/PoS.rhox
   - casper/src/rust/rholang/runtime.rs
   - casper/src/rust/casper.rs
   - casper/tests/util/rholang/runtime_manager_test.rs
@@ -25,9 +25,12 @@ independent_acceptance: pending
 ## Scope
 
 [Issue #1111](https://github.com/F1R3FLY-io/f1r3node-rust/issues/1111) concerns the source of the quarantine length returned by the epoch API.
-The PoS contract already exposes this value through `getQuarantineLength`.
-The change reads that getter at the existing startup adoption point.
-The contract source, genesis format, and existing five-value consensus response remain unchanged.
+The PoS contract returns quarantine length as the sixth field of `getConsensusParameters`.
+Startup adopts all six parameters from one strict query and one decoder.
+The standalone `getQuarantineLength` getter remains available.
+This changes the genesis contract: genesis must be regenerated.
+An existing five-field response is rejected; there is no second-query fallback.
+The existing legacy path for a completely absent consensus getter remains unchanged.
 
 ## Required properties
 
@@ -35,10 +38,10 @@ The contract source, genesis format, and existing five-value consensus response 
 2. The adopted shard configuration contains the chain value, even when the local setting differs.
 3. A running node returns that adopted value through the epoch API.
    Finalized-block and explicit-block requests use the same source.
-4. Missing, repeated, non-integer, or out-of-range query results produce an error.
+4. Missing tuple fields, repeated results, non-integer fields, or out-of-range values produce an error.
    Runtime execution errors propagate.
 5. Integer conversion preserves every value representable by the existing `i32` configuration field, including zero.
-6. Reading parameters does not change the stored chain state or the PoS contract interface.
+6. Reading parameters does not change the stored chain state.
 
 ## Verification
 
@@ -46,7 +49,7 @@ The HTTP regression must fail before the fix and pass afterward.
 The runtime tests must read real genesis state and verify adoption over a different local configuration.
 Boundary tests must reject malformed query results and values outside the existing integer representation.
 
-This registration precedes implementation.
+The original registration preceded implementation; this revision records the combined-query contract.
 The [formal package](../../formal/rocq/chain_quarantine/README.md) records the model, theorem correspondence, and assumptions.
 Independent acceptance is pending.
 Passing Rust tests alone does not discharge this claim.
@@ -84,7 +87,7 @@ The Rust binding results and independent review remain separate obligations.
 
 ### Review follow-up
 
-The [verification report](../cbc-evidence/runs/chain-quarantine-1212/report.json)
+The prior [verification report](../cbc-evidence/runs/chain-quarantine-1212/report.json)
 and [source digests](../cbc-evidence/runs/chain-quarantine-1212/sources.sha256)
 identify the follow-up proof package and decoder correction.
 The decoder now rejects an integer combined with another Rholang process.
@@ -97,3 +100,11 @@ Both claims require current evidence before that check can pass.
 This package supplies refutation, construction, and proposed Rust binding evidence for the quarantine claim.
 It does not provide independent maintainer acceptance or discharge the older buffer claim.
 The implementation and the mandatory proof requirement therefore remain separate review items.
+
+### Combined consensus query
+
+The current [verification report](../cbc-evidence/runs/chain-quarantine-1212-single-query/report.json)
+and [source digests](../cbc-evidence/runs/chain-quarantine-1212-single-query/sources.sha256)
+bind the six-field PoS contract and shared decoder.
+The abstract models are unchanged; their projection onto the combined result is documented in the formal package.
+Genesis must be regenerated for this contract revision.
