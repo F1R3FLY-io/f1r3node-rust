@@ -257,6 +257,7 @@ impl Runs {
         ops.runtime.set_funding(Some(meter.clone()));
         ops.runtime.cost.charge_storage_left_in_space();
         ops.runtime.cost.comm_ledger().reset();
+        let free_searches = ops.runtime.cost.free_searches();
         let cells = runtime_cells(&ops.runtime)?;
         hold(&cells, &reservations)?;
         open_journal(&cells).map_err(|e| invalid(format!("journal: {e}")))?;
@@ -285,6 +286,7 @@ impl Runs {
             .collect();
         let changes = runtime_cells(&ops.runtime)?.0.changes();
         let checkpointed = started.elapsed();
+        drop(free_searches);
         ops.runtime.set_funding(None);
         self.give_back(false, Pooled {
             runtime: ops.runtime,
@@ -328,6 +330,7 @@ impl Runs {
         runtime.set_funding(Some(meter.clone()));
         runtime.cost.charge_storage_left_in_space();
         runtime.cost.comm_ledger().reset();
+        let free_searches = runtime.cost.free_searches();
         let cells = runtime_cells(runtime)?;
         hold(&cells, &reservations)?;
         open_journal(&cells).map_err(|e| invalid(format!("journal: {e}")))?;
@@ -356,6 +359,7 @@ impl Runs {
             .into_iter()
             .collect();
         let changes = runtime_cells(&replay.runtime_ops.runtime)?.0.changes();
+        drop(free_searches);
         replay.runtime_ops.runtime.set_funding(None);
         self.give_back(true, Pooled {
             runtime: replay.runtime_ops.runtime,
@@ -1230,6 +1234,7 @@ impl ExecutionBackend for BlockExecutor {
                         cost: entry.compute_phlo,
                     },
                     deploy_log: entry.user_log.clone(),
+                    user_log: 0..entry.user_log.len(),
                     is_failed: matches!(
                         entry.outcome,
                         EnvelopeOutcome::UserFailure | EnvelopeOutcome::Exhausted

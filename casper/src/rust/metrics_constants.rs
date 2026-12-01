@@ -17,6 +17,7 @@ pub const GET_BLOCK_API_METRICS_SOURCE: &str = "f1r3fly.block-api.get-block";
 pub const REPORTING_RUNTIME_METRICS_SOURCE: &str = "f1r3fly.rholang.reportingRuntime";
 
 // Casper counter metrics
+pub const SNAPSHOT_RETIRED_PARENT_SKIPPED_METRIC: &str = "snapshot.retired_parent.skipped";
 pub const BLOCK_HASH_RECEIVED_METRIC: &str = "block.hash.received";
 pub const BLOCK_REQUEST_RECEIVED_METRIC: &str = "block.request.received";
 pub const BLOCK_REQUESTS_TOTAL_METRIC: &str = "block.requests.total";
@@ -58,6 +59,10 @@ pub const PROPOSER_QUEUE_DEPTH_METRIC: &str = "proposer.queue.depth";
 pub const HEARTBEAT_CHECKS_METRIC: &str = "heartbeat.checks";
 // Counter: proposals that a heartbeat check triggered.
 pub const HEARTBEAT_PROPOSALS_METRIC: &str = "heartbeat.proposals";
+// Counter: heartbeat wakes from a new deploy when no propose function reacts to it.
+pub const HEARTBEAT_DEPLOY_WAKE_METRIC: &str = "heartbeat.deploy-wake";
+// Counter: heartbeat checks run when a timer shortened to the end of the self-propose cooldown fires.
+pub const HEARTBEAT_COOLDOWN_RECHECK_METRIC: &str = "heartbeat.cooldown-recheck";
 pub const PROPOSER_QUEUE_REJECTED_TOTAL_METRIC: &str = "proposer.queue.rejected.total";
 pub const INIT_BLOCK_MESSAGE_QUEUE_PENDING_METRIC: &str = "init.block-message.queue.pending";
 pub const INIT_TUPLE_SPACE_QUEUE_PENDING_METRIC: &str = "init.tuple-space.queue.pending";
