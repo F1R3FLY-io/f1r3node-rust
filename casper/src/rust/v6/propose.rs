@@ -35,7 +35,10 @@ where I: IntoIterator<Item = Signed<DeployData>> {
         .filter(|d| !(ctx.in_scope)(&d.sig))
         .collect();
     candidates.sort_by(|a, b| (a.data.time_stamp, &a.sig).cmp(&(b.data.time_stamp, &b.sig)));
-    let eligible = candidates.len();
+    let eligible = candidates
+        .iter()
+        .filter(|d| d.data.phlo_limit <= ctx.limits.demand_cap)
+        .count();
     let mut demand: i64 = 0;
     let mut out = Vec::new();
     for deploy in candidates {
@@ -151,6 +154,18 @@ mod tests {
         );
         assert_eq!(picked.envelopes.len(), 2);
         assert!(picked.limited);
+    }
+
+    #[test]
+    fn a_deploy_above_the_demand_cap_does_not_mark_the_block_limited() {
+        let limits = Limits::default();
+        let none = |_: &Bytes| false;
+        let picked = select_envelopes(
+            vec![deploy(1, 8, 10), deploy(2, 8, limits.demand_cap + 1)],
+            &ctx(&limits, &none),
+        );
+        assert_eq!(picked.envelopes.len(), 1);
+        assert!(!picked.limited);
     }
 
     #[test]
