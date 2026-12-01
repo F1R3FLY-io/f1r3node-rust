@@ -35,7 +35,7 @@ The neglect policy and inactive economic neglect slashing stand. [Consensus Prot
 
 ## Decision (2026-11-30): conformance forgery of block-state offences
 
-**Status.** Proposed. Ratifier, date, and approving review comment: TODO: link approving review comment.
+**Status.** Ratified 2026-12-01 by jeffrey-l-turner. Proof: [approving review comment](https://github.com/F1R3FLY-io/f1r3node-rust/pull/1227#pullrequestreview-6132797956).
 
 **Context.** On `dev` (`d7b4feb0f`), `validation_dispatcher.rs` validates a received block in this order:
 
