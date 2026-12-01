@@ -51,6 +51,13 @@ The `deploys` array in block events contains objects with `id`, `cost`, `deploye
 | `backpressure` | The cap was lowered because finality trails the tip or has stalled |
 | `finality-lag` | Heights between the tip and the last finalized block when the block was created |
 
+On a protocol 7 shard, the block creator fills `deploy-admission` as follows:
+
+- `cap` is the number of envelopes that the block selected when a limit left an eligible envelope out. Otherwise it is the envelope limit of the shard. The count is taken before inclusion screening.
+- `cap-hit` is `true` when the envelope limit or the block demand cap left an eligible envelope out. A deploy whose phlo limit alone is above the demand cap is not eligible.
+- `byte-cap-hit` and `backpressure` are always `false`, and `cap-source` is always `normal`.
+- When the execution-lag gate stops envelope selection, `deploy-admission` is `null`.
+
 ### Transfer Extraction Flow
 
 Transfer data is not available at block creation or addition time — it requires block replay via the ReportStore. The node handles this asynchronously:
