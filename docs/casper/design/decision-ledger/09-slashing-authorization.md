@@ -35,7 +35,7 @@ The neglect policy and inactive economic neglect slashing stand. [Consensus Prot
 
 ## Decision (2026-11-30): conformance forgery of block-state offences
 
-**Status.** Ratified 2026-12-01 by jeffrey-l-turner. Proof: [approving review comment](https://github.com/F1R3FLY-io/f1r3node-rust/pull/1227#pullrequestreview-6132797956).
+**Status.** Ratified 2026-12-01 by jeffrey-l-turner. Proof: [approving review comment](https://github.com/F1R3FLY-io/f1r3node-rust/pull/1227#pullrequestreview-6132797956). Amended 2026-12-01 after review: the rule for `InvalidTransaction` applies only to a forged block that passes the block-summary checks. The amendment is pending ratification.
 
 **Context.** On `dev` (`d7b4feb0f`), `validation_dispatcher.rs` validates a received block in this order:
 
@@ -45,14 +45,17 @@ The neglect policy and inactive economic neglect slashing stand. [Consensus Prot
 
 The bonds check runs only when the checkpoint passes.
 
-**Evidence.** In system-integration PR #210, the test case `test_rejected_offences_do_not_punish[bonds-and-not-an-equivocation]` in `test_slash.py` built a block whose bonds field halves the sender's stake. The test copied the parent's pre-state and post-state hashes into the block and added a new deploy. A node at `dev` `d7b4feb0f` rejected the block as `InvalidTransaction` after a pre-state mismatch, not as `InvalidBondsCache`.
+**Evidence.** The fixture is the test case `test_rejected_offences_do_not_punish[bonds-and-not-an-equivocation]` in `integration-tests/test/tests/custom/test_slash.py` at system-integration commit `bad449715b44af32de5b5746448116cdac391005`. Its `_next_block` function built a block whose bonds field halves the sender's stake. The function copied the parent's pre-state and post-state hashes into the block and added a new deploy. In a local run with the subprocess provider, a node at `dev` `d7b4feb0f` rejected the block as `InvalidTransaction` after a pre-state mismatch, not as `InvalidBondsCache`.
 
-The block hash was correct: 409 of 409 received blocks matched the hash that the SDK computed. The test reached the checkpoint, not the bonds check.
+The description of system-integration PR #210 records this result. System-integration commit `9c9ed4bb1b7cd8901019b921145bd422030ae27d` replaced the fixture.
+
+The block hash was correct. In the local runs against `dev` `d7b4feb0f`, 409 of 409 received blocks matched the hash that the SDK computed. The Verification section of pyf1r3fly PR #17 records this count. The test reached the checkpoint, not the bonds check.
 
 **Ratified position.**
 
 - The node validation order (block summary, checkpoint, bonds cache) does not change. This decision does not require a node change.
-- Some conformance tests expect a verdict from a check after the checkpoint, for example `InvalidBondsCache`. Such a test must forge its block from a real block with correct state hashes. The test changes only the field under test, then calculates the block hash again and signs the block again. A forged block with copied or invented state hashes tests the checkpoint, not the intended check. Such a test must expect `InvalidTransaction`, or it must be removed.
+- Some conformance tests expect a verdict from a check after the checkpoint, for example `InvalidBondsCache`. Such a test must forge its block from a real block with correct state hashes. The test changes only the field under test, then calculates the block hash again and signs the block again.
+- A forged block can have copied or invented state hashes and pass the block-summary checks. Then the checkpoint rejects it, and the test tests the checkpoint, not the intended check. Such a test must expect `InvalidTransaction`, or it must be removed. A forged block that fails an earlier check gets the verdict of that check. For example, a wrong sequence number fails in the block-summary checks.
 - The method in system-integration: the offending validator proposes a real block while all its peers are paused. The test gets the block over P2P, changes only the bonds field, and signs the block again. The offending validator stays paused, so no node receives the real block. A node that received both blocks would see an equivocation at that sequence number. The other honest nodes judge the forged block.
 - Scope: protocol 1, which system-integration sets in its node configuration (system-integration commit `fc433ccd`). On protocol 7, offences become v6 evidence. Protocol 7 variants are a separate follow-up.
 
