@@ -467,7 +467,16 @@ env:
   #   every change of system-integration main 074bd62; differs from 9243d3b only in
   #   rust.conf, standalone-dev.conf, consensus-configuration.md, node.py,
   #   subprocess.py, 3 tests and 1 unit test.
-  SYSTEM_INTEGRATION_REF: 54f89b684fb64aa0357e23d266d734782f17cb62
+  # 2026-12-01: 54f89b6 -> d483922 (system-integration main, PR #210 merged
+  #   through promotion #212). Adds the slashing suite test_slash.py (7 runs
+  #   on protocol 1) and its raw P2P client, and pins pyf1r3fly main f47c4e5
+  #   (scheme v3 block hash, block commitments, casper_protocol_version()).
+  #   The protocol 1 pin of fc433ccd is unchanged on every node train.
+  #   Verified: descends from 54f89b6 (25 commits ahead, 0 behind); 30 files
+  #   differ, all in integration-tests, unit-tests, docs, pyproject.toml and
+  #   poetry.lock; all 7 test_slash.py runs passed against node dev
+  #   d7b4feb0f with the subprocess provider (system-integration PR #210).
+  SYSTEM_INTEGRATION_REF: d483922ba8a86effa1ba2c030e4c650f3b94e94e
   # Pinned OCI CLI installer (release tag + sha256). The checksum fails closed
   # if the tag is ever moved. Bump both together when upgrading.
   OCI_CLI_INSTALLER_URL: "https://raw.githubusercontent.com/oracle/oci-cli/v3.89.1/scripts/install/install.sh"
