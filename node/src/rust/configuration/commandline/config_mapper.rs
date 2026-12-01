@@ -122,6 +122,10 @@ impl ConfigMapper<Options> for NodeConf {
                 &mut self.api_server.port_admin_http,
                 run.api_port_admin_http,
             );
+            Self::try_override_option(
+                &mut self.api_server.mempool_admin_socket,
+                run.api_mempool_admin_socket,
+            );
             Self::try_override_value(&mut self.api_server.host, run.api_host);
             Self::try_override_value(
                 &mut self.api_server.grpc_max_recv_message_size,
@@ -483,6 +487,7 @@ mod tests {
         "--api-port-grpc-internal=11111",
         "--api-port-http=11111",
         "--api-port-admin-http=11111",
+        "--api-mempool-admin-socket=/run/node/mempool.sock",
         "--api-grpc-max-recv-message-size=111111",
         "--api-max-blocks-limit=111111",
         "--api-enable-reporting",
@@ -626,6 +631,27 @@ mod tests {
     }
 
     #[test]
+    fn run_preserves_the_configured_mempool_socket_without_a_cli_override() {
+        let defaults = crate::rust::configuration::EMBEDDED_DEFAULTS;
+        let load = |custom: &str| -> NodeConf {
+            hocon::HoconLoader::new()
+                .load_str(defaults)
+                .unwrap()
+                .load_str(custom)
+                .unwrap()
+                .resolve()
+                .unwrap()
+        };
+        assert!(load("").api_server.mempool_admin_socket.is_none());
+        let mut config = load(r#"api-server.mempool-admin-socket = "/run/node/config.sock""#);
+        config.override_config_values(Options::try_parse_from(["rnode", "run"]).unwrap());
+        assert_eq!(
+            config.api_server.mempool_admin_socket,
+            Some(PathBuf::from("/run/node/config.sock"))
+        );
+    }
+
+    #[test]
     fn test_cli_options_override_defaults() {
         // Create CLI options that mirror the Scala test
         let options = Options {
@@ -673,6 +699,7 @@ mod tests {
                 api_grpc_max_recv_message_size: Some(111111),
                 api_port_http: Some(11111),
                 api_port_admin_http: Some(11111),
+                api_mempool_admin_socket: Some(PathBuf::from("/run/node/mempool.sock")),
                 api_max_blocks_limit: Some(111111),
                 api_enable_reporting: true,
                 api_exploratory_deploy_max_concurrent: Some(111111),
@@ -795,6 +822,7 @@ mod tests {
                 grpc_max_recv_message_size: 16777216,
                 port_http: 40403,
                 port_admin_http: 40405,
+                mempool_admin_socket: Some(PathBuf::from("/run/node/from-config.sock")),
                 http_max_body_bytes: 16777216,
                 deploy_max_inflight: None,
                 max_blocks_limit: 100,
@@ -987,6 +1015,10 @@ mod tests {
         assert_eq!(default_config.api_server.port_grpc_internal, 11111);
         assert_eq!(default_config.api_server.port_http, 11111);
         assert_eq!(default_config.api_server.port_admin_http, 11111);
+        assert_eq!(
+            default_config.api_server.mempool_admin_socket,
+            Some(PathBuf::from("/run/node/mempool.sock"))
+        );
         assert_eq!(default_config.api_server.host, "localhost".to_string());
         assert_eq!(default_config.api_server.grpc_max_recv_message_size, 111111);
         assert_eq!(default_config.api_server.max_blocks_limit, 111111);

@@ -137,6 +137,7 @@ mod tests {
                 grpc_max_recv_message_size: 16 * 1024 * 1024,
                 port_http: 40403,
                 port_admin_http: 40405,
+                mempool_admin_socket: None,
                 http_max_body_bytes: 16 * 1024 * 1024,
                 deploy_max_inflight: None,
                 max_blocks_limit: 100,

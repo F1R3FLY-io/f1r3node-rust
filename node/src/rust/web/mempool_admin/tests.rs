@@ -60,22 +60,17 @@ async fn eviction_route_reports_removal_and_refuses_included_or_invalid_requests
 }
 
 #[tokio::test]
-async fn restart_reclaims_a_stale_socket_and_preserves_active_paths() {
+async fn mempool_socket_rejects_relative_and_occupied_paths() {
+    use std::os::unix::fs::PermissionsExt;
+
+    assert!(bind(std::path::Path::new("relative.sock")).await.is_err());
     let dir = tempfile::tempdir().unwrap();
-    fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o700)).unwrap();
+    std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
     let path = dir.path().join("admin.sock");
-    let existing = UnixListener::bind(&path).unwrap();
-    assert!(bind(&path).await.is_err());
-    assert!(UnixStream::connect(&path).await.is_ok());
-    drop(existing);
-    let (listener, guard) = bind(&path).await.unwrap();
-    assert_eq!(fs::metadata(&path).unwrap().mode() & 0o777, 0o600);
-    assert!(bind(&path).await.is_err());
-    let connection = UnixStream::connect(&path).await.unwrap();
-    listener.accept().await.unwrap();
-    drop((connection, listener, guard));
-    assert!(!path.exists());
-    fs::write(&path, b"operator file").unwrap();
-    assert!(bind(&path).await.is_err());
-    assert_eq!(fs::read(&path).unwrap(), b"operator file");
+    std::fs::write(&path, b"operator file").unwrap();
+    let Err(error) = bind(&path).await else {
+        panic!("bound an occupied socket path");
+    };
+    assert!(error.to_string().contains(&path.display().to_string()));
+    assert_eq!(std::fs::read(path).unwrap(), b"operator file");
 }

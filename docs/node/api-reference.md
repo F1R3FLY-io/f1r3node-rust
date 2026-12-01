@@ -1066,8 +1066,8 @@ curl -X POST http://localhost:40405/api/propose
 
 ### Local mempool operator API
 
-Set `F1R3FLY_MEMPOOL_ADMIN_SOCKET` to an absolute Unix socket path in a private directory to enable this API.
-Validators can leave this variable unset during onboarding and normal operation. When enabled, the node creates the socket with mode `0600` and keeps a sibling `.lock` file to coordinate restarts. It reclaims a stale socket after an unclean exit. The endpoint is available only on that socket.
+Set `api-server.mempool-admin-socket` in the HOCON configuration to an absolute Unix socket path in a private directory. The `run --api-mempool-admin-socket <path>` flag overrides that setting.
+The socket is disabled by default. If the configured socket cannot bind, node startup fails. When enabled, the node creates the socket with mode `0600` and keeps a sibling `.lock` file to coordinate restarts. It reclaims a stale socket after an unclean exit. The endpoint is available only on that socket.
 
 `POST /admin/deploys/{id}/evict` accepts a hex-encoded deploy ID and a JSON body with a non-empty `reason`.
 The operation removes a fresh local mempool entry. The local node refuses the same signed deploy until its

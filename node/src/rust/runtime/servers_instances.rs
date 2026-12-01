@@ -125,6 +125,16 @@ impl ServersInstances {
         startup_events: shared::rust::shared::f1r3fly_events::StartupBuffer,
         kademlia_store: Arc<KademliaStore<T>>,
     ) -> eyre::Result<Self> {
+        #[cfg(unix)]
+        let mempool_admin_socket = match node_conf.api_server.mempool_admin_socket.as_deref() {
+            Some(path) => Some(crate::rust::web::mempool_admin::bind(path).await?),
+            None => None,
+        };
+        #[cfg(not(unix))]
+        if node_conf.api_server.mempool_admin_socket.is_some() {
+            eyre::bail!("The mempool admin socket requires Unix");
+        }
+
         let deploy_limiter =
             crate::rust::api::DeployRequestLimiter::new(node_conf.api_server.deploy_max_inflight)?;
         let deploy_service = api_servers
@@ -312,8 +322,6 @@ impl ServersInstances {
         // Start admin HTTP server
         let admin_http_addr =
             SocketAddr::from((ip_admin_http, node_conf.api_server.port_admin_http));
-        #[cfg(unix)]
-        let mempool_admin_socket = std::env::var_os(crate::rust::web::mempool_admin::SOCKET_ENV);
 
         let admin_http_server_handle = tokio::task::spawn_blocking(move || {
             let rt = tokio::runtime::Builder::new_current_thread()
@@ -325,10 +333,10 @@ impl ServersInstances {
                 let listener = bind_tcp_listener_with_retry(admin_http_addr, "Admin HTTP").await?;
 
                 #[cfg(unix)]
-                if let Some(path) = mempool_admin_socket {
+                if let Some(socket) = mempool_admin_socket {
                     tokio::spawn(async move {
                         if let Err(error) =
-                            crate::rust::web::mempool_admin::serve(path.into(), admin_web_api).await
+                            crate::rust::web::mempool_admin::serve(socket, admin_web_api).await
                         {
                             tracing::error!(%error, "Mempool admin socket stopped");
                         }
