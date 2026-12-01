@@ -69,8 +69,11 @@ where
             // A `where`-guarded receive's DFS evaluates the guard once per
             // combination of per-channel data in the worst case, so price
             // for the product, not the sum (plan §7.12 / fix for #1049).
-            let combinations: usize = totals.iter().map(|(c, _)| *c).product();
-            let total_size: usize = totals.iter().map(|(_, s)| *s).sum();
+            // Product and sum are computed with saturating u64 math so a
+            // pathological producer can't wrap them to a small value and
+            // slip past the charge.
+            let combinations = SearchWork::combinations_of(totals.iter().map(|(c, _)| c));
+            let total_size = SearchWork::total_size_of(totals.iter().map(|(_, s)| s));
             work += SearchWork::of_guard(combinations, total_size, guard, 1);
         }
         search_charge::charge(work, self.search_charging_required())?;

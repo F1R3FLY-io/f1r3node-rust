@@ -155,9 +155,10 @@ where
                 // A `where`-guarded receive's DFS evaluates the guard once
                 // per combination of per-channel data in the worst case,
                 // so price for the product, not the sum (plan §7.12 /
-                // fix for #1049).
-                let combinations: usize = totals.iter().map(|(c, _)| *c).product();
-                let total_size: usize = totals.iter().map(|(_, s)| *s).sum();
+                // fix for #1049). Saturating u64 math guards against
+                // overflow on pathological joins.
+                let combinations = SearchWork::combinations_of(totals.iter().map(|(c, _)| c));
+                let total_size = SearchWork::total_size_of(totals.iter().map(|(_, s)| s));
                 work += SearchWork::of_guard(combinations, total_size, guard, 1);
             }
         }

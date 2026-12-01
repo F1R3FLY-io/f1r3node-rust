@@ -60,14 +60,19 @@ impl SearchWork {
     /// Charged once per receive searched (so `receives` multiplies the
     /// per-receive cost), mirroring how produce iterates waiting
     /// continuations on its channel's join groups.
+    ///
+    /// `combinations` and `total_size` are `u64` to force callers to
+    /// saturate the product-of-counts at compute time: on a 32-bit host
+    /// a `usize` product would wrap silently and under-charge a
+    /// pathological guarded join. Use [`SearchWork::combinations_of`]
+    /// to build `combinations` safely from per-channel counts.
     pub(crate) fn of_guard(
-        combinations: usize,
-        total_size: usize,
+        combinations: u64,
+        total_size: u64,
         guard: GuardSize,
         receives: usize,
     ) -> Self {
-        let (combinations, total_size, receives) =
-            (combinations as u64, total_size as u64, receives as u64);
+        let receives = receives as u64;
         // Each guard evaluation walks the guard once and walks each of
         // its variable references once over the combined bound data.
         // An extra +1 on the reference count accounts for the initial
@@ -78,6 +83,26 @@ impl SearchWork {
             candidates: receives.saturating_mul(combinations),
             bytes: receives.saturating_mul(combinations.saturating_mul(per_eval)),
         }
+    }
+
+    /// Saturating product of per-channel data counts, for the
+    /// `combinations` argument to [`SearchWork::of_guard`]. Uses `u64`
+    /// throughout so the product does not wrap on 32-bit hosts or when
+    /// millions of datums pile up on many channels.
+    pub(crate) fn combinations_of<'a, I>(counts: I) -> u64
+    where I: IntoIterator<Item = &'a usize> {
+        counts
+            .into_iter()
+            .fold(1u64, |acc, c| acc.saturating_mul(*c as u64))
+    }
+
+    /// Saturating sum of per-channel data bytes, for the `total_size`
+    /// argument to [`SearchWork::of_guard`].
+    pub(crate) fn total_size_of<'a, I>(sizes: I) -> u64
+    where I: IntoIterator<Item = &'a usize> {
+        sizes
+            .into_iter()
+            .fold(0u64, |acc, s| acc.saturating_add(*s as u64))
     }
 }
 
@@ -374,8 +399,8 @@ where
                     work += SearchWork::of(*data, *size, *pattern_size, count);
                 }
                 if let Some(guard) = sizes.guard {
-                    let combinations: usize = totals.iter().map(|(c, _)| *c).product();
-                    let total_size: usize = totals.iter().map(|(_, s)| *s).sum();
+                    let combinations = SearchWork::combinations_of(totals.iter().map(|(c, _)| c));
+                    let total_size = SearchWork::total_size_of(totals.iter().map(|(_, s)| s));
                     work += SearchWork::of_guard(combinations, total_size, guard, count);
                 }
             }
@@ -399,8 +424,8 @@ where
             totals.push((count, size));
         }
         if let Some(guard) = sizes.guard {
-            let combinations: usize = totals.iter().map(|(c, _)| *c).product();
-            let total_size: usize = totals.iter().map(|(_, s)| *s).sum();
+            let combinations = SearchWork::combinations_of(totals.iter().map(|(c, _)| c));
+            let total_size = SearchWork::total_size_of(totals.iter().map(|(_, s)| s));
             work += SearchWork::of_guard(combinations, total_size, guard, 1);
         }
         *self
@@ -465,5 +490,65 @@ fn take(
         None => Err(mismatch(format!(
             "a COMM takes {what} {hash}, which is not waiting at that point in the log"
         ))),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const GUARD: GuardSize = GuardSize {
+        size: 2,
+        references: 3,
+    };
+
+    #[test]
+    fn combinations_of_saturates_at_u64_max_on_pathological_product() {
+        // A pathological guarded join across many channels, each with a
+        // large but non-overflowing data count. The product would wrap a
+        // `usize` on any host (even 64-bit) long before it saturates.
+        // `combinations_of` must saturate to `u64::MAX` rather than wrap,
+        // so the resulting charge cannot be bypassed by piling on data.
+        let per_channel: usize = 1usize << 40;
+        let counts = [per_channel; 4];
+        let c = SearchWork::combinations_of(counts.iter());
+        assert_eq!(c, u64::MAX, "product saturates instead of wrapping");
+    }
+
+    #[test]
+    fn combinations_of_empty_is_one_and_non_empty_is_the_product() {
+        // Empty case: no channels → one combination (the zero-channel
+        // combination). Degenerate but should return 1 so an unguarded
+        // receive with no channels still prices correctly.
+        assert_eq!(SearchWork::combinations_of(std::iter::empty::<&usize>()), 1);
+        let counts = [3usize, 4, 5];
+        assert_eq!(SearchWork::combinations_of(counts.iter()), 60);
+    }
+
+    #[test]
+    fn total_size_of_saturates_at_u64_max() {
+        let per_channel: usize = (u64::MAX / 2) as usize;
+        let sizes = [per_channel; 4];
+        let s = SearchWork::total_size_of(sizes.iter());
+        assert_eq!(s, u64::MAX, "sum saturates instead of wrapping");
+    }
+
+    #[test]
+    fn of_guard_saturates_when_combinations_overflow_the_bytes_product() {
+        // Even with a modest guard, a saturated `combinations` input
+        // must not wrap the bytes product: SearchWork.bytes should
+        // saturate too.
+        let work = SearchWork::of_guard(u64::MAX, 1_000, GUARD, 1);
+        assert_eq!(work.candidates, u64::MAX);
+        assert_eq!(work.bytes, u64::MAX);
+    }
+
+    #[test]
+    fn of_guard_zero_combinations_is_zero_work() {
+        // Any channel with no data makes the product zero, and the
+        // guard is never evaluated.
+        let work = SearchWork::of_guard(0, 0, GUARD, 1);
+        assert_eq!(work.candidates, 0);
+        assert_eq!(work.bytes, 0);
     }
 }
