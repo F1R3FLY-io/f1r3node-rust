@@ -7,48 +7,25 @@
 //! | Test | Property |
 //! |---|---|
 //! | `space_native_replay_equal_{hashmap,pathmap,array,vector}` | Every one of the 24 families plays natively without error, and native replay reproduces native play: the errors, a complete journal, the usage, the authority events, the byte observations and the post-state root. The programs store, park, fire on both sides, peek (Rule E), send and receive persistently, join, deliver by prefix (PathMap) and allocate in `use` (Array, Vector). |
-// Changed by decision 92: since DR-132 a row is named by its journal index, and every space row
-// names the space counter of its space in its footprint.
-// //! | `space_native_journal_rows_per_operation` | The journal holds one row for each produce and each consume of the log, and one COMM record for each COMM. Each staged space operation has the sub-order path `parent ++ [(i, 2)]`, numbered from 0 in its transaction, and locks space channels only. |
 //! | `space_native_journal_rows_per_operation` | The journal holds one row for each produce and each consume of the log, and one COMM record for each COMM. Each staged space operation locks space channels only, names the space counter `S(sid)` of its space in its footprint, and follows the previous space row of its space (decision 92). |
 //! | `space_native_handle_calls_after_factory` | The factory parks the handle first, and each handle call is a host operation that follows the previous operation on the handle. The deploy certifies. |
 //! | `space_native_persistent_retry_rows` | A persistent element that a send offers again in flight (decision 30, DV-3) keeps its identity: play records the offer as a retry of a space row (decision 43), and native replay consumes the retry. |
-// Changed by decision 93: since DR-132 a row is named by its journal index, so no parent groups
-// the rows of a transaction. The first denied attempt at a limit also depends on the racing
-// order, so a bisection across separate plays has nothing monotone to search.
-// //! | `space_native_denial_replay` | Out of phlo at each budget attempt of the largest space transaction, play and native replay agree. A bisection on the phlo limit finds the limit at which play first denies each attempt. |
 //! | `space_native_denial_replay` | Decision 93: out of phlo at each charged budget attempt of a space row, native play and native replay agree. On each runtime of `RACING_WORKERS` (0, 2 and 8 workers, where 0 is the current-thread runtime), a probe plays at the limit that denies the attempt in the order of a reference play. Each probe is judged on its own record and certified by its own native replay. Non-vacuity: the probes deny produce introductions, consume introductions and COMMs of space rows, and some denied row names a data channel inside its transaction. |
 // Added by plan v4 errata (V4-19, T-C4-39): the denial test of the other outers.
 //! | `space_native_denial_replay_other_outers` | Plan v4 errata V4-19 (T-C4-39): the body of `space_native_denial_replay` for the PathMap, Array and Vector outers with the queue inner. Each probe is judged on its own record and certified by its own native replay. Non-vacuity for each outer: the checks of `space_native_denial_replay`, and some probe denies a creation row before the handle. Some probe denies an allocator take exactly when the outer allocates (Array, Vector). |
 //! | `space_native_scope_reset_after_restore` | After a restore, a second evaluation of the native replay environment reproduces play: the bound space store resets its scope (W2). |
 //! | `space_native_forged_predecessor_fails_closed` | The journal check rejects a forged predecessor. A forged predecessor with a matching forged footprint passes the check, and the space row fails closed when it authenticates its footprint, with no hang. |
-// Changed by decision 93: racing evaluation can run two rows of a forged predecessor edge at the
-// same time (DR-132), and the journal check rejects such a forgery.
-// //! | `space_native_forged_footprints_never_hang` | Every forgery that makes a later host row wait for a staged space row ends: the space row fails closed and closes the epoch, so the waiting host operation wakes and fails, and the certification rejects the journal. Without the closure, 64 of 109 such forgeries hung (the probe of step 4). |
 //! | `space_native_forged_footprints_never_hang` | Every forgery that makes a later host row wait for a staged space row ends. When racing evaluation ran two rows of a forged predecessor edge at the same time, the journal check rejects the forgery. Otherwise the space row fails closed, and its row stays incomplete. The waiting host operation parks counted, so the stall rule of the base replay ends the wait (DR-132), and the certification rejects the journal. The sweep covers one play on each runtime of `RACING_WORKERS` (0, 2 and 8 workers, where 0 is the current-thread runtime, decision 93). Before the counted park of DR-132, 64 of 109 such forgeries hung (the probe of step 4). |
-// Changed by decision 93: in one deploy, racing evaluation decides whether a waiter parks before
-// the operation that fires it, so two chains fix the orders that the shape claims need.
-// //! | `space_native_vectordb_replay_equal` | P6 step 5: every query shape of `hashmap:vectordb` and `vector:vectordb` that a source program can write plays natively at the v6 limits, and native replay reproduces the play. A list receive fires in one COMM over `[D; m]`, and the lists of LM-b (CE-1, CE-2) fire through an offer. |
 // Changed by decision 101 (C5.4): a list receive binds one record over `[D]` and retires the
 // other members with `K_retire` (rule CR-13), so no COMM consumes over `[D; m]`. The vacuous
 // check of LM-b becomes a check of the COMMs of the parked waiters.
 //! | `space_native_vectordb_replay_equal` | P6 step 5 and decisions 93 and 101: every query shape of `hashmap:vectordb` and `vector:vectordb` that a source program can write plays natively at the v6 limits, and native replay reproduces the play, on each runtime of `RACING_WORKERS`, where 0 is the current-thread runtime. In a chain that stores the records first, a list receive of two fires at once in exactly two COMMs over `[D]`, each with one record: the bind carries the list, and `K_retire` takes the other member (rule CR-13). No COMM consumes over `[D; m]`. In the LM-b chain, the waiters park first, and the lists of LM-b (CE-1, CE-2) fire through an offer: each waiter parks one consume over `[D]`, and exactly one COMM of the removals consumes it, with one record. |
-// Changed by decision 93: the cap program parks its waiters before the removal only in some
-// racing orders, and no row names the transaction of the settle job since DR-132.
-// //! | `space_native_vectordb_cascade_carries_at_the_cap` | P6 step 5: the receive of the round-cap program of LIST-CASCADE stops at the round cap, its settle job carries the other fires, and native replay reproduces the play. |
 //! | `space_native_vectordb_cascade_carries_at_the_cap` | P6 step 5 and decision 93: three deploys store `img` and the documents, park the list waiters, and remove `img`. The cascade has more fires than one transaction holds, so the settle job of the receive carries the other fires. On each runtime of `RACING_WORKERS`, where 0 is the current-thread runtime, every play delivers each output in the same number of COMM rows, and native replay reproduces it. `reified_vectordb.rs` observes the stop at the round cap directly. |
 //! | `space_native_vectordb_errors_reproduce` | P6 step 5: `CapacityExceeded` and `DimensionMismatch` abort the deploy in native play, and native replay reproduces the failure. |
-// Changed by decision 93: in one deploy, LM-b parks its waiters before the removals only in some
-// racing orders, and the largest transaction is not named since DR-132.
-// //! | `space_native_vectordb_denial_replay` | P6 step 5: out of phlo at each charged budget attempt of the largest VectorDB transaction (LM-b), play and native replay agree. |
 //! | `space_native_vectordb_denial_replay` | P6 step 5 and decision 93: LM-b as three deploys, the records, the two list waiters and the removals. Out of phlo at each charged budget attempt of a space row of the removals, play and native replay agree, as in `space_native_denial_replay`. Non-vacuity: some denied row follows an earlier row on its own collection. |
 //! | `space_native_allocations_keep_an_authority` | P9 step 2 regression: on an Array and a Vector space, two deploys with one `new` in a `use` block each, and one deploy with two nested `new`s, play natively and certify. Each allocator record carries a cost authority, so the COMM of the next allocation is billable. |
 //! | `space_native_anchor_charges_one_consume_introduction_and_one_comm` | Decision 92: a send to an occupied cell commits the anchor of its job only, a consume on `C(sid)` whose footprint names `S(sid)`. The anchor links one consume introduction, which measures what the take of the space counter measures, and one COMM, which transfers the config record. Native replay reproduces the play, the failure included. |
 //! | `space_racing_replay_{never_stalls,never_fails_closed,agrees_with_play,completes_every_row}` | Decisions 92 and 93: one test for each invariant of `SpaceReplayOrder.tla` (NoStall, NoFailClosed, Agreement, ExactRows). Nine families race the space transactions of one or two spaces on each runtime of `RACING_WORKERS`, where 0 is the current-thread runtime, three runs each. Each run certifies its own play. Non-vacuity: some family shows two journal orders, and each positional failure commits an anchor. |
-// Changed by decision 92: the scheduler of `reified/schedule.rs` is gone since decision 90, and
-// racing native replay orders the space transactions.
-// //! The unit tests of the native backend (`native_session/space.rs`) and of the scheduler
-// //! (`reified/schedule.rs`) cover the other rows of section 6.
 //!
 //! The unit tests of the native backend (`native_session/space.rs`) cover the other rows of
 //! section 6. The racing properties cover the order of the space transactions in native replay.
@@ -58,9 +35,6 @@
 //! differ between the two modes. The order of DR-75 sorts bag and set candidates by the hash of
 //! their source produce, so the two modes can choose different candidates, and their roots
 //! differ.
-// Changed by decision 93: racing evaluation decides the order of parallel operations in play
-// (DR-132), so no mode gives one canonical run.
-// //! differ. Both modes are deterministic.
 //! Racing evaluation decides the order of parallel operations in each play (DR-132), so each
 //! test certifies a play against its own replay (decision 93).
 
@@ -90,8 +64,6 @@ use rholang::rust::interpreter::spaces::namespace::{self, ReifiedId};
 use rspace_plus_plus::rspace::hashing::blake2b256_hash::Blake2b256Hash;
 use rspace_plus_plus::rspace::hashing::stable_hash_provider::hash;
 use rspace_plus_plus::rspace::rspace_interface::RSpaceOperationCompletion;
-// Changed by decision 101 (C5.4): the checks of row 32 read the consumes and the COMMs.
-// use rspace_plus_plus::rspace::trace::event::{Event, IOEvent};
 use rspace_plus_plus::rspace::trace::event::{Consume, Event, IOEvent, COMM};
 use support::family_programs::{program, space_program, Inner, Outer};
 use support::native::{
@@ -144,9 +116,6 @@ async fn check_family(outer: Outer, inner: Inner) {
             played.outputs
         );
     }
-    // Changed by decision 92: a space row names the counter channel of its space, so
-    // `is_space_row` reads only the row, not the recording.
-    // let (recording, journal) = journal_of(&played);
     let (_, journal) = journal_of(&played);
     let space_rows = journal.iter().filter(|row| is_space_row(row)).count();
     assert!(
@@ -201,8 +170,6 @@ async fn check_rows(label: &str, term: &str) {
         "{label}: {:?}",
         played.result.errors
     );
-    // Changed by decision 92: the space rows are found by their footprint, not by their paths.
-    // let (recording, journal) = journal_of(&played);
     let (_, journal) = journal_of(&played);
 
     // One row for each produce and each consume of the log, by kind and identity.
@@ -236,57 +203,6 @@ async fn check_rows(label: &str, term: &str) {
         comms,
         "{label}: one COMM record for each COMM of the log"
     );
-
-    // Changed by decision 92: since DR-132 a row is named `[(index, 0)]`, so a space row has no
-    // sub-order segment, and the rows of one transaction have no common parent. Every row of a
-    // space transaction names the space counter `S(sid)` in its footprint, so the space rows of
-    // one space form one chain of predecessors in play order.
-    // // The staged space operations: sub-order paths numbered from 0 in each transaction, over
-    // // space channels only. A host operation touches no storage channel of a space.
-    // let mut transactions: Vec<(_, Vec<u64>)> = Vec::new();
-    // let mut space_rows = 0;
-    // let mut fired = 0;
-    // for row in journal {
-    //     let channels = footprint_channels(row);
-    //     if is_space_row(recording, row) {
-    //         space_rows += 1;
-    //         fired += usize::from(row.comm.is_some());
-    //         assert!(
-    //             channels.iter().all(is_space_channel),
-    //             "{label}: a staged operation locks space channels only: {channels:?}"
-    //         );
-    //         let (index, _) = recording
-    //             .paths
-    //             .last_segment(row.occurrence.path)
-    //             .expect("a space row has a sub-order segment");
-    //         let parent = recording.paths.parent(row.occurrence.path);
-    //         match transactions.iter_mut().find(|(known, _)| *known == parent) {
-    //             Some((_, indices)) => indices.push(index),
-    //             None => transactions.push((parent, vec![index])),
-    //         }
-    //     } else {
-    //         assert!(
-    //             !channels.iter().any(is_storage_channel),
-    //             "{label}: a host operation touches no storage channel of a space: {channels:?}"
-    //         );
-    //     }
-    // }
-    // assert!(
-    //     space_rows >= 10,
-    //     "{label}: the journal holds the staged operations ({space_rows})"
-    // );
-    // assert!(fired > 0, "{label}: some staged operation fires");
-    // assert!(
-    //     transactions.iter().any(|(_, indices)| indices.len() >= 3),
-    //     "{label}: some transaction stages three or more operations"
-    // );
-    // for (_, indices) in &transactions {
-    //     let expected: Vec<u64> = (0..indices.len() as u64).collect();
-    //     assert_eq!(
-    //         *indices, expected,
-    //         "{label}: the sub-orders of one transaction"
-    //     );
-    // }
 
     // The staged space operations: over space channels only, with one space counter in each
     // footprint, and each after the previous space row of its space. A host operation touches
@@ -378,9 +294,6 @@ async fn space_native_handle_calls_after_factory() {
             played.outputs
         );
     }
-    // Changed by decision 92: a space row names the counter channel of its space, so
-    // `is_space_row` reads only the row, not the recording.
-    // let (recording, journal) = journal_of(&played);
     let (_, journal) = journal_of(&played);
     let handle_rows: Vec<usize> = journal
         .iter()
@@ -462,10 +375,6 @@ new go in { go!(Nil) | for (_ <- go) { b!!(7) } }"#,
 
 // ─── Denials ───────────────────────────────────────────────────────────────────────────────────
 
-// Changed by decision 124 (plan v2 C7.1 to C7.6, decision 99): weighted bytes charge phlo only
-// through a priced region, and a machinery row can have none. The text before:
-// /// True when the byte observation of an attempt has a quantity with a positive weight, so the
-// /// attempt charges phlo and some limit denies it.
 /// True when the byte observation of an attempt has a quantity with a positive weight. Such an
 /// attempt charges phlo, and some limit denies it, when its authority has a priced region.
 fn charges(observation: &ByteObservation) -> bool {
@@ -483,102 +392,6 @@ fn charges(observation: &ByteObservation) -> bool {
         .zip(WEIGHTS)
         .any(|(quantity, weight)| quantity * weight > 0)
 }
-
-// Changed by decision 93: since DR-132 a row is named `[(index, 0)]`, so `paths.parent` groups
-// the whole journal and names no transaction. Racing evaluation also decides which attempt a
-// limit denies first, so the bisection across separate plays had nothing monotone to search.
-// Each probe now plays at a limit from a reference play. Each probe is judged on its own record
-// and certified by its own native replay.
-// /// Native play of `term` at the phlo limit `limit`, and the index of the first attempt that it
-// /// denies, or the number of its attempts when it denies none.
-// async fn play_at(term: &str, limit: u64) -> (usize, Played) {
-//     let played = native_play(term, limit).await;
-//     let (recording, _) = journal_of(&played);
-//     let denied = recording
-//         .attempts
-//         .iter()
-//         .position(|attempt| !attempt.granted)
-//         .unwrap_or(recording.attempts.len());
-//     (denied, played)
-// }
-//
-// /// Out of phlo at each charged budget attempt of the largest space transaction of `term`, native
-// /// play and native replay agree.
-// async fn check_denials(term: &str) {
-//     let full = native_play(term, AMPLE_LIMIT).await;
-//     assert!(full.result.errors.is_empty(), "{:?}", full.result.errors);
-//     let (recording, journal) = journal_of(&full);
-//
-//     // The space transaction with the most staged operations, the first in the journal on a tie.
-//     let mut transactions: Vec<(_, Vec<usize>)> = Vec::new();
-//     for (index, row) in journal.iter().enumerate() {
-//         if !is_space_row(recording, row) {
-//             continue;
-//         }
-//         let parent = recording.paths.parent(row.occurrence.path);
-//         match transactions.iter_mut().find(|(known, _)| *known == parent) {
-//             Some((_, rows)) => rows.push(index),
-//             None => transactions.push((parent, vec![index])),
-//         }
-//     }
-//     let largest = transactions
-//         .iter()
-//         .map(|(_, rows)| rows.len())
-//         .max()
-//         .expect("play stages space operations");
-//     let (_, rows) = transactions
-//         .iter()
-//         .find(|(_, rows)| rows.len() == largest)
-//         .expect("the largest transaction");
-//     assert!(largest >= 3, "the transaction stages {largest} operations");
-//     let targets: BTreeSet<usize> = rows
-//         .iter()
-//         .flat_map(|row| row_attempts(&journal[*row]))
-//         .filter(|attempt| charges(&recording.attempts[*attempt].observation))
-//         .collect();
-//     assert!(
-//         targets.len() >= largest,
-//         "each staged operation of the transaction has a charged attempt"
-//     );
-//
-//     // The first denied attempt grows with the limit: a bisection finds a limit at which play
-//     // first denies each target. At the limit of the full usage, play denies nothing.
-//     let mut low = 0;
-//     for target in targets {
-//         let mut high = recording.used;
-//         let (limit, played) = loop {
-//             assert!(low <= high, "some limit denies attempt {target} first");
-//             let middle = low + (high - low) / 2;
-//             let (denied, played) = play_at(term, middle).await;
-//             match denied.cmp(&target) {
-//                 std::cmp::Ordering::Equal => break (middle, played),
-//                 std::cmp::Ordering::Less => low = middle + 1,
-//                 std::cmp::Ordering::Greater => {
-//                     high = middle
-//                         .checked_sub(1)
-//                         .expect("play at the limit 0 denies its first charged attempt")
-//                 }
-//             }
-//         };
-//         low = limit;
-//         let label = format!("out of phlo at attempt {target} (limit {limit})");
-//         assert!(
-//             played
-//                 .result
-//                 .errors
-//                 .contains(&InterpreterError::OutOfPhlogistonsError),
-//             "{label}: play runs out of phlo: {:?}",
-//             played.result.errors
-//         );
-//         let certification = certify(&played, term, limit).await;
-//         assert_reproduces(&label, &played, &certification);
-//     }
-// }
-//
-// #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-// async fn space_native_denial_replay() {
-//     check_denials(&program(Outer::HashMap, Inner::Queue)).await
-// }
 
 // Changed by decision 111: 0 workers give the current-thread runtime, as in the base.
 /// The runtime of a racing test: the current-thread runtime for 0 workers, else a multi-thread
@@ -1057,72 +870,6 @@ fn derive_predecessors(rows: &mut [NativeOperationRecord]) {
     }
 }
 
-// Changed by decision 93: racing evaluation can run a space row and a later host row at the same
-// time (DR-132). A forged predecessor of the host row then opens before the space row closes,
-// and the journal check rejects the forgery (`check_dependencies`). The test now expects that
-// rejection for such a forgery, and it sweeps the journal of a play on each racing runtime.
-// /// Decision 47: a forged journal never hangs native replay through a space row. For each staged
-// /// space row and each later host row, the forgery adds a channel of the host row to the journal
-// /// footprint of the space row, and the predecessors follow from the forged footprints, so the
-// /// forgery passes the journal check. The host row then waits for the space row. The space row
-// /// fails closed at its footprint check, and its failure closes the epoch, so the waiting host
-// /// operation wakes and fails. Every forgery ends within the timeout and is rejected.
-// #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-// async fn space_native_forged_footprints_never_hang() {
-//     let term = space_program("rho:space:hashmap:queue", "\"default\"", RESTORE_BODY);
-//     let played = native_play(&term, AMPLE_LIMIT).await;
-//     assert!(
-//         played.result.errors.is_empty(),
-//         "{:?}",
-//         played.result.errors
-//     );
-//     let (recording, journal) = committed_evidence(&played);
-//     let rows: Vec<NativeOperationRecord> = journal.to_vec();
-//     let mut forgeries = 0;
-//     for target in 0..rows.len() {
-//         if !is_space_row(&recording, &rows[target]) {
-//             continue;
-//         }
-//         for host in (target + 1)..rows.len() {
-//             if is_space_row(&recording, &rows[host]) {
-//                 continue;
-//             }
-//             let Some(channel) = rows[host]
-//                 .footprint
-//                 .iter()
-//                 .find(|channel| !rows[target].footprint.contains(channel))
-//                 .map(Arc::clone)
-//             else {
-//                 continue;
-//             };
-//             let mut forged = rows.clone();
-//             let mut footprint = forged[target].footprint.to_vec();
-//             footprint.push(channel);
-//             footprint.sort();
-//             forged[target].footprint = footprint.into();
-//             derive_predecessors(&mut forged);
-//             let environment = replay_environment(&played, AMPLE_LIMIT, &recording, forged.into())
-//                 .await
-//                 .expect("a footprint-consistent forgery passes the journal check");
-//             let certification =
-//                 tokio::time::timeout(Duration::from_secs(60), finish(environment, &term))
-//                     .await
-//                     .unwrap_or_else(|_| {
-//                         panic!("native replay hangs: space row {target}, host row {host}")
-//                     });
-//             assert!(
-//                 rejected(&certification),
-//                 "the certification rejects the forgery: space row {target}, host row {host}"
-//             );
-//             forgeries += 1;
-//         }
-//     }
-//     assert!(
-//         forgeries >= 20,
-//         "the sweep covers the forgeries of the program ({forgeries})"
-//     );
-// }
-
 /// The end of the Display form of the rejection of a predecessor by the journal check
 /// (`NativeOperationJournalError::Dependency`).
 const DEPENDENCY_REJECTION: &str =
@@ -1249,12 +996,6 @@ for (@all <- b ~ ([1.0, 1.0]; results="all", scores=true)) { out!(["all", all]) 
 /// The labels that [`VECTORDB_SINGLE`] delivers.
 const VECTORDB_SINGLE_LABELS: [&str; 5] = ["take", "peek", "near", "persistent", "all"];
 
-// Changed by decision 93: racing evaluation decides whether the sends on `e` store before the
-// list runs (DR-132), so the list can also fire through an offer. The list chain of
-// `space_native_vectordb_replay_equal` fixes that order.
-// /// The grouped query shapes: a join whose binds have queries of their own, a persistent receive,
-// /// and a list of two. The list runs after the sends of its collection, so it fires in one COMM
-// /// over `[D; 2]`. The shapes of [`VECTORDB_SINGLE`] and these shapes are two deploys.
 // Changed by decision 101 (C5.4): a list receive binds one record over `[D]` and retires the
 // other member with `K_retire` (rule CR-13), so no COMM consumes over `[D; 2]`.
 /// The grouped query shapes: a join whose binds have queries of their own, a persistent receive,
@@ -1272,12 +1013,6 @@ new go in { go!(Nil) | for (_ <- go) {
 /// The labels that [`VECTORDB_GROUPS`] delivers.
 const VECTORDB_GROUP_LABELS: [&str; 3] = ["join", "each", "list"];
 
-// Changed by decision 93: in one deploy, racing evaluation decides whether each waiter parks
-// before the operation that fires it (DR-132). The LM-b chain fixes that order.
-// /// The paths of LM-b (decision 66) as one program. CE-1: a list waiter refuses the list `[x1]`
-// /// and parks, and a later send `x2` fires it with the incoming datum, and `x1` leaves through
-// /// `K_retire`. CE-2: a list waiter refuses `[img, doc]` and parks, and a later receive removes
-// /// `img`, so LIST-CASCADE fires the waiter with `[doc, doc]`.
 /// The paths of LM-b (decision 66) as one program. CE-1: a list waiter refuses the list `[x1]`
 /// and parks, and a later send `x2` fires it with the incoming datum, and `x1` leaves through
 /// `K_retire`. CE-2: a list waiter refuses `[img, doc]` and parks, and a later receive removes
@@ -1295,39 +1030,6 @@ new go in { go!(Nil) | for (_ <- go) {
 
 /// The labels that [`VECTORDB_LIST_PATHS`] delivers.
 const VECTORDB_LIST_LABELS: [&str; 3] = ["pair", "docs", "img"];
-
-// Changed by decision 93: in one deploy, the waiters park before the removal only in some
-// racing orders (DR-132). The cap program is now a chain of three deploys, whose parts are
-// `cap_records`, `cap_waiters` and `CAP_REMOVAL`.
-// /// The number of list waiters of [`vectordb_cap_program`]: more cascade fires than one
-// /// transaction holds.
-// const CAP_WAITERS: usize = FIRE_ROUND_CAP + 6;
-//
-// /// The cascade at the round cap (decision 49) as one program: `img`, [`CAP_WAITERS`] documents,
-// /// and as many list waiters for `[doc]`, which refuse `[img]` and park. A later receive removes
-// /// `img`, and LIST-CASCADE fires one waiter for each document. The fires exceed the round cap,
-// /// so the transaction re-issues a settle job, which cascades on.
-// fn vectordb_cap_program() -> String {
-//     let mut body = String::with_capacity(CAP_WAITERS * 160);
-//     body.push_str(r#"a!("img"; embedding=[10.0, 0.0])"#);
-//     for index in 1..=CAP_WAITERS {
-//         body.push_str(&format!(r#" | a!("doc"; embedding=[10.0, {index}.0])"#));
-//     }
-//     for index in 0..CAP_WAITERS {
-//         body.push_str(&format!(
-//             "\n| for (@[\"doc\"] <- a ~ ([1.0, 0.0]; k=1)) {{ out!([\"cascade\", {index}]) }}"
-//         ));
-//     }
-//     body.push_str(
-//         r#"
-// | new go in { go!(Nil) | for (_ <- go) { for (@"img" <- a ~ ([1.0, 0.0])) { out!(["img", 0]) } } }"#,
-//     );
-//     space_program(
-//         "rho:space:hashmap:vectordb",
-//         r#""default"; capacity=200, dimensions=2"#,
-//         &body,
-//     )
-// }
 
 /// The number of list waiters of the cap chain ([`cap_waiters`]): more cascade fires than one
 /// transaction holds.
@@ -1416,10 +1118,6 @@ fn assert_parks(label: &str, played: &Played) {
     assert_eq!(space_comms(journal), 0, "{label}: a waiter fires");
 }
 
-// Changed by decision 101 (C5.4): rule CR-13 removed the list fire over `[D; m]`, so the list
-// chain now checks that no such COMM occurs.
-// /// True when some COMM of `log` consumes from one channel two times or more: the list fire over
-// /// `[D; m]` of a receive (design v3 4.4).
 /// True when some COMM of `log` consumes from one channel two times or more: the list fire over
 /// `[D; m]` of a receive before decision 101 (design v3 4.4). Rule CR-13 removed that shape, so
 /// [`assert_list_fire`] checks that no such COMM occurs.
@@ -1560,37 +1258,6 @@ async fn check_vectordb(label: &str, term: &str, labels: &[&str]) -> Played {
     played
 }
 
-// Changed by decision 93: in one deploy, racing evaluation decides whether a waiter parks before
-// the operation that fires it (DR-132). So the list of the groups can fire through an offer, and
-// a list of LM-b can fire in one COMM over `[D; 2]`. Two chains now fix the orders that these
-// claims need, and the test runs on each runtime of `RACING_WORKERS`, where 0 is the
-// current-thread runtime.
-// /// Every query shape of both VectorDB families plays natively at the v6 limits, and native
-// /// replay reproduces the play. A list receive fires in one COMM over `[D; m]`. The two lists of
-// /// LM-b fire through an offer instead: CE-1 through the send of `x2`, and CE-2 through
-// /// LIST-CASCADE. The journal of LM-b holds one row for each operation of its log.
-// #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-// async fn space_native_vectordb_replay_equal() {
-//     for urn in VECTORDB_FAMILIES {
-//         let single = space_program(urn, VECTORDB_CTOR, VECTORDB_SINGLE);
-//         check_vectordb(&format!("{urn} single"), &single, &VECTORDB_SINGLE_LABELS).await;
-//         let groups = space_program(urn, VECTORDB_CTOR, VECTORDB_GROUPS);
-//         let played =
-//             check_vectordb(&format!("{urn} groups"), &groups, &VECTORDB_GROUP_LABELS).await;
-//         assert!(
-//             has_list_comm(&played.log),
-//             "{urn}: a list receive fires in one COMM over [D; m]"
-//         );
-//         let paths = space_program(urn, VECTORDB_CTOR, VECTORDB_LIST_PATHS);
-//         let played = check_vectordb(&format!("{urn} LM-b"), &paths, &VECTORDB_LIST_LABELS).await;
-//         assert!(
-//             !has_list_comm(&played.log),
-//             "{urn}: each list of LM-b fires through an offer"
-//         );
-//         check_rows(urn, &paths).await;
-//     }
-// }
-
 /// The stash of the list chain of `space_native_vectordb_replay_equal`.
 const LIST_STASH: &str = "rrs-native-list";
 
@@ -1698,54 +1365,6 @@ fn space_native_vectordb_replay_equal() {
     }
 }
 
-// Changed by decision 93: since DR-132 a row is named `[(index, 0)]`, so `paths.parent` names no
-// transaction, and the COMM rows of the receive and of its settle job have one parent. In one
-// deploy, the waiters also park before the removal only in some racing orders. The test now
-// plays the cap chain on each runtime of `RACING_WORKERS`, where 0 is the current-thread
-// runtime, and counts every space COMM row.
-// /// LIST-CASCADE past the round cap (decision 49) in native execution. Play runs the program to
-// /// its end: the receive that removes `img` stops at the round cap, and its settle job fires the
-// /// other waiters in a later transaction. Native replay reproduces the play.
-// #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-// async fn space_native_vectordb_cascade_carries_at_the_cap() {
-//     let term = vectordb_cap_program();
-//     let played = native_play(&term, AMPLE_LIMIT).await;
-//     assert!(
-//         played.result.errors.is_empty(),
-//         "the cap program runs to its end: {:?}",
-//         played.result.errors
-//     );
-//     // The sends and the parks make no COMM, so only the receive of `img` and its settle job
-//     // stage COMM rows. The receive makes FIRE_ROUND_CAP fire rounds: its own fire, then one
-//     // cascade fire after each lift. The settle job lifts and fires the other waiters.
-//     let (recording, journal) = journal_of(&played);
-//     let mut comms: Vec<(_, usize)> = Vec::new();
-//     for row in journal {
-//         if !is_space_row(recording, row) || row.comm.is_none() {
-//             continue;
-//         }
-//         let parent = recording.paths.parent(row.occurrence.path);
-//         match comms.iter_mut().find(|(known, _)| *known == parent) {
-//             Some((_, count)) => *count += 1,
-//             None => comms.push((parent, 1)),
-//         }
-//     }
-//     let carried = CAP_WAITERS - (FIRE_ROUND_CAP - 1);
-//     assert_eq!(
-//         comms.iter().map(|(_, count)| *count).collect::<Vec<_>>(),
-//         vec![2 * FIRE_ROUND_CAP - 1, 2 * carried],
-//         "the receive stops at the round cap, and its settle job carries {carried} fires"
-//     );
-//     assert_eq!(
-//         played.outputs.len(),
-//         CAP_WAITERS + 1,
-//         "one output for each document and one for img: {:?}",
-//         played.outputs
-//     );
-//     let certification = certify(&played, &term, AMPLE_LIMIT).await;
-//     assert_reproduces("the carry at the cap", &played, &certification);
-// }
-
 /// P6 step 5 and decision 93: LIST-CASCADE past the round cap (decision 49) in native
 /// execution, as a chain of three deploys. The first deploy stores `img` and the documents, the
 /// second parks the list waiters, and the third removes `img`. One transaction fires at most
@@ -1840,21 +1459,6 @@ async fn space_native_vectordb_errors_reproduce() {
         assert_reproduces(label, &played, &certification);
     }
 }
-
-// Changed by decision 93: in one deploy, LM-b parks its waiters before the removals only in
-// some racing orders (DR-132), and `check_denials` is gone. The test now plays LM-b as a chain
-// of three deploys and probes the removals.
-// /// Out of phlo at each charged budget attempt of the largest VectorDB transaction of LM-b,
-// /// native play and native replay agree.
-// #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-// async fn space_native_vectordb_denial_replay() {
-//     check_denials(&space_program(
-//         "rho:space:hashmap:vectordb",
-//         VECTORDB_CTOR,
-//         VECTORDB_LIST_PATHS,
-//     ))
-//     .await
-// }
 
 /// The stash of the LM-b chain of `space_native_vectordb_denial_replay`.
 const LMB_STASH: &str = "rrs-native-lmb";

@@ -1,8 +1,5 @@
 //! The errors of the native spaces (P4 design C.10) and their mapping from the substrate
 //! (readiness review S8).
-// Changed by the user decision of 2026-10-25 (as DR-128): a user failure aborts with its own
-// interpreter error, which the failure classifier maps to a user failure.
-// //! A [`SpaceError`] aborts the deploy with `InterpreterError::ReduceError("reified:<Code>: …")`.
 //! A [`SpaceError`] aborts the deploy with the message `reified:<Code>: …`. A user failure
 //! ([`SpaceError::is_user_failure`]) carries it in `InterpreterError::SpaceUserError`, and every
 //! other code in `InterpreterError::ReduceError`.
@@ -37,20 +34,6 @@ pub enum SpaceError {
     /// Positional params on a factory, a handle or a space channel.
     #[error("this channel takes no positional params")]
     PositionalParamsUnsupported,
-    // Changed by P7 step 2 (design v3 QT-5): `temp` and `seq` are available, and only legacy
-    // execution refuses `seq`, because the Seq rules need the job order of native execution.
-    // /// A qualifier that this phase does not support (`temp` and `seq` arrive in P7).
-    // #[error("the {0} qualifier is not available")]
-    // QualifierUnavailable(String),
-    // Retired by decision 90 (C6, step D): spaces run only in native execution, and the runtime
-    // check refuses every factory call outside it with `RuntimeUnavailable`.
-    // /// A qualifier that the execution model of the deploy cannot run: legacy execution refuses
-    // /// `seq`, because its rules need the deterministic job order of native execution (QT-5).
-    // #[error("the {0} qualifier needs native execution")]
-    // QualifierUnavailable(String),
-    // Changed by P7 step 4 (design v3 TH-3, TH-7): a factory now resolves the builtin theories,
-    // so the code means that a persisted identity names no checker of this build.
-    // /// A theory that this phase does not support (P7).
     /// A theory identity that names no checker of this build (P7, TH-3, TH-7). Each config read
     /// resolves the identity of its space, so the operation fails at the charge of that read.
     #[error("the theory {0} is not available")]
@@ -81,18 +64,6 @@ pub enum SpaceError {
     /// A space operation in a runtime without spaces.
     #[error("the Reified RSpaces runtime is not available")]
     RuntimeUnavailable,
-    // Replaced by decision 46: native play now fails closed as native replay does, so one code
-    // names both, `SpacesUnsupportedInNativeExecution`.
-    // /// A space operation in the native replay environment (I-13).
-    // #[error("native replay does not support Reified RSpaces")]
-    // SpacesUnsupportedInNativeReplay,
-    // Retired by decision 47: native play and native replay run spaces. A runtime that cannot
-    // run a space job, a detached runtime or a native replay runtime that is not bound yet,
-    // fails with `RuntimeUnavailable`.
-    // /// A space operation in native execution, native play or native replay (I-13 as amended
-    // /// by decision 46). It fails before any space work, so play and replay fail at one point.
-    // #[error("native execution does not support Reified RSpaces")]
-    // SpacesUnsupportedInNativeExecution,
     /// A handle whose space has no config record, or an id of an ephemeral space that an ended
     /// deploy created (P7, DG-1). The error names the missing space id (DG-3).
     #[error("the space {} of this handle does not exist", hex::encode(.space))]
@@ -236,8 +207,6 @@ impl SpaceError {
             SpaceError::BadConstructorArgument(_) => "BadConstructorArgument",
             SpaceError::UnknownParam { .. } => "UnknownParam",
             SpaceError::PositionalParamsUnsupported => "PositionalParamsUnsupported",
-            // Retired by decision 90 (C6, step D) with its variant.
-            // SpaceError::QualifierUnavailable(_) => "QualifierUnavailable",
             SpaceError::TheoryUnavailable(_) => "TheoryUnavailable",
             SpaceError::UnknownTheory { .. } => "UnknownTheory",
             SpaceError::TheoryRefuted { .. } => "TheoryRefuted",
@@ -245,8 +214,6 @@ impl SpaceError {
             SpaceError::NestedCommitGuard => "NestedCommitGuard",
             SpaceError::FamilyUnavailable { .. } => "FamilyUnavailable",
             SpaceError::RuntimeUnavailable => "RuntimeUnavailable",
-            // Retired by decision 47 with its variant.
-            // SpaceError::SpacesUnsupportedInNativeExecution => "SpacesUnsupportedInNativeExecution",
             SpaceError::DanglingHandle { .. } => "DanglingHandle",
             SpaceError::DanglingName { .. } => "DanglingName",
             SpaceError::SeqSent { .. } => "SeqSent",
@@ -325,8 +292,6 @@ impl SpaceError {
             | SpaceError::ConflictingParams
             | SpaceError::ListModeInJoin => true,
             SpaceError::SpaceAlreadyExists
-            // Retired by decision 90 (C6, step D) with its variant.
-            // | SpaceError::QualifierUnavailable(_)
             | SpaceError::TheoryUnavailable(_)
             | SpaceError::FamilyUnavailable { .. }
             | SpaceError::RuntimeUnavailable
@@ -356,8 +321,6 @@ impl SpaceError {
             | SpaceError::BadConstructorArgument(_)
             | SpaceError::UnknownParam { .. }
             | SpaceError::PositionalParamsUnsupported
-            // Retired by decision 90 (C6, step D) with its variant.
-            // | SpaceError::QualifierUnavailable(_)
             | SpaceError::TheoryUnavailable(_)
             | SpaceError::UnknownTheory { .. }
             | SpaceError::TheoryRefuted { .. }
@@ -414,12 +377,6 @@ impl From<RSpaceError> for SpaceError {
 
 impl From<SpaceError> for InterpreterError {
     fn from(error: SpaceError) -> Self {
-        // Changed by the user decision of 2026-10-25 (as DR-128): a user failure has its own
-        // interpreter error.
-        // match error {
-        //     SpaceError::Host(error) => InterpreterError::from(error),
-        //     other => InterpreterError::ReduceError(format!("reified:{}: {}", other.code(), other)),
-        // }
         match (error.is_user_failure(), error) {
             (_, SpaceError::Host(error)) => InterpreterError::from(error),
             (true, user) => {
@@ -457,8 +414,6 @@ pub enum SpaceReplyCode {
 
 impl SpaceReplyCode {
     /// Every reply code.
-    // Changed by P8 step 3: MatcherSetMismatch (HC-2) is the twelfth code.
-    // pub const ALL: [SpaceReplyCode; 11] = [
     pub const ALL: [SpaceReplyCode; 12] = [
         SpaceReplyCode::MalformedMessage,
         SpaceReplyCode::UnknownMethod,
@@ -508,8 +463,6 @@ mod tests {
                 suggestion: Some("priority".to_string()),
             },
             SpaceError::PositionalParamsUnsupported,
-            // Retired by decision 90 (C6, step D).
-            // SpaceError::QualifierUnavailable("seq".to_string()),
             SpaceError::TheoryUnavailable("Nat".to_string()),
             SpaceError::UnknownTheory {
                 name: "Natt".to_string(),
@@ -529,8 +482,6 @@ mod tests {
                 inner: "bag".to_string(),
             },
             SpaceError::RuntimeUnavailable,
-            // Retired by decision 47.
-            // SpaceError::SpacesUnsupportedInNativeExecution,
             SpaceError::DanglingHandle { space: [1; 32] },
             SpaceError::DanglingName { space: [2; 32] },
             SpaceError::SeqSent { space: [3; 32] },
@@ -575,112 +526,6 @@ mod tests {
             SpaceError::Substrate(SpaceTxnError::NestedTransaction),
         ]
     }
-
-    // Changed by the user decision of 2026-10-25 (as DR-128): a user failure aborts with
-    // `SpaceUserError`, and the other codes keep `ReduceError`.
-    // #[test]
-    // fn space_errors_abort_with_their_reified_code() {
-    //     let errors = every_space_error();
-    //     let codes: BTreeSet<&str> = errors.iter().map(SpaceError::code).collect();
-    //     assert_eq!(codes.len(), errors.len());
-    //     for error in errors {
-    //         let code = error.code();
-    //         match InterpreterError::from(error) {
-    //             InterpreterError::ReduceError(message) => {
-    //                 assert!(
-    //                     message.starts_with(&format!("reified:{code}: ")),
-    //                     "{message}"
-    //                 );
-    //             }
-    //             other => panic!("{code} converted to {other:?}"),
-    //         }
-    //     }
-    //     let unknown = InterpreterError::from(SpaceError::UnknownParam {
-    //         key: "priorty".to_string(),
-    //         suggestion: Some("priority".to_string()),
-    //     });
-    //     assert_eq!(
-    //         unknown,
-    //         InterpreterError::ReduceError(
-    //             "reified:UnknownParam: \"priorty\" is not a param of this channel, did you mean \
-    //              \"priority\"?"
-    //                 .to_string()
-    //         )
-    //     );
-    //     // DG-3: a dangling handle or name names the missing space id in lowercase hex.
-    //     for (error, noun) in [
-    //         (SpaceError::DanglingHandle { space: [0xab; 32] }, "handle"),
-    //         (SpaceError::DanglingName { space: [0xab; 32] }, "name"),
-    //     ] {
-    //         let code = error.code();
-    //         assert_eq!(
-    //             InterpreterError::from(error),
-    //             InterpreterError::ReduceError(format!(
-    //                 "reified:{code}: the space {} of this {noun} does not exist",
-    //                 "ab".repeat(32)
-    //             ))
-    //         );
-    //     }
-    //     // SQ-2 and SQ-3: a Seq violation names the seq space in lowercase hex.
-    //     assert_eq!(
-    //         InterpreterError::from(SpaceError::SeqSent { space: [0xcd; 32] }),
-    //         InterpreterError::ReduceError(format!(
-    //             "reified:SeqSent: a name of the seq space {} is sent",
-    //             "cd".repeat(32)
-    //         ))
-    //     );
-    //     assert_eq!(
-    //         InterpreterError::from(SpaceError::SeqConcurrent { space: [0xcd; 32] }),
-    //         InterpreterError::ReduceError(format!(
-    //             "reified:SeqConcurrent: a channel of the seq space {} is used by a concurrent \
-    //              process",
-    //             "cd".repeat(32)
-    //         ))
-    //     );
-    //     // TH-4 and TH-5: the theory errors name the theory, its suggestion and the value.
-    //     assert_eq!(
-    //         InterpreterError::from(SpaceError::UnknownTheory {
-    //             name: "Natt".to_string(),
-    //             suggestion: Some("Nat".to_string()),
-    //         }),
-    //         InterpreterError::ReduceError(
-    //             "reified:UnknownTheory: \"Natt\" is not a theory, did you mean \"Nat\"?"
-    //                 .to_string()
-    //         )
-    //     );
-    //     assert_eq!(
-    //         InterpreterError::from(SpaceError::TheoryRefuted {
-    //             theory: "Nat".to_string(),
-    //             index: 1,
-    //         }),
-    //         InterpreterError::ReduceError(
-    //             "reified:TheoryRefuted: the theory Nat refutes the value 1 of the send".to_string()
-    //         )
-    //     );
-    //     // HS-2 and HS-3: a HashSet collection takes units only.
-    //     assert_eq!(
-    //         InterpreterError::from(SpaceError::PayloadNotEmpty),
-    //         InterpreterError::ReduceError(
-    //             "reified:PayloadNotEmpty: a send to a HashSet collection carries a payload"
-    //                 .to_string()
-    //         )
-    //     );
-    //     assert_eq!(
-    //         InterpreterError::from(SpaceError::PatternNotEmpty),
-    //         InterpreterError::ReduceError(
-    //             "reified:PatternNotEmpty: a receive from a HashSet collection has a pattern"
-    //                 .to_string()
-    //         )
-    //     );
-    //     // QT-5: legacy execution refuses `seq`.
-    //     assert_eq!(
-    //         InterpreterError::from(SpaceError::QualifierUnavailable("seq".to_string())),
-    //         InterpreterError::ReduceError(
-    //             "reified:QualifierUnavailable: the seq qualifier needs native execution"
-    //                 .to_string()
-    //         )
-    //     );
-    // }
 
     #[test]
     fn space_errors_abort_with_their_reified_code() {
@@ -778,16 +623,6 @@ mod tests {
                     .to_string()
             )
         );
-        // Retired by decision 90 (C6, step D): spaces run only in native execution, so no factory
-        // call fails with `QualifierUnavailable`.
-        // // QT-5: legacy execution refuses `seq`.
-        // assert_eq!(
-        //     InterpreterError::from(SpaceError::QualifierUnavailable("seq".to_string())),
-        //     InterpreterError::ReduceError(
-        //         "reified:QualifierUnavailable: the seq qualifier needs native execution"
-        //             .to_string()
-        //     )
-        // );
     }
 
     /// The classes of the user decision of 2026-10-25 (as DR-128). The user codes are pinned

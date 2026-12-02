@@ -4,15 +4,6 @@ use models::rhoapi::connective::ConnectiveInstance;
 use models::rhoapi::cost_signature::Value as CostSignatureValue;
 use models::rhoapi::expr::ExprInstance;
 use models::rhoapi::var::VarInstance;
-// Changed by decision 112: the new fields need their message types. The text before:
-// ```
-// use models::rhoapi::{
-//     Bundle, Connective, ConnectiveBody, CostSignature, CostSignatureCompound, CostSignedTerm,
-//     CostStack, EAnd, EDiv, EEq, EGt, EGte, EList, ELt, ELte, EMatches, EMethod, EMinus,
-//     EMinusMinus, EMod, EMult, ENeg, ENeq, ENot, EOr, EPercentPercent, EPlus, EPlusPlus, ETuple,
-//     EVar, Expr, If, Match, MatchCase, New, Par, Receive, ReceiveBind, Send, Var, VarRef,
-// };
-// ```
 use models::rhoapi::{
     Bundle, Connective, ConnectiveBody, CostSignature, CostSignatureCompound, CostSignedTerm,
     CostStack, EAnd, EDiv, EEq, EFree, EGt, EGte, EList, ELt, ELte, EMatches, EMethod, EMinus,

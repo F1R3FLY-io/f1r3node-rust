@@ -2,8 +2,6 @@
 //!
 //! Ported from `feature/f1r3lang-mettail-only`
 //! (`e5102e945:models/tests/par_corpus/mod.rs`) to this branch's schema:
-// Changed by decision 112: `ExprInstance` has two more arms. The text before:
-// //! - `ExprInstance` has 42 arms here, with the five numeric arms `GUint64`,
 //!
 //! - `ExprInstance` has 44 arms here, with the five numeric arms `GUint64`,
 //!   `GInt32`, `GUint32`, `GUint16` and `GUint8`.
@@ -30,9 +28,6 @@
 //!
 //! A random generator reaches few arms of the schema. A decoder arm that no
 //! test reaches is an arm that no test checks, so the corpus has three layers:
-// Changed by decision 112: `ExprInstance` has two more arms, in the row EXHAUSTIVE of the
-// table below. The text before:
-// //!   EXHAUSTIVE   one value of every ExprInstance (42),      the reached arms are
 //!
 //! ```text
 //!   layer        what it covers                            check against vacuity

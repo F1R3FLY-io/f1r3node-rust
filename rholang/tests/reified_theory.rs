@@ -13,15 +13,9 @@
 //! | Test | Property |
 //! |---|---|
 //! | `space_theory_admission` | TH-4 to TH-6 on every family program, on each racing runtime: with `free Nat()` and with no theory, every play certifies and delivers an allowed label set. `free String()` refuses the first send with `TheoryRefuted`. |
-// Changed by decision 93 (decision 111): the deliveries race, so each play certifies and delivers
-// an allowed label set. The old row follows.
-// //! | `space_theory_admission` | TH-4 to TH-6 on every family program: `free Nat()` admits every value of the program and delivers what the space without a theory delivers. `free String()` refuses the first send with `TheoryRefuted`. |
 // Added by decision 124 (F2): the PathMap peek row.
 //! | `space_theory_pathmap_peek_then_send_certifies` | F2, on each racing runtime: a PathMap bag with `free Nat()` parks a peek waiter on `a` in one deploy. In the next deploy a send on `[*a, 1]` fires it under the vehicle of the prefix and then stores the element. Play records the fire row before the Stored row, and both deploys certify. The family without a theory is the control. |
 //! | `space_theory_admission_vectordb` | TH-5 and TH-6 on the two VectorDB families, on each racing runtime: with `free Any()` and with no theory, every play certifies and delivers one list and one near vector. `free Nat()` refuses a vector. |
-// Changed by decision 93 (decision 111): the deliveries race, so each play certifies and delivers
-// one list and one near vector. The old row follows.
-// //! | `space_theory_admission_vectordb` | TH-5 and TH-6 on the two VectorDB families: `free Any()` admits vectors and delivers the lists of the space without a theory, and `free Nat()` refuses a vector. |
 //! | `theory_nat_accepts_bigint_nonneg` | TH-1: `Nat` admits `GInt` values of at least 0 and non-negative `GBigInt` values, and a receive takes them. `Int` admits negative big integers. |
 //! | `theory_nat_rejects_minus1_string_par` | TH-1 and TH-5: `Nat` refuses a negative number, the string `"Nat(42)"`, a par of two values and every other shape, through a routed send, a persistent send and the handle `produce`. The error names the index of the first refused value. |
 //! | `theory_identity_persisted_no_handle` | TH-2: the config of the space holds the canonical identity map of the theory, which holds content only: two spaces with one theory have equal theory slots, and the slot holds no name. |
@@ -60,14 +54,10 @@ use rholang::rust::interpreter::spaces::types::config::SpaceConfig;
 use rspace_plus_plus::rspace::rspace_interface::RSpaceOperationCompletion;
 // Added by decision 124 (F2): the families of the PathMap peek test.
 use support::family_programs::StoredFamily;
-// Changed by decision 93 (decision 111): the admission tests check the allowed label sets and
-// run on the racing runtimes. The old imports follow.
-// use support::family_programs::{space_program, Inner, Outer, JOIN};
 use support::family_programs::{allowed_labels, space_program, Inner, Outer, JOIN};
 use support::native::{assert_reproduces, certify, native_play, Played, AMPLE_LIMIT, OUT};
 // Added by decision 124 (F2): the rows of a committed journal and the deploys of a chain.
 use support::native::{committed_evidence, is_space_row, NativeChain};
-// use support::props::{check, pure_config, runtime_config, tokio_runtime};
 use support::props::{
     check, pure_config, racing_runtime, runtime_config, tokio_runtime, RACING_WORKERS,
 };
@@ -245,12 +235,6 @@ fn holds_name(par: &Par) -> bool {
 /// racing runtime, the plays with `free Nat()` and with no theory certify and deliver an allowed
 /// label set (decision 93). With `free String()`, the first send of the program aborts the deploy
 /// with `TheoryRefuted`.
-// Changed by decision 93 (decision 111): the deliveries race, so each play certifies and delivers
-// an allowed label set, and the body moved to `theory_admission_run`. The old lines follow.
-// /// space then delivers exactly what the space without a theory delivers. With `free String()`,
-// /// the first send of the program aborts the deploy with `TheoryRefuted`.
-// #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-// async fn space_theory_admission() {
 #[test]
 fn space_theory_admission() {
     for workers in RACING_WORKERS {
@@ -264,9 +248,6 @@ async fn theory_admission_run() {
     for outer in Outer::ALL {
         for inner in Inner::ALL {
             let family = format!("{}:{}", outer.name(), inner.name());
-            // Changed by decision 93 (decision 111): the baseline certifies too. The old line
-            // follows.
-            // let baseline = native_play(&family_program(outer, inner, None), THEORY_LIMIT).await;
             let baseline = play_and_certify(&family, &family_program(outer, inner, None)).await;
             assert!(
                 baseline.result.errors.is_empty(),
@@ -288,12 +269,6 @@ async fn theory_admission_run() {
                 "{family} Nat: {:?}",
                 admitted.result.errors
             );
-            // Changed by decision 93 (decision 111): the deliveries race, so each play delivers
-            // an allowed label set. The old check follows.
-            // assert_eq!(
-            //     admitted.out, baseline.out,
-            //     "{family}: the theory changes no delivery"
-            // );
             assert!(
                 allowed_labels(outer, inner, &labels(&admitted)),
                 "{family} Nat: the deliveries: {:?}",
@@ -453,14 +428,6 @@ fn assert_offer_rows(label: &str, played: &Played) {
 /// stored member of a list and the stored record of a single-mode receive. On each racing
 /// runtime, the plays with `free Any()` and with no theory certify and deliver one list and one
 /// near vector (decision 93). `free Nat()` refuses a vector with `TheoryRefuted`.
-// Changed by decision 93 (decision 111): the deliveries race, so each play certifies and delivers
-// one list and one near vector, and the body moved to `theory_admission_vectordb_run`. The old
-// lines follow.
-// /// TH-5 and TH-6 on the VectorDB families: `free Any()` admits the vectors, checks every stored
-// /// member of a list and the stored record of a single-mode receive, and delivers what the space
-// /// without a theory delivers. `free Nat()` refuses a vector with `TheoryRefuted`.
-// #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-// async fn space_theory_admission_vectordb() {
 #[test]
 fn space_theory_admission_vectordb() {
     for workers in RACING_WORKERS {
@@ -483,9 +450,6 @@ for (@x <- b ~ ([1.0, 0.0]; threshold=0.9)) { out!(["near", x]) } | b!([0.0, 1.0
                 body,
             )
         };
-        // Changed by decision 93 (decision 111): the baseline certifies too. The old line
-        // follows.
-        // let baseline = native_play(&program(""), THEORY_LIMIT).await;
         let baseline = play_and_certify(&format!("{outer} no theory"), &program("")).await;
         assert!(
             baseline.result.errors.is_empty(),
@@ -498,12 +462,6 @@ for (@x <- b ~ ([1.0, 0.0]; threshold=0.9)) { out!(["near", x]) } | b!([0.0, 1.0
             "{outer} Any: {:?}",
             admitted.result.errors
         );
-        // Changed by decision 93 (decision 111): the deliveries race, so each play delivers one
-        // list and one near vector. The old check follows.
-        // assert_eq!(
-        //     admitted.out, baseline.out,
-        //     "{outer}: the theory changes no delivery"
-        // );
         assert_eq!(labels(&baseline), vec!["list", "near"], "{outer} no theory");
         assert_eq!(labels(&admitted), vec!["list", "near"], "{outer}");
         let refused = play_and_certify(&format!("{outer} Nat"), &program(", free Nat()")).await;

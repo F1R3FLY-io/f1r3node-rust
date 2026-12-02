@@ -15,12 +15,6 @@
 //! | `hashset` | 26 to 31       | bag to priorityqueue, with the `seq` qualifier only |
 //!
 //! A factory call carries its constructor as one list. The list holds an optional qualifier
-// Changed by decision 112: the free theory and the params are `Expr` arms. The text before:
-// ```
-// //! string, an optional FREE tuple and an optional PARAMS tuple, in this order. The FREE and
-// //! PARAMS tuples use the strict decoders of `reified::encoding`, so a constructor has one
-// //! canonical form.
-// ```
 //! string, an optional free-theory value (`EFreeBody`) and an optional params value
 //! (`EParamsBody`), in this order. The free-theory value and the params value use the strict
 //! decoders of `reified::encoding`, so a constructor has one canonical form.
@@ -48,18 +42,6 @@ pub const FACTORY_FAMILY_COUNT: u8 = 32;
 
 /// The outer store of a space: the map from channels to collections.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-// Changed by decision 127 (kind registry): an outer store is its name. A registered kind names
-// its own store (`SpaceOuter::named`), and the built-in stores are constants with the names of
-// the old variants. The text before:
-// ```
-// pub enum SpaceOuter {
-//     HashMap,
-//     PathMap,
-//     Array,
-//     Vector,
-//     HashSet,
-// }
-// ```
 pub struct SpaceOuter(&'static str);
 
 // Added by decision 127 (kind registry): the constants keep the names of the old variants.
@@ -90,18 +72,6 @@ impl SpaceOuter {
     ];
 
     /// The name of the outer store in a URN and in a space config.
-    // Changed by decision 127 (kind registry): the name is the value. The text before:
-    // ```
-    // pub const fn as_str(self) -> &'static str {
-    //     match self {
-    //         SpaceOuter::HashMap => "hashmap",
-    //         SpaceOuter::PathMap => "pathmap",
-    //         SpaceOuter::Array => "array",
-    //         SpaceOuter::Vector => "vector",
-    //         SpaceOuter::HashSet => "hashset",
-    //     }
-    // }
-    // ```
     pub const fn as_str(self) -> &'static str { self.0 }
 
     /// The outer store with the name `value`.
@@ -112,19 +82,6 @@ impl SpaceOuter {
     }
 
     /// The first family index of the outer store.
-    // Changed by decision 127 (kind registry): a store of a registered kind has no built-in
-    // index, and a match on a name is not const. The text before:
-    // ```
-    // const fn family_base(self) -> u8 {
-    //     match self {
-    //         SpaceOuter::HashMap => 0,
-    //         SpaceOuter::PathMap => 7,
-    //         SpaceOuter::Array => 13,
-    //         SpaceOuter::Vector => 19,
-    //         SpaceOuter::HashSet => 26,
-    //     }
-    // }
-    // ```
     fn family_base(self) -> Option<u8> {
         match self {
             SpaceOuter::HashMap => Some(0),
@@ -139,20 +96,6 @@ impl SpaceOuter {
 
 /// The inner collection of a space: the discipline of each collection.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-// Changed by decision 127 (kind registry): an inner collection is its name. A registered kind
-// names its own collection (`SpaceInner::named`), and the built-in collections are constants
-// with the names of the old variants. The text before:
-// ```
-// pub enum SpaceInner {
-//     Bag,
-//     Queue,
-//     Stack,
-//     Set,
-//     Cell,
-//     PriorityQueue,
-//     VectorDb,
-// }
-// ```
 pub struct SpaceInner(&'static str);
 
 // Added by decision 127 (kind registry): the constants keep the names of the old variants.
@@ -189,20 +132,6 @@ impl SpaceInner {
     ];
 
     /// The name of the inner collection in a URN and in a space config.
-    // Changed by decision 127 (kind registry): the name is the value. The text before:
-    // ```
-    // pub const fn as_str(self) -> &'static str {
-    //     match self {
-    //         SpaceInner::Bag => "bag",
-    //         SpaceInner::Queue => "queue",
-    //         SpaceInner::Stack => "stack",
-    //         SpaceInner::Set => "set",
-    //         SpaceInner::Cell => "cell",
-    //         SpaceInner::PriorityQueue => "priorityqueue",
-    //         SpaceInner::VectorDb => "vectordb",
-    //     }
-    // }
-    // ```
     pub const fn as_str(self) -> &'static str { self.0 }
 
     /// The inner collection with the name `value`.
@@ -213,21 +142,6 @@ impl SpaceInner {
     }
 
     /// The offset of the inner collection in the families of an outer store.
-    // Changed by decision 127 (kind registry): a collection of a registered kind has no built-in
-    // offset, and a match on a name is not const. The text before:
-    // ```
-    // const fn ordinal(self) -> u8 {
-    //     match self {
-    //         SpaceInner::Bag => 0,
-    //         SpaceInner::Queue => 1,
-    //         SpaceInner::Stack => 2,
-    //         SpaceInner::Set => 3,
-    //         SpaceInner::Cell => 4,
-    //         SpaceInner::PriorityQueue => 5,
-    //         SpaceInner::VectorDb => 6,
-    //     }
-    // }
-    // ```
     fn ordinal(self) -> Option<u8> {
         match self {
             SpaceInner::Bag => Some(0),
@@ -358,10 +272,6 @@ impl SpaceFactoryUrn {
 
     /// True when the outer store can hold the inner collection. The VectorDB collection needs
     /// the HashMap or the Vector store.
-    // Changed by decision 127 (kind registry): a match on a name is not const. A pair with a
-    // name of a registered kind has no built-in rule, and the registry decides its pairs
-    // (`Family::of_urn`). The text before:
-    // pub const fn is_supported_pair(self) -> bool {
     pub fn is_supported_pair(self) -> bool {
         match (self.outer, self.inner) {
             (SpaceOuter::HashMap | SpaceOuter::Vector, _) => true,
@@ -377,8 +287,6 @@ impl SpaceFactoryUrn {
 
     /// True when a space of this family can have the qualifier. The HashSet store takes the
     /// `seq` qualifier only.
-    // Changed by decision 127 (kind registry): a match on a name is not const. The text before:
-    // pub const fn supports_qualifier(self, qualifier: SpaceQualifier) -> bool {
     pub fn supports_qualifier(self, qualifier: SpaceQualifier) -> bool {
         match (self.outer, qualifier) {
             (SpaceOuter::HashSet, SpaceQualifier::Seq) => true,
@@ -395,16 +303,6 @@ impl SpaceFactoryUrn {
 
     /// The family index, the op of the factory channel `[0xE0, index]`. An unsupported pair
     /// has none.
-    // Changed by decision 127 (kind registry): a family of a registered kind has no built-in
-    // index. Its factory op is in the registry (`Family::factory`). The text before:
-    // ```
-    // pub const fn family_index(self) -> Option<u8> {
-    //     match self.is_supported_pair() {
-    //         true => Some(self.outer.family_base() + self.inner.ordinal()),
-    //         false => None,
-    //     }
-    // }
-    // ```
     pub fn family_index(self) -> Option<u8> {
         match self.is_supported_pair() {
             true => self
@@ -482,11 +380,6 @@ impl SpaceFactoryConstructor {
         }
     }
 
-    // Changed by decision 112: the free theory and the params are `Expr` arms. The text before:
-    // ```
-    // /// Parses the elements of a constructor list. The PARAMS tuple is the last element, the
-    // /// FREE tuple precedes it, and the qualifier string comes first.
-    // ```
     /// Parses the elements of a constructor list. The params value is the last element, the
     /// free-theory value precedes it, and the qualifier string comes first.
     pub fn parse_elements(
@@ -586,13 +479,6 @@ mod tests {
     }
 
     fn params(params: Vec<SendParam>) -> Par {
-        // Changed by decision 112: the builder returns the message, and the constructor list
-        // holds its `Par` form. The text before:
-        // ```
-        // builders::send_params(params)
-        //     .expect("valid params")
-        //     .expect("non-empty params")
-        // ```
         let params = builders::send_params(params)
             .expect("valid params")
             .expect("non-empty params");
@@ -794,23 +680,6 @@ mod tests {
             SpaceFactoryConstructor::parse_elements(&[flagged]),
             Err(SpaceFactoryConstructorError::NonCanonical)
         );
-        // Changed by decision 112: no decoder reads a derived flag, so a flagged theory or params
-        // element still parses, as the integration copy of this test states. The malformed forms
-        // are a bad theory name and a bad param key. The text before:
-        // ```
-        // let mut stale_theory = nat;
-        // stale_theory.connective_used = true;
-        // assert!(matches!(
-        //     SpaceFactoryConstructor::parse_elements(&[stale_theory]),
-        //     Err(SpaceFactoryConstructorError::MalformedTheory(_))
-        // ));
-        // let mut stale_params = named;
-        // stale_params.connective_used = true;
-        // assert!(matches!(
-        //     SpaceFactoryConstructor::parse_elements(&[stale_params]),
-        //     Err(SpaceFactoryConstructorError::MalformedParams(_))
-        // ));
-        // ```
         let mut stale_theory = nat;
         stale_theory.connective_used = true;
         assert!(matches!(

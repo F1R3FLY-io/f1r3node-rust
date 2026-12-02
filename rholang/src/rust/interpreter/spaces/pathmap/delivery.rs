@@ -368,9 +368,6 @@ pub fn produce_waiters<V: PrefixView>(
         if waiters.is_empty() {
             continue;
         }
-        // Changed by decision 124 (plan v2 C7.10, decision 100): the discipline orders the
-        // waiters of the prefix without its inert machinery waiters. The text before:
-        // let order = waiter_order(waiters)?;
         let order = match waiters.iter().any(machinery_shape) {
             false => waiter_order(waiters)?,
             true => match live_order(waiters, waiter_order)? {

@@ -1,14 +1,6 @@
 // Reified RSpaces storage substrate (`SpaceStoreHandle` / `SpaceTxn`):
 //   A — host parity of every operation shape (22 tests)
 //   B — checkpoints, history read-through, and an LMDB round trip (5 tests)
-// Changed by decision 90 (C6, step D): the rigged replay and reporting modes
-// retired with their tests, so these counts no longer hold. The text before:
-// ```
-// //   C — replay lookup parity (11 tests), with decision 36: replay
-// //       reproduces a play that an observer call rejects
-// //   D — volatile sweep (7 tests)
-// //   E — reporting delegation (3 tests)
-// ```
 //   C — replay lookup parity: retired by decision 90 (C6, step D), except
 //       the host replay of the play log of a transaction
 //   D — volatile sweep
@@ -52,17 +44,7 @@ use rspace_plus_plus::rspace::hashing::stable_hash_provider::{hash, hash_from_ve
 use rspace_plus_plus::rspace::internal::{Datum, WaitingContinuation};
 use rspace_plus_plus::rspace::r#match::Match;
 use rspace_plus_plus::rspace::operation_context::{self, CausalPath, OperationOrder};
-// Retired by decision 90 (C6, step D): the tests of the rigged reporting mode
-// were its only users (decision 125). The text before:
-// use rspace_plus_plus::rspace::reporting_rspace::ReportingEvent;
 use rspace_plus_plus::rspace::rspace::RSpace;
-// Changed by decision 124 (plan of the batch B tests, B19, ruling RADD2v2
-// 6.6 (f), U5): the funded observer of U5 implements the observer trait. The
-// text before:
-// use rspace_plus_plus::rspace::rspace_interface::{
-//     ISpace, RSpaceOperationCompletion, RSpaceOperationSource,
-//     ReplayOperationDirective,
-// };
 use rspace_plus_plus::rspace::rspace_interface::{
     ISpace, RSpaceAccountingObserver, RSpaceOperationCompletion, RSpaceOperationSource,
 };
@@ -70,26 +52,12 @@ use rspace_plus_plus::rspace::shared::in_mem_store_manager::InMemoryStoreManager
 use rspace_plus_plus::rspace::shared::key_value_store_manager::KeyValueStoreManager;
 use rspace_plus_plus::rspace::shared::lmdb_dir_store_manager::MB;
 use rspace_plus_plus::rspace::shared::rspace_store_manager::mk_rspace_store_manager;
-// Changed by decision 124 (plan of the batch B tests, B19, ruling RADD2v2
-// 6.6 (f), U5): the scripted search of U5 names the parts of a row search.
-// The text before:
-// use rspace_plus_plus::rspace::space_store_handle::{
-//     BeforeObserve, ConsumeOutcome, OpSource, ProduceOutcome, SpaceConsume,
-//     SpaceMode, SpaceOpReceipt, SpaceProduce, SpaceStoreHandle,
-//     SpaceTxnError, SweepReport, bind_candidate, incoming_candidate,
-//     sub_order,
-// };
 use rspace_plus_plus::rspace::space_store_handle::{
     ActualFire, BeforeObserve, ConsumeOutcome, FinishRow, OpSource, ProduceOutcome, RowClaims,
     RowItemRule, RowLists, RowRun, RowSearch, RowTupleRequest, SpaceConsume, SpaceMode,
     SpaceOpReceipt, SpaceProduce, SpaceStoreHandle, SpaceTxnError, SweepReport, bind_candidate,
     incoming_candidate, sub_order,
 };
-// Changed by decision 124 (plan of the batch B tests, B19, ruling RADD2v2
-// 6.6 (f), U5): the funded observer of U5 names `COMM`. The text before:
-// use rspace_plus_plus::rspace::trace::event::{
-//     Consume, Event, IOEvent, Produce,
-// };
 use rspace_plus_plus::rspace::trace::event::{COMM, Consume, Event, IOEvent, Produce};
 use serde::{Deserialize, Serialize};
 use support::*;
@@ -262,12 +230,6 @@ async fn counters_at(handle: &Handle, sources: &[Produce]) -> BTreeMap<Produce, 
 }
 
 fn single(groups: Vec<Op>) -> Vec<Vec<Op>> { vec![groups] }
-
-// Retired by decision 90 (C6, step D): only the retired tests of the rigged
-// replay modes called this helper (decision 125). The text before:
-// ```text
-// fn each(ops: Vec<Op>) -> Vec<Vec<Op>> { ops.into_iter().map(|op| vec![op]).collect() }
-// ```
 
 // ---------------------------------------------------------------- Group A
 
@@ -1464,74 +1426,6 @@ fn replay_groups() -> Vec<Vec<Op>> {
     ]
 }
 
-// Retired by decision 90 (C6, step D): the test drove the rigged replay or
-// reporting mode of the store, which retires (decision 125). Native replay of
-// the store is tested by `native_space_replay_rejects_a_tampered_candidate` and
-// its siblings in `native_session/space.rs`, and by
-// `space_native_replay_equal_*`. The text before:
-// ```
-// #[tokio::test]
-// async fn space_store_handle_replay_pairs_play_log() {
-//     let groups = replay_groups();
-//     let plans = plan_groups(&groups).await;
-//     let (play, replay) = play_and_replay().await;
-//     let start = checkpoint(&play).await;
-//     let played_receipts =
-//         receipts_ok(run_plans(&SpaceStoreHandle::new(play.clone()), &plans).await);
-//     let played = checkpoint(&play).await;
-//     assert!(!comms_of(&played.log).is_empty());
-//
-//     rig(&replay, &start.root, &played.log).await;
-//     let handle = SpaceStoreHandle::new(replay.clone());
-//     assert_eq!(handle.mode(), SpaceMode::Replay);
-//     let replayed_receipts = receipts_ok(run_plans(&handle, &plans).await);
-//     assert_eq!(replayed_receipts, played_receipts);
-//     assert!(replay_bindings(&replay).is_empty());
-//     let replayed = checkpoint(&replay).await;
-//     assert_eq!(replayed.root, played.root);
-// }
-// ```
-
-// Retired by decision 90 (C6, step D): the test drove the rigged replay or
-// reporting mode of the store, which retires (decision 125). Native replay of
-// the store is tested by `native_space_replay_rejects_a_tampered_candidate` and
-// its siblings in `native_session/space.rs`, and by
-// `space_native_replay_equal_*`. The text before:
-// ```
-// #[tokio::test]
-// async fn space_store_handle_replay_observer_calls_equal_host_replay() {
-//     let groups = replay_groups();
-//     let plans = plan_groups(&groups).await;
-//     let (play, host_replay) = play_and_replay().await;
-//     let start = checkpoint(&play).await;
-//     run_host_ops(&play, &flatten(&groups)).await;
-//     let played = checkpoint(&play).await;
-//     let txn_replay = replay_over(&play);
-//
-//     let host_recorder = Recorder::new();
-//     observed(&host_replay, &host_recorder);
-//     rig(&host_replay, &start.root, &played.log).await;
-//     run_host_ops(&host_replay, &flatten(&groups)).await;
-//     let host_replayed = checkpoint(&host_replay).await;
-//
-//     let txn_recorder = Recorder::new();
-//     observed(&txn_replay, &txn_recorder);
-//     rig(&txn_replay, &start.root, &played.log).await;
-//     receipts_ok(run_plans(&SpaceStoreHandle::new(txn_replay.clone()), &plans).await);
-//     let txn_replayed = checkpoint(&txn_replay).await;
-//
-//     let calls = txn_recorder.calls();
-//     assert!(
-//         calls
-//             .iter()
-//             .any(|call| matches!(call, Call::Directive { .. }))
-//     );
-//     assert_eq!(calls, host_recorder.calls());
-//     assert_eq!(txn_replayed.root, host_replayed.root);
-//     assert_eq!(txn_replayed.root, played.root);
-// }
-// ```
-
 #[tokio::test]
 async fn space_store_handle_host_replay_accepts_txn_play_log() {
     let groups = replay_groups();
@@ -1548,361 +1442,6 @@ async fn space_store_handle_host_replay_accepts_txn_play_log() {
         .expect("the host replay pairs every COMM");
     assert_eq!(checkpoint(&replay).await.root, played.root);
 }
-
-// Retired by decision 90 (C6, step D): the test drove the rigged replay or
-// reporting mode of the store, which retires (decision 125). Native replay of
-// the store is tested by `native_space_replay_rejects_a_tampered_candidate` and
-// its siblings in `native_session/space.rs`, and by
-// `space_native_replay_equal_*`. The text before:
-// ```
-// #[tokio::test]
-// async fn space_store_handle_txn_replay_accepts_host_play_log() {
-//     let groups = replay_groups();
-//     let plans = plan_groups(&groups).await;
-//     let (play, replay) = play_and_replay().await;
-//     let start = checkpoint(&play).await;
-//     run_host_ops(&play, &flatten(&groups)).await;
-//     let played = checkpoint(&play).await;
-//     rig(&replay, &start.root, &played.log).await;
-//     receipts_ok(run_plans(&SpaceStoreHandle::new(replay.clone()), &plans).await);
-//     replay
-//         .check_replay_data()
-//         .await
-//         .expect("the transaction replay pairs every COMM");
-//     assert_eq!(checkpoint(&replay).await.root, played.root);
-// }
-// ```
-
-// Retired by decision 90 (C6, step D): the test drove the rigged replay or
-// reporting mode of the store, which retires (decision 125). Native replay of
-// the store is tested by `native_space_replay_rejects_a_tampered_candidate` and
-// its siblings in `native_session/space.rs`, and by
-// `space_native_replay_equal_*`. The text before:
-// ```text
-// // H4 (decision 36): a replay fire whose COMM the log does not hold stages
-// // as in play and stays unpaired. Staging makes no observer call and changes
-// // no binding and no store entry, and the staged view shows the effects of
-// // play. The commit applies the park before the fire, makes the observer
-// // calls of the fire, and fails with the typed `ReplayDivergence`. The fire
-// // and the store after it log, apply and unbind nothing, and the counter of
-// // the fire rolls back. A new transaction with the recorded fire then
-// // reaches the play root.
-// #[tokio::test]
-// async fn space_store_handle_replay_divergence_is_typed_at_commit() {
-//     let groups =
-//         each(vec![Op::consume(&["a"], vec![Pat::Any], "k", false), Op::produce("a", "x", false)]);
-//     let plans = plan_groups(&groups).await;
-//     let (play, replay) = play_and_replay().await;
-//     let start = checkpoint(&play).await;
-//     receipts_ok(run_plans(&SpaceStoreHandle::new(play.clone()), &plans).await);
-//     let played = checkpoint(&play).await;
-//     let recorder = Recorder::new();
-//     observed(&replay, &recorder);
-//     rig(&replay, &start.root, &played.log).await;
-//
-//     let handle = SpaceStoreHandle::new(replay.clone());
-//     let mut txn = handle.begin(&universe()).await.expect("begin");
-//     plans[0][0].stage(&mut txn, None).expect("stage the park");
-//     let bindings = replay_bindings(&replay);
-//     let state = replay_state(&replay);
-//     let divergent = match &plans[1][0] {
-//         Planned::Produce {
-//             outcome:
-//                 ProduceOutcome::Fire {
-//                     channels,
-//                     continuation,
-//                     ..
-//                 },
-//             ..
-//         } => SpaceProduce {
-//             channel: s("a"),
-//             data: s("y"),
-//             persist: false,
-//             outcome: ProduceOutcome::Fire {
-//                 channels: channels.clone(),
-//                 continuation: continuation.clone(),
-//                 data: vec![incoming_candidate(
-//                     s("a"),
-//                     produce_source("a", "y", false),
-//                     s("y"),
-//                     false,
-//                     s("y"),
-//                 )],
-//             },
-//             before_observe: None,
-//         },
-//         other => panic!("expected a planned fire, got {:?}", other),
-//     };
-//     let y = produce_source("a", "y", false);
-//     let comm = txn
-//         .produce(divergent)
-//         .expect("an unpaired fire stages as in play")
-//         .comm
-//         .expect("the fire has a COMM");
-//     assert_eq!(comm.produces, vec![y.clone()]);
-//     txn.produce(store_op("b", "w", false))
-//         .expect("stage a store after the fire");
-//     assert_eq!(replay_bindings(&replay), bindings);
-//     assert_eq!(replay_state(&replay), state);
-//     assert!(recorder.calls().is_empty());
-//     assert!(txn.data(&s("a")).expect("read a").is_empty());
-//     assert!(
-//         txn.continuations(&names(&["a"]))
-//             .expect("read a")
-//             .is_empty()
-//     );
-//     assert_eq!(
-//         txn.produce_counters(std::slice::from_ref(&y)),
-//         Ok(BTreeMap::from([(y.clone(), 1)]))
-//     );
-//
-//     assert_eq!(txn.commit().await, Err(SpaceTxnError::ReplayDivergence(Box::new(comm.clone()))));
-//     let calls = recorder.calls();
-//     assert_eq!(calls.iter().map(call_kind).collect::<Vec<_>>(), vec![
-//         "start",
-//         "directive",
-//         "consume",
-//         "finish",
-//         "start",
-//         "directive",
-//         "produce",
-//         "comm",
-//         "finish"
-//     ]);
-//     match &calls[7..] {
-//         [Call::Comm { comm: observed, .. }, Call::Finish { completion, .. }] => {
-//             assert_eq!(*observed, bincode::serialize(&comm).expect("serialize a COMM"));
-//             assert_eq!(*completion, RSpaceOperationCompletion::Rejected);
-//         }
-//         other => panic!("expected the COMM call and the rejected finish, got {:?}", other),
-//     }
-//     assert_eq!(replay_bindings(&replay), bindings);
-//     assert_eq!(replay.get_waiting_continuations(names(&["a"])).await.len(), 1);
-//     assert!(replay.get_data(&s("a")).await.is_empty());
-//     assert!(replay.get_data(&s("b")).await.is_empty());
-//     let mut probe = handle.begin(&universe()).await.expect("begin");
-//     assert_eq!(probe.produce_counters(std::slice::from_ref(&y)), Ok(BTreeMap::from([(y, 0)])));
-//     drop(probe);
-//
-//     let mut txn = handle.begin(&universe()).await.expect("begin");
-//     plans[1][0]
-//         .stage(&mut txn, None)
-//         .expect("stage the recorded fire");
-//     txn.commit().await.expect("commit");
-//     assert!(replay_bindings(&replay).is_empty());
-//     assert_eq!(checkpoint(&replay).await.root, played.root);
-// }
-// ```
-
-// Retired by decision 90 (C6, step D): the test drove the rigged replay or
-// reporting mode of the store, which retires (decision 125). Native replay of
-// the store is tested by `native_space_replay_rejects_a_tampered_candidate` and
-// its siblings in `native_session/space.rs`, and by
-// `space_native_replay_equal_*`. The text before:
-// ```text
-// #[tokio::test]
-// async fn space_store_handle_replay_unpaired_comm_fails_check_replay_data() {
-//     let groups =
-//         each(vec![Op::consume(&["a"], vec![Pat::Any], "k", false), Op::produce("a", "x", false)]);
-//     let plans = plan_groups(&groups).await;
-//     let (play, replay) = play_and_replay().await;
-//     let start = checkpoint(&play).await;
-//     receipts_ok(run_plans(&SpaceStoreHandle::new(play.clone()), &plans).await);
-//     let played = checkpoint(&play).await;
-//     rig(&replay, &start.root, &played.log).await;
-//
-//     let handle = SpaceStoreHandle::new(replay.clone());
-//     let mut txn = handle.begin(&universe()).await.expect("begin");
-//     plans[0][0].stage(&mut txn, None).expect("stage the park");
-//     txn.produce(store_op("a", "x", false))
-//         .expect("a store with a recorded binding stages, as in the host");
-//     txn.commit().await.expect("commit");
-//     assert!(matches!(replay.check_replay_data().await, Err(RSpaceError::UnusedCommEvent { .. })));
-//     assert!(replay.create_checkpoint().await.is_err());
-// }
-// ```
-
-// Retired by decision 90 (C6, step D): the test drove the rigged replay or
-// reporting mode of the store, which retires (decision 125). Native replay of
-// the store is tested by `native_space_replay_rejects_a_tampered_candidate` and
-// its siblings in `native_session/space.rs`, and by
-// `space_native_replay_equal_*`. The text before:
-// ```
-// #[tokio::test]
-// async fn space_store_handle_replay_native_directive_fails_closed() {
-//     let (play, replay) = play_and_replay().await;
-//     let start = checkpoint(&play).await;
-//     let recorder = Recorder::with_directive(ReplayOperationDirective::Store);
-//     observed(&replay, &recorder);
-//     rig(&replay, &start.root, &[]).await;
-//     let handle = SpaceStoreHandle::new(replay.clone());
-//
-//     let mut txn = handle.begin(&universe()).await.expect("begin");
-//     txn.produce(store_op("a", "x", false)).expect("stage");
-//     assert_eq!(txn.commit().await, Err(SpaceTxnError::NativeReplayDirectiveUnsupported));
-//     let mut txn = handle.begin(&universe()).await.expect("begin");
-//     txn.consume(park_op(&["a"], vec![Pat::Any], "k", false, BTreeSet::new()))
-//         .expect("stage");
-//     assert_eq!(txn.commit().await, Err(SpaceTxnError::NativeReplayDirectiveUnsupported));
-//
-//     let kinds: Vec<&'static str> = recorder.calls().iter().map(call_kind).collect();
-//     assert_eq!(kinds, vec!["start", "directive", "finish", "start", "directive", "finish"]);
-//     assert!(recorder.calls().iter().all(|call| match call {
-//         Call::Finish { completion, .. } => *completion == RSpaceOperationCompletion::Rejected,
-//         _ => true,
-//     }));
-//     assert!(replay.get_data(&s("a")).await.is_empty());
-//     assert!(
-//         replay
-//             .get_waiting_continuations(names(&["a"]))
-//             .await
-//             .is_empty()
-//     );
-// }
-// ```
-
-// Retired by decision 90 (C6, step D): the test drove the rigged replay or
-// reporting mode of the store, which retires (decision 125). Native replay of
-// the store is tested by `native_space_replay_rejects_a_tampered_candidate` and
-// its siblings in `native_session/space.rs`, and by
-// `space_native_replay_equal_*`. The text before:
-// ```text
-// #[tokio::test]
-// async fn space_store_handle_replay_comm_rejection_rolls_back_counter() {
-//     let groups =
-//         each(vec![Op::consume(&["a"], vec![Pat::Any], "k", false), Op::produce("a", "x", false)]);
-//     let plans = plan_groups(&groups).await;
-//     let (play, txn_replay) = play_and_replay().await;
-//     let start = checkpoint(&play).await;
-//     receipts_ok(run_plans(&SpaceStoreHandle::new(play.clone()), &plans).await);
-//     let played = checkpoint(&play).await;
-//     let host_replay = replay_over(&play);
-//     let txn_recorder = Recorder::rejecting_comm(0);
-//     observed(&txn_replay, &txn_recorder);
-//     let host_recorder = Recorder::rejecting_comm(0);
-//     observed(&host_replay, &host_recorder);
-//     rig(&txn_replay, &start.root, &played.log).await;
-//     rig(&host_replay, &start.root, &played.log).await;
-//
-//     let ops = flatten(&groups);
-//     run_host(&host_replay, &ops[0]).await.expect("host park");
-//     assert!(matches!(run_host(&host_replay, &ops[1]).await, Err(RSpaceError::OutOfPhlogistons)));
-//     let handle = SpaceStoreHandle::new(txn_replay.clone());
-//     let mut txn = handle.begin(&universe()).await.expect("begin");
-//     plans[0][0].stage(&mut txn, None).expect("stage the park");
-//     plans[1][0].stage(&mut txn, None).expect("stage the fire");
-//     assert_eq!(txn.commit().await, Err(SpaceTxnError::Host(RSpaceError::OutOfPhlogistons)));
-//
-//     let x = produce_source("a", "x", false);
-//     for replay in [&host_replay, &txn_replay] {
-//         let mut probe = SpaceStoreHandle::new(replay.clone())
-//             .begin(&universe())
-//             .await
-//             .expect("begin");
-//         assert_eq!(
-//             probe.produce_counters(std::slice::from_ref(&x)),
-//             Ok(BTreeMap::from([(x.clone(), 0)]))
-//         );
-//     }
-//     assert_eq!(txn_recorder.calls(), host_recorder.calls());
-//     assert_eq!(replay_state(&txn_replay), replay_state(&host_replay));
-//     assert_eq!(replay_bindings(&txn_replay), replay_bindings(&host_replay));
-// }
-// ```
-
-// Retired by decision 90 (C6, step D): the test drove the rigged replay or
-// reporting mode of the store, which retires (decision 125). Native replay of
-// the store is tested by `native_space_replay_rejects_a_tampered_candidate` and
-// its siblings in `native_session/space.rs`, and by
-// `space_native_replay_equal_*`. The text before:
-// ```text
-// #[tokio::test]
-// async fn space_store_handle_replay_consult_admits_matches_host_rule() {
-//     let groups = vec![
-//         vec![
-//             Op::produce("a", "x", false),
-//             Op::produce("a", "x", false),
-//             Op::consume(&["a"], vec![Pat::Any], "k", false),
-//         ],
-//         vec![Op::produce("a", "x", false), Op::consume(&["a"], vec![Pat::Any], "k", false)],
-//         vec![Op::consume(&["b"], vec![Pat::Any], "k2", false), Op::produce("b", "y", false)],
-//     ];
-//     let plans = plan_groups(&groups).await;
-//     let (play, replay) = play_and_replay().await;
-//     let start = checkpoint(&play).await;
-//     receipts_ok(run_plans(&SpaceStoreHandle::new(play.clone()), &plans).await);
-//     let played = checkpoint(&play).await;
-//     let host_replay = replay_over(&play);
-//     rig(&host_replay, &start.root, &played.log).await;
-//     run_host_ops(&host_replay, &flatten(&groups)).await;
-//     host_replay
-//         .check_replay_data()
-//         .await
-//         .expect("the host rule accepts the log");
-//
-//     let mut play_probe = SpaceStoreHandle::new(play.clone())
-//         .begin(&universe())
-//         .await
-//         .expect("begin");
-//     let k = consume_source(&["a"], &[Pat::Any], "k", false);
-//     assert_eq!(play_probe.recorded_comms(RSpaceOperationSource::Consume(&k)), None);
-//     drop(play_probe);
-//
-//     rig(&replay, &start.root, &played.log).await;
-//     let handle = SpaceStoreHandle::new(replay.clone());
-//     let mut txn = handle.begin(&universe()).await.expect("begin");
-//     let recorded = txn
-//         .recorded_comms(RSpaceOperationSource::Consume(&k))
-//         .expect("replay lists recorded COMMs");
-//     let x = produce_source("a", "x", false);
-//     let times: Vec<i32> = recorded
-//         .iter()
-//         .map(|comm| *comm.times_repeated.get(&x).expect("counts x"))
-//         .collect();
-//     let mut sorted_times = times.clone();
-//     sorted_times.sort();
-//     assert_eq!(sorted_times, vec![2, 3]);
-//     let comm_with = |count: i32| {
-//         recorded
-//             .iter()
-//             .find(|comm| comm.times_repeated.get(&x) == Some(&count))
-//             .expect("a recorded COMM with that count")
-//             .clone()
-//     };
-//     let (two, three) = (comm_with(2), comm_with(3));
-//     let record = datum("a", "x", false);
-//
-//     plans[0][0].stage(&mut txn, None).expect("stage");
-//     plans[0][1].stage(&mut txn, None).expect("stage");
-//     assert_eq!(txn.admits(&two, &record, false), Ok(true));
-//     assert_eq!(txn.admits(&three, &record, false), Ok(false));
-//     plans[0][2]
-//         .stage(&mut txn, None)
-//         .expect("stage the fire that pairs times 2");
-//     assert_eq!(txn.recorded_comms(RSpaceOperationSource::Consume(&k)), Some(vec![three.clone()]));
-//     plans[1][0].stage(&mut txn, None).expect("stage");
-//     assert_eq!(txn.admits(&three, &record, false), Ok(true));
-//     assert_eq!(txn.admits(&two, &record, false), Ok(false));
-//     plans[1][1]
-//         .stage(&mut txn, None)
-//         .expect("stage the fire that pairs times 3");
-//
-//     plans[2][0].stage(&mut txn, None).expect("stage the park");
-//     let y = produce_source("b", "y", false);
-//     let produced = txn
-//         .recorded_comms(RSpaceOperationSource::Produce(&y))
-//         .expect("replay lists recorded COMMs");
-//     assert_eq!(produced.len(), 1);
-//     let incoming = datum("b", "y", false);
-//     assert_eq!(txn.admits(&produced[0], &incoming, true), Ok(true));
-//     assert_eq!(txn.admits(&produced[0], &incoming, false), Ok(false));
-//     plans[2][1]
-//         .stage(&mut txn, None)
-//         .expect("stage the produce fire");
-//     txn.commit().await.expect("commit");
-//     assert_eq!(checkpoint(&replay).await.root, played.root);
-// }
-// ```
 
 // Added by decision 102 (plan v4 C3b) and by plan v4 errata (V4-12): play
 // follows no recorded row. `recorded_comms` gives None, the mark of a leading
@@ -1925,272 +1464,6 @@ async fn space_store_handle_play_follows_no_recorded_row() {
     let receipt = txn.commit().await.expect("commit");
     assert!(matches!(receipt.ops.as_slice(), [SpaceOpReceipt::Stored { .. }]));
 }
-
-// Retired by decision 90 (C6, step D): the test drove the rigged replay or
-// reporting mode of the store, which retires (decision 125). Native replay of
-// the store is tested by `native_space_replay_rejects_a_tampered_candidate` and
-// its siblings in `native_session/space.rs`, and by
-// `space_native_replay_equal_*`. The text before:
-// ```text
-// #[tokio::test]
-// async fn space_store_handle_replay_cross_channel_comm_pairs_once() {
-//     let (play, replay) = play_and_replay().await;
-//     let persistent_foreign = Datum {
-//         a: s("m"),
-//         persist: true,
-//         source: produce_source("d", "m", true),
-//     };
-//     let linear_foreign = Datum {
-//         a: s("n"),
-//         persist: false,
-//         source: produce_source("b", "n", false),
-//     };
-//     play.get_store()
-//         .put_datum(&s("c"), persistent_foreign.clone());
-//     play.get_store().put_datum(&s("a"), linear_foreign.clone());
-//     run_host_ops(&play, &[Op::consume(&["d", "a"], vec![Pat::Any, Pat::Any], "k2", false)]).await;
-//     let pre = checkpoint(&play).await;
-//
-//     let consume_fire = || {
-//         fire_consume_op(&["c"], vec![Pat::Any], "k", vec![bind_candidate(
-//             s("c"),
-//             &persistent_foreign,
-//             s("m"),
-//             0,
-//         )])
-//     };
-//     let joined = WaitingContinuation::create(
-//         &names(&["d", "a"]),
-//         &vec![Pat::Any, Pat::Any],
-//         &s("k2"),
-//         false,
-//         BTreeSet::new(),
-//     );
-//     let produce_fire = || SpaceProduce {
-//         channel: s("d"),
-//         data: s("q"),
-//         persist: false,
-//         outcome: ProduceOutcome::Fire {
-//             channels: names(&["d", "a"]),
-//             continuation: joined.clone(),
-//             data: vec![
-//                 incoming_candidate(s("d"), produce_source("d", "q", false), s("q"), false, s("q")),
-//                 bind_candidate(s("a"), &linear_foreign, s("n"), 0),
-//             ],
-//         },
-//         before_observe: None,
-//     };
-//
-//     let play_handle = SpaceStoreHandle::new(play.clone());
-//     let mut txn = play_handle.begin(&universe()).await.expect("begin");
-//     let consumed = txn.consume(consume_fire()).expect("stage the consume fire");
-//     let produced = txn.produce(produce_fire()).expect("stage the produce fire");
-//     txn.commit().await.expect("commit");
-//     let block = checkpoint(&play).await;
-//     let consumed = consumed.comm.expect("a COMM");
-//     let produced = produced.comm.expect("a COMM");
-//     assert_eq!(consumed.consume.channel_hashes, vec![hash(&s("c"))]);
-//     assert_eq!(consumed.produces[0].channel_hash, hash(&s("d")));
-//     assert!(
-//         produced
-//             .produces
-//             .iter()
-//             .any(|produce| produce.channel_hash == hash(&s("b")))
-//     );
-//
-//     // Each COMM pairs once (decision 36): a second copy of the consume fire
-//     // stages unpaired, and the commit fails at it with `ReplayDivergence`.
-//     // The first fire stays applied and unbound; the copy and the produce
-//     // fire after it apply and unbind nothing. A new transaction with the
-//     // produce fire then reaches the block root.
-//     rig(&replay, &pre.root, &block.log).await;
-//     let bindings = replay_bindings(&replay);
-//     assert_eq!(bindings.len(), 2, "one key per COMM: the logged consume and the logged produce");
-//     let handle = SpaceStoreHandle::new(replay.clone());
-//     let mut txn = handle.begin(&universe()).await.expect("begin");
-//     txn.consume(consume_fire())
-//         .expect("pairs under the consume key");
-//     let k = consume_source(&["c"], &[Pat::Any], "k", false);
-//     assert_eq!(txn.recorded_comms(RSpaceOperationSource::Consume(&k)), Some(Vec::new()));
-//     let copy = txn
-//         .consume(consume_fire())
-//         .expect("the copy stages unpaired");
-//     assert_eq!(copy.comm, Some(consumed.clone()));
-//     txn.produce(produce_fire())
-//         .expect("pairs under the produce key");
-//     assert_eq!(
-//         txn.commit().await,
-//         Err(SpaceTxnError::ReplayDivergence(Box::new(consumed.clone())))
-//     );
-//     let produce_key = bincode::serialize(&IOEvent::Produce(produce_source("d", "q", false)))
-//         .expect("serialize the produce key");
-//     assert_eq!(
-//         replay_bindings(&replay)
-//             .into_iter()
-//             .map(|(key, _)| key)
-//             .collect::<Vec<_>>(),
-//         vec![produce_key],
-//         "the first fire unbinds its COMM, and the produce fire keeps its own"
-//     );
-//     assert_eq!(replay.get_data(&s("a")).await, vec![linear_foreign.clone()]);
-//     assert_eq!(replay.get_waiting_continuations(names(&["d", "a"])).await, vec![joined.clone()]);
-//     let mut txn = handle.begin(&universe()).await.expect("begin");
-//     txn.produce(produce_fire())
-//         .expect("pairs under the produce key");
-//     txn.commit().await.expect("commit");
-//     assert!(replay_bindings(&replay).is_empty());
-//     assert_eq!(checkpoint(&replay).await.root, block.root);
-//
-//     // A COMM whose produce list repeats a produce comes from a consume on a
-//     // group that repeats a channel and binds one persistent record twice.
-//     // `rig` binds it once per occurrence under that produce key, and
-//     // `recorded_comms` reports it once. A space stages the same sorted group
-//     // (FR-1') and pairs the COMM once under its consume key.
-//     let repeated = datum("b", "z", true);
-//     let twice = || {
-//         fire_consume_op(&["b", "b"], vec![Pat::Any, Pat::Any], "k4", vec![
-//             bind_candidate(s("b"), &repeated, s("z"), 0),
-//             bind_candidate(s("b"), &repeated, s("z"), 0),
-//         ])
-//     };
-//     let mut txn = play_handle.begin(&universe()).await.expect("begin");
-//     txn.produce(store_op("b", "z", true))
-//         .expect("stage a store");
-//     txn.commit().await.expect("commit");
-//     let consumed_twice = play
-//         .consume(names(&["b", "b"]), vec![Pat::Any, Pat::Any], s("k4"), false, BTreeSet::new())
-//         .await
-//         .expect("the host consumes on a repeated group");
-//     assert!(consumed_twice.is_some());
-//     let second = checkpoint(&play).await;
-//     let doubled = comms_of(&second.log)
-//         .pop()
-//         .expect("the repeated COMM is logged");
-//     assert_eq!(doubled.produces, vec![repeated.source.clone(), repeated.source.clone()]);
-//
-//     rig(&replay, &block.root, &second.log).await;
-//     let mut txn = handle.begin(&universe()).await.expect("begin");
-//     txn.produce(store_op("b", "z", true))
-//         .expect("stage a store");
-//     assert_eq!(
-//         txn.recorded_comms(RSpaceOperationSource::Produce(&repeated.source)),
-//         Some(vec![doubled.clone()])
-//     );
-//     let paired = txn
-//         .consume(twice())
-//         .expect("the space pairs the repeated COMM");
-//     assert_eq!(paired.comm, Some(doubled.clone()));
-//     let receipt = txn.commit().await.expect("commit");
-//     match &receipt.ops[1] {
-//         SpaceOpReceipt::Fired { results, .. } => {
-//             assert_eq!(results.len(), 2);
-//             assert!(results.iter().all(|result| result.persistent));
-//         }
-//         other => panic!("expected the repeated fire, got {:?}", other),
-//     }
-//     assert!(replay_bindings(&replay).is_empty());
-//     assert_eq!(replay.get_data(&s("b")).await, vec![repeated.clone()]);
-//     assert_eq!(checkpoint(&replay).await.root, second.root);
-//
-//     // The repeated COMM pairs once: a second copy of the repeated fire
-//     // stages unpaired, and the commit fails at it after the store and the
-//     // first fire, which stay applied.
-//     rig(&replay, &block.root, &second.log).await;
-//     let mut txn = handle.begin(&universe()).await.expect("begin");
-//     txn.produce(store_op("b", "z", true))
-//         .expect("stage a store");
-//     txn.consume(twice())
-//         .expect("the space pairs the repeated COMM");
-//     assert_eq!(
-//         txn.recorded_comms(RSpaceOperationSource::Produce(&repeated.source)),
-//         Some(Vec::new())
-//     );
-//     let copy = txn.consume(twice()).expect("the copy stages unpaired");
-//     assert_eq!(copy.comm, Some(doubled.clone()));
-//     assert_eq!(txn.commit().await, Err(SpaceTxnError::ReplayDivergence(Box::new(doubled.clone()))));
-//     assert!(replay_bindings(&replay).is_empty());
-//     assert_eq!(replay.get_data(&s("b")).await, vec![repeated.clone()]);
-//     assert_eq!(checkpoint(&replay).await.root, second.root);
-//
-//     // Control: host replay pairs the same COMM through its own consume.
-//     let host_replay = replay_over(&play);
-//     rig(&host_replay, &block.root, &second.log).await;
-//     run_host_ops(&host_replay, &[Op::produce("b", "z", true)]).await;
-//     host_replay
-//         .consume(names(&["b", "b"]), vec![Pat::Any, Pat::Any], s("k4"), false, BTreeSet::new())
-//         .await
-//         .expect("the host replay pairs the repeated COMM");
-//     assert!(replay_bindings(&host_replay).is_empty());
-//     assert_eq!(checkpoint(&host_replay).await.root, second.root);
-// }
-// ```
-
-// Retired by decision 90 (C6, step D): the test drove the rigged replay or
-// reporting mode of the store, which retires (decision 125). Native replay of
-// the store is tested by `native_space_replay_rejects_a_tampered_candidate` and
-// its siblings in `native_session/space.rs`, and by
-// `space_native_replay_equal_*`. The text before:
-// ```text
-// // Decision 36 (H23, T6): a deploy that runs out of phlo at any observer
-// // call replays to the outcome of play. For each position n of a fallible
-// // call, play rejects its n-th call and keeps its log, as Casper keeps the
-// // log of a failed deploy. Replay, rigged with that log, rejects its own n-th
-// // call. It stages what play stages, pairs the fires that play committed,
-// // and stages a fire that play did not commit as unpaired, so the same call
-// // rejects. Replay then fails with the error of play at the same operation,
-// // makes the calls of play plus its directive queries, reaches the state of
-// // play, and uses every recorded event. The last position is past every
-// // call, so both runs commit everything.
-// #[tokio::test]
-// async fn space_store_handle_replay_reproduces_play_rejection() {
-//     let mut groups = replay_groups();
-//     groups.push(vec![
-//         Op::peek(&["v1"], vec![Pat::Any], "kp"),
-//         Op::produce("v1", "z", false),
-//         Op::consume(&["v1"], vec![Pat::Any], "kv", false),
-//     ]);
-//     let plans = plan_groups(&groups).await;
-//     let counted = play_space().await;
-//     let counter = Recorder::new();
-//     observed(&counted, &counter);
-//     receipts_ok(run_plans(&SpaceStoreHandle::new(counted.clone()), &plans).await);
-//     let calls = counter.fallible_calls();
-//     let mut rejected_comms = 0usize;
-//     for n in 0..=calls {
-//         let (play, replay) = play_and_replay().await;
-//         let start = checkpoint(&play).await;
-//         let play_recorder = Recorder::rejecting_call(n);
-//         observed(&play, &play_recorder);
-//         let played = run_until_failure(&SpaceStoreHandle::new(play.clone()), &plans).await;
-//         let log = play.take_event_log().await;
-//         match n == calls {
-//             true => assert!(played.iter().all(Result::is_ok), "n = {n}: play commits everything"),
-//             false => assert_eq!(
-//                 played.last(),
-//                 Some(&Err(SpaceTxnError::Host(RSpaceError::OutOfPhlogistons))),
-//                 "n = {n}: play fails at its n-th call"
-//             ),
-//         }
-//         if matches!(fallible_call(&play_recorder.calls(), n), Some(Call::Comm { .. })) {
-//             rejected_comms += 1;
-//         }
-//
-//         let replay_recorder = Recorder::rejecting_call(n);
-//         observed(&replay, &replay_recorder);
-//         rig(&replay, &start.root, &log).await;
-//         let replayed = run_until_failure(&SpaceStoreHandle::new(replay.clone()), &plans).await;
-//         assert_eq!(replayed, played, "n = {n}: the outcome");
-//         assert_eq!(
-//             without_directives(replay_recorder.calls()),
-//             play_recorder.calls(),
-//             "n = {n}: the observer calls"
-//         );
-//         assert_eq!(replay_state(&replay), logical_state(&play), "n = {n}: the state");
-//         assert!(replay_bindings(&replay).is_empty(), "n = {n}: replay uses every recorded event");
-//     }
-//     assert!(rejected_comms > 0, "the sweep rejects a COMM charge");
-// }
-// ```
 
 // ---------------------------------------------------------------- Group D
 
@@ -2299,38 +1572,6 @@ async fn space_store_handle_sweep_rejects_mixed_join_group() {
     assert_eq!(space.get_data(&s("v2")).await.len(), 1);
 }
 
-// Retired by decision 90 (C6, step D): the test drove the rigged replay or
-// reporting mode of the store, which retires (decision 125). Native replay of
-// the store is tested by `native_space_replay_rejects_a_tampered_candidate` and
-// its siblings in `native_session/space.rs`, and by
-// `space_native_replay_equal_*`. The text before:
-// ```
-// #[tokio::test]
-// async fn space_store_handle_sweep_play_and_replay_agree() {
-//     let plans = plan_groups(&volatile_groups()).await;
-//     let (play, replay) = play_and_replay().await;
-//     let start = checkpoint(&play).await;
-//     let play_handle = SpaceStoreHandle::new(play.clone());
-//     receipts_ok(run_plans(&play_handle, &plans).await);
-//     let played_report = play_handle
-//         .sweep_volatile(&names(&["v1", "v2"]))
-//         .await
-//         .expect("sweep in play");
-//     let played = checkpoint(&play).await;
-//
-//     rig(&replay, &start.root, &played.log).await;
-//     let replay_handle = SpaceStoreHandle::new(replay.clone());
-//     receipts_ok(run_plans(&replay_handle, &plans).await);
-//     let replayed_report = replay_handle
-//         .sweep_volatile(&names(&["v1", "v2"]))
-//         .await
-//         .expect("sweep in replay");
-//     let replayed = checkpoint(&replay).await;
-//     assert_eq!(replayed_report, played_report);
-//     assert_eq!(replayed.root, played.root);
-// }
-// ```
-
 #[tokio::test]
 async fn space_store_handle_sweep_emits_no_events_or_observations() {
     let space = play_space().await;
@@ -2379,115 +1620,6 @@ async fn space_store_handle_remove_all_continuations_keeps_joins_control() {
 }
 
 // ---------------------------------------------------------------- Group E
-
-// Retired by decision 90 (C6, step D): the test drove the rigged replay or
-// reporting mode of the store, which retires (decision 125). Native replay of
-// the store is tested by `native_space_replay_rejects_a_tampered_candidate` and
-// its siblings in `native_session/space.rs`, and by
-// `space_native_replay_equal_*`. The text before:
-// ```
-// #[tokio::test]
-// async fn space_store_handle_reporting_pairs_like_replay() {
-//     let groups = replay_groups();
-//     let plans = plan_groups(&groups).await;
-//     let play = play_space().await;
-//     let start = checkpoint(&play).await;
-//     receipts_ok(run_plans(&SpaceStoreHandle::new(play.clone()), &plans).await);
-//     let played = checkpoint(&play).await;
-//     let replay = replay_over(&play);
-//     let reporting = reporting_over(&play);
-//     rig(&replay, &start.root, &played.log).await;
-//     reporting
-//         .rig_and_reset(start.root.clone(), played.log.clone())
-//         .await
-//         .expect("rig the reporting space");
-//
-//     let replay_receipts =
-//         receipts_ok(run_plans(&SpaceStoreHandle::new(replay.clone()), &plans).await);
-//     let reporting_handle = SpaceStoreHandle::new(reporting.clone());
-//     assert_eq!(reporting_handle.mode(), SpaceMode::Reporting);
-//     let reporting_receipts = receipts_ok(run_plans(&reporting_handle, &plans).await);
-//     assert_eq!(reporting_receipts, replay_receipts);
-//     let replayed = checkpoint(&replay).await;
-//     let reported = ISpace::create_checkpoint(&reporting)
-//         .await
-//         .expect("checkpoint the reporting space");
-//     assert_eq!(reported.root, replayed.root);
-//     assert_eq!(reported.root, played.root);
-// }
-// ```
-
-// Retired by decision 90 (C6, step D): the test drove the rigged replay or
-// reporting mode of the store, which retires (decision 125). Native replay of
-// the store is tested by `native_space_replay_rejects_a_tampered_candidate` and
-// its siblings in `native_session/space.rs`, and by
-// `space_native_replay_equal_*`. The text before:
-// ```
-// #[tokio::test]
-// async fn space_store_handle_reporting_records_txn_events_like_host() {
-//     let groups = replay_groups();
-//     let plans = plan_groups(&groups).await;
-//     let play = play_space().await;
-//     let start = checkpoint(&play).await;
-//     receipts_ok(run_plans(&SpaceStoreHandle::new(play.clone()), &plans).await);
-//     let played = checkpoint(&play).await;
-//     let by_host = reporting_over(&play);
-//     let by_txn = reporting_over(&play);
-//     for reporting in [&by_host, &by_txn] {
-//         reporting
-//             .rig_and_reset(start.root.clone(), played.log.clone())
-//             .await
-//             .expect("rig the reporting space");
-//     }
-//     run_host_ops(&by_host, &flatten(&groups)).await;
-//     receipts_ok(run_plans(&SpaceStoreHandle::new(by_txn.clone()), &plans).await);
-//     let host_report = by_host.get_report().expect("host report");
-//     let txn_report = by_txn.get_report().expect("transaction report");
-//     assert!(!txn_report.is_empty());
-//     assert!(
-//         txn_report
-//             .iter()
-//             .flat_map(|batch| batch.events.iter())
-//             .any(|event| matches!(event, ReportingEvent::ReportingComm(_)))
-//     );
-//     assert_eq!(txn_report, host_report);
-// }
-// ```
-
-// Retired by decision 90 (C6, step D): the test drove the rigged replay or
-// reporting mode of the store, which retires (decision 125). Native replay of
-// the store is tested by `native_space_replay_rejects_a_tampered_candidate` and
-// its siblings in `native_session/space.rs`, and by
-// `space_native_replay_equal_*`. The text before:
-// ```
-// #[tokio::test]
-// async fn space_store_handle_reporting_shares_inner_replay_state() {
-//     let groups = replay_groups();
-//     let plans = plan_groups(&groups).await;
-//     let play = play_space().await;
-//     let start = checkpoint(&play).await;
-//     receipts_ok(run_plans(&SpaceStoreHandle::new(play.clone()), &plans).await);
-//     let groups_view = groups_of(&[&play]).await;
-//     let expected = channel_view(&play, &universe(), &groups_view).await;
-//     let played = checkpoint(&play).await;
-//     let reporting = reporting_over(&play);
-//     reporting
-//         .rig_and_reset(start.root.clone(), played.log.clone())
-//         .await
-//         .expect("rig the reporting space");
-//
-//     let handle = SpaceStoreHandle::new(reporting.clone());
-//     receipts_ok(run_plans(&handle, &plans).await);
-//     assert_eq!(channel_view(&reporting, &universe(), &groups_view).await, expected);
-//     reporting
-//         .check_replay_data()
-//         .await
-//         .expect("the transactions consumed the inner replay bindings");
-//     let mut txn = handle.begin(&universe()).await.expect("begin");
-//     assert_eq!(txn.mode(), SpaceMode::Reporting);
-//     assert_eq!(txn.data(&s("a")).expect("read a").to_vec(), reporting.get_data(&s("a")).await);
-// }
-// ```
 
 // ---------------------------------------------------------------- Group F
 
@@ -2710,173 +1842,6 @@ async fn space_store_handle_host_permuted_keys_break_checkpoint_control() {
     };
     assert!(refused.contains("duplicate actions on one key"), "{}", refused);
 }
-
-// Retired by decision 90 (C6, step D): the test drove the rigged replay or
-// reporting mode of the store, which retires (decision 125). Native replay of
-// the store is tested by `native_space_replay_rejects_a_tampered_candidate` and
-// its siblings in `native_session/space.rs`, and by
-// `space_native_replay_equal_*`. The text before:
-// ```text
-// // Review F-PAIR-1 and decision 36: replay pairs a COMM only under its
-// // trigger key, as host replay does. A log without the Produce event of a
-// // produce-side fire leaves that fire unpaired: it stages, and the commit
-// // fails at it with `ReplayDivergence` after the observer calls of the fire.
-// // The store staged before the fire stays applied; the fire and the store
-// // after it apply, log and unbind nothing. Host replay rejects the same log.
-// #[tokio::test]
-// async fn space_store_handle_replay_requires_produce_trigger_event() {
-//     let groups =
-//         each(vec![Op::consume(&["a"], vec![Pat::Any], "k", false), Op::produce("a", "x", false)]);
-//     let plans = plan_groups(&groups).await;
-//     let (play, replay) = play_and_replay().await;
-//     let start = checkpoint(&play).await;
-//     receipts_ok(run_plans(&SpaceStoreHandle::new(play.clone()), &plans).await);
-//     let played = checkpoint(&play).await;
-//     let x = produce_source("a", "x", false);
-//     let forged = without_event(&played.log, &IOEvent::Produce(x.clone()));
-//     assert_eq!(forged.len() + 1, played.log.len());
-//
-//     let host_replay = replay_over(&play);
-//     rig(&host_replay, &start.root, &forged).await;
-//     run_host_ops(&host_replay, &flatten(&groups)).await;
-//     assert!(matches!(
-//         host_replay.check_replay_data().await,
-//         Err(RSpaceError::UnusedCommEvent { .. })
-//     ));
-//
-//     let recorder = Recorder::new();
-//     observed(&replay, &recorder);
-//     rig(&replay, &start.root, &forged).await;
-//     let handle = SpaceStoreHandle::new(replay.clone());
-//     receipts_ok(run_plans(&handle, &plans[..1]).await);
-//     let calls = recorder.calls().len();
-//     let bindings = replay_bindings(&replay);
-//     let state = replay_state(&replay);
-//     let mut txn = handle.begin(&universe()).await.expect("begin");
-//     assert_eq!(txn.recorded_comms(RSpaceOperationSource::Produce(&x)), Some(Vec::new()));
-//     txn.produce(store_op("b", "w", false))
-//         .expect("stage a store before the fire");
-//     let comm = plans[1][0]
-//         .stage(&mut txn, None)
-//         .expect("the fire stages unpaired")
-//         .comm
-//         .expect("the fire has a COMM");
-//     assert_eq!(comm.produces, vec![x.clone()]);
-//     txn.produce(store_op("c", "u", false))
-//         .expect("stage a store after the fire");
-//     assert_eq!(recorder.calls().len(), calls);
-//     assert_eq!(txn.commit().await, Err(SpaceTxnError::ReplayDivergence(Box::new(comm))));
-//     assert_unpaired_fire_calls(&recorder.calls()[calls..], "produce");
-//     assert_eq!(replay_bindings(&replay), bindings);
-//     assert_eq!(replay_state(&replay), with_record(state, "b", "w"));
-//     assert!(matches!(replay.check_replay_data().await, Err(RSpaceError::UnusedCommEvent { .. })));
-// }
-// ```
-
-// Retired by decision 90 (C6, step D): only the two trigger-event replay tests
-// called this helper, and they retire with the rigged replay modes (decision
-// 125). The text before:
-// ```
-// // The calls of a commit that applies a store and then fails at an unpaired
-// // fire whose introduction is `introduction` ("produce" or "consume"): the
-// // store's calls, then the fire's calls through its COMM call and a rejected
-// // finish. The operation after the fire makes no call.
-// fn assert_unpaired_fire_calls(calls: &[Call], introduction: &'static str) {
-//     assert_eq!(calls.iter().map(call_kind).collect::<Vec<_>>(), vec![
-//         "start",
-//         "directive",
-//         "produce",
-//         "finish",
-//         "start",
-//         "directive",
-//         introduction,
-//         "comm",
-//         "finish"
-//     ]);
-//     assert!(matches!(
-//         calls.last(),
-//         Some(Call::Finish {
-//             completion: RSpaceOperationCompletion::Rejected,
-//             ..
-//         })
-//     ));
-// }
-// ```
-
-// Retired by decision 90 (C6, step D): only the two trigger-event replay tests
-// called this helper, and they retire with the rigged replay modes (decision
-// 125). The text before:
-// ```
-// // `state` with the non-persistent record `data` stored on `channel`.
-// fn with_record(mut state: LogicalState, channel: &str, data: &str) -> LogicalState {
-//     let record = bincode::serialize(&datum(channel, data, false)).expect("serialize a datum");
-//     state.data.entry(s(channel)).or_default().insert(0, record);
-//     state
-// }
-// ```
-
-// Retired by decision 90 (C6, step D): the test drove the rigged replay or
-// reporting mode of the store, which retires (decision 125). Native replay of
-// the store is tested by `native_space_replay_rejects_a_tampered_candidate` and
-// its siblings in `native_session/space.rs`, and by
-// `space_native_replay_equal_*`. The text before:
-// ```text
-// // The consume-side form of F-PAIR-1 and decision 36: a log without the
-// // Consume event of a consume-side fire leaves that fire unpaired, and the
-// // commit fails at it with `ReplayDivergence`, with the same prefix effect.
-// // Control (HEAD behavior): host replay still pairs this COMM, because `rig`
-// // puts every COMM into `consume_replay_index` whether or not the log holds
-// // its Consume event, and the narrowed consume path reads that index. The
-// // substrate pairs only under the trigger key.
-// #[tokio::test]
-// async fn space_store_handle_replay_requires_consume_trigger_event() {
-//     let groups =
-//         each(vec![Op::produce("a", "x", false), Op::consume(&["a"], vec![Pat::Any], "k", false)]);
-//     let plans = plan_groups(&groups).await;
-//     let (play, replay) = play_and_replay().await;
-//     let start = checkpoint(&play).await;
-//     receipts_ok(run_plans(&SpaceStoreHandle::new(play.clone()), &plans).await);
-//     let played = checkpoint(&play).await;
-//     let k = consume_source(&["a"], &[Pat::Any], "k", false);
-//     let forged = without_event(&played.log, &IOEvent::Consume(k.clone()));
-//     assert_eq!(forged.len() + 1, played.log.len());
-//
-//     let host_replay = replay_over(&play);
-//     rig(&host_replay, &start.root, &forged).await;
-//     run_host_ops(&host_replay, &flatten(&groups)).await;
-//     host_replay
-//         .check_replay_data()
-//         .await
-//         .expect("control: host replay pairs through consume_replay_index");
-//
-//     let recorder = Recorder::new();
-//     observed(&replay, &recorder);
-//     rig(&replay, &start.root, &forged).await;
-//     let handle = SpaceStoreHandle::new(replay.clone());
-//     receipts_ok(run_plans(&handle, &plans[..1]).await);
-//     let calls = recorder.calls().len();
-//     let bindings = replay_bindings(&replay);
-//     let state = replay_state(&replay);
-//     let mut txn = handle.begin(&universe()).await.expect("begin");
-//     assert_eq!(txn.recorded_comms(RSpaceOperationSource::Consume(&k)), Some(Vec::new()));
-//     txn.produce(store_op("b", "w", false))
-//         .expect("stage a store before the fire");
-//     let comm = plans[1][0]
-//         .stage(&mut txn, None)
-//         .expect("the fire stages unpaired")
-//         .comm
-//         .expect("the fire has a COMM");
-//     assert_eq!(comm.consume, k);
-//     txn.produce(store_op("c", "u", false))
-//         .expect("stage a store after the fire");
-//     assert_eq!(recorder.calls().len(), calls);
-//     assert_eq!(txn.commit().await, Err(SpaceTxnError::ReplayDivergence(Box::new(comm))));
-//     assert_unpaired_fire_calls(&recorder.calls()[calls..], "consume");
-//     assert_eq!(replay_bindings(&replay), bindings);
-//     assert_eq!(replay_state(&replay), with_record(state, "b", "w"));
-//     assert!(matches!(replay.check_replay_data().await, Err(RSpaceError::UnusedCommEvent { .. })));
-// }
-// ```
 
 // Review F-SUB-1: under one parent order at most one transaction commits. A
 // second commit fails with `ParentOrderReused` before any effect, so the
@@ -3218,10 +2183,6 @@ async fn run_peek_fires(handle: &Handle) -> Commits {
 #[tokio::test]
 async fn space_store_handle_peek_fires_replay_and_report() {
     let play = play_space().await;
-    // Changed by decision 90 (C6, step D): the root lost its reader with the replay
-    // half, and the checkpoint stays because it empties the event log. The text
-    // before:
-    // let start = checkpoint(&play).await;
     checkpoint(&play).await;
     let played_receipts = receipts_ok(run_peek_fires(&SpaceStoreHandle::new(play.clone())).await);
     assert_eq!(play.get_data(&s("a")).await, vec![datum("a", "x", false)]);
@@ -3269,48 +2230,6 @@ async fn space_store_handle_peek_fires_replay_and_report() {
     let head_played = checkpoint(&head).await;
     assert_eq!(event_bytes(&played.log), event_bytes(&head_played.log));
     assert_eq!(played.root, head_played.root);
-
-    // Retired by decision 90 (C6, step D): the replay half ran through the
-    // rigged replay modes, which retire (decision 125). Native replay of the
-    // store is tested by `native_space_replay_rejects_a_tampered_candidate` and
-    // its siblings in `native_session/space.rs`, and by
-    // `space_native_replay_equal_*`. The text before:
-    // ```
-    // let replay = replay_over(&play);
-    // rig(&replay, &start.root, &played.log).await;
-    // let replayed = receipts_ok(run_peek_fires(&SpaceStoreHandle::new(replay.clone())).await);
-    // assert_eq!(replayed, played_receipts);
-    // replay
-    //     .check_replay_data()
-    //     .await
-    //     .expect("replay pairs every peek COMM");
-    // assert_eq!(checkpoint(&replay).await.root, played.root);
-    //
-    // let reporting = reporting_over(&play);
-    // reporting
-    //     .rig_and_reset(start.root.clone(), played.log.clone())
-    //     .await
-    //     .expect("rig the reporting space");
-    // let reported = receipts_ok(run_peek_fires(&SpaceStoreHandle::new(reporting.clone())).await);
-    // assert_eq!(reported, played_receipts);
-    // reporting
-    //     .check_replay_data()
-    //     .await
-    //     .expect("reporting pairs every peek COMM");
-    // let reported_comms = reporting
-    //     .get_report()
-    //     .expect("the report")
-    //     .iter()
-    //     .flat_map(|batch| batch.events.iter())
-    //     .filter(|event| matches!(event, ReportingEvent::ReportingComm(_)))
-    //     .count();
-    // assert_eq!(reported_comms, 3);
-    // let reported_root = ISpace::create_checkpoint(&reporting)
-    //     .await
-    //     .expect("checkpoint the reporting space")
-    //     .root;
-    // assert_eq!(reported_root, played.root);
-    // ```
 }
 
 // The sweep refuses a channel whose join leaf, or whose continuation leaf,
@@ -3507,9 +2426,7 @@ async fn space_store_handle_repeated_group_consume_fire_binds_distinct_records()
 // Changed by decision 103 (decision 118, U3 (i) of decision 122): the fire
 // that binds a non-persistent incoming datum twice fails closed. The
 // substrate now accepts the fire of the control (CR-11), and the next test
-// checks it. The text before: "Control (HEAD behavior): the host binds a
-// persistent incoming datum once per pattern it matches, a fire that the
-// substrate refuses."
+// checks it.
 #[tokio::test]
 async fn space_store_handle_repeated_group_produce_fire_binds_incoming_once() {
     let twin = twin().await;
@@ -3575,14 +2492,6 @@ async fn space_store_handle_repeated_group_produce_fire_binds_incoming_once() {
         // Added by decision 123 (plan v4, V3-9): no row search.
         search: None,
     };
-    // Changed by decision 103 (decision 118, U3 (i) of decision 122): the
-    // error names the persistent case (CR-11).
-    // assert_eq!(
-    //     txn.produce(fire).err(),
-    //     Some(SpaceTxnError::InvalidOperation(
-    //         "a produce fire needs exactly one incoming candidate"
-    //     ))
-    // );
     assert_eq!(
         txn.produce(fire).err(),
         Some(SpaceTxnError::InvalidOperation(
@@ -3741,16 +2650,6 @@ async fn space_store_handle_unsorted_repeat_fails_closed() {
 // (`order_repeated_channels`). So host replay of the play log binds the
 // recorded data, leaves no binding and reaches the play root, as the
 // substrate does (FR-1').
-// Changed by decision 89 (DR-129): before E1, host replay bound the records in
-// store order and failed on this log, and this control expected the failure:
-//
-// // Control (HEAD behavior): host replay binds the records of a repeated
-// // channel in store order, where host play binds them in hash order. So host
-// // replay of a valid play log can compute another COMM than the log records
-// // and fail its assertion. The substrate replays the same log, because the
-// // agent stages the recorded bindings (FR-1').
-// #[tokio::test]
-// async fn space_store_handle_host_replay_repeated_channel_control() {
 #[tokio::test]
 async fn space_store_handle_host_replay_follows_a_repeated_channel() {
     let ops = vec![
@@ -3758,11 +2657,6 @@ async fn space_store_handle_host_replay_follows_a_repeated_channel() {
         Op::produce("a", "x", true),
         Op::consume(&["a", "a"], vec![Pat::Any, Pat::Any], "k1", false),
     ];
-    // Changed by decision 90 (C6, step D): the replay through transactions
-    // retires with the rigged replay modes (decision 125), so this test keeps
-    // its host replay. The text before:
-    // let plans = plan_groups(&each(ops.clone())).await;
-    // let (play, replay) = play_and_replay().await;
     let play = play_space().await;
     let start = checkpoint(&play).await;
     run_host_ops(&play, &ops).await;
@@ -3774,29 +2668,9 @@ async fn space_store_handle_host_replay_follows_a_repeated_channel() {
         produce_source("a", "x", true)
     ]);
 
-    // Retired by decision 90 (C6, step D): the replay half ran through the rigged
-    // replay modes, which retire (decision 125). Native replay of the store is
-    // tested by `native_space_replay_rejects_a_tampered_candidate` and its siblings
-    // in `native_session/space.rs`, and by `space_native_replay_equal_*`. The text
-    // before:
-    // ```
-    // rig(&replay, &start.root, &played.log).await;
-    // receipts_ok(run_plans(&SpaceStoreHandle::new(replay.clone()), &plans).await);
-    // assert!(replay_bindings(&replay).is_empty());
-    // assert_eq!(checkpoint(&replay).await.root, played.root);
-    // ```
-
     let host_replay = replay_over(&play);
     rig(&host_replay, &start.root, &played.log).await;
     run_host_ops(&host_replay, &ops[..2]).await;
-    // let refused = match AssertUnwindSafe(run_host(&host_replay, &ops[2]))
-    //     .catch_unwind()
-    //     .await
-    // {
-    //     Err(payload) => panic_text(payload),
-    //     Ok(outcome) => panic!("expected the host replay to fail, got {:?}",
-    // outcome.map(|_| ())), };
-    // assert!(refused.contains("was not contained in the trace"), "{}", refused);
     run_host(&host_replay, &ops[2])
         .await
         .expect("host replay binds the recorded data of the repeated channel");
@@ -3822,9 +2696,6 @@ async fn evaluate(
 
 // FR-5': parent tracking is scoped to one root evaluation. After
 // `begin_evaluation_scope`, a second evaluation of one deploy on one handle
-// Changed by decision 90 (C6, step D): the replay half of this test retires
-// with the rigged replay modes (decision 125). The text before:
-// // commits under the same parent order, in play and in replay. Without the
 // commits under the same parent order, in play. Without the
 // scope reset, the second evaluation fails with `ParentOrderReused` and has
 // no effect.
@@ -3834,31 +2705,10 @@ async fn space_store_handle_evaluation_scope_resets_parent_orders() {
         session: [6; 32],
         path: CausalPath::from(vec![(0, 0)]),
     };
-    // Changed by decision 90 (C6, step D): the replay half of this test retires
-    // with the rigged replay modes (decision 125), so the test keeps only its play
-    // space. The text before:
-    // ```
-    // let (play, replay) = play_and_replay().await;
-    // let start = checkpoint(&play).await;
-    // rig(&replay, &start.root, &[]).await;
-    // ```
     let play = play_space().await;
     let play_recorder = Recorder::new();
     observed(&play, &play_recorder);
-    // Changed by decision 90 (C6, step D): the replay half of this test retires
-    // with the rigged replay modes (decision 125). The text before:
-    // ```
-    // let replay_recorder = Recorder::new();
-    // observed(&replay, &replay_recorder);
-    // ```
-    for (handle, recorder) in [
-        (SpaceStoreHandle::new(play.clone()), &play_recorder),
-        // Changed by decision 90 (C6, step D): the replay half of this test retires
-        // with the rigged replay modes (decision 125). The text before:
-        // ```
-        // (SpaceStoreHandle::new(replay.clone()), &replay_recorder),
-        // ```
-    ] {
+    for (handle, recorder) in [(SpaceStoreHandle::new(play.clone()), &play_recorder)] {
         assert_eq!(evaluate(&handle, &parent, "x").await, Ok(1));
         assert_eq!(evaluate(&handle, &parent, "x").await, Err(SpaceTxnError::ParentOrderReused));
         handle.begin_evaluation_scope();
@@ -3869,20 +2719,10 @@ async fn space_store_handle_evaluation_scope_resets_parent_orders() {
         ]);
     }
     assert_eq!(play.get_data(&s("a")).await.len(), 2);
-    // Changed by decision 90 (C6, step D): the replay half of this test retires
-    // with the rigged replay modes (decision 125). The text before:
-    // assert_eq!(replay.get_data(&s("a")).await.len(), 2);
 }
 
 // FR-5': a reset or a revert replaces the host's hot store, and the first
 // commit against the new store starts a new tracking scope. A second
-// Changed by decision 90 (C6, step D): the replay half of this test retires
-// with the rigged replay modes (decision 125). The text before:
-// ```
-// // evaluation of one deploy after a soft-checkpoint revert (play) or a reset
-// // (replay) commits under the same parent order; without a store change, the
-// // next evaluation under that order fails with no effect.
-// ```
 // evaluation of one deploy after a soft-checkpoint revert commits under the
 // same parent order. Without a store change, the next evaluation under that
 // order fails with no effect.
@@ -3892,13 +2732,6 @@ async fn space_store_handle_store_reset_resets_parent_orders() {
         session: [7; 32],
         path: CausalPath::from(vec![(1, 0)]),
     };
-    // Changed by decision 90 (C6, step D): the replay half of this test retires
-    // with the rigged replay modes (decision 125), so the test keeps only its play
-    // space. The text before:
-    // ```
-    // let (play, replay) = play_and_replay().await;
-    // let start = checkpoint(&play).await;
-    // ```
     let play = play_space().await;
 
     let handle = SpaceStoreHandle::new(play.clone());
@@ -3910,24 +2743,6 @@ async fn space_store_handle_store_reset_resets_parent_orders() {
     assert_eq!(evaluate(&handle, &parent, "x").await, Ok(1));
     assert_eq!(evaluate(&handle, &parent, "y").await, Err(SpaceTxnError::ParentOrderReused));
     assert_eq!(play.get_data(&s("a")).await, vec![datum("a", "x", false)]);
-
-    // Retired by decision 90 (C6, step D): the replay half ran through the
-    // rigged replay modes, which retire (decision 125). Native replay of the
-    // store is tested by `native_space_replay_rejects_a_tampered_candidate` and
-    // its siblings in `native_session/space.rs`, and by
-    // `space_native_replay_equal_*`. The text before:
-    // ```
-    // rig(&replay, &start.root, &[]).await;
-    // let handle = SpaceStoreHandle::new(replay.clone());
-    // assert_eq!(evaluate(&handle, &parent, "x").await, Ok(1));
-    // replay
-    //     .reset(&start.root)
-    //     .await
-    //     .expect("reset the replay space");
-    // assert_eq!(evaluate(&handle, &parent, "x").await, Ok(1));
-    // assert_eq!(evaluate(&handle, &parent, "y").await, Err(SpaceTxnError::ParentOrderReused));
-    // assert_eq!(replay.get_data(&s("a")).await, vec![datum("a", "x", false)]);
-    // ```
 }
 
 // FR-9': a sweep inside an open transaction of the same task fails closed
@@ -4296,11 +3111,6 @@ fn result_flags(receipt: &SpaceOpReceipt<String, Pat, String, String>) -> Vec<bo
         SpaceOpReceipt::Fired { results, .. } => {
             results.iter().map(|result| result.persistent).collect()
         }
-        // Changed by decision 123 (plan v4 C3d): a skipped row has no results.
-        // The text before:
-        // ```
-        // SpaceOpReceipt::Stored { .. } | SpaceOpReceipt::Parked { .. } => Vec::new(),
-        // ```
         SpaceOpReceipt::Stored { .. } |
         SpaceOpReceipt::Parked { .. } |
         SpaceOpReceipt::Skipped { .. } => Vec::new(),
@@ -4375,11 +3185,6 @@ impl AuthorityRegistry {
 // produce-side fire of a peek join removes its stored non-persistent
 // candidate e, as the host's `remove_matched_datum_and_join` does, and never
 // stores its incoming datum r, not in the staged view and not in the
-// Changed by decision 90 (C6, step D): the replay half of this test retires
-// with the rigged replay modes (decision 125). The text before:
-// ```
-// // committed store, in play and in replay. The receipt keeps the host's flags.
-// ```
 // committed store, in play. The receipt keeps the host's flags.
 // The state, the events and the root equal those of the host produce before
 // the reducer's re-produces, which the agent stages as the next produces
@@ -4445,10 +3250,6 @@ async fn space_store_handle_produce_peek_join_removes_stored_and_leaves_incoming
     ])
     .await;
     let play = play_space().await;
-    // Changed by decision 90 (C6, step D): the root lost its reader with the replay
-    // half, and the checkpoint stays because it empties the event log. The text
-    // before:
-    // let start = checkpoint(&play).await;
     checkpoint(&play).await;
     let played = receipts_ok(run(&SpaceStoreHandle::new(play.clone())).await);
     assert_eq!(played[0].ops.iter().map(result_flags).collect::<Vec<_>>(), vec![
@@ -4466,26 +3267,6 @@ async fn space_store_handle_produce_peek_join_removes_stored_and_leaves_incoming
     assert_eq!(kinds(&log.log), vec!["produce", "consume", "produce", "comm"]);
     assert_eq!(event_bytes(&log.log), event_bytes(&head.log));
     assert_eq!(log.root, head.root);
-
-    // Retired by decision 90 (C6, step D): the replay half ran through the
-    // rigged replay modes, which retire (decision 125). Native replay of the
-    // store is tested by `native_space_replay_rejects_a_tampered_candidate` and
-    // its siblings in `native_session/space.rs`, and by
-    // `space_native_replay_equal_*`. The text before:
-    // ```
-    // let replay = replay_over(&play);
-    // rig(&replay, &start.root, &log.log).await;
-    // let replayed = receipts_ok(run(&SpaceStoreHandle::new(replay.clone())).await);
-    // assert_eq!(replayed, played);
-    // for channel in ["b", "v1"] {
-    //     assert!(replay.get_data(&s(channel)).await.is_empty());
-    // }
-    // replay
-    //     .check_replay_data()
-    //     .await
-    //     .expect("replay pairs the peek COMM");
-    // assert_eq!(checkpoint(&replay).await.root, log.root);
-    // ```
 }
 
 // FR-10, the queue shape: a peek waiter W1, then a taking waiter W2, then a
@@ -4668,12 +3449,6 @@ async fn space_store_handle_peek_reoffer_equals_head_reproduce() {
     ];
     let send = Op::produce("a", "d", false);
     let d = produce_source("a", "d", false);
-    // Changed by decision 89 (DR-129): host play picks one of the two waiters
-    // at random, so the test draws twins until HEAD fires the peek waiter, the
-    // play of FR-10.
-    // let twin = twin().await;
-    // run_host_ops(&twin.host, &parks).await;
-    // let fired = run_host(&twin.host, &send).await.expect("the host produce");
     let mut drawn = None;
     for _ in 0..HOST_DRAWS {
         let twin = twin().await;
@@ -4798,17 +3573,6 @@ async fn space_store_handle_peek_reoffer_authority_conflict_fails_at_reoffer() {
     assert_eq!(kinds(&space.take_event_log().await), vec!["consume", "produce", "comm"]);
 }
 
-// Changed by decision 90 (C6, step D): the replay and the reporting of the
-// transactions retire with the rigged replay modes (decision 125). The text
-// before:
-// ```
-// // FR-10 in replay and reporting: transactions of a peek fire and its
-// // re-offer replay their play log, in replay and in reporting, with the play
-// // receipts and root. While the peek fire is staged, the recorded COMMs of
-// // the produce identity offer only the COMM of the re-offer. Host replay of
-// // the same log with HEAD's operations (the re-produces included) reaches
-// // the same root, and HEAD's play log replays through the same transactions.
-// ```
 // FR-10: transactions of a peek fire and its re-offer play the log and the root
 // of HEAD's operations (the re-produces included), and host replay of that log
 // with HEAD's operations reaches the same root.
@@ -4832,11 +3596,6 @@ async fn space_store_handle_peek_reoffer_replay_and_report() {
         Op::produce("a", "e", false),
         Op::produce("a", "e", false),
     ];
-    // Changed by decision 89 (DR-129): host play picks one of the two waiters
-    // of `d` at random, so the test draws plans until the planner fires the
-    // peek waiter first, the play of FR-10 with a re-offer (`[2, 2, 1, 2]`).
-    // let plans = plan_groups(&groups).await;
-    // assert_eq!(plans.iter().map(Vec::len).collect::<Vec<_>>(), vec![2, 2, 1, 2]);
     let mut drawn = None;
     for _ in 0..HOST_DRAWS {
         let plans = plan_groups(&groups).await;
@@ -4846,19 +3605,8 @@ async fn space_store_handle_peek_reoffer_replay_and_report() {
         }
     }
     let plans = drawn.expect("a planner play that fires the peek waiter first");
-    // Changed by decision 90 (C6, step D): the replay through transactions retires
-    // with the rigged replay modes (decision 125), so the test takes only a play
-    // space. The text before:
-    // let (play, replay) = play_and_replay().await;
     let play = play_space().await;
     let start = checkpoint(&play).await;
-    // Changed by decision 90 (C6, step D): the receipts lose their readers with the
-    // replay half, and the call stays because it plays the transactions. The text
-    // before:
-    // ```
-    // let played_receipts =
-    //     receipts_ok(run_plans(&SpaceStoreHandle::new(play.clone()), &plans).await);
-    // ```
     receipts_ok(run_plans(&SpaceStoreHandle::new(play.clone()), &plans).await);
     assert_eq!(play.get_data(&s("a")).await, vec![datum("a", "e", false)]);
     let played = checkpoint(&play).await;
@@ -4869,65 +3617,6 @@ async fn space_store_handle_peek_reoffer_replay_and_report() {
         "produce"
     ]);
 
-    // Retired by decision 90 (C6, step D): the replay half ran through the rigged
-    // replay modes, which retire (decision 125). Native replay of the store is
-    // tested by `native_space_replay_rejects_a_tampered_candidate` and its siblings
-    // in `native_session/space.rs`, and by `space_native_replay_equal_*`. The text
-    // before:
-    // ```
-    // rig(&replay, &start.root, &played.log).await;
-    // let handle = SpaceStoreHandle::new(replay.clone());
-    // let mut replayed = run_plans(&handle, &plans[..1]).await;
-    // let d = produce_source("a", "d", false);
-    // let mut txn = handle.begin(&universe()).await.expect("begin");
-    // let recorded = |txn: &mut Txn| {
-    //     txn.recorded_comms(RSpaceOperationSource::Produce(&d))
-    //         .expect("recorded COMMs in replay")
-    // };
-    // assert_eq!(recorded(&mut txn).len(), 2);
-    // plans[1][0]
-    //     .stage_expected(&mut txn)
-    //     .expect("stage the peek fire");
-    // assert_eq!(recorded(&mut txn), vec![comms[1].clone()]);
-    // plans[1][1]
-    //     .stage_expected(&mut txn)
-    //     .expect("stage the re-offer");
-    // assert!(recorded(&mut txn).is_empty());
-    // replayed.push(txn.commit().await);
-    // replayed.extend(run_plans(&handle, &plans[2..]).await);
-    // assert_eq!(receipts_ok(replayed), played_receipts);
-    // replay
-    //     .check_replay_data()
-    //     .await
-    //     .expect("replay pairs every COMM");
-    // assert_eq!(checkpoint(&replay).await.root, played.root);
-    //
-    // let reporting = reporting_over(&play);
-    // reporting
-    //     .rig_and_reset(start.root.clone(), played.log.clone())
-    //     .await
-    //     .expect("rig the reporting space");
-    // let reported = receipts_ok(run_plans(&SpaceStoreHandle::new(reporting.clone()), &plans).await);
-    // assert_eq!(reported, played_receipts);
-    // reporting
-    //     .check_replay_data()
-    //     .await
-    //     .expect("reporting pairs every COMM");
-    // let reported_comms = reporting
-    //     .get_report()
-    //     .expect("the report")
-    //     .iter()
-    //     .flat_map(|batch| batch.events.iter())
-    //     .filter(|event| matches!(event, ReportingEvent::ReportingComm(_)))
-    //     .count();
-    // assert_eq!(reported_comms, 3);
-    // let reported_root = ISpace::create_checkpoint(&reporting)
-    //     .await
-    //     .expect("checkpoint the reporting space")
-    //     .root;
-    // assert_eq!(reported_root, played.root);
-    // ```
-
     let host_replay = replay_over(&play);
     rig(&host_replay, &start.root, &played.log).await;
     run_host_ops(&host_replay, &head_ops).await;
@@ -4937,21 +3626,8 @@ async fn space_store_handle_peek_reoffer_replay_and_report() {
         .expect("host replay pairs every COMM of the transaction log");
     assert_eq!(checkpoint(&host_replay).await.root, played.root);
 
-    // Changed by decision 89 (DR-129): HEAD's play of `head_ops` picks one of
-    // the two waiters of `d` at random, so the test draws plays until HEAD fires
-    // the peek waiter first. Only that play has the log of the transactions.
-    // let (head_play, txn_replay) = play_and_replay().await;
-    // let head_start = checkpoint(&head_play).await;
-    // run_host_ops(&head_play, &head_ops).await;
     let mut drawn = None;
     for _ in 0..HOST_DRAWS {
-        // Changed by decision 90 (C6, step D): the replay of the log of HEAD through
-        // transactions retires with the rigged replay modes (decision 125), and the
-        // checkpoint stays because it empties the event log. The text before:
-        // ```
-        // let (head_play, txn_replay) = play_and_replay().await;
-        // let head_start = checkpoint(&head_play).await;
-        // ```
         let head_play = play_space().await;
         checkpoint(&head_play).await;
         run_host_ops(&head_play, &head_ops[..2]).await;
@@ -4960,39 +3636,14 @@ async fn space_store_handle_peek_reoffer_replay_and_report() {
             .expect("HEAD's produce of d");
         if fires_continuation(&fired, &peeking) {
             run_host_ops(&head_play, &head_ops[3..]).await;
-            // Changed by decision 90 (C6, step D): the draw keeps only the play space. The
-            // text before:
-            // drawn = Some((head_play, txn_replay, head_start));
             drawn = Some(head_play);
             break;
         }
     }
-    // Changed by decision 90 (C6, step D): the draw keeps only the play space. The
-    // text before:
-    // ```
-    // let (head_play, txn_replay, head_start) =
-    //     drawn.expect("a HEAD play that fires the peek waiter first");
-    // ```
     let head_play = drawn.expect("a HEAD play that fires the peek waiter first");
     let head_played = checkpoint(&head_play).await;
     assert_eq!(event_bytes(&head_played.log), event_bytes(&played.log));
     assert_eq!(head_played.root, played.root);
-    // Retired by decision 90 (C6, step D): the replay half ran through the
-    // rigged replay modes, which retire (decision 125). Native replay of the
-    // store is tested by `native_space_replay_rejects_a_tampered_candidate` and
-    // its siblings in `native_session/space.rs`, and by
-    // `space_native_replay_equal_*`. The text before:
-    // ```
-    // rig(&txn_replay, &head_start.root, &head_played.log).await;
-    // let txn_replayed =
-    //     receipts_ok(run_plans(&SpaceStoreHandle::new(txn_replay.clone()), &plans).await);
-    // assert_eq!(txn_replayed, played_receipts);
-    // txn_replay
-    //     .check_replay_data()
-    //     .await
-    //     .expect("transaction replay pairs every COMM of HEAD's log");
-    // assert_eq!(checkpoint(&txn_replay).await.root, played.root);
-    // ```
 }
 
 // Receipt flags under decision 45 (Rule E): every result of a fire keeps the
@@ -5150,15 +3801,6 @@ async fn run_peek_restores(handle: &Handle) -> Commits {
 // fire, which removes the record as the host COMM does, and right after it,
 // in the same transaction, the agent's re-store: a store of the record's own
 // data, with the record's identity. The peek join also binds the persistent
-// Changed by decision 90 (C6, step D): the replay and the reporting of these
-// transactions retire with the rigged replay modes (decision 125). The text
-// before:
-// ```
-// // p, which its fire does not remove, so only y is stored again. In play,
-// // replay and reporting, the space and HEAD have the same events in the same
-// // order, the same observer calls, the same produce counters and the same
-// // roots. The later consume of x counts both produces of x.
-// ```
 // p, which its fire does not remove, so only y is stored again. In play, the
 // space and HEAD have the same events in the same order, the same observer
 // calls, the same produce counters and the same roots. The later consume of x
@@ -5174,10 +3816,6 @@ async fn space_store_handle_peek_restore_equals_head_reproduce() {
 
     // Play: the transactions against HEAD's program.
     let twin = twin().await;
-    // Changed by decision 90 (C6, step D): the root lost its reader with the replay
-    // half, and the checkpoint stays because it empties the event log. The text
-    // before:
-    // let start = checkpoint(&twin.txn).await;
     checkpoint(&twin.txn).await;
     checkpoint(&twin.host).await;
     run_host_ops(&twin.host, &head_ops).await;
@@ -5229,91 +3867,11 @@ async fn space_store_handle_peek_restore_equals_head_reproduce() {
     assert_eq!(counters_at(&txn_handle, &sources).await, counters);
     assert_eq!(counters_at(&SpaceStoreHandle::new(twin.host.clone()), &sources).await, counters);
     assert_eq!(logical_state(&twin.txn), logical_state(&twin.host));
-    // Changed by decision 90 (C6, step D): the log of HEAD lost its reader with the
-    // replay half. The text before:
-    // let (head_played, played) = assert_parity(&twin).await;
     let (_, played) = assert_parity(&twin).await;
     assert_eq!(kinds(&played.log), vec![
         "produce", "produce", "produce", "consume", "comm", "produce", "consume", "comm",
         "produce", "consume", "comm"
     ]);
-
-    // Retired by decision 90 (C6, step D): the replay half ran through the
-    // rigged replay modes, which retire (decision 125). Native replay of the
-    // store is tested by `native_space_replay_rejects_a_tampered_candidate` and
-    // its siblings in `native_session/space.rs`, and by
-    // `space_native_replay_equal_*`. The text before:
-    // ```
-    // // Replay: the transactions pair the play log, and host replay of HEAD's
-    // // program pairs HEAD's log, which is the same log.
-    // let txn_replay = replay_over(&twin.txn);
-    // let txn_replay_recorder = Recorder::new();
-    // observed(&txn_replay, &txn_replay_recorder);
-    // rig(&txn_replay, &start.root, &played.log).await;
-    // let txn_replay_handle = SpaceStoreHandle::new(txn_replay.clone());
-    // assert_eq!(receipts_ok(run_peek_restores(&txn_replay_handle).await), played_receipts);
-    // let host_replay = replay_over(&twin.host);
-    // let host_replay_recorder = Recorder::new();
-    // observed(&host_replay, &host_replay_recorder);
-    // rig(&host_replay, &start.root, &head_played.log).await;
-    // run_host_ops(&host_replay, &head_ops).await;
-    // let replay_calls = txn_replay_recorder.calls();
-    // assert!(
-    //     replay_calls
-    //         .iter()
-    //         .any(|call| matches!(call, Call::Directive { .. }))
-    // );
-    // assert_eq!(replay_calls, host_replay_recorder.calls());
-    // assert_eq!(without_directives(replay_calls.clone()), twin.txn_recorder.calls());
-    // assert_eq!(counters_at(&txn_replay_handle, &sources).await, counters);
-    // assert_eq!(counters_at(&SpaceStoreHandle::new(host_replay.clone()), &sources).await, counters);
-    // assert_eq!(replay_state(&txn_replay), replay_state(&host_replay));
-    // for replay in [&txn_replay, &host_replay] {
-    //     replay
-    //         .check_replay_data()
-    //         .await
-    //         .expect("replay pairs every COMM");
-    //     assert_eq!(checkpoint(replay).await.root, played.root);
-    // }
-    //
-    // // Reporting: the transactions report what HEAD's program reports, event
-    // // for event, with the calls of replay.
-    // let reporting = reporting_over(&twin.txn);
-    // let reporting_recorder = Recorder::new();
-    // observed(&reporting, &reporting_recorder);
-    // let by_host = reporting_over(&twin.host);
-    // let by_host_recorder = Recorder::new();
-    // observed(&by_host, &by_host_recorder);
-    // reporting
-    //     .rig_and_reset(start.root.clone(), played.log.clone())
-    //     .await
-    //     .expect("rig the reporting space");
-    // by_host
-    //     .rig_and_reset(start.root.clone(), head_played.log.clone())
-    //     .await
-    //     .expect("rig the host reporting space");
-    // let reporting_handle = SpaceStoreHandle::new(reporting.clone());
-    // assert_eq!(receipts_ok(run_peek_restores(&reporting_handle).await), played_receipts);
-    // run_host_ops(&by_host, &head_ops).await;
-    // let report = reporting.get_report().expect("the report");
-    // assert!(!report.is_empty());
-    // assert_eq!(report, by_host.get_report().expect("the host report"));
-    // assert_eq!(reporting_recorder.calls(), by_host_recorder.calls());
-    // assert_eq!(reporting_recorder.calls(), replay_calls);
-    // assert_eq!(counters_at(&reporting_handle, &sources).await, counters);
-    // assert_eq!(counters_at(&SpaceStoreHandle::new(by_host.clone()), &sources).await, counters);
-    // for space in [&reporting, &by_host] {
-    //     space
-    //         .check_replay_data()
-    //         .await
-    //         .expect("reporting pairs every COMM");
-    //     let root = ISpace::create_checkpoint(space)
-    //         .await
-    //         .expect("checkpoint the reporting space")
-    //         .root;
-    //     assert_eq!(root, played.root);
-    // }
-    // ```
 }
 
 // Negative control for decision 45 (Rule E): the substrate change and the
@@ -5793,13 +4351,6 @@ where P: Clone + Send + Sync + 'static
                     record.persist,
                 )?;
                 match admitted {
-                    // Changed by CD-2 (clippy -D warnings, the final
-                    // verification of merge 2): the empty arm comes first
-                    // (`clippy::single_match`). The text before:
-                    // ```
-                    // false => failed.push((record.source.hash.clone(), waiter.source.hash.clone())),
-                    // true => {}
-                    // ```
                     true => {}
                     false => failed.push((record.source.hash.clone(), waiter.source.hash.clone())),
                 }
@@ -6855,11 +5406,6 @@ async fn deviating_store_of_a_stored_persistent_record_keeps_one_copy() {
         let mut ops = Vec::with_capacity(2);
         ops.push(Op::consume(&["a"], vec![Pat::Exact(s("y"))], "k1", false));
         match held {
-            // Changed by CD-2 (clippy -D warnings, the final
-            // verification of merge 2): the empty arm comes first
-            // (`clippy::single_match`). The text before:
-            // true => ops.push(Op::produce("a", "x", true)),
-            // false => {}
             false => {}
             true => ops.push(Op::produce("a", "x", true)),
         }
@@ -6908,20 +5454,6 @@ async fn deviating_store_of_a_stored_persistent_record_keeps_one_copy() {
         let (_session, handle) = replay_session(&script).await;
         native_park(&script, &handle, "a", "k1").await;
         match held {
-            // Changed by CD-2 (clippy -D warnings, the final
-            // verification of merge 2): the empty arm comes first
-            // (`clippy::single_match`). The text before:
-            // true => {
-            //     script.push(ReplayRow::stored());
-            //     let mut txn = handle.begin(&[s("a")]).await.expect("begin");
-            //     txn.produce(SpaceProduce {
-            //         persist: true,
-            //         ..native_store_op("a", "x")
-            //     })
-            //     .expect("stage the store of x");
-            //     txn.commit().await.expect("commit the store of x");
-            // }
-            // false => {}
             false => {}
             true => {
                 script.push(ReplayRow::stored());
@@ -6995,10 +5527,6 @@ async fn alternative_runs_the_commit_checks_of_a_staged_fire() {
     .await;
     let x = produce_source("a", "x", false);
     let handle = SpaceStoreHandle::new(space.clone());
-    // Changed by CD-2 (clippy -D warnings, the final verification of merge
-    // 2): the slice borrows `x` (`clippy::cloned_ref_to_slice_refs`). The
-    // text before:
-    // let before = counters_at(&handle, &[x.clone()]).await;
     let before = counters_at(&handle, std::slice::from_ref(&x)).await;
     let k2 = consume_source(&["a"], &[Pat::Any], "k2", false);
     let mut search = scripted_row::<Pat>(&["a"], vec![k2]);

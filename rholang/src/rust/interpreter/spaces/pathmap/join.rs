@@ -47,15 +47,9 @@ use std::borrow::Cow;
 use std::cell::RefCell;
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
-// Changed by decision 124 (plan v4 C7.9, ruling RADD 1.5): the PathMap row search shares the
-// inputs of the run. The text before:
-// use std::sync::LazyLock;
 use std::sync::{Arc, LazyLock};
 
 use crypto::rust::hash::blake2b512_random::Blake2b512Random;
-// Changed by decision 124 (plan v4 C7.9, ruling RADD 1.5): the PathMap row search names the
-// waiter of its row. The text before:
-// use models::rhoapi::{BindPattern, CostAuthority, ListParWithRandom, Par};
 use models::rhoapi::{BindPattern, CostAuthority, ListParWithRandom, Par, TaggedContinuation};
 use rspace_plus_plus::rspace::hashing::blake2b256_hash::Blake2b256Hash;
 use rspace_plus_plus::rspace::internal::{ConsumeCandidate, Datum};
@@ -81,51 +75,22 @@ use super::EncodedPath;
 use crate::rust::interpreter::spaces::agent::{
     ConsumeOp, JoinOp, Prepared, ProduceOp, SettleOp, SpaceEnv, SpaceOp, SpaceOutcome,
 };
-// Changed by decision 124 (plan v4 C7.11, rule CR-33, ruling RADD2v2 6.6): the finish rows of a
-// PathMap cut row build the bump of the token (P1). The text before:
-// use crate::rust::interpreter::spaces::counter::CounterChannels;
 use crate::rust::interpreter::spaces::counter::{
     collection_bump, CounterChannels, COUNTER_PATTERN,
 };
-// Changed by decision 128 (kind routing): the lanes window owns the level and the lane. The text
-// before:
-// use crate::rust::interpreter::spaces::disciplines::priority_queue::{Lane, Level};
 use crate::rust::interpreter::spaces::disciplines::lanes::{Lane, Level};
-// Changed by decision 124 (plan v4 C7.9, ruling RADD 1.5): the PathMap row search names the
-// members that it retires. The text before:
-// ```
-// use crate::rust::interpreter::spaces::disciplines::scan::{
-//     retire_continuation, retire_pattern, same_class,
-// };
-// ```
 use crate::rust::interpreter::spaces::disciplines::scan::{
     retire_continuation, retire_pattern, same_class, Member,
 };
 // Added by decision 124 (plan v4 C7.9, ruling RADD 1.8): the claims of the PathMap retires.
 use crate::rust::interpreter::spaces::ephemeral::{ClaimRole, SeqReads};
 use crate::rust::interpreter::spaces::errors::SpaceError;
-// Changed by decision 124 (plan v4 C7.9, ruling OP-J): the planner view reads any read view.
-// The text before:
-// ```
-// use crate::rust::interpreter::spaces::generic::{
-//     CollectionTxn, Cx, Discipline, GenericSpace, JoinWindow, Ordered, OuterStore, ParCandidate,
-//     ParDatum, ParWaiter, Side, SideBound,
-// };
-// ```
 // Changed by decision 124 (plan v4 C7.9, ruling RADD 1.5): the join row searches name these too.
 use crate::rust::interpreter::spaces::generic::{
     store_request, CollectionTxn, CommitView, Cx, Discipline, GenericSpace, JoinWindow, Ordered,
     OuterStore, ParCandidate, ParDatum, ParFinishRow, ParRowLists, ParRowRequest, ParRowSearch,
     ParWaiter, RowEnd, Side, SideBound, StoreView,
 };
-// Changed by decision 124 (plan v4 C7.9 and C7.11, rulings RADD 1.5 and RADD2v2 6.6): the
-// PathMap row search shares the parts of the join row. The text before:
-// ```
-// use crate::rust::interpreter::spaces::join::{
-//     self, Bound, Claim, Entry, EntryAt, FireSite, Incoming, JoinRoute, JoinScope, JoinSource,
-//     Placement, ScopedCollection, StoredEntry, WaiterRef, Work, PREFIX_KEY_TAG,
-// };
-// ```
 use crate::rust::interpreter::spaces::join::{
     self, commit_members, join_commit_error, refused_lift_end, Bound, Claim, EngineInputs, Entry,
     EntryAt, FireSite, Incoming, JoinRoute, JoinRow, JoinScope, JoinSource, LiftCut, LiftRow,
@@ -707,9 +672,6 @@ pub(crate) struct SpentClass {
 
 /// What a fire spends on a PathMap space: the datums to retire, then the set classes whose other
 /// members retire.
-// Changed by decision 124 (plan v4 C7.9, ruling RADD 1.5): a row search keeps a copy of what
-// c0's fire spends. The text before:
-// #[derive(Default)]
 #[derive(Clone, Default)]
 pub(crate) struct PrefixSpent {
     datums: Vec<SpentDatum>,
@@ -761,33 +723,24 @@ struct Seats {
 }
 
 /// The staged view of the transaction as the pure planner reads it (`delivery::PrefixView`).
-// Changed by decision 124 (plan v4 C7.9, ruling OP-J): the view of the planner reads any
-// read view (`StoreView`): the staged view of `Cx` or the store of the commit. The comment
-// above a changed line keeps its text before.
-// struct CxView<'v, 'c, 'p> {
 struct CxView<'v, V> {
-    // cx: &'v mut Cx<'c, 'p>,
     view: &'v mut V,
     space: NativeSpace,
 }
 
-// impl PrefixView for CxView<'_, '_, '_> {
 impl<V: StoreView> PrefixView for CxView<'_, V> {
     fn markers(&mut self, prefix_key: &[u8]) -> Result<&[ParDatum], SpaceError> {
         let channel = PathMapOuter::index(self.space, prefix_key);
-        // self.cx.data_on(&channel)
         self.view.data_on(&channel)
     }
 
     fn records(&mut self, path_key: &[u8]) -> Result<&[ParDatum], SpaceError> {
         let channel = PathMapOuter::path_data(self.space, path_key);
-        // self.cx.data_on(&channel)
         self.view.data_on(&channel)
     }
 
     fn waiters(&mut self, prefix_key: &[u8]) -> Result<&[ParWaiter], SpaceError> {
         let channel = PathMapOuter::index(self.space, prefix_key);
-        // self.cx.waiters_on(&channel)
         self.view.waiters_on(&channel)
     }
 }
@@ -859,12 +812,8 @@ impl<'a, D: Discipline> PrefixSource<'a, D> {
     /// The whole path of the stored datum `source`. The root `I(ε)` holds one marker for each
     /// stored datum with its whole path as the suffix, so one read of the root gives every path.
     /// A datum without a root marker breaks the marker invariant and is `Inconsistent`.
-    // Changed by decision 124 (plan v4 C7.9, ruling OP-J): the reads of this fn go through the
-    // view `view` in place of `cx`. The comment above a changed line keeps its text before.
-    // fn datum_path(
     fn datum_path<V: StoreView>(
         &self,
-        // cx: &mut Cx<'_, '_>,
         view: &mut V,
         source: &Blake2b256Hash,
     ) -> Result<Vec<Par>, SpaceError> {
@@ -874,7 +823,6 @@ impl<'a, D: Discipline> PrefixSource<'a, D> {
         let rooted = self.state.borrow().rooted;
         if !rooted {
             let entries: Vec<(Blake2b256Hash, Vec<Par>)> = {
-                // let markers = cx.data_on(&self.root)?;
                 let markers = view.data_on(&self.root)?;
                 let mut entries = Vec::<(Blake2b256Hash, Vec<Par>)>::with_capacity(markers.len());
                 for marker in markers {
@@ -898,9 +846,6 @@ impl<'a, D: Discipline> PrefixSource<'a, D> {
 
     /// The path of the element `x`: the path of the produce for the element of the operation, and
     /// the path of its datum for a stored element.
-    // Changed by decision 124 (plan v4 C7.9, ruling OP-J): the reads of this fn go through the
-    // view `view` in place of `cx`. The comment above a changed line keeps its text before.
-    // fn element_path(&self, cx: &mut Cx<'_, '_>, x: &Incoming) -> Result<Vec<Par>, SpaceError> {
     fn element_path<V: StoreView>(
         &self,
         view: &mut V,
@@ -911,7 +856,6 @@ impl<'a, D: Discipline> PrefixSource<'a, D> {
             (true, None) => Err(SpaceError::Inconsistent(
                 "the element of an operation has no path",
             )),
-            // (false, _) => self.datum_path(cx, &x.source.hash),
             (false, _) => self.datum_path(view, &x.source.hash),
         }
     }
@@ -936,12 +880,8 @@ impl<'a, D: Discipline> PrefixSource<'a, D> {
 
     /// The marker at `index` of the index channel of `coll` with its datum on `D(p)`. `missing` is
     /// the error of an index outside the staged view.
-    // Changed by decision 124 (plan v4 C7.9, ruling OP-J): the reads of this fn go through the
-    // view `view` in place of `cx`. The comment above a changed line keeps its text before.
-    // fn marker_datum(
     fn marker_datum<V: StoreView>(
         &self,
-        // cx: &mut Cx<'_, '_>,
         view: &mut V,
         scope: &JoinScope,
         coll: usize,
@@ -949,7 +889,6 @@ impl<'a, D: Discipline> PrefixSource<'a, D> {
         missing: &'static str,
     ) -> Result<MarkerDatum, SpaceError> {
         let (source, suffix) = {
-            // let markers = cx.data_on(&collection(scope, coll)?.data)?;
             let markers = view.data_on(&collection(scope, coll)?.data)?;
             let marker = markers
                 .get(index)
@@ -965,7 +904,6 @@ impl<'a, D: Discipline> PrefixSource<'a, D> {
             .ok_or(SpaceError::Inconsistent("a path key is empty"))?;
         let home = coll_of(scope, prefix_key)?;
         let (record_index, persist) = {
-            // let records = cx.data_on(self.home_at(home)?)?;
             let records = view.data_on(self.home_at(home)?)?;
             let record_index = locate(records, &source)?;
             let persist = records
@@ -988,12 +926,8 @@ impl<'a, D: Discipline> PrefixSource<'a, D> {
     /// The depth of the prefix `coll` on the path of the datum of `found`: the length of the
     /// path less the length of the suffix of the marker. A marker of the root holds the whole
     /// path, which the transaction then knows.
-    // Changed by decision 124 (plan v4 C7.9, ruling OP-J): the reads of this fn go through the
-    // view `view` in place of `cx`. The comment above a changed line keeps its text before.
-    // fn marker_depth(
     fn marker_depth<V: StoreView>(
         &self,
-        // cx: &mut Cx<'_, '_>,
         view: &mut V,
         scope: &JoinScope,
         coll: usize,
@@ -1003,7 +937,6 @@ impl<'a, D: Discipline> PrefixSource<'a, D> {
             self.remember(&found.source, &found.suffix);
             return Ok(0);
         }
-        // let path = self.datum_path(cx, &found.source)?;
         let path = self.datum_path(view, &found.source)?;
         path.len()
             .checked_sub(found.suffix.len())
@@ -1013,17 +946,12 @@ impl<'a, D: Discipline> PrefixSource<'a, D> {
     }
 
     /// The record of the datum `source` on its data channel `D(p)`, copied.
-    // Changed by decision 124 (plan v4 C7.11, ruling RADD 1.2): the reads of this fn go through
-    // the view `view` in place of `cx`. The comment above a changed line keeps its text before.
-    // fn datum_record(
     fn datum_record<V: StoreView>(
         &self,
-        // cx: &mut Cx<'_, '_>,
         view: &mut V,
         home: usize,
         source: &Blake2b256Hash,
     ) -> Result<ParDatum, SpaceError> {
-        // let records = cx.data_on(self.home_at(home)?)?;
         let records = view.data_on(self.home_at(home)?)?;
         let index = locate(records, source)?;
         let record = records.get(index).ok_or(SpaceError::Inconsistent(
@@ -1061,18 +989,13 @@ impl<'a, D: Discipline> PrefixSource<'a, D> {
 
     /// The vehicle of the element `x` on the index channel of `coll`: the marker of its datum on
     /// that prefix, then its payload (decision 40, Q3).
-    // Changed by decision 124 (plan v4 C7.9, ruling OP-J): the reads of this fn go through the
-    // view `view` in place of `cx`. The comment above a changed line keeps its text before.
-    // fn vehicle(
     fn vehicle<V: StoreView>(
         &self,
-        // cx: &mut Cx<'_, '_>,
         view: &mut V,
         scope: &JoinScope,
         x: &Incoming,
         coll: usize,
     ) -> Result<ListParWithRandom, SpaceError> {
-        // let path = self.element_path(cx, x)?;
         let path = self.element_path(view, x)?;
         let suffix = suffix_under(&path, prefix_at(scope, coll)?)?;
         Ok(vehicle(&x.source.hash, suffix, &x.payload))
@@ -1150,11 +1073,7 @@ impl<'a, D: Discipline> PrefixSource<'a, D> {
 
     /// True when the data channel of the element `x` still holds its record. A second send that
     /// a settle job carries can find its datum spent by another job of the deploy.
-    // Changed by decision 124 (plan v4 C7.9, ruling OP-J): the reads of this fn go through the
-    // view `view` in place of `cx`. The comment above a changed line keeps its text before.
-    // fn is_stored(&self, cx: &mut Cx<'_, '_>, x: &Incoming) -> Result<bool, SpaceError> {
     fn is_stored<V: StoreView>(&self, view: &mut V, x: &Incoming) -> Result<bool, SpaceError> {
-        // let records = cx.data_on(self.home_at(x.coll)?)?;
         let records = view.data_on(self.home_at(x.coll)?)?;
         for record in records {
             if record.source.hash == x.source.hash {
@@ -1168,12 +1087,8 @@ impl<'a, D: Discipline> PrefixSource<'a, D> {
 
     /// The stored datums under the prefix `coll` without the datums `excluded`, path by path in
     /// path-key order, each in the record order of its path (CONSUME-CANDIDATES).
-    // Changed by decision 124 (plan v4 C7.9, ruling OP-J): the reads of this fn go through the
-    // view `view` in place of `cx`. The comment above a changed line keeps its text before.
-    // fn paths_under(
     fn paths_under<V: StoreView>(
         &self,
-        // cx: &mut Cx<'_, '_>,
         view: &mut V,
         scope: &JoinScope,
         coll: usize,
@@ -1181,7 +1096,6 @@ impl<'a, D: Discipline> PrefixSource<'a, D> {
     ) -> Result<Vec<PathCandidates>, SpaceError> {
         let prefix_key = prefix_at(scope, coll)?.to_vec();
         let mut view = CxView {
-            // cx,
             view,
             space: self.space,
         };
@@ -1222,12 +1136,8 @@ impl<'a, D: Discipline> PrefixSource<'a, D> {
     /// datum in the canonical order of DR-75, and the element in flight joins it at the end. A
     /// head-only discipline takes the first `need` entries of its head order, and a priority
     /// queue the first `need` records of each level.
-    // Changed by decision 124 (plan v4 C7.9, ruling OP-J): the reads of this fn go through the
-    // view `view` in place of `cx`. The comment above a changed line keeps its text before.
-    // fn path_window(
     fn path_window<V: StoreView>(
         &self,
-        // cx: &mut Cx<'_, '_>,
         view: &mut V,
         path_key: &[u8],
         path: Option<&PathCandidates>,
@@ -1237,7 +1147,6 @@ impl<'a, D: Discipline> PrefixSource<'a, D> {
     ) -> Result<(), SpaceError> {
         let data = PathMapOuter::path_data(self.space, path_key);
         let count = match path {
-            // Some(_) => cx.data_on(&data)?.len(),
             Some(_) => view.data_on(&data)?.len(),
             None => 0,
         };
@@ -1252,7 +1161,6 @@ impl<'a, D: Discipline> PrefixSource<'a, D> {
                     // Added by decision 102 (plan v4 C5.7): kept DR-75, because it is the DR-75
                     // base of the PathMap join windows, which keep DR-75 in both roles and have
                     // no pick (decision 124, L4).
-                    // for record in cx.canonical_data_order(&data)? {
                     for record in view.canonical_data_order(&data)? {
                         if let Some(Some(marker)) = markers.get(record) {
                             window.push(Entry {
@@ -1277,7 +1185,6 @@ impl<'a, D: Discipline> PrefixSource<'a, D> {
                         continue;
                     };
                     let ord = {
-                        // let stored = cx.data_on(&data)?;
                         let stored = view.data_on(&data)?;
                         let datum = stored.get(record).ok_or(SpaceError::Inconsistent(
                             "a record index is outside its path",
@@ -1298,7 +1205,6 @@ impl<'a, D: Discipline> PrefixSource<'a, D> {
                         continue;
                     };
                     let (ord, level) = {
-                        // let stored = cx.data_on(&data)?;
                         let stored = view.data_on(&data)?;
                         let datum = stored.get(record).ok_or(SpaceError::Inconsistent(
                             "a record index is outside its path",
@@ -1456,19 +1362,14 @@ impl<'a, D: Discipline> PrefixSource<'a, D> {
 
     /// The seats of the waiters of the index channel of `coll`: each waiter of each join group,
     /// with its order and its lanes there.
-    // Changed by decision 124 (plan v4 C7.9, ruling OP-J): the reads of this fn go through the
-    // view `view` in place of `cx`. The comment above a changed line keeps its text before.
-    // fn seats(
     fn seats<V: StoreView>(
         &self,
-        // cx: &mut Cx<'_, '_>,
         view: &mut V,
         scope: &JoinScope,
         coll: usize,
     ) -> Result<Seats, SpaceError> {
         let channel = &collection(scope, coll)?.data;
         let groups: Vec<Vec<Par>> = {
-            // let joins = cx.joins_on(channel)?;
             let joins = view.joins_on(channel)?;
             joins.to_vec()
         };
@@ -1488,11 +1389,9 @@ impl<'a, D: Discipline> PrefixSource<'a, D> {
                     "a join group of a collection does not hold its channel",
                 ));
             };
-            // let count = cx.group_waiters(group)?.len();
             let count = view.group_waiters(group)?.len();
             for index in 0..count {
                 let (slots, source) = {
-                    // let waiters = cx.group_waiters(group)?;
                     let waiters = view.group_waiters(group)?;
                     let waiter = waiters.get(index).ok_or(SpaceError::Inconsistent(
                         "a waiter index is outside the staged view",
@@ -1621,19 +1520,14 @@ impl<'a, D: Discipline> PrefixSource<'a, D> {
     /// Every waiter of the index channel of `coll` in the canonical order of DR-75 of the union
     /// of its join groups: a merge of the canonical orders of the groups by the source hash of
     /// each consume (decision 41). A tie across groups is `Inconsistent`.
-    // Changed by decision 124 (plan v4 C7.11, ruling RADD 1.2): the reads of this fn go through
-    // the view `view` in place of `cx`. The comment above a changed line keeps its text before.
-    // fn union_order(
     fn union_order<V: StoreView>(
         &self,
-        // cx: &mut Cx<'_, '_>,
         view: &mut V,
         scope: &JoinScope,
         coll: usize,
     ) -> Result<Vec<WaiterRef>, SpaceError> {
         let channel = &collection(scope, coll)?.data;
         let groups: Vec<Vec<Par>> = {
-            // let joins = cx.joins_on(channel)?;
             let joins = view.joins_on(channel)?;
             joins.to_vec()
         };
@@ -1641,9 +1535,7 @@ impl<'a, D: Discipline> PrefixSource<'a, D> {
         for group in &groups {
             // Added by decision 102 (plan v4 C5.7): kept DR-75, because it is the base of the
             // pick inside one prefix in `offer_order`, and `cascade_order` keeps it (F3).
-            // let order = cx.canonical_group_order(group)?;
             let order = canonical_continuation_order(view.group_waiters(group)?);
-            // let waiters = cx.group_waiters(group)?;
             let waiters = view.group_waiters(group)?;
             let mut sequence = Vec::<(Blake2b256Hash, usize)>::with_capacity(order.len());
             for index in order {
@@ -1783,20 +1675,6 @@ impl<'a, D: Discipline> PrefixSource<'a, D> {
         depth: usize,
         home: usize,
     ) -> Result<usize, SpaceError> {
-        // Changed by decision 124 (plan v4 C7.11, rule CR-33, ruling RADD2v2 6.6): the reads come
-        // from `restore_record`, which a finish row shares (P1). The text before:
-        // ```
-        // let path = self.datum_path(cx, source)?;
-        // let record = self.datum_record(cx, home, source)?;
-        // let marker = datum_marker(&path, source, &record.a, depth)?;
-        // let encoded = encode_path(&path)?;
-        // let prefix_key = encoded.prefix_key(depth).ok_or(SpaceError::Inconsistent(
-        //     "an encoded path has no prefix key of a depth",
-        // ))?;
-        // let channel = PathMapOuter::index(self.space, prefix_key);
-        // cx.restore_on(&channel, marker)?;
-        // coll_of(scope, prefix_key)
-        // ```
         let (channel, marker, coll) = self.restore_record(cx, scope, source, depth, home)?;
         cx.restore_on(&channel, marker)?;
         Ok(coll)
@@ -2140,32 +2018,12 @@ impl<'a, D: Discipline> PrefixSource<'a, D> {
         random: &Blake2b512Random,
         authority: Option<&CostAuthority>,
     ) -> Result<(), SpaceError> {
-        // Changed by decision 124 (plan v4 C7.9, ruling RADD 1.5): the read moved to
-        // `retired_record`, which the commit reads too. The text before:
-        // let (index, stored) = {
-        //     let records = cx.data_on(channel)?;
-        //     let index = match datum {
-        //         true => locate(records, source)?,
-        //         false => locate_marker(records, source)?,
-        //     };
-        //     let stored = records.get(index).ok_or(SpaceError::Inconsistent(
-        //         "a retired index is outside its channel",
-        //     ))?;
-        //     (index, stored.clone())
-        // };
-        // let payload = match datum {
-        //     true => self.payload_of(&stored.a)?,
-        //     false => stored.a.clone(),
-        // };
         let (index, stored, payload) = self.retired_record(cx, channel, source, datum)?;
         let matched = cx
             .bind(&RETIRE_PATTERN, &payload)
             .ok_or(SpaceError::Inconsistent(
                 "a retired record does not bind the retire pattern",
             ))?;
-        // Changed by decision 124 (plan v2 C7.6, decision 99): `K_retire` takes the machinery
-        // seal. The text before:
-        // let authority = authority.cloned();
         let authority = cx.introduction().seal_of(authority)?;
         let continuation = retire_continuation(&stored.source.hash, random, authority);
         let mut channels = Vec::<Par>::with_capacity(1);
@@ -2188,10 +2046,6 @@ impl<'a, D: Discipline> PrefixSource<'a, D> {
             removed_datum: a,
             datum_index: view_index(index)?,
         });
-        // Changed by decision 124 (plan v4 C7.11, ruling RADD2 1.6): the retire names the
-        // discipline `D` of the source, which its machinery search keeps. The text
-        // before:
-        // cx.retire(channels, patterns, continuation, candidates)
         cx.retire::<D>(channels, patterns, continuation, candidates)
     }
 
@@ -2201,41 +2055,6 @@ impl<'a, D: Discipline> PrefixSource<'a, D> {
     /// `dirty_of`). Changed by decision 124 (plan v4 C7.9, ruling RADD 1.5): it stages the plan
     /// `plan` that `retire_list` read, so the staging and the commit share one read. A member of
     /// a class marks the transaction changed.
-    // Retired by decision 124 (plan v4 C7.9, ruling RADD 1.5): the fn takes six inputs now.
-    // #[allow(clippy::too_many_arguments)]
-    // fn retire_datum(
-    //     &self,
-    //     cx: &mut Cx<'_, '_>,
-    //     scope: &JoinScope,
-    //     spent: &SpentDatum,
-    //     random: &Blake2b512Random,
-    //     authority: Option<&CostAuthority>,
-    //     dirty: &mut [bool],
-    // ) -> Result<(), SpaceError> {
-    //     let path = self.datum_path(cx, &spent.source)?;
-    //     let encoded = encode_path(&path)?;
-    //     for step in retire_plan(path.len(), spent.delivered) {
-    //         match step {
-    //             Retired::Datum => {
-    //                 let channel = self.home_at(spent.home)?.clone();
-    //                 self.retire_record(cx, &channel, &spent.source, true, random, authority)?;
-    //             }
-    //             Retired::Marker(depth) => {
-    //                 let prefix_key = encoded.prefix_key(depth).ok_or(SpaceError::Inconsistent(
-    //                     "an encoded path has no prefix key of a depth",
-    //                 ))?;
-    //                 let channel = PathMapOuter::index(self.space, prefix_key);
-    //                 self.retire_record(cx, &channel, &spent.source, false, random, authority)?;
-    //             }
-    //         }
-    //     }
-    //     for prefix_key in encoded.prefix_keys() {
-    //         let coll = coll_of(scope, prefix_key?)?;
-    //         join::mark(dirty, &[coll]);
-    //     }
-    //     self.settle_owed(&spent.source, None);
-    //     Ok(())
-    // }
     fn retire_datum(
         &self,
         cx: &mut Cx<'_, '_>,
@@ -2265,13 +2084,8 @@ impl<'a, D: Discipline> PrefixSource<'a, D> {
 
     /// The stored members of the set class `class` on its path that are not persistent, not
     /// retired already and not in flight, in the canonical order of DR-75.
-    // Changed by decision 124 (plan v4 C7.9, rulings OP-J and RADD 1.5): the reads of this fn go
-    // through the view `view` in place of `cx`. The comment above a changed line keeps its text
-    // before.
-    // fn class_members(
     fn class_members<V: StoreView>(
         &self,
-        // cx: &mut Cx<'_, '_>,
         view: &mut V,
         class: &SpentClass,
         retired: &[Blake2b256Hash],
@@ -2280,12 +2094,10 @@ impl<'a, D: Discipline> PrefixSource<'a, D> {
         let channel = self.home_at(class.home)?.clone();
         // Added by decision 102 (plan v4 C5.7): kept DR-75, because RETIRE-CLASS reads the store
         // after the fire (G1).
-        // let order = cx.canonical_data_order(&channel)?;
         let order = view.canonical_data_order(&channel)?;
         let mut members = Vec::new();
         for index in order {
             let candidate = {
-                // let records = cx.data_on(&channel)?;
                 let records = view.data_on(&channel)?;
                 let record = records.get(index).ok_or(SpaceError::Inconsistent(
                     "a canonical index is outside the staged view",
@@ -2313,19 +2125,14 @@ impl<'a, D: Discipline> PrefixSource<'a, D> {
 
     /// The spent datum of the marker `marker` that a fire on the prefix `coll` removes, or `None`
     /// for a persistent marker, which a fire never removes.
-    // Changed by decision 124 (plan v4 C7.9, ruling OP-J): the reads of this fn go through the
-    // view `view` in place of `cx`. The comment above a changed line keeps its text before.
-    // fn spent_marker(
     fn spent_marker<V: StoreView>(
         &self,
-        // cx: &mut Cx<'_, '_>,
         view: &mut V,
         scope: &JoinScope,
         coll: usize,
         index: usize,
     ) -> Result<Option<SpentDatum>, SpaceError> {
         let found = self.marker_datum(
-            // cx,
             view,
             scope,
             coll,
@@ -2335,7 +2142,6 @@ impl<'a, D: Discipline> PrefixSource<'a, D> {
         if found.persist {
             return Ok(None);
         }
-        // let depth = self.marker_depth(cx, scope, coll, &found)?;
         let depth = self.marker_depth(view, scope, coll, &found)?;
         Ok(Some(SpentDatum {
             home: found.home,
@@ -2389,9 +2195,6 @@ impl<D: Discipline> JoinSource for PrefixSource<'_, D> {
     type Discipline = D;
 
     fn shape(&self) -> JoinWindow { D::JOIN_WINDOW }
-
-    // Replaced by P6 (design v3 4.0): the bound of the discipline under the config.
-    // fn capacity(&self) -> Option<usize> { D::CAPACITY }
 
     fn bound(&self, config: &SpaceConfig, side: Side) -> Result<Option<SideBound>, SpaceError> {
         self.discipline.bound(config, side)
@@ -2518,12 +2321,8 @@ impl<D: Discipline> JoinSource for PrefixSource<'_, D> {
     /// `need` entries of each path, not the first `need` entries of the prefix.
     /// Changed by decision 103 (decision 118 E1, rule CR-8): when the group names `q` two or more
     /// times, the element in flight comes first in the window (`join::x_first`).
-    // Changed by decision 124 (plan v4 C7.9, ruling OP-J): the reads of this fn go through the
-    // view `view` in place of `cx`. The comment above a changed line keeps its text before.
-    // fn window(
     fn window<V: StoreView>(
         &self,
-        // cx: &mut Cx<'_, '_>,
         view: &mut V,
         scope: &JoinScope,
         coll: usize,
@@ -2547,14 +2346,12 @@ impl<D: Discipline> JoinSource for PrefixSource<'_, D> {
                 // The engine asks for the payload of the element on this prefix next, without
                 // the staged view, so its path must be known now.
                 if !x.own {
-                    // self.datum_path(cx, &x.source.hash)?;
                     self.datum_path(view, &x.source.hash)?;
                 }
                 Some(terminated(prefix_at(scope, x.coll)?))
             }
             None => None,
         };
-        // let paths = self.paths_under(cx, scope, coll, &excluded)?;
         let paths = self.paths_under(view, scope, coll, &excluded)?;
         let mut window: Vec<Entry> = Vec::new();
         let mut placed = x_key.is_none();
@@ -2562,13 +2359,11 @@ impl<D: Discipline> JoinSource for PrefixSource<'_, D> {
             if let (false, Some(x_key)) = (placed, &x_key) {
                 match compare_keys(x_key, &path.path_key) {
                     Ordering::Less => {
-                        // self.path_window(cx, x_key, None, need, entering, &mut window)?;
                         self.path_window(view, x_key, None, need, entering, &mut window)?;
                         placed = true;
                     }
                     Ordering::Equal => {
                         self.path_window(
-                            // cx,
                             view,
                             &path.path_key,
                             Some(path),
@@ -2582,16 +2377,11 @@ impl<D: Discipline> JoinSource for PrefixSource<'_, D> {
                     Ordering::Greater => {}
                 }
             }
-            // self.path_window(cx, &path.path_key, Some(path), need, None, &mut window)?;
             self.path_window(view, &path.path_key, Some(path), need, None, &mut window)?;
         }
         if let (false, Some(x_key)) = (placed, &x_key) {
-            // self.path_window(cx, x_key, None, need, entering, &mut window)?;
             self.path_window(view, x_key, None, need, entering, &mut window)?;
         }
-        // Changed by decision 103 (decision 118 E1, rule CR-8): a prefix that the group names two
-        // or more times puts x first, in every shape. The line before:
-        // Ok(window)
         match need {
             0 | 1 => Ok(window),
             _ => Ok(join::x_first(window)),
@@ -2637,17 +2427,6 @@ impl<D: Discipline> JoinSource for PrefixSource<'_, D> {
         // The prefixes of one path are nested byte prefixes in ascending key order, so the
         // reverse order is the most specific prefix first.
         prefixes.reverse();
-        // Changed by decision 102 (plan v4 C5.5, rules CR-1 and CR-4) and decision 124 (LP-1, L5,
-        // L4): in a discipline that picks at random, an offer picks the waiters inside each prefix
-        // with the source of the vehicle of the element on that prefix. The groups keep the most
-        // specific prefix first in both roles. The lines before:
-        // let mut order = Vec::new();
-        // for coll in prefixes {
-        //     for waiter in self.waiters_of(cx, scope, coll, incoming.level)? {
-        //         order.push(waiter);
-        //     }
-        // }
-        // Ok(order)
         let mut order = Vec::new();
         for coll in prefixes {
             let waiters = self.waiters_of(cx, scope, coll, incoming.level)?;
@@ -2704,12 +2483,8 @@ impl<D: Discipline> JoinSource for PrefixSource<'_, D> {
     /// The heads of the index channel of `coll` that a cascade tests: the head waiter
     /// (head-only), the lane heads older first (priority queue), or every waiter in the canonical
     /// order for a set (decision 50). A bag has none.
-    // Changed by decision 124 (plan v4 C7.11, ruling RADD 1.2): the reads of this fn go through
-    // the view `view` in place of `cx`. The comment above a changed line keeps its text before.
-    // fn cascade_order(
     fn cascade_order<V: StoreView>(
         &self,
-        // cx: &mut Cx<'_, '_>,
         view: &mut V,
         scope: &JoinScope,
         coll: usize,
@@ -2717,7 +2492,6 @@ impl<D: Discipline> JoinSource for PrefixSource<'_, D> {
         match D::JOIN_WINDOW {
             JoinWindow::Similarity => Err(SpaceError::Inconsistent(NO_VECTORDB)),
             JoinWindow::Head => {
-                // let seats = self.seats(cx, scope, coll)?;
                 let seats = self.seats(view, scope, coll)?;
                 match self.head_seat(&seats.seats, None)? {
                     Some(head) => Ok(vec![self.reference(&seats, head)?]),
@@ -2725,7 +2499,6 @@ impl<D: Discipline> JoinSource for PrefixSource<'_, D> {
                 }
             }
             JoinWindow::Lanes => {
-                // let seats = self.seats(cx, scope, coll)?;
                 let seats = self.seats(view, scope, coll)?;
                 let mut lanes: Vec<Option<Lane>> = Vec::new();
                 for seat in &seats.seats {
@@ -2745,18 +2518,13 @@ impl<D: Discipline> JoinSource for PrefixSource<'_, D> {
                 }
                 self.oldest_first(&seats, heads)
             }
-            // JoinWindow::Classes => self.union_order(cx, scope, coll),
             JoinWindow::Classes => self.union_order(view, scope, coll),
             JoinWindow::Scan => Ok(Vec::new()),
         }
     }
 
-    // Changed by decision 124 (plan v4 C7.9, ruling OP-J): the reads of this fn go through the
-    // view `view` in place of `cx`. The comment above a changed line keeps its text before.
-    // fn at_head(
     fn at_head<V: StoreView>(
         &self,
-        // cx: &mut Cx<'_, '_>,
         view: &mut V,
         scope: &JoinScope,
         waiter: &WaiterRef,
@@ -2768,7 +2536,6 @@ impl<D: Discipline> JoinSource for PrefixSource<'_, D> {
             JoinWindow::Similarity => Err(SpaceError::Inconsistent(NO_VECTORDB)),
             JoinWindow::Scan | JoinWindow::Classes => Ok(true),
             JoinWindow::Head | JoinWindow::Lanes => {
-                // let seats = self.seats(cx, scope, coll)?;
                 let seats = self.seats(view, scope, coll)?;
                 for lane in self.lanes_on(slots, colls, coll) {
                     let filter = match D::JOIN_WINDOW {
@@ -2878,22 +2645,16 @@ impl<D: Discipline> JoinSource for PrefixSource<'_, D> {
     /// The marker at `index` of `I(q)` as a bind sees it: the payload of its datum re-rooted under
     /// the suffix of the marker, the persistence of the datum, and the claim of the datum on its
     /// path, so two markers of one datum on nested prefixes claim one entry.
-    // Changed by decision 124 (plan v4 C7.9, ruling OP-J): the reads of this fn go through the
-    // view `view` in place of `cx`. The comment above a changed line keeps its text before.
-    // fn stored_entry(
     fn stored_entry<V: StoreView>(
         &self,
-        // cx: &mut Cx<'_, '_>,
         view: &mut V,
         scope: &JoinScope,
         coll: usize,
         index: usize,
         missing: &'static str,
     ) -> Result<StoredEntry, SpaceError> {
-        // let found = self.marker_datum(cx, scope, coll, index, missing)?;
         let found = self.marker_datum(view, scope, coll, index, missing)?;
         let own = {
-            // let records = cx.data_on(self.home_at(found.home)?)?;
             let records = view.data_on(self.home_at(found.home)?)?;
             let record = records
                 .get(found.record_index)
@@ -2919,21 +2680,15 @@ impl<D: Discipline> JoinSource for PrefixSource<'_, D> {
 
     /// The own payload of the datum of the marker at `index` of `I(q)`, not re-rooted (P7,
     /// TH-6): the payload that its send carried and that the theory admitted.
-    // Changed by decision 124 (plan v4 C7.9, ruling OP-J): the reads of this fn go through the
-    // view `view` in place of `cx`. The comment above a changed line keeps its text before.
-    // fn stored_payload(
     fn stored_payload<V: StoreView>(
         &self,
-        // cx: &mut Cx<'_, '_>,
         view: &mut V,
         scope: &JoinScope,
         coll: usize,
         index: usize,
         missing: &'static str,
     ) -> Result<ListParWithRandom, SpaceError> {
-        // let found = self.marker_datum(cx, scope, coll, index, missing)?;
         let found = self.marker_datum(view, scope, coll, index, missing)?;
-        // let records = cx.data_on(self.home_at(found.home)?)?;
         let records = view.data_on(self.home_at(found.home)?)?;
         let record = records
             .get(found.record_index)
@@ -2980,29 +2735,21 @@ impl<D: Discipline> JoinSource for PrefixSource<'_, D> {
 
     /// The markers of `I(q)` in the order of CONSUME-CANDIDATES (path-key order, then the
     /// canonical order of DR-75 within a path), without the datums in flight.
-    // Changed by decision 124 (plan v4 C7.9, rulings OP-J and RADD 1.5): the reads of this fn go
-    // through the view `view` in place of `cx`. The comment above a changed line keeps its text
-    // before.
-    // fn members(
     fn members<V: StoreView>(
         &self,
-        // cx: &mut Cx<'_, '_>,
         view: &mut V,
         scope: &JoinScope,
         coll: usize,
     ) -> Result<Vec<usize>, SpaceError> {
         let excluded = self.in_flight(None, &[])?;
-        // let paths = self.paths_under(cx, scope, coll, &excluded)?;
         let paths = self.paths_under(view, scope, coll, &excluded)?;
         let mut order = Vec::new();
         for path in &paths {
             let data = PathMapOuter::path_data(self.space, &path.path_key);
-            // let count = cx.data_on(&data)?.len();
             let count = view.data_on(&data)?.len();
             let markers = self.markers_by_record(path, count)?;
             // Added by decision 102 (plan v4 C5.7): kept DR-75, because G1 and C5.4 bind the
             // DR-75-first member of a class.
-            // for record in cx.canonical_data_order(&data)? {
             for record in view.canonical_data_order(&data)? {
                 if let Some(Some(marker)) = markers.get(record) {
                     order.push(*marker);
@@ -3076,12 +2823,8 @@ impl<D: Discipline> JoinSource for PrefixSource<'_, D> {
     /// homed on its path, with the depth of `q` as its `restore` depth. The peek COMM removes the
     /// marker, and the record and the other markers stay in the store. A persistent datum has no
     /// second send.
-    // Changed by decision 124 (plan v4 C7.11, ruling RADD 1.2): the reads of this fn go through
-    // the view `view` in place of `cx`. The comment above a changed line keeps its text before.
-    // fn second_send(
     fn second_send<V: StoreView>(
         &self,
-        // cx: &mut Cx<'_, '_>,
         view: &mut V,
         scope: &JoinScope,
         coll: usize,
@@ -3092,16 +2835,13 @@ impl<D: Discipline> JoinSource for PrefixSource<'_, D> {
             return Ok(None);
         }
         let found = self.marker_datum(
-            // cx,
             view,
             scope,
             coll,
             index,
             "a bound index is outside the staged view",
         )?;
-        // let depth = self.marker_depth(cx, scope, coll, &found)?;
         let depth = self.marker_depth(view, scope, coll, &found)?;
-        // let stored = self.datum_record(cx, found.home, &found.source)?;
         let stored = self.datum_record(view, found.home, &found.source)?;
         self.owe(&found.source, depth, found.home);
         Ok(Some(Work {
@@ -3114,18 +2854,13 @@ impl<D: Discipline> JoinSource for PrefixSource<'_, D> {
     }
 
     /// The identity of the vehicle of `x` on the index channel of `coll`.
-    // Changed by decision 124 (plan v4 C7.9, ruling OP-J): the reads of this fn go through the
-    // view `view` in place of `cx`. The comment above a changed line keeps its text before.
-    // fn incoming_source(
     fn incoming_source<V: StoreView>(
         &self,
-        // cx: &mut Cx<'_, '_>,
         view: &mut V,
         scope: &JoinScope,
         x: &Incoming,
         coll: usize,
     ) -> Result<Produce, SpaceError> {
-        // let vehicle = self.vehicle(cx, scope, x, coll)?;
         let vehicle = self.vehicle(view, scope, x, coll)?;
         Ok(Produce::create(
             &collection(scope, coll)?.data,
@@ -3135,18 +2870,13 @@ impl<D: Discipline> JoinSource for PrefixSource<'_, D> {
     }
 
     /// The vehicle of `x` on the index channel of `coll`, which no store keeps.
-    // Changed by decision 124 (plan v4 C7.9, ruling OP-J): the reads of this fn go through the
-    // view `view` in place of `cx`. The comment above a changed line keeps its text before.
-    // fn incoming_record(
     fn incoming_record<V: StoreView>(
         &self,
-        // cx: &mut Cx<'_, '_>,
         view: &mut V,
         scope: &JoinScope,
         x: &Incoming,
         coll: usize,
     ) -> Result<ListParWithRandom, SpaceError> {
-        // self.vehicle(cx, scope, x, coll)
         self.vehicle(view, scope, x, coll)
     }
 
@@ -3249,9 +2979,6 @@ impl<D: Discipline> JoinSource for PrefixSource<'_, D> {
                 let markers = datum_markers(&path, &x.source.hash, &x.record)?;
                 self.remember(&x.source.hash, &path);
                 let home = self.home_at(x.coll)?.clone();
-                // Changed by decision 124 (errata V4-17): the record on the path is the row of the
-                // identity of `x`, so it carries the search of an E3-a store. The text before:
-                // cx.store_on(&home, x.record, x.persist, &x.introduction)?;
                 cx.store_searched(&home, x.record, x.persist, &x.introduction, search)?;
                 for planned in markers {
                     let prefix_key =
@@ -3281,42 +3008,16 @@ impl<D: Discipline> JoinSource for PrefixSource<'_, D> {
     /// The datums that a fire spends, read before the fire moves its entries: each stored marker
     /// that the fire removes, and a stored element in flight. A set also records the class of each
     /// bound entry, whose other members retire after the fire.
-    // Changed by decision 124 (plan v4 C7.9, ruling OP-J): the reads of this fn go through the
-    // view `view` in place of `cx`. The comment above a changed line keeps its text before.
-    // fn before_fire(
     fn before_fire<V: StoreView>(
         &self,
-        // cx: &mut Cx<'_, '_>,
         view: &mut V,
         scope: &JoinScope,
         site: FireSite,
         colls: &[usize],
         bound: &[Bound],
-        // Retired by decision 101 (rule CR-13): a single-bind fire binds one entry.
-        // members: &[ParCandidate],
         x: Option<&Incoming>,
     ) -> Result<PrefixSpent, SpaceError> {
         let mut spent = PrefixSpent::default();
-        // Changed by decision 101 (rule CR-13): a single-bind fire binds the first member of its
-        // class over `[D]`, so it spends the marker of that member and records its class, as the
-        // other sites do. RETIRE-CLASS then retires the other members.
-        // match site {
-        //     FireSite::Single => {
-        //         let coll = *colls
-        //             .first()
-        //             .ok_or(SpaceError::Inconsistent("a consume has no collection"))?;
-        //         for candidate in members {
-        //             if candidate.datum.persist {
-        //                 continue;
-        //             }
-        //             let index = usize::try_from(candidate.datum_index)
-        //                 .map_err(|_| SpaceError::Inconsistent("a candidate has no view index"))?;
-        //             if let Some(datum) = self.spent_marker(cx, scope, coll, index)? {
-        //                 spent.datums.push(datum);
-        //             }
-        //         }
-        //     }
-        //     FireSite::Offer | FireSite::Join | FireSite::Cascade => {
         match site {
             FireSite::Single | FireSite::Offer | FireSite::Join | FireSite::Cascade => {
                 let lifted = match site {
@@ -3336,7 +3037,6 @@ impl<D: Discipline> JoinSource for PrefixSource<'_, D> {
                             }
                         },
                         (EntryAt::Stored(index), false) => {
-                            // self.spent_marker(cx, scope, coll, index)?
                             self.spent_marker(view, scope, coll, index)?
                         }
                     };
@@ -3367,26 +3067,6 @@ impl<D: Discipline> JoinSource for PrefixSource<'_, D> {
             return Ok(());
         }
         let retire_random = RandomPurpose::Retire.derive(random);
-        // Changed by decision 124 (plan v4 C7.9, ruling RADD 1.5): the reads moved to
-        // `retire_list`, which the commit reads too, and each plan is staged in its order. The
-        // text before:
-        // let mut retired: Vec<Blake2b256Hash> = Vec::new();
-        // for datum in &spent.datums {
-        //     self.retire_datum(cx, scope, datum, &retire_random, authority, dirty)?;
-        //     retired.push(datum.source.clone());
-        // }
-        // for class in &spent.classes {
-        //     for source in self.class_members(cx, class, &retired)? {
-        //         let member = SpentDatum {
-        //             home: class.home,
-        //             source,
-        //             delivered: None,
-        //         };
-        //         self.retire_datum(cx, scope, &member, &retire_random, authority, dirty)?;
-        //         self.state.borrow_mut().changed = true;
-        //         retired.push(member.source);
-        //     }
-        // }
         for plan in self.retire_list(cx, scope, &spent)? {
             self.retire_datum(cx, &plan, &retire_random, authority, dirty)?;
         }

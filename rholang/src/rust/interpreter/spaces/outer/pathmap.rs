@@ -109,13 +109,6 @@ impl PathMapOuter {
 impl OuterStore for PathMapOuter {
     const NAME: &'static str = "pathmap";
 
-    // Disabled by decision 94: phase B of every PathMap operation covers its own lock keys and the
-    // lock keys of its prefix scope, so no operation runs in a new transaction.
-    // /// Every PathMap operation runs in a new transaction over the lock keys of its prefix scope.
-    // /// The first transaction locks the channels of the routed key, which no PathMap scope holds
-    // /// (joins plan section 9).
-    // const ALWAYS_ESCALATES: bool = true;
-
     /// Every PathMap operation runs on the join engine over its prefix scope, also a single-bind
     /// one (`pathmap::join::classify`).
     fn classify<D: Discipline>(

@@ -39,14 +39,6 @@ use crate::rust::interpreter::spaces::namespace::{CollectionKey, NativeSpace};
 use crate::rust::interpreter::spaces::record;
 use crate::rust::interpreter::spaces::types::config::SpaceConfig;
 
-// Disabled at the W2 wiring of ARRAY and FACTORY: the factory schema (`factory/defaults.rs`)
-// defines the same two names, and one definition keeps the schema and the reader in step.
-// /// The config param that holds the number of names of an Array space (F7).
-// pub const SIZE_PARAM: &str = "size";
-//
-// /// The config param that makes an Array space cyclic (F7). Its default is `false`.
-// pub const CYCLIC_PARAM: &str = "cyclic";
-
 /// The Array outer store.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct ArrayOuter;
@@ -190,8 +182,6 @@ mod tests {
     use rspace_plus_plus::rspace::rspace_interface::ISpace;
     use rspace_plus_plus::rspace::shared::in_mem_store_manager::InMemoryStoreManager;
     use rspace_plus_plus::rspace::shared::key_value_store_manager::KeyValueStoreManager;
-    // Changed by plan v4 errata (V4-19): UT-7 expects the record end of a scripted replay.
-    // use rspace_plus_plus::rspace::space_store_handle::SpaceStoreHandle;
     use rspace_plus_plus::rspace::space_store_handle::{SpaceStoreHandle, SpaceTxnError};
 
     use super::*;
@@ -202,9 +192,6 @@ mod tests {
         Allocation, SpaceAgent, SpaceCreation, SpaceEnv,
     };
     use crate::rust::interpreter::spaces::disciplines::queue::QueueDiscipline;
-    // Changed by plan v4 errata (V4-19): UT-7 opens the allocation and runs it in a scripted
-    // replay.
-    // use crate::rust::interpreter::spaces::generic::{Discipline, GenericSpace};
     use crate::rust::interpreter::spaces::generic::{
         begin_allocation, Discipline, FamilySpace, GenericSpace,
     };

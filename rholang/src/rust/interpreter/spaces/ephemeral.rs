@@ -13,10 +13,6 @@
 //!
 //! * The creation job records a space after its commit, as the last step of the job (VR-2,
 //!   decision 83). The factory replies after the job, so every holder of the handle or of a
-// Changed by decision 90: the scheduler retired, so no window bounds a read. The text before:
-// //!   name of the space causally follows the record. The scheduler runs no reduction
-// //!   participant during a job, so the book changes only between two scheduling windows, and
-// //!   every read of one window sees one book.
 //!   name of the space causally follows the record. A mutex guards the book, so each read
 //!   sees one consistent state of the book.
 //! * `SpaceEnv::begin` records each lock key with an ephemeral KIND. The lock keys of a
@@ -55,8 +51,6 @@ use rspace_plus_plus::rspace::hashing::blake2b256_hash::Blake2b256Hash;
 // actual unit of row d.
 use rspace_plus_plus::rspace::space_store_handle::RowClaims;
 
-// Changed by decision 91: the claims no longer read the operation order.
-// use rspace_plus_plus::rspace::operation_context::{self, PathSegment};
 use super::errors::SpaceError;
 use super::namespace::{
     decode_reified_id, sole_gprivate_id, Durability, NativeSpace, ReifiedId, SpaceId,
@@ -103,10 +97,6 @@ struct VolatileState {
     spaces: BTreeMap<SpaceId, SpaceQualifier>,
     /// The volatile channels that the transactions of the evaluation locked, by `GPrivate` id.
     channels: BTreeMap<Vec<u8>, Par>,
-    // Changed by decision 91: a claim is the number of the last use.
-    // /// The claims of the channels of the `seq` spaces (SQ-3): the participant path of the last
-    // /// use of each claimed channel, by `GPrivate` id.
-    // claims: BTreeMap<Vec<u8>, Vec<PathSegment>>,
     /// The claims of the channels of the `seq` spaces (QF-15): the number of the last use of
     /// each claimed channel, by `GPrivate` id. The first use of a channel has the number 1.
     claims: BTreeMap<Vec<u8>, u64>,
@@ -189,20 +179,6 @@ impl VolatileRegistry {
             .values()
             .any(|qualifier| *qualifier == SpaceQualifier::Seq)
     }
-
-    // Changed by decision 91: a claim is the number of the last use.
-    // /// The claim of the channel with the id `id`.
-    // fn claim_of(&self, id: &[u8]) -> Option<Vec<PathSegment>> {
-    //     self.state().claims.get(id).cloned()
-    // }
-    //
-    // /// Sets the claim of each channel of `ids` to `path`.
-    // fn store_claims(&self, ids: BTreeSet<Vec<u8>>, path: &[PathSegment]) {
-    //     let mut state = self.state();
-    //     for id in ids {
-    //         state.claims.insert(id, path.to_vec());
-    //     }
-    // }
 
     /// The number of the last use of the channel with the id `id`, when it has a claim.
     fn claim_of(&self, id: &[u8]) -> Option<u64> { self.state().claims.get(id).copied() }
@@ -337,20 +313,10 @@ fn admitted(registry: &VolatileRegistry, history: &SeqHistory, id: &[u8]) -> boo
 pub struct SeqClaims {
     registry: Arc<VolatileRegistry>,
     space: SpaceId,
-    // Changed by decision 91: the causal history of the job replaces the participant path.
-    // /// The participant path of the job: the path of its operation order without the last
-    // /// segment `(step, 0)` (F12).
-    // path: Vec<PathSegment>,
     /// The causal history of the job: the history of its task when the job opens its claims.
     history: SeqHistory,
     /// The random state of the own item of the job: its datum or its continuation.
     item: Vec<u8>,
-    // Changed by decision 124 (plan v4 C7.19, rule CR-24): each claim names its staged row. The
-    // text before:
-    // ```
-    // /// The ids of the channels that the job claimed, which `store` makes its claims.
-    // pending: BTreeSet<Vec<u8>>,
-    // ```
     /// The ids of the channels that the job claimed, each with the staged row that took the
     /// claim. `store` makes the claims of the committed rows its claims.
     pending: BTreeMap<Vec<u8>, usize>,
@@ -408,21 +374,11 @@ impl SeqClaims {
         if qualifier != SpaceQualifier::Seq || internal {
             return Ok(None);
         }
-        // let order = operation_context::current().ok_or(SpaceError::Inconsistent(
-        //     "a program operation on a seq space runs without an operation order",
-        // ))?;
-        // let mut path = order.path.to_vec();
-        // path.pop().ok_or(SpaceError::Inconsistent(
-        //     "the operation order of a job has no step",
-        // ))?;
         Ok(Some(Self {
             registry: Arc::clone(registry),
             space: space.sid,
             history: seq_history::current_history(),
             item: item.to_vec(),
-            // Changed by decision 124 (plan v4 C7.19): the claims start empty and open. The text
-            // before:
-            // pending: BTreeSet::new(),
             pending: BTreeMap::new(),
             open: Vec::new(),
         }))
@@ -434,57 +390,20 @@ impl SeqClaims {
     /// `SpaceCoordination.tla`), and it is then pending until [`SeqClaims::store`]. Otherwise
     /// the deploy aborts with `SeqConcurrent`.
     pub fn claim(&mut self, channel: &Par, role: ClaimRole) -> Result<(), SpaceError> {
-        // Changed by decision 124 (plan v4 C7.19, ruling RADD 1.8): the commit reads the same
-        // claim rule (`claimable_id`). The text before:
-        // ```
-        // let Some(id) = sole_gprivate_id(channel) else {
-        //     return Ok(());
-        // };
-        // let claimable = match (decode_reified_id(id), role) {
-        //     (Some(ReifiedId::Data(space, _)), ClaimRole::Data | ClaimRole::Waiter)
-        //     | (Some(ReifiedId::PathIndex(space, _)), ClaimRole::Waiter) => {
-        //         space.sid == self.space && space.durability == Durability::Ephemeral
-        //     }
-        //     (Some(_), _) | (None, _) => false,
-        // };
-        // if !claimable {
-        //     return Ok(());
-        // }
-        // ```
         let Some(id) = claimable_id(&self.space, channel, role) else {
             return Ok(());
         };
-        // Changed by decision 124 (plan v4 C7.19): a claim of the job is pending or open. The
-        // text before:
-        // ```
-        // if self.pending.contains(id) {
-        //     return Ok(());
-        // }
-        // ```
         let claimed = self.pending.contains_key(id) || self.open.iter().any(|open| open == id);
         match claimed {
             false => {}
             true => return Ok(()),
         }
-        // Changed by decision 91: the last use must be in the history of the job.
-        // if let Some(claim) = self.registry.claim_of(id) {
-        //     if !self.path.starts_with(&claim) {
-        //         return Err(SpaceError::SeqConcurrent { space: self.space });
-        //     }
-        // }
         // Changed by decision 124 (plan v4 C7.19, ruling RADD 1.8): the commit reads the same
         // admission (`admitted`).
         match admitted(&self.registry, &self.history, id) {
-            // Changed by CD-2 (clippy -D warnings, the final verification of merge 2): the empty
-            // arm comes first (`clippy::single_match`). The text before:
-            // false => return Err(SpaceError::SeqConcurrent { space: self.space }),
-            // true => {}
             true => {}
             false => return Err(SpaceError::SeqConcurrent { space: self.space }),
         }
-        // Changed by decision 124 (plan v4 C7.19): the claim is open until its row stages. The
-        // text before:
-        // self.pending.insert(id.to_vec());
         self.open.push(id.to_vec());
         Ok(())
     }
@@ -532,7 +451,6 @@ impl SeqClaims {
     /// know them (`CommitUse` of `SpaceCoordination.tla`).
     ///
     /// Changed by decision 91: before, it stored the participant path of the job.
-    // pub fn store(self) { self.registry.store_claims(self.pending, &self.path); }
     // Changed by decision 124 (plan v4 C7.19, rule CR-24, ruling RADD 1.8): the claims of the
     // committed rows, the first `rows` staged rows, reach the registry, with the claims `actual`
     // of the actual unit of row d when it has some (CR-24, bullet 2).
@@ -645,122 +563,6 @@ mod tests {
         assert!(registry.take_channels().is_empty());
     }
 
-    // Disabled by decision 91 (DR-132): these tests check the participant-path claims of the
-    // removed scheduler (decision 73). The tests below check the causal-history claims.
-    // /// Runs `body` with the claims of a program job on `space`, inside the operation order
-    // /// whose path is `path` followed by the step `(9, 0)`. So the participant path of the job is
-    // /// `path`.
-    // async fn job<T>(
-    //     registry: &Arc<VolatileRegistry>,
-    //     space: NativeSpace,
-    //     path: &[PathSegment],
-    //     body: impl FnOnce(SeqClaims) -> T,
-    // ) -> T {
-    //     let mut order = path.to_vec();
-    //     order.push((9, 0));
-    //     let order = operation_context::OperationOrder {
-    //         session: [7; 32],
-    //         path: order.into(),
-    //     };
-    //     operation_context::scope(order, async {
-    //         let claims = SeqClaims::open(registry, space, SpaceQualifier::Seq, false)
-    //             .expect("a seq job opens its claims")
-    //             .expect("a program job on a seq space claims");
-    //         body(claims)
-    //     })
-    //     .await
-    // }
-    //
-    // fn data(space: NativeSpace, byte: u8) -> Par {
-    //     gprivate(namespace::data_channel(space, &key(&[byte])))
-    // }
-    //
-    // #[tokio::test]
-    // async fn seq_claims_apply_only_to_program_jobs_on_seq_spaces() {
-    //     let registry = Arc::new(VolatileRegistry::default());
-    //     let seq = space(4, Durability::Ephemeral);
-    //     for (qualifier, internal) in [
-    //         (SpaceQualifier::Default, false),
-    //         (SpaceQualifier::Temp, false),
-    //         (SpaceQualifier::Seq, true),
-    //     ] {
-    //         let claims = SeqClaims::open(&registry, seq, qualifier, internal);
-    //         assert!(matches!(claims, Ok(None)), "{qualifier:?} {internal}");
-    //     }
-    //     let unordered = SeqClaims::open(&registry, seq, SpaceQualifier::Seq, false);
-    //     assert!(matches!(
-    //         unordered,
-    //         Err(SpaceError::Inconsistent(
-    //             "a program operation on a seq space runs without an operation order"
-    //         ))
-    //     ));
-    //     let opened = job(&registry, seq, &[(0, 1), (4, 2)], |claims| {
-    //         claims.path.clone()
-    //     })
-    //     .await;
-    //     assert_eq!(
-    //         opened,
-    //         vec![(0, 1), (4, 2)],
-    //         "the participant path of the job"
-    //     );
-    // }
-    //
-    // #[tokio::test]
-    // async fn seq_claims_admit_exactly_the_descendants_of_the_last_use() {
-    //     let registry = Arc::new(VolatileRegistry::default());
-    //     let seq = space(4, Durability::Ephemeral);
-    //     let x = data(seq, 1);
-    //     let id = sole_gprivate_id(&x).expect("an id").to_vec();
-    //     let used = |mut claims: SeqClaims| claims.claim(&x, ClaimRole::Data).map(|_| claims);
-    //     // A job that fails or drops its transaction stores no claim (SQ-4).
-    //     job(&registry, seq, &[(0, 1)], |claims| {
-    //         used(claims).expect("a first use")
-    //     })
-    //     .await;
-    //     assert_eq!(
-    //         registry.claim_of(&id),
-    //         None,
-    //         "a pending claim is not stored"
-    //     );
-    //     // A job stores its claims after its commit succeeded.
-    //     job(&registry, seq, &[(0, 1)], |claims| {
-    //         used(claims).expect("a first use").store()
-    //     })
-    //     .await;
-    //     assert_eq!(registry.claim_of(&id), Some(vec![(0, 1)]));
-    //     // The same participant and its descendants use x again.
-    //     for path in [vec![(0, 1)], vec![(0, 1), (2, 3)]] {
-    //         job(&registry, seq, &path, |claims| {
-    //             used(claims).expect("a descendant")
-    //         })
-    //         .await;
-    //     }
-    //     job(&registry, seq, &[(0, 1), (2, 3)], |claims| {
-    //         used(claims).expect("a child").store()
-    //     })
-    //     .await;
-    //     assert_eq!(registry.claim_of(&id), Some(vec![(0, 1), (2, 3)]));
-    //     // A sibling, the parent and an unrelated participant are concurrent.
-    //     for path in [vec![(0, 1), (2, 4)], vec![(0, 1)], vec![(0, 2)], vec![]] {
-    //         let refused = job(&registry, seq, &path, |claims| used(claims).err()).await;
-    //         assert_eq!(
-    //             refused,
-    //             Some(SpaceError::SeqConcurrent { space: seq.sid }),
-    //             "{path:?}"
-    //         );
-    //     }
-    //     // Another channel of the space has its own claim (decision 73).
-    //     job(&registry, seq, &[(0, 2)], |mut claims| {
-    //         claims
-    //             .claim(&data(seq, 2), ClaimRole::Data)
-    //             .expect("another channel");
-    //         claims.store();
-    //     })
-    //     .await;
-    //     registry.clear();
-    //     assert_eq!(registry.claim_of(&id), None, "a clear forgets the claims");
-    // }
-
     /// Added by decision 91: runs `body` with the claims of a program job on `space`, in a task
     /// whose causal history is `history`, for the own item with the random state `item`.
     async fn job<T>(
@@ -843,9 +645,6 @@ mod tests {
         );
         // A job stores its claims after its commit succeeded: use 1.
         job(&registry, seq, SeqHistory::default(), b"a", |claims| {
-            // Changed by decision 124 (plan v4 C7.19, rule CR-24, ruling M-4): a claim belongs to
-            // its row. The text before:
-            // used(claims).expect("a first use").store()
             let mut claims = used(claims).expect("a first use");
             claims.close_row(0);
             claims.store(1, None)
@@ -889,9 +688,6 @@ mod tests {
             claims
                 .claim(&data(seq, 2), ClaimRole::Data)
                 .expect("another channel");
-            // Changed by decision 124 (plan v4 C7.19, rule CR-24, ruling M-4): a claim belongs to
-            // its row. The text before:
-            // claims.store();
             claims.close_row(0);
             claims.store(1, None);
         })
@@ -1101,9 +897,6 @@ mod tests {
                 .expect("open")
                 .expect("claims");
             claims.claim(&x, ClaimRole::Data).expect("a first use");
-            // Changed by decision 124 (plan v4 C7.19, rule CR-24, ruling M-4): a claim belongs to
-            // its row. The text before:
-            // claims.store();
             claims.close_row(0);
             claims.store(1, None);
             seq_history::current_history()
@@ -1156,8 +949,6 @@ mod tests {
         let other = space(5, Durability::Ephemeral);
         let durable = space(4, Durability::Durable);
         let index = gprivate(namespace::path_index_channel(seq, &[3]));
-        // Changed by decision 91: the job runs with a causal history instead of a path.
-        // let pending = job(&registry, seq, &[(0, 1)], |mut claims| {
         let pending = job(
             &registry,
             seq,

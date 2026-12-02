@@ -26,10 +26,6 @@ use models::rust::utils::{new_freevar_par, new_freevar_var, new_gint_par, new_gs
 use rholang::rust::interpreter::accounting::costs::Cost;
 use rholang::rust::interpreter::accounting::RuntimeBudget;
 use rholang::rust::interpreter::matcher::r#match::Matcher;
-// Changed by decision 90 (decision 69): the module `reified::legacy_charges` of Option P is
-// deleted with the legacy meter (DR-134), so the harness names its staged operations over `Par`
-// itself ([`ParSpaceProduce`], [`ParSpaceConsume`]).
-// use rholang::rust::interpreter::reified::legacy_charges::{ParSpaceConsume, ParSpaceProduce};
 use rholang::rust::interpreter::spaces::agent::{
     run_op, ConsumeOp, JoinBind, JoinOp, ProduceOp, SpaceAgent, SpaceCreation, SpaceEnv, SpaceOp,
     SpaceOutcome,
@@ -48,19 +44,11 @@ use rspace_plus_plus::rspace::rspace::RSpace;
 use rspace_plus_plus::rspace::rspace_interface::{ISpace, RSpaceOperationSource};
 use rspace_plus_plus::rspace::shared::in_mem_store_manager::InMemoryStoreManager;
 use rspace_plus_plus::rspace::shared::key_value_store_manager::KeyValueStoreManager;
-// Changed by decision 92: the check of a committed anchor reads the outcome of a consume.
-// use rspace_plus_plus::rspace::space_store_handle::{
-//     BoxedSpaceTxn, ProduceOutcome, SpaceConsume, SpaceMode, SpaceProduce, SpaceStoreHandle,
-//     SpaceTxn, SpaceTxnError, SpaceTxnHost, SpaceTxnReceipt, StagedOp, SweepReport,
-//     TxnRegistration,
-// };
 use rspace_plus_plus::rspace::space_store_handle::{
     BoxedSpaceTxn, ConsumeOutcome, ProduceOutcome, SpaceConsume, SpaceMode, SpaceProduce,
     SpaceStoreHandle, SpaceTxn, SpaceTxnError, SpaceTxnHost, SpaceTxnReceipt, StagedOp,
     SweepReport, TxnRegistration,
 };
-// Changed by decision 92: the check of the anchors of a log reads the events.
-// use rspace_plus_plus::rspace::trace::event::{Produce, COMM};
 use rspace_plus_plus::rspace::trace::event::{Event, IOEvent, Produce, COMM};
 
 /// The play space of an agent test.
@@ -654,27 +642,6 @@ where H: SpaceTxnHost<Par, BindPattern, ListParWithRandom, TaggedContinuation>
     fn matcher(&self) -> Arc<Box<dyn Match<BindPattern, ListParWithRandom, TaggedContinuation>>> {
         self.inner.matcher()
     }
-
-    // Changed by decision 94: the default `begin` takes phase A through `begin_phase_a` and then
-    // phase B through the recorded transaction, so the record sees both phases.
-    // async fn begin(
-    //     &self,
-    //     lock_keys: &[Par],
-    //     registration: TxnRegistration,
-    // ) -> Result<BoxedSpaceTxn<Par, BindPattern, ListParWithRandom, TaggedContinuation>, SpaceTxnError>
-    // {
-    //     let inner = self.inner.begin(lock_keys, registration).await?;
-    //     let index = {
-    //         let mut record = self.record.lock().expect("the record lock");
-    //         record.begins.push(lock_keys.to_vec());
-    //         record.begins.len() - 1
-    //     };
-    //     Ok(Box::new(RecordingTxn {
-    //         inner,
-    //         record: Arc::clone(&self.record),
-    //         index,
-    //     }))
-    // }
 
     async fn begin_phase_a(
         &self,

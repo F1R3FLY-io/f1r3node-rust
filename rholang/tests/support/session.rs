@@ -18,27 +18,12 @@
 //! records, the parked continuations and the counters of the collection of a name in a
 //! HashMap-keyed space.
 //
-// Changed by decision 90 (C6): the module documentation of the legacy session follows.
-//
-// //! A runtime session over a play runtime and a replay runtime, as the P4 queue suite runs
-// //! deploys (`reified_queue.rs`), for a space of any family.
-// //!
-// //! A deploy runs as Casper runs a user deploy: a soft checkpoint, the evaluation, the event log,
-// //! and a revert of the soft checkpoint when the deploy fails. The setup deploy creates a space
-// //! with a factory and two names of it, and later deploys read the handle and the names from the
-// //! store with peeks ([`with_space`]). The readers decode the records, the parked continuations
-// //! and the counters of the collection of a name in a HashMap-keyed space.
 
-// Changed by decision 90 (C6): the native session keeps the touched channels by id.
-// use std::collections::{BTreeSet, HashMap};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use crypto::rust::hash::blake2b512_random::Blake2b512Random;
 use models::rhoapi::{BindPattern, ListParWithRandom, Par, TaggedContinuation};
 use models::rust::utils::new_gstring_par;
-// Disabled by decision 90 (C6): the native session runs no legacy deploy.
-// use rholang::rust::interpreter::accounting::costs::Cost;
-// use rholang::rust::interpreter::accounting::Sig;
 use rholang::rust::interpreter::errors::InterpreterError;
 use rholang::rust::interpreter::interpreter::EvaluateResult;
 use rholang::rust::interpreter::reified::scope::{classify_space_ref, SpaceRef};
@@ -47,15 +32,10 @@ use rholang::rust::interpreter::spaces::namespace::{
     self, CollectionKey, NativeSpace, REIFIED_TAG,
 };
 use rholang::rust::interpreter::spaces::record;
-// Disabled by decision 90 (C6): the native session builds its runtime in `super::native`.
-// use rholang::rust::interpreter::test_utils::resources::create_runtimes;
 use rholang::rust::interpreter::system_processes::Definition;
 use rspace_plus_plus::rspace::hashing::blake2b256_hash::Blake2b256Hash;
 use rspace_plus_plus::rspace::hashing::stable_hash_provider::hash;
 use rspace_plus_plus::rspace::internal::{Datum, WaitingContinuation};
-// Disabled by decision 90 (C6): the native session builds its runtime in `super::native`.
-// use rspace_plus_plus::rspace::shared::in_mem_store_manager::InMemoryStoreManager;
-// use rspace_plus_plus::rspace::shared::key_value_store_manager::KeyValueStoreManager;
 use rspace_plus_plus::rspace::trace::event::{Event, IOEvent, Produce};
 
 use super::native::{
@@ -70,9 +50,6 @@ pub const DEPLOY_SIGNATURE: &[u8] = b"rrs-p5-deploy";
 pub const FUNDING_SIGNATURE: &[u8] = b"rrs-p5-payer";
 
 /// The phlo limit of a deploy.
-// Changed by decision 90 (C6): a deploy plays natively, with the native phlo limit of the
-// suites.
-// pub const PHLO: i64 = 100_000_000;
 pub const PHLO: u64 = AMPLE_LIMIT;
 
 /// The source of a deploy that creates a space with the factory `urn`, called with the
@@ -149,9 +126,6 @@ fn push_codes(error: &InterpreterError, codes: &mut Vec<String>) {
                 push_codes(inner, codes);
             }
         }
-        // Changed by Reified RSpaces (user decision of 2026-10-25, as DR-128): a user failure of
-        // a space is a `SpaceUserError` with the text of its reduce error.
-        // InterpreterError::ReduceError(message) => codes.push(
         InterpreterError::ReduceError(message) | InterpreterError::SpaceUserError(message) => codes
             .push(
                 message
@@ -163,69 +137,6 @@ fn push_codes(error: &InterpreterError, codes: &mut Vec<String>) {
         other => codes.push(format!("{other:?}")),
     }
 }
-
-// Changed by decision 90 (C6): the session runs native deploys on one runtime, and native replay
-// certifies each deploy. The legacy session follows.
-//
-// /// A play runtime and a replay runtime over a fresh in-memory store, with a funded deploy.
-// pub struct Session {
-//     pub play: RhoRuntimeImpl,
-//     pub replay: RhoRuntimeImpl,
-// }
-//
-// impl Session {
-//     pub async fn new() -> Self {
-//         let mut manager = InMemoryStoreManager::new();
-//         let stores = manager
-//             .r_space_stores()
-//             .await
-//             .expect("create the in-memory RSpace stores");
-//         let (play, replay, _history) = create_runtimes(stores, false, &mut Vec::new()).await;
-//         for runtime in [&play, &replay] {
-//             runtime.cost.set_deploy_signature_funded(
-//                 DEPLOY_SIGNATURE,
-//                 Sig::Ground(FUNDING_SIGNATURE.to_vec()),
-//             );
-//         }
-//         Self { play, replay }
-//     }
-//
-//     /// Runs one deploy of `source` with the phlo limit `phlo`. A failed deploy is reverted.
-//     pub async fn deploy_full(
-//         &mut self,
-//         source: &str,
-//         label: &str,
-//         injections: &Injections,
-//         phlo: i64,
-//     ) -> Deploy {
-//         let fallback = self.play.create_soft_checkpoint().await;
-//         let before = self.space_data_channels().await;
-//         let result = self
-//             .play
-//             .evaluate(
-//                 source,
-//                 Cost::create(phlo, label.to_owned()),
-//                 injections.clone(),
-//                 Blake2b512Random::create_from_bytes(label.as_bytes()),
-//             )
-//             .await
-//             .unwrap_or_else(|error| panic!("{label}: the evaluation returns no result: {error:?}"));
-//         let log = self.play.take_event_log().await;
-//         let residue = self
-//             .space_data_channels()
-//             .await
-//             .difference(&before)
-//             .cloned()
-//             .collect();
-//         if !result.errors.is_empty() {
-//             self.play.revert_to_soft_checkpoint(fallback).await;
-//         }
-//         Deploy {
-//             result,
-//             log,
-//             residue,
-//         }
-//     }
 
 /// A native play runtime over a fresh in-memory store, with a funded deploy (decision 90, C6).
 pub struct Session {
@@ -515,23 +426,6 @@ impl Session {
     }
 
     /// The ids of the space-scoped channels that hold data in the hot store.
-    // Changed by decision 90 (C6): a deploy that succeeds is checkpointed, and the checkpoint
-    // empties the hot store. So the set also holds each channel that an earlier deploy left with
-    // data and that still holds data, as the hot store of the legacy session held it.
-    // pub async fn space_data_channels(&self) -> BTreeSet<Vec<u8>> {
-    //     self.play
-    //         .get_hot_changes()
-    //         .await
-    //         .into_iter()
-    //         .filter(|(_, row)| !row.data.is_empty())
-    //         .filter_map(|(channels, _)| match channels.as_slice() {
-    //             [channel] => namespace::sole_gprivate_id(channel)
-    //                 .filter(|id| id.first() == Some(&REIFIED_TAG) && id.len() > 2)
-    //                 .map(<[u8]>::to_vec),
-    //             _ => None,
-    //         })
-    //         .collect()
-    // }
     pub async fn space_data_channels(&self) -> BTreeSet<Vec<u8>> {
         let mut ids: BTreeSet<Vec<u8>> = self
             .play

@@ -108,14 +108,6 @@ impl SpaceConfig {
                 string_par(self.qualifier.as_str()),
             ),
             (string_par(PARAMS_KEY), params),
-            // Changed by decision 74: the slot holds the canonical bytes of the identity in one
-            // `GByteArray`, because every operation reads the config.
-            // (
-            //     string_par(THEORY_KEY),
-            //     self.theory
-            //         .as_ref()
-            //         .map_or_else(Par::default, TheoryIdentity::to_par),
-            // ),
             (
                 string_par(THEORY_KEY),
                 self.theory.as_ref().map_or_else(Par::default, |identity| {
@@ -151,11 +143,6 @@ impl SpaceConfig {
                 .map(|(key, value)| (key.to_owned(), value.clone()))
                 .collect(),
             // Changed by P7 step 4 (design v3 TH-2): the slot holds `Nil` or an identity map.
-            // Changed by decision 74: the slot holds `Nil` or the bytes of an identity.
-            // theory: match entry(THEORY_KEY)? {
-            //     theory if *theory == Par::default() => None,
-            //     theory => Some(TheoryIdentity::from_par(theory).ok_or(malformed)?),
-            // },
             theory: match entry(THEORY_KEY)? {
                 theory if *theory == Par::default() => None,
                 theory => Some(
@@ -165,13 +152,6 @@ impl SpaceConfig {
                 ),
             },
         };
-        // match (
-        //     *entry(THEORY_KEY)? == Par::default(),
-        //     config.to_par() == *map,
-        // ) {
-        //     (true, true) => Ok(config),
-        //     (true, false) | (false, _) => Err(malformed),
-        // }
         match config.to_par() == *map {
             true => Ok(config),
             false => Err(malformed),
@@ -188,8 +168,6 @@ impl SpaceConfig {
     /// checker of this build fails with `TheoryUnavailable`. The resolution is a pure function of
     /// the identity, and it reads nothing more.
     pub fn from_par_with_theory(map: &Par) -> Result<Self, SpaceError> {
-        // Changed by P7 step 4 (design v3 TH-7): the read resolves the theory.
-        // Ok(Self::from_par(map)?)
         let config = Self::from_par(map)?;
         if let Some(identity) = &config.theory {
             theory::resolve(identity)?;

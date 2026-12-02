@@ -74,8 +74,6 @@ use std::collections::BTreeSet;
 use std::fmt::Debug;
 use std::hash::Hash;
 use std::sync::Arc;
-// Changed by decision 124 (L10): the `denied` flag retires.
-// use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::atomic::Ordering;
 
 use async_trait::async_trait;
@@ -91,28 +89,12 @@ use crate::rspace::hashing::blake2b256_hash::Blake2b256Hash;
 use crate::rspace::hashing::native_source::{GroupKeys, StoreKey};
 use crate::rspace::internal::{Datum, WaitingContinuation};
 use crate::rspace::r#match::Match;
-// Changed by decision 95: the readiness of a space transaction comes from
-// the epoch.
-// use crate::rspace::replay_rspace::native_epoch::{
-//     NativeOperationEpoch, NativeOperationPublication, NativeOperationTicket,
-// NativeReplayDecision,     NativeReplayOutcome,
-// };
 use crate::rspace::replay_rspace::native_epoch::{
     NativeOperationEpoch, NativeOperationPublication, NativeOperationTicket, NativeReplayDecision,
     NativeReplayOutcome, SpaceTransactionReadiness,
 };
 use crate::rspace::rspace_interface::RSpaceOperationSource;
 use crate::rspace::serializers::cold_store_decode::ColdStoreDecode;
-// Changed by decisions 92 and 94: the transaction covers the exact keys of
-// phase B, and the footprint names the footprint key.
-// use crate::rspace::space_store_handle::{
-//     BeforeObserve, BoxedSpaceTxn, HostTxn, LockCoverage, ReadyConsume, ReadyConsumeFire,
-// ReadyFire,     ReadyProduce, SpaceMode, SpaceOpReceipt, SpaceTxnError, SpaceTxnHost,
-// StagedConsume,     StagedConsumeFire, StagedFire, StagedOperation, StagedProduce,
-// SweepReport, TxnBackend,     TxnRegistration, TxnStore, check_swept, fired_receipt,
-// plan_sweep, ready_consume,     ready_produce, root_leaf_records, run_before_observe,
-// sweep_channels, swept_join_count, };
-// use crate::rspace::striped_locks;
 // Changed by decision 102 (decision 119 S2): the backend reads the recorded
 // rows of a transaction.
 // Changed by decision 124 (L10): the arms name the source of a skipped row.
@@ -128,9 +110,6 @@ use crate::rspace::space_store_handle::{
     swept_join_count,
 };
 use crate::rspace::striped_locks::{self, ChannelLockGuard};
-// Changed by decision 90 (C6, step D): the rigged replay paths retire, so only
-// the test module of this file names a COMM. The text before:
-// use crate::rspace::trace::event::{COMM, Event, IOEvent, Produce};
 use crate::rspace::trace::event::{Event, IOEvent, Produce};
 
 type Authority<C, P, A, K, E> =
@@ -267,11 +246,6 @@ where
     authority: AuthorityResolver<C, P, A, K, E>,
     installed: BTreeSet<Blake2b256Hash>,
     store: Arc<NativeSpaceStore<O, C, P, A, K, E>>,
-    // Added by decision 90 (DR-132): the readiness wait of the transactions of
-    // the host.
-    // Disabled by decision 95: the epoch of the session checks and waits
-    // (`NativeOperationEpoch::space_transaction_ready`).
-    // readiness: Arc<dyn SpaceTxnReadiness>,
 }
 
 // The mismatch of native replay, in the class of the session's own mismatch
@@ -299,18 +273,6 @@ fn require(
 /// because the readiness check reads no outcome. A skipped introduction (G3,
 /// DR-135, S6) fits a store and a fire, as the base host operation replays it
 /// (`operations.rs`).
-// pub fn outcome_fits(fire: bool, outcome: NativeReplayOutcome) -> bool {
-//     match (fire, outcome) {
-//         (false, NativeReplayOutcome::Stored |
-// NativeReplayOutcome::DeniedIntroduction) => true,         (
-//             true,
-//             NativeReplayOutcome::Matched |
-//             NativeReplayOutcome::DeniedIntroduction |
-//             NativeReplayOutcome::DeniedComm,
-//         ) => true,
-//         _ => false,
-//     }
-// }
 pub fn outcome_fits(fire: bool, outcome: NativeReplayOutcome) -> bool {
     match (fire, outcome) {
         (
@@ -394,26 +356,6 @@ where
     ///
     /// Changed by decision 95: the epoch of the session checks and waits, so
     /// the host takes no readiness wait.
-    // pub fn new(
-    //     owner: Arc<O>,
-    //     session: fn(&O) -> &NativeReplaySession<C, P, A, K, E>,
-    //     authority: AuthorityResolver<C, P, A, K, E>,
-    //     installed: BTreeSet<Blake2b256Hash>,
-    //     readiness: Arc<dyn SpaceTxnReadiness>,
-    // ) -> Self {
-    //     let store = Arc::new(NativeSpaceStore {
-    //         owner: Arc::clone(&owner),
-    //         session,
-    //     });
-    //     Self {
-    //         owner,
-    //         session,
-    //         authority,
-    //         installed,
-    //         store,
-    //         readiness,
-    //     }
-    // }
     pub fn new(
         owner: Arc<O>,
         session: fn(&O) -> &NativeReplaySession<C, P, A, K, E>,
@@ -489,44 +431,6 @@ where
     // (DR-131): R3 refused a transaction without the metered reads, and the
     // metered reads are removed with host-work metering, so a native replay
     // transaction reads as a transaction of play reads.
-    // Changed by decision 94: the host takes phase A at the begin, and the
-    // transaction takes phase B ([`SpaceTxn::lock_phase_b`]). The default
-    // `begin` takes both phases over the lock keys, as `consume_lock` does.
-    // async fn begin(
-    //     &self,
-    //     lock_keys: &[C],
-    //     registration: TxnRegistration,
-    // ) -> Result<BoxedSpaceTxn<C, P, A, K>, SpaceTxnError> {
-    //     let session = self.session();
-    //     session.ensure_open()?;
-    //     if lock_keys.is_empty() {
-    //         return Err(SpaceTxnError::InvalidOperation("lock keys must not be
-    // empty"));     }
-    //     let hashes: Vec<u64> =
-    // lock_keys.iter().map(striped_locks::channel_hash).collect();
-    //     let coverage = LockCoverage::new(
-    //         &hashes,
-    //         session.space.phase_a_locks.len(),
-    //         session.space.phase_b_locks.len(),
-    //     );
-    //     let locks = session.consume_lock(&hashes).await?;
-    //     let backend = NativeBackend {
-    //         owner: Arc::clone(&self.owner),
-    //         session: self.session,
-    //         authority: Arc::clone(&self.authority),
-    //         store: Arc::clone(&self.store),
-    //         denied: AtomicBool::new(false),
-    //     };
-    //     Ok(Box::new(HostTxn::new(
-    //         SpaceMode::NativeReplay,
-    //         backend,
-    //         Arc::clone(&self.store),
-    //         self.installed.clone(),
-    //         coverage,
-    //         locks,
-    //         registration,
-    //     )))
-    // }
     async fn begin_phase_a(
         &self,
         lock_keys: &[C],
@@ -546,8 +450,6 @@ where
             session: self.session,
             authority: Arc::clone(&self.authority),
             store: Arc::clone(&self.store),
-            // Retired by decision 124 (L10): no flag.
-            // denied: AtomicBool::new(false),
         };
         Ok(Box::new(HostTxn::new(
             SpaceMode::NativeReplay,
@@ -655,14 +557,6 @@ where
     session: fn(&O) -> &NativeReplaySession<C, P, A, K, E>,
     authority: AuthorityResolver<C, P, A, K, E>,
     store: Arc<NativeSpaceStore<O, C, P, A, K, E>>,
-    // Retired by decision 124 (L10): no failure closes the epoch, so no flag
-    // keeps it open. The text before:
-    // // Set when the current operation published a recorded denial, so its row
-    // // is complete and its failure keeps the epoch open.
-    // denied: AtomicBool,
-    // Added by decision 90 (DR-132): the readiness wait of the transaction.
-    // Disabled by decision 95: the epoch of the session checks the readiness.
-    // readiness: Arc<dyn SpaceTxnReadiness>,
 }
 
 impl<O, C, P, A, K, E> TxnBackend<C, P, A, K> for NativeBackend<O, C, P, A, K, E>
@@ -718,14 +612,6 @@ where
         self.session().space.get_produce_count(produce)
     }
 
-    // Retired by decision 90 (C6, step D): the trait no longer asks for the
-    // rigged log. The text before:
-    // ```
-    // fn recorded(&self, _event: &IOEvent) -> Vec<(COMM, usize)> { Vec::new() }
-    //
-    // fn recorded_binding(&self, _event: &IOEvent, _comm: &COMM) -> Option<(COMM, usize)> { None }
-    // ```
-
     // Added by decision 90 (DR-132): the readiness check of the whole transaction
     // (`TxnCheck`), under its stripes and before its first operation. While the
     // stripes are held, no other operation can reserve or publish a row of the
@@ -769,15 +655,6 @@ where
             .map_err(SpaceTxnError::Host)
     }
 
-    // Changed by decision 92: each operation authenticates the footprint key
-    // of its transaction in its footprint.
-    // fn apply_op(
-    //     &self,
-    //     store: &Self::Store,
-    //     operation: StagedOperation<C, P, A, K>,
-    //     before_observe: Option<BeforeObserve>,
-    //     events: &mut Vec<Event>,
-    // ) -> Result<SpaceOpReceipt<C, P, A, K>, SpaceTxnError> {
     fn apply_op(
         &self,
         store: &Self::Store,
@@ -786,52 +663,6 @@ where
         footprint_key: Option<&C>,
         events: &mut Vec<Event>,
     ) -> Result<SpaceOpReceipt<C, P, A, K>, SpaceTxnError> {
-        // Changed by decision 124 (L10, plan v4 C7.16): the session gate and
-        // the dispatch moved to `apply_row`, which takes the row search. The
-        // text before:
-        // ```
-        // let session = self.session();
-        // // R4 step 1 (A6): the session must be open and not at a boundary. A
-        // // transaction cannot own a guard of the gate, so each operation takes
-        // // it and fails closed on contention.
-        // session.ensure_open()?;
-        // let _gate = session
-        //     .gate
-        //     .try_read()
-        //     .map_err(|_| mismatch("the session is at a boundary"))?;
-        // ```
-        // let result = match operation {
-        //     StagedOperation::Produce(produce) => {
-        //         self.apply_produce(store, produce, before_observe, events)
-        //     }
-        //     StagedOperation::Consume(consume) => {
-        //         self.apply_consume(store, consume, before_observe, events)
-        //     }
-        // };
-        // Changed by decision 124 (L10): a failed operation leaves the epoch
-        // open, as a failed host operation does in the base. Its ticket
-        // cancels its row on drop. A waiter of that row parks counted, so the
-        // stall rule of the base replay ends the wait (DR-132). The match is
-        // the tail of `apply_row` now. The text before:
-        // ```
-        // let result = match operation {
-        //     StagedOperation::Produce(produce) => {
-        //         self.apply_produce(store, produce, before_observe, events)
-        //     }
-        //     StagedOperation::Consume(consume) => {
-        //         self.apply_consume(store, consume, before_observe, events)
-        //     }
-        // };
-        // // A failed operation leaves its journal row incomplete, and an operation
-        // // that waits for the row would wait forever. So the failure closes the
-        // // epoch: every waiting operation wakes and fails (Closed), and the
-        // // certification fails closed. A recorded denial publishes its row first,
-        // // and play goes on after it, so it keeps the epoch open.
-        // if result.is_err() && !self.denied.swap(false, Ordering::AcqRel) {
-        //     session.epoch.invalidate();
-        // }
-        // result
-        // ```
         self.apply_row(store, operation, before_observe, footprint_key, None, events)
             .map(|applied| applied.receipt)
     }
@@ -1319,60 +1150,6 @@ where
         Ok((fire, parts))
     }
 
-    // Retired by decision 124 (L10): the arms call the base `publish_denial`
-    // of `operations.rs`, as the base arms do. The flag is gone, so the
-    // wrapper has no step of its own. The text before:
-    // ```
-    // // R5 (A11): a recorded denial is published with its outcome, and the
-    // // operation fails as play fails it, with the error that the epoch names
-    // // for its denial (DR-113).
-    // fn publish_denial(
-    //     &self,
-    //     ticket: E::Ticket,
-    //     outcome: NativeReplayOutcome,
-    // ) -> Result<SpaceOpReceipt<C, P, A, K>, SpaceTxnError> {
-    //     let session = self.session();
-    //     let mut completion = ticket.prepare(outcome)?;
-    //     let publication = PublicationGuard::with_invalidation(&session.unavailable, || {
-    //         session.epoch.invalidate()
-    //     });
-    //     completion.publish();
-    //     publication.complete();
-    //     self.denied.store(true, Ordering::Release);
-    //     // Changed by decision 89 (DR-113): the epoch names the error of its
-    //     // denial, because the class of an exhaustion depends on the bound
-    //     // source, as `operations.rs` returns it for a host operation.
-    //     // Err(SpaceTxnError::Host(RSpaceError::OutOfPhlogistons))
-    //     Err(SpaceTxnError::Host(session.epoch.denial()))
-    // }
-    // ```
-
-    // Retired by decision 123 (plan v4 C3g) and decision 124 (review N, M3):
-    // base `observe_comm` checks the COMM source before it observes
-    // (`authenticate_comm_source` of the rholang replay). The text before:
-    // ```
-    // // R4 step 9 (first part): the staged COMM is the COMM of the recorded
-    // // candidate. `observe_comm` checks it again.
-    // fn check_candidate(&self, ticket: &E::Ticket, comm: &COMM) -> Result<(), SpaceTxnError> {
-    //     let identity = ticket
-    //         .candidate_identity()
-    //         .ok_or_else(|| mismatch("a recorded fire has no candidate identity"))?;
-    //     match identity.matches_comm(comm) {
-    //         true => Ok(()),
-    //         false => Err(mismatch("the staged COMM differs from the recorded candidate")),
-    //     }
-    // }
-    // ```
-
-    // Changed by decision 92: the footprint names the footprint key
-    // `footprint_key` as one more join group, as play records it.
-    // fn apply_produce(
-    //     &self,
-    //     store: &NativeSpaceStore<O, C, P, A, K, E>,
-    //     produce: StagedProduce<C, P, A, K>,
-    //     before_observe: Option<BeforeObserve>,
-    //     events: &mut Vec<Event>,
-    // ) -> Result<SpaceOpReceipt<C, P, A, K>, SpaceTxnError> {
     fn apply_produce(
         &self,
         store: &NativeSpaceStore<O, C, P, A, K, E>,
@@ -1399,23 +1176,10 @@ where
         // Steps 3 to 6.
         run_before_observe(before_observe, source)?;
         let (authority, mut ticket) = self.begin_row(source)?;
-        // ticket.authenticate_footprint(std::slice::from_ref(&channel), &joins)?;
         let joins = footprint_joins(&joins, footprint_key);
         ticket.authenticate_footprint(std::slice::from_ref(&channel), &joins)?;
         // Step 7.
         let outcome = ticket.outcome();
-        // Changed by decision 90 (DR-132): the readiness check shares the rule
-        // (`outcome_fits`).
-        // let fits = match (&fire, outcome) {
-        //     (None, NativeReplayOutcome::Stored |
-        // NativeReplayOutcome::DeniedIntroduction) => true,     (
-        //         Some(_),
-        //         NativeReplayOutcome::Matched |
-        //         NativeReplayOutcome::DeniedIntroduction |
-        //         NativeReplayOutcome::DeniedComm,
-        //     ) => true,
-        //     _ => false,
-        // };
         let fits = outcome_fits(fire.is_some(), outcome) ||
             matches!((&fire, &search, outcome), (Some(_), Some(_), NativeReplayOutcome::Stored));
         if !fits {
@@ -1423,18 +1187,9 @@ where
         }
         // Step 8.
         let decision = ticket.observe_produce(&produce_ref, &channel, &data, &authority)?;
-        // Changed by decision 92: an owner-refused introduction replays as a
-        // skip (G3, DR-135, S6), as `operations.rs` replays it.
-        // if outcome == NativeReplayOutcome::DeniedIntroduction {
-        //     require(decision, NativeReplayDecision::Denied)?;
-        //     return self.publish_denial(ticket, outcome);
-        // }
         match outcome {
             NativeReplayOutcome::DeniedIntroduction => {
                 require(decision, NativeReplayDecision::Denied)?;
-                // Changed by decision 124 (L10): the arm calls the base
-                // `publish_denial`, as the base arm does. The text before:
-                // return self.publish_denial(ticket, outcome);
                 return session
                     .publish_denial(ticket, outcome)
                     .map(|()| skipped_row(OpSource::Produce(produce_ref.clone()), true))
@@ -1442,9 +1197,6 @@ where
             }
             NativeReplayOutcome::SkippedIntroduction => {
                 require(decision, NativeReplayDecision::OwnerRefused)?;
-                // Changed by decision 124 (L10): the arm calls the base
-                // `publish_denial`, as the base arm does. The text before:
-                // return self.publish_denial(ticket, outcome);
                 return session
                     .publish_denial(ticket, outcome)
                     .map(|()| skipped_row(OpSource::Produce(produce_ref.clone()), true))
@@ -1504,31 +1256,7 @@ where
                 // stored produce, so it keeps a copy of the datum that the
                 // store takes, as `operations.rs` does for a host produce.
                 let logged = session.logging.then(|| data.clone());
-                // Changed by decision 89 (DR-96): the session store takes the
-                // datum, so the export of the session holds it.
-                // store_data(store, channel, data, persist, produce_ref.clone());
-                // Changed by decision 124 (ruling RADD2 1.2, J-STORE, rule CR-19
-                // case 3, F22): a row that `writes` denies writes no datum. The
-                // text before:
-                // ```
-                // session.store.put_datum(&channel, key, Datum {
-                //     a: data,
-                //     persist,
-                //     source: produce_ref.clone(),
-                // })?;
-                // ```
                 match writes {
-                    // Changed by CD-2 (clippy -D warnings, the final
-                    // verification of merge 2): the empty arm comes first
-                    // (`clippy::single_match`). The text before:
-                    // true => {
-                    //     session.store.put_datum(&channel, key, Datum {
-                    //         a: data,
-                    //         persist,
-                    //         source: produce_ref.clone(),
-                    //     })?;
-                    // }
-                    // false => {}
                     false => {}
                     true => {
                         session.store.put_datum(&channel, key, Datum {
@@ -1549,14 +1277,6 @@ where
                         .space
                         .log_produce(produce_ref.clone(), &channel, &data, persist);
                 }
-                // Changed by decision 124 (L15, L16, plan v4 C7.16): the row
-                // gives its applied row, with the parts of its search. The
-                // text before:
-                // ```
-                // Ok(SpaceOpReceipt::Stored {
-                //     produce: produce_ref,
-                // })
-                // ```
                 let receipt = SpaceOpReceipt::Stored {
                     produce: produce_ref,
                 };
@@ -1577,9 +1297,6 @@ where
                     committed,
                 } = fire;
                 // Step 9.
-                // Retired by decision 123 (plan v4 C3g) and decision 124
-                // (review N, M3): base `observe_comm` checks the COMM source.
-                // self.check_candidate(&ticket, &comm)?;
                 let decision = ticket.observe_comm(
                     &comm,
                     &continuation.continuation,
@@ -1588,9 +1305,6 @@ where
                 )?;
                 if outcome == NativeReplayOutcome::DeniedComm {
                     require(decision, NativeReplayDecision::Denied)?;
-                    // Changed by decision 124 (L10): the arm calls the base
-                    // `publish_denial`, as the base arm does. The text before:
-                    // return self.publish_denial(ticket, outcome);
                     return session
                         .publish_denial(ticket, outcome)
                         .map(|()| skipped_row(OpSource::Produce(produce_ref.clone()), true))
@@ -1619,14 +1333,6 @@ where
                 let publication = PublicationGuard::with_invalidation(&session.unavailable, || {
                     session.epoch.invalidate()
                 });
-                // Changed by decision 89 (DR-96): the session store retires the
-                // continuation, the data and the joins of the match, so the
-                // export of the session holds the removals.
-                // if let Some(index) = continuation_index {
-                //     store.remove_continuation(&channels, index);
-                // }
-                // session.space.mark_replay_waiting_continuation_match();
-                // remove_matched_datum_and_join(store, &channels, &committed);
                 session.store.retire_produce_match(
                     &channels,
                     &keys,
@@ -1662,25 +1368,12 @@ where
                     session
                         .space
                         .wrap_result(channels, continuation, consume_ref, candidates);
-                // Changed by decision 124 (L15, L16, plan v4 C7.16): the row
-                // gives its applied row, with the parts of its search. The
-                // text before:
-                // fired_receipt(comm, wrapped, fired, Some(returned))
                 fired_receipt(comm, wrapped, fired, Some(returned))
                     .map(|receipt| AppliedRow { receipt, parts })
             }
         }
     }
 
-    // Changed by decision 92: the footprint names the footprint key
-    // `footprint_key` as its one join group, as play records it.
-    // fn apply_consume(
-    //     &self,
-    //     store: &NativeSpaceStore<O, C, P, A, K, E>,
-    //     consume: StagedConsume<C, P, A, K>,
-    //     before_observe: Option<BeforeObserve>,
-    //     events: &mut Vec<Event>,
-    // ) -> Result<SpaceOpReceipt<C, P, A, K>, SpaceTxnError> {
     fn apply_consume(
         &self,
         store: &NativeSpaceStore<O, C, P, A, K, E>,
@@ -1710,23 +1403,10 @@ where
         // footprint key as its one join group.
         run_before_observe(before_observe, source)?;
         let (authority, mut ticket) = self.begin_row(source)?;
-        // ticket.authenticate_footprint(&channels, &[])?;
         let joins = footprint_joins(&[], footprint_key);
         ticket.authenticate_footprint(&channels, &joins)?;
         // Step 7.
         let outcome = ticket.outcome();
-        // Changed by decision 90 (DR-132): the readiness check shares the rule
-        // (`outcome_fits`).
-        // let fits = match (&fire, outcome) {
-        //     (None, NativeReplayOutcome::Stored |
-        // NativeReplayOutcome::DeniedIntroduction) => true,     (
-        //         Some(_),
-        //         NativeReplayOutcome::Matched |
-        //         NativeReplayOutcome::DeniedIntroduction |
-        //         NativeReplayOutcome::DeniedComm,
-        //     ) => true,
-        //     _ => false,
-        // };
         let fits = outcome_fits(fire.is_some(), outcome) ||
             matches!((&fire, &search, outcome), (Some(_), Some(_), NativeReplayOutcome::Stored));
         if !fits {
@@ -1741,18 +1421,9 @@ where
             &peeks,
             &authority,
         )?;
-        // Changed by decision 92: an owner-refused introduction replays as a
-        // skip (G3, DR-135, S6), as `operations.rs` replays it.
-        // if outcome == NativeReplayOutcome::DeniedIntroduction {
-        //     require(decision, NativeReplayDecision::Denied)?;
-        //     return self.publish_denial(ticket, outcome);
-        // }
         match outcome {
             NativeReplayOutcome::DeniedIntroduction => {
                 require(decision, NativeReplayDecision::Denied)?;
-                // Changed by decision 124 (L10): the arm calls the base
-                // `publish_denial`, as the base arm does. The text before:
-                // return self.publish_denial(ticket, outcome);
                 return session
                     .publish_denial(ticket, outcome)
                     .map(|()| skipped_row(OpSource::Consume(consume_ref.clone()), true))
@@ -1760,9 +1431,6 @@ where
             }
             NativeReplayOutcome::SkippedIntroduction => {
                 require(decision, NativeReplayDecision::OwnerRefused)?;
-                // Changed by decision 124 (L10): the arm calls the base
-                // `publish_denial`, as the base arm does. The text before:
-                // return self.publish_denial(ticket, outcome);
                 return session
                     .publish_denial(ticket, outcome)
                     .map(|()| skipped_row(OpSource::Consume(consume_ref.clone()), true))
@@ -1813,12 +1481,6 @@ where
                 let logged = session
                     .logging
                     .then(|| (wk.patterns.clone(), wk.continuation.clone(), wk.peeks.clone()));
-                // Changed by decision 89 (DR-96): the session store takes the
-                // continuation and its joins, and it gives the depth of the
-                // group for the waiting-continuation estimate.
-                // if store_waiting_continuation(store, channels.clone(), wk) {
-                //     session.space.inc_replay_waiting_continuations(&channels);
-                // }
                 let (inserted, depth) = session.store.store_consume(&channels, &keys, wk)?;
                 if inserted {
                     session.space.inc_replay_waiting_continuations_depth(depth);
@@ -1838,14 +1500,6 @@ where
                         &peeks,
                     );
                 }
-                // Changed by decision 124 (L15, L16, plan v4 C7.16): the row
-                // gives its applied row, with the parts of its search. The
-                // text before:
-                // ```
-                // Ok(SpaceOpReceipt::Parked {
-                //     consume: consume_ref,
-                // })
-                // ```
                 let receipt = SpaceOpReceipt::Parked {
                     consume: consume_ref,
                 };
@@ -1857,16 +1511,10 @@ where
                 committed,
             }) => {
                 // Step 9.
-                // Retired by decision 123 (plan v4 C3g) and decision 124
-                // (review N, M3): base `observe_comm` checks the COMM source.
-                // self.check_candidate(&ticket, &comm)?;
                 let decision =
                     ticket.observe_comm(&comm, &wk.continuation, wk.persist, &candidates)?;
                 if outcome == NativeReplayOutcome::DeniedComm {
                     require(decision, NativeReplayDecision::Denied)?;
-                    // Changed by decision 124 (L10): the arm calls the base
-                    // `publish_denial`, as the base arm does. The text before:
-                    // return self.publish_denial(ticket, outcome);
                     return session
                         .publish_denial(ticket, outcome)
                         .map(|()| skipped_row(OpSource::Consume(consume_ref.clone()), true))
@@ -1884,10 +1532,6 @@ where
                 let publication = PublicationGuard::with_invalidation(&session.unavailable, || {
                     session.epoch.invalidate()
                 });
-                // Changed by decision 89 (DR-96): the session store retires the
-                // data of the match, so the export of the session holds the
-                // removals.
-                // store_persistent_data(store, &committed);
                 session
                     .store
                     .retire_data(&retired.data, &keys.channels, &retired.retirement)?;
@@ -1919,10 +1563,6 @@ where
                 let wrapped = session
                     .space
                     .wrap_result(channels, wk, consume_ref, candidates);
-                // Changed by decision 124 (L15, L16, plan v4 C7.16): the row
-                // gives its applied row, with the parts of its search. The
-                // text before:
-                // fired_receipt(comm, wrapped, fired, None)
                 fired_receipt(comm, wrapped, fired, None)
                     .map(|receipt| AppliedRow { receipt, parts })
             }
@@ -1939,12 +1579,6 @@ mod tests {
     use super::*;
     use crate::rspace::hot_store_action::{HotStoreAction, InsertAction};
     use crate::rspace::internal::{ConsumeCandidate, Datum, Install};
-    // Changed by decision 124 (plan of the batch B tests, B16, ruling RADD2v2
-    // 8.7): a funded script names the owner checks of replay. The text before:
-    // use crate::rspace::replay_rspace::native_epoch::{
-    //     NativeCandidateIdentity, NativeReplayBoundary, NativeReplayEpoch,
-    //     NativeReplayRestore,
-    // };
     use crate::rspace::replay_rspace::native_epoch::{
         NativeCandidateIdentity, NativeOwnerFilter, NativeReplayBoundary, NativeReplayEpoch,
         NativeReplayRestore,
@@ -1953,22 +1587,11 @@ mod tests {
     use crate::rspace::rspace_interface::ISpace;
     use crate::rspace::shared::in_mem_store_manager::InMemoryStoreManager;
     use crate::rspace::shared::key_value_store_manager::KeyValueStoreManager;
-    // Changed by decision 124 (plan of the batch B tests, B16, ruling RADD2v2
-    // 8.7): the test of the cut names the parts of its scripted search. The text
-    // before:
-    // use crate::rspace::space_store_handle::{
-    //     ConsumeOutcome, ProduceOutcome, SharedStore, SpaceConsume,
-    //     SpaceProduce, SpaceStoreHandle, SpaceTxnReceipt, bind_candidate,
-    //     incoming_candidate, installed_channel_keys,
-    // };
     use crate::rspace::space_store_handle::{
         ActualFire, ConsumeOutcome, FinishRow, ProduceOutcome, RowItemRule, RowReissue, RowRun,
         SharedStore, SpaceConsume, SpaceProduce, SpaceStoreHandle, SpaceTxnReceipt, bind_candidate,
         incoming_candidate, installed_channel_keys,
     };
-    // Changed by decision 90 (C6, step D): the file no longer imports `COMM` at
-    // its top, and these tests name it. The text before:
-    // use crate::rspace::trace::event::Consume;
     use crate::rspace::trace::event::{COMM, Consume};
 
     // One recorded journal row: its outcome, the decisions of its introduction and
@@ -2190,23 +1813,6 @@ mod tests {
             Ok(self.row.introduction)
         }
 
-        // Changed by decision 123 (plan v4 C3g) and decision 124 (review N, M3):
-        // the scripted ticket checks the COMM source before it observes, as
-        // base `observe_comm` does (`authenticate_comm_source`), because
-        // `check_candidate` retires. The failure keeps the text of the retired
-        // check, so the negative controls keep their error. The text before:
-        // ```
-        // fn observe_comm(
-        //     &mut self,
-        //     _source: &COMM,
-        //     _continuation: &String,
-        //     _persistent: bool,
-        //     _data: &[ConsumeCandidate<String, String>],
-        // ) -> Result<NativeReplayDecision, RSpaceError> {
-        //     self.script.note("observe_comm");
-        //     Ok(self.row.comm)
-        // }
-        // ```
         fn observe_comm(
             &mut self,
             source: &COMM,
@@ -2672,11 +2278,6 @@ mod tests {
         assert_eq!(error, mismatch("the staged COMM differs from the recorded candidate"));
         assert!(!script.log().contains(&"observe_comm".to_owned()));
         assert!(!script.log().contains(&"publish".to_owned()));
-        // Changed by decision 124 (L10): no failure closes the epoch. The text
-        // before:
-        // ```
-        // assert!(script.log().contains(&"invalidate".to_owned()), "the failure closes the epoch");
-        // ```
         assert!(
             !script.log().contains(&"invalidate".to_owned()),
             "a failure leaves the epoch open (decision 124, L10)"
@@ -2697,11 +2298,6 @@ mod tests {
         txn.produce(store_op("a", "x")).expect("stage x");
         let error = txn.commit().await.expect_err("a misfit outcome fails");
         assert_eq!(error, mismatch("the recorded outcome does not fit the staged produce"));
-        // Changed by decision 124 (L10): no failure closes the epoch. The text
-        // before:
-        // ```
-        // assert!(script.log().contains(&"invalidate".to_owned()), "the failure closes the epoch");
-        // ```
         assert!(
             !script.log().contains(&"invalidate".to_owned()),
             "a failure leaves the epoch open (decision 124, L10)"
@@ -2757,9 +2353,6 @@ mod tests {
         );
         assert!(
             !script.log().contains(&"invalidate".to_owned()),
-            // Changed by decision 124 (L10): no failure closes the epoch now, a
-            // denial included. The text before:
-            // "a recorded denial keeps the epoch open"
             "a recorded denial keeps the epoch open, as every failure does (L10)"
         );
     }
@@ -2795,8 +2388,7 @@ mod tests {
 
     // P1: a row that is not ready fails the operation closed. The backend holds
     // stripes, so it never waits, and the test ends. Changed by decision 124
-    // (L10): the failure leaves the epoch open. The text before: "The failure
-    // closes the epoch."
+    // (L10): the failure leaves the epoch open.
     #[tokio::test]
     async fn native_space_replay_fails_closed_on_a_row_that_is_not_ready() {
         let script = Script::default();
@@ -2807,12 +2399,6 @@ mod tests {
         txn.produce(store_op("a", "x")).expect("stage x");
         let error = txn.commit().await.expect_err("an unready row fails");
         assert_eq!(error, mismatch("the journal row of the operation is not ready"));
-        // Changed by decision 124 (L10): the failure leaves the epoch open. A
-        // waiter of the row parks counted, and the stall rule ends its wait
-        // (DR-132). The text before:
-        // // The failure closes the epoch, so an operation that waits for the row
-        // // wakes and fails.
-        // assert_eq!(script.log(), vec!["begin produce", "invalidate"]);
         assert_eq!(script.log(), vec!["begin produce"]);
         // The view load caches the empty history value of `a`. No record is stored.
         assert!(
@@ -3059,9 +2645,7 @@ mod tests {
     // replay does. A transaction without a footprint key has no chain, so it
     // follows no row, and `recorded_comms` gives None without a lookup. The
     // staged view counts the staged produce, so the record is named with
-    // `incoming` false and not with `incoming` true. The text before: "S1:
-    // native replay stages as play: it pairs nothing and admits every
-    // candidate."
+    // `incoming` false and not with `incoming` true.
     #[tokio::test]
     async fn native_space_replay_stages_as_play() {
         let script = Script::default();
@@ -3082,9 +2666,6 @@ mod tests {
             persist: false,
             source: z,
         };
-        // Changed by decision 102 (rules CR-4 and R13): the named-record test of
-        // replay.
-        // assert_eq!(txn.admits(&comm, &incoming, true), Ok(true));
         assert_eq!(txn.admits(&comm, &incoming, false), Ok(true));
         assert_eq!(txn.admits(&comm, &incoming, true), Ok(false));
         assert!(script.lookups().is_empty(), "a transaction without a chain looks up no row");
@@ -3801,11 +3382,6 @@ mod tests {
         assert_eq!(error, mismatch("the staged COMM differs from the recorded candidate"));
         assert!(!script.log().contains(&"observe_comm".to_owned()));
         assert!(!script.log().contains(&"publish".to_owned()));
-        // Changed by decision 124 (L10): no failure closes the epoch. The text
-        // before:
-        // ```
-        // assert!(script.log().contains(&"invalidate".to_owned()), "the failure closes the epoch");
-        // ```
         assert!(
             !script.log().contains(&"invalidate".to_owned()),
             "a failure leaves the epoch open (decision 124, L10)"
@@ -4118,8 +3694,7 @@ mod tests {
         // and a row that is not ready fail the commit closed. The operations before
         // it stay applied, and the failed operation has no effect. Changed by
         // decision 124 (L10): the failure leaves the epoch open. A waiter of its
-        // row parks counted, and the stall rule ends the wait. The text before:
-        // "the failure closes the epoch, so no operation waits for its row."
+        // row parks counted, and the stall rule ends the wait.
         #[test]
         fn prop_native_space_replay_fails_closed(
             plan in plan_strategy(),
@@ -4155,9 +3730,6 @@ mod tests {
                     StoreState::of_session(&session).nonempty(),
                     StoreState::of_play(prefix.get_store()).nonempty()
                 );
-                // Changed by decision 124 (L10): the failure leaves the epoch
-                // open. The text before:
-                // proptest::prop_assert!(script.log().contains(&"invalidate".to_owned()));
                 proptest::prop_assert!(!script.log().contains(&"invalidate".to_owned()));
                 Ok::<(), proptest::test_runner::TestCaseError>(())
             })?;

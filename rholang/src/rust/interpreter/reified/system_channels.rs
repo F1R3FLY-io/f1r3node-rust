@@ -22,14 +22,6 @@ use models::rhoapi::Par;
 use super::errors::ReifiedReduceError;
 // Added by decision 127 (kind registry): the ops of the registered kinds.
 use crate::rust::interpreter::spaces::families::{kind_families, kind_processes};
-// Changed by decision 127 (kind registry, ruling D3): the factory ops leave out the agent tag.
-// The text before:
-// ```
-// use crate::rust::interpreter::spaces::namespace::{
-//     self, NativeSpace, ReifiedId, ANN, ASSERT_EQUAL, EMBED, GET_SPACE_AGENT, HANDLE_OP, MATCHER_OP,
-//     NATIVE_ENGINE_FACTORY, SINK_OP, VECTOR,
-// };
-// ```
 use crate::rust::interpreter::spaces::namespace::{
     self, NativeSpace, ReifiedId, AGENT_TAG, ANN, ASSERT_EQUAL, EMBED, GET_SPACE_AGENT, HANDLE_OP,
     MATCHER_OP, NATIVE_ENGINE_FACTORY, SINK_OP, VECTOR,
@@ -113,8 +105,7 @@ pub fn handle_of(channel: &Par) -> Option<NativeSpace> {
 /// True for a factory op: the families `0x00..=0x1F` and the reserved engine factory `0x20`.
 /// Changed by decision 127 (kind registry, ruling D3): and the factory op of each family of a
 /// registered kind. The built-in and reserved ranges come first, so every built-in op keeps one
-/// range test, and only another op scans the kind families. The text before:
-// pub const fn is_factory_op(op: u8) -> bool { op <= NATIVE_ENGINE_FACTORY }
+/// range test, and only another op scans the kind families.
 pub fn is_factory_op(op: u8) -> bool {
     match op {
         0x00..=NATIVE_ENGINE_FACTORY => true,
@@ -126,8 +117,7 @@ pub fn is_factory_op(op: u8) -> bool {
 /// True for an op that takes calls: `0x00..=0x25` and `0x30..=0x32`. Markers and the agent tag
 /// take no calls.
 /// Changed by decision 127 (kind registry): and the factory ops and the process ops of the
-/// registered kinds. The text before:
-// pub const fn is_call_op(op: u8) -> bool { op <= ANN || (HANDLE_OP <= op && op <= SINK_OP) }
+/// registered kinds.
 pub fn is_call_op(op: u8) -> bool {
     match op {
         0x00..=ANN | HANDLE_OP..=SINK_OP => true,
@@ -453,12 +443,7 @@ pub const ANN_BODY_REF: BodyRef = body_ref(ANN);
 /// own handlers record and replay their replies, so native funded execution does not send them
 /// to its driver of external services (`is_native_external_process`).
 /// Changed by decision 127 (kind registry): and the recorded processes of the registered kinds,
-/// whose handlers record and replay their replies in the same way. The text before:
-// ```
-// pub const fn is_recorded_process(body: BodyRef) -> bool {
-//     body == EMBED_BODY_REF || body == ANN_BODY_REF
-// }
-// ```
+/// whose handlers record and replay their replies in the same way.
 pub fn is_recorded_process(body: BodyRef) -> bool {
     body == EMBED_BODY_REF
         || body == ANN_BODY_REF
@@ -585,9 +570,6 @@ pub const P8_PROCESSES: [SystemChannel; 2] = [MATCHER_OP_PROCESS, SINK_OP_PROCES
 
 /// True for an op whose call the reducer packs into `[ret, [x…]]` (I-18): every factory, and
 /// `rho:lang:vector`.
-// Changed by decision 127 (kind registry): `is_factory_op` reads the registry, so this is not
-// const. The text before:
-// pub const fn packs_arguments(op: u8) -> bool { is_factory_op(op) || op == VECTOR }
 pub fn packs_arguments(op: u8) -> bool { is_factory_op(op) || op == VECTOR }
 
 #[cfg(test)]
@@ -898,10 +880,6 @@ mod tests {
                 0x00..=FACTORY_LAST | NATIVE_ENGINE_FACTORY => {
                     Err(ReifiedReduceError::PersistentFactoryCall)
                 }
-                // Changed by decision 106: a persistent send to `embed` or `ann` passes A21, and
-                // base rule P2 fails it at its fire.
-                // GET_SPACE_AGENT | ASSERT_EQUAL | VECTOR | EMBED | ANN | HANDLE_OP | MATCHER_OP
-                // | SINK_OP => Err(ReifiedReduceError::PersistentOpCall),
                 GET_SPACE_AGENT | ASSERT_EQUAL | VECTOR | HANDLE_OP | MATCHER_OP | SINK_OP => {
                     Err(ReifiedReduceError::PersistentOpCall)
                 }

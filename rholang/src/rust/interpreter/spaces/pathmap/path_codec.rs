@@ -680,9 +680,6 @@ fn push_par_children<'p>(
         push_option(if_false, false, work);
     }
     for signed in cost_signed_terms {
-        // Changed by decision 90 (DR-135): a signed term also holds its held price, a plain
-        // integer with no `Par` in it.
-        // let CostSignedTerm { body, signature } = signed;
         let CostSignedTerm {
             body,
             signature,

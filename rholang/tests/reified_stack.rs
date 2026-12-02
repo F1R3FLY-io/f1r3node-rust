@@ -40,12 +40,6 @@ use std::sync::{Arc, Mutex};
 
 use crypto::rust::hash::blake2b512_random::Blake2b512Random;
 use models::rhoapi::cost_signature::Value as CostSignatureValue;
-// Changed by decision 90 (decision 69): only the legacy host of the retired Option P test named
-// `TaggedContinuation` (DR-134 deleted the legacy meter).
-// use models::rhoapi::{
-//     BindPattern, CostAuthority, CostRegion, CostSignature, ListParWithRandom, Par,
-//     TaggedContinuation,
-// };
 use models::rhoapi::{
     BindPattern, CostAuthority, CostRegion, CostSignature, ListParWithRandom, Par,
 };
@@ -55,31 +49,17 @@ use proptest::arbitrary::any as arbitrary;
 use proptest::collection::vec;
 use proptest::prelude::*;
 use proptest::test_runner::TestCaseError;
-// Changed by decision 124 (plan v2 C7.2, decision 99): the expected counter rows take the
-// machinery seal. The text before:
-// use rholang::rust::interpreter::accounting::authority::AuthorityByteEventKind;
 use rholang::rust::interpreter::accounting::authority::{
     system_residue_authority_with_caller, AuthorityByteEventKind,
 };
 use rholang::rust::interpreter::accounting::byte_accounting::produce_introduction_identity;
-// Changed by decision 90 (decision 69): the legacy meter, its budgets and the module
-// `reified::legacy_charges` of Option P are deleted (DR-134). The settle differential records
-// observer calls, and the harness names the staged produce over `Par` (`support::agent`).
-// use rholang::rust::interpreter::accounting::costs::Cost;
-// use rholang::rust::interpreter::accounting::RuntimeBudget;
 use rholang::rust::interpreter::matcher::r#match::Matcher;
 use rholang::rust::interpreter::reified::costs::{ReissueCause, FIRE_ROUND_CAP};
-// use rholang::rust::interpreter::reified::legacy_charges::{
-//     consume_charges, produce_charges, ParSpaceConsume, ParSpaceProduce,
-// };
 use rholang::rust::interpreter::spaces::agent::{
     ConsumeOp, ProduceOp, SettleOp, SpaceCreation, SpaceEnv, SpaceOp, SpaceOutcome, SpaceReissue,
 };
 use rholang::rust::interpreter::spaces::counter::{counter_continuation, counter_pattern};
 use rholang::rust::interpreter::spaces::disciplines::stack::StackDiscipline;
-// Retired by decision 90 (C6, step D): the retired replay tests of this file were its only users
-// (decision 125). The text before:
-// use rholang::rust::interpreter::spaces::errors::SpaceError;
 use rholang::rust::interpreter::spaces::generic::{
     Discipline, GenericSpace, Ordered, OuterStore, ParWaiter, Side,
 };
@@ -90,43 +70,21 @@ use rholang::rust::interpreter::spaces::outer::hashmap::HashMapOuter;
 use rholang::rust::interpreter::spaces::record;
 use rholang::rust::interpreter::spaces::settle::{lift_continuation, lift_pattern};
 use rholang::rust::interpreter::spaces::types::qualifier::SpaceQualifier;
-// Retired by decision 90 (C6, step D): the retired replay test was the last user of `Checkpoint`.
-// The text before:
-// use rspace_plus_plus::rspace::checkpoint::Checkpoint;
 use rspace_plus_plus::rspace::hashing::blake2b256_hash::Blake2b256Hash;
 use rspace_plus_plus::rspace::hashing::stable_hash_provider;
-// Changed by decision 90 (decision 69): the staged take and lift of the retired Option P test
-// built their candidates by hand.
-// use rspace_plus_plus::rspace::internal::{ConsumeCandidate, Datum};
 use rspace_plus_plus::rspace::merger::event_log_index::EventLogIndex;
 use rspace_plus_plus::rspace::merger::merging_logic::{
     conflict_reason, conflicts, NumberChannelsDiff,
 };
 use rspace_plus_plus::rspace::r#match::Match;
 use rspace_plus_plus::rspace::rspace_interface::ISpace;
-// Changed by decision 90 (decision 69): the staged take and lift of the retired Option P test
-// named their outcomes.
-// use rspace_plus_plus::rspace::space_store_handle::{
-//     incoming_candidate, ConsumeOutcome, ProduceOutcome,
-// };
 use rspace_plus_plus::rspace::space_store_handle::{incoming_candidate, ProduceOutcome};
 use rspace_plus_plus::rspace::trace::event::{Consume, Event, IOEvent, Produce};
-// Changed by decision 90 (C6, step D): the rigged replay modes retire, so this file no longer uses
-// `play_and_replay`. The text before:
-// ```
-// use support::agent::{
-//     any, body_name, budget, config_of, counter, counter_channel, create, creation, data_channel,
-//     env_over, exactly, fired, int, key_of, named, play, play_and_replay, receive_on, records_on,
-//     run, send_on, space_counter_channel, string, ParRSpace,
-// };
-// ```
 use support::agent::{
     any, body_name, budget, config_of, counter, counter_channel, create, creation, data_channel,
     env_over, exactly, fired, int, key_of, named, play, receive_on, records_on, run, send_on,
     space_counter_channel, string, ParRSpace, ParSpaceProduce,
 };
-// Changed by decision 90 (decision 69): the hosts record their observer calls.
-// use support::legacy::{charging_host, host_consume, host_produce, split};
 use support::legacy::{
     host_consume, host_produce, lone_host_produce, observed_host, open_waiter,
     pinned_observed_host, Pin,
@@ -572,9 +530,6 @@ async fn space_stack_push_exposes_a_buried_waiter_and_settles() {
             "produce D",
             "comm D",
             "consume D",
-            // Changed by decision 124 (plan v2 C7.5, rule CR-21): the COMM of a `K_lift` fire
-            // peeks its channel. The text before:
-            // "comm D",
             "comm D peek",
             "produce D",
             "comm D"
@@ -611,9 +566,6 @@ async fn space_stack_pop_exposes_a_buried_record_and_settles() {
             "consume D",
             "comm D",
             "consume D",
-            // Changed by decision 124 (plan v2 C7.5, rule CR-21): the COMM of a `K_lift` fire
-            // peeks its channel. The text before:
-            // "comm D",
             "comm D peek",
             "produce D",
             "comm D"
@@ -656,17 +608,12 @@ async fn space_stack_settle_lift_events_shape() {
     assert_eq!(log.len(), 9);
     // The lift: K_lift of the round of d (counter value 3), with the random state of d and its
     // cost authority. Its step is the fire count of the transaction: the plan fired w once.
-    // Disabled by I-21 (one fire count for each transaction): the settle after the plan had the first step FIRST_STEP_AFTER.
-    // let lift = lift_consume(3, FIRST_STEP_AFTER, &d.data.random_state, None);
     let lift = lift_consume(3, 1, &d.data.random_state, None);
     assert_eq!(log[5], Event::IoEvent(IOEvent::Consume(lift.clone())));
     match &log[6] {
         Event::Comm(comm) => {
             assert_eq!(comm.consume, lift);
             assert_eq!(comm.produces, vec![stored_h.clone()]);
-            // Changed by decision 124 (plan v2 C7.5, rule CR-21): the COMM of a `K_lift` fire
-            // peeks its channel. The text before:
-            // assert!(comm.peeks.is_empty());
             assert_eq!(comm.peeks, BTreeSet::from([0]));
         }
         other => panic!("the lift is a COMM: {other:?}"),
@@ -768,9 +715,6 @@ async fn space_stack_peek_waiter_leaves_the_lifted_record_in_flight() {
             "produce D",
             "comm D",
             "consume D",
-            // Changed by decision 124 (plan v2 C7.5, rule CR-21): the COMM of a `K_lift` fire
-            // peeks its channel. The text before:
-            // "comm D",
             "comm D peek",
             "produce D",
             "comm D peek",
@@ -809,9 +753,6 @@ async fn space_stack_peek_waiter_leaves_the_lifted_record_in_flight() {
             "produce D",
             "comm D",
             "consume D",
-            // Changed by decision 124 (plan v2 C7.5, rule CR-21): the COMM of a `K_lift` fire
-            // peeks its channel. The text before:
-            // "comm D",
             "comm D peek",
             "produce D",
             "comm D peek",
@@ -916,10 +857,6 @@ async fn space_stack_round_cap_reissues_a_settle() {
     let Fixture { space, env } = fixture().await;
     // The plan of the send of 999 fires b, and the settle after it fires the next
     // FIRE_ROUND_CAP - 1 pairs, so the transaction makes FIRE_ROUND_CAP fires (I-21).
-    // Disabled by I-21 (one fire count for each transaction): the settle after the plan fired FIRE_ROUND_CAP pairs of its own.
-    // let outcome = exposed_pairs(&space, &env, cap() + 1).await;
-    // let mut expected = vec![literal("b")];
-    // expected.extend((1..=cap()).rev().map(|value| delivery("w", value)));
     let outcome = exposed_pairs(&space, &env, cap()).await;
     assert_eq!(outcome.fires.len(), FIRE_ROUND_CAP);
     let mut expected = vec![literal("b")];
@@ -934,8 +871,6 @@ async fn space_stack_round_cap_reissues_a_settle() {
     );
     assert_eq!(records(&space).await, vec![(2, vec![int(0)], false)]);
     assert_eq!(waiters(&space).await, vec![waiter(0, "w", true, false)]);
-    // Disabled by I-21 (one fire count for each transaction): the setup sent cap() + 1 records.
-    // assert_eq!(counter_value(&space).await, vec![cap() + 4]);
     assert_eq!(counter_value(&space).await, vec![cap() + 3]);
     space.take_event_log().await;
     let rest = step(&env, outcome.reissue.expect("a settle job").op).await;
@@ -943,23 +878,15 @@ async fn space_stack_round_cap_reissues_a_settle() {
     assert_eq!(rest.reissue, None);
     assert_eq!(
         labels(&space.take_event_log().await),
-        // Changed by decision 124 (plan v2 C7.5, rule CR-21): the COMM of a `K_lift` fire peeks
-        // its channel. The text before:
-        // bumped(&["consume D", "comm D", "produce D", "comm D"])
         bumped(&["consume D", "comm D peek", "produce D", "comm D"])
     );
     assert!(records(&space).await.is_empty());
-    // Disabled by I-21 (one fire count for each transaction): the setup sent cap() + 1 records.
-    // assert_eq!(counter_value(&space).await, vec![cap() + 5]);
     assert_eq!(counter_value(&space).await, vec![cap() + 4]);
 }
 
 #[tokio::test]
 async fn space_stack_settle_before_reissues_the_operation_at_the_cap() {
     let Fixture { space, env } = fixture().await;
-    // Disabled by I-21 (one fire count for each transaction): the send of 999 made 1 + FIRE_ROUND_CAP fires.
-    // let outcome = exposed_pairs(&space, &env, 2 * cap() + 1).await;
-    // assert_eq!(outcome.fires.len(), FIRE_ROUND_CAP + 1);
     let outcome = exposed_pairs(&space, &env, 2 * cap()).await;
     assert_eq!(outcome.fires.len(), FIRE_ROUND_CAP);
     let settle_job = outcome
@@ -969,8 +896,6 @@ async fn space_stack_settle_before_reissues_the_operation_at_the_cap() {
     // A persistent receive runs before the settle job. Its settle before the plan fires the
     // next FIRE_ROUND_CAP pairs and reaches the cap, so the receive re-issues itself with the
     // order of its first round (decision 43), before its element is parked.
-    // Disabled by I-21 (one fire count for each transaction): the setup sent 2 * cap() + 1 records.
-    // let first = 2 * cap() + 4;
     let first = 2 * cap() + 3;
     let receiving = receive_forever("y", exactly(-1));
     let outcome = consume(&env, receiving.clone()).await;
@@ -1098,8 +1023,6 @@ async fn space_stack_divergent_pairs_reissue() {
 #[tokio::test]
 async fn space_stack_settle_lift_identities_unique() {
     let Fixture { space, env } = fixture().await;
-    // Disabled by I-21 (one fire count for each transaction): the setup sent cap() + 1 records.
-    // let outcome = exposed_pairs(&space, &env, cap() + 1).await;
     let outcome = exposed_pairs(&space, &env, cap()).await;
     let push_log = space.take_event_log().await;
     let rest = step(&env, outcome.reissue.expect("a settle job").op).await;
@@ -1110,12 +1033,6 @@ async fn space_stack_settle_lift_identities_unique() {
     // cap + 2. Each lift takes the fire count of the transaction as its step: the plan fired b,
     // so the steps run from 1 to cap - 1. The settle job lifts in the next round, a transaction
     // of its own, from the step 0 on.
-    // Disabled by I-21 (one fire count for each transaction): the settle after the plan lifted from FIRST_STEP_AFTER on, and the settle job from
-    // FIRST_STEP_BEFORE on.
-    // let mut expected: Vec<Consume> = (0..cap())
-    //     .map(|index| lift_consume(cap() + 3, FIRST_STEP_AFTER + index, &random_state, None))
-    //     .collect();
-    // expected.push(lift_consume(cap() + 4, FIRST_STEP_BEFORE, &random_state, None));
     let mut expected: Vec<Consume> = (1..cap())
         .map(|step| lift_consume(cap() + 2, step, &random_state, None))
         .collect();
@@ -1126,8 +1043,6 @@ async fn space_stack_settle_lift_identities_unique() {
         .collect();
     assert_eq!(lifts, expected);
     let identities: BTreeSet<Vec<u8>> = lifts.iter().map(|lift| lift.hash.bytes()).collect();
-    // Disabled by I-21 (one fire count for each transaction): the setup sent cap() + 1 records.
-    // assert_eq!(identities.len(), FIRE_ROUND_CAP + 1, "every lift has its own identity");
     assert_eq!(
         identities.len(),
         FIRE_ROUND_CAP,
@@ -1146,14 +1061,10 @@ async fn space_stack_two_settles_of_one_round_lift_with_distinct_steps() {
     produce(&env, send(5)).await;
     produce(&env, send(7)).await;
     consume(&env, receive("a", exactly(5))).await;
-    // Disabled by I-21 (one fire count for each transaction): the plan of the capped send and its settle made 1 + FIRE_ROUND_CAP fires, so the
-    // setup needed cap() + 1 pairs to leave one pending.
-    // for index in 0..=cap() {
     for index in 0..cap() {
         consume(&env, receive(&format!("w{index}"), exactly(100 + index))).await;
     }
     consume(&env, receive("b", exactly(999))).await;
-    // for index in 0..=cap() {
     for index in 0..cap() {
         assert_eq!(
             produce(&env, send(100 + index)).await,
@@ -1161,7 +1072,6 @@ async fn space_stack_two_settles_of_one_round_lift_with_distinct_steps() {
         );
     }
     let capped = produce(&env, send(999)).await;
-    // assert_eq!(capped.fires.len(), FIRE_ROUND_CAP + 1);
     assert_eq!(capped.fires.len(), FIRE_ROUND_CAP);
     assert_eq!(
         capped.reissue.as_ref().map(|reissue| reissue.cause),
@@ -1180,8 +1090,6 @@ async fn space_stack_two_settles_of_one_round_lift_with_distinct_steps() {
     // 2 * cap + 5 operations. Its consumes on the data channel are the lift of the settle before
     // the plan (step 0), the fire of the receive, and the lift of the settle after the plan
     // (step 2, after the two fires of the transaction).
-    // Disabled by I-21 (one fire count for each transaction): the setup ran 2 * cap + 7 operations.
-    // let counter = 2 * cap() + 7;
     let counter = 2 * cap() + 5;
     let random_state = &receiving.body.random_state;
     let fired_receive = Consume::create(
@@ -1191,12 +1099,6 @@ async fn space_stack_two_settles_of_one_round_lift_with_distinct_steps() {
         false,
     );
     let consumes = data_consumes(&space.take_event_log().await);
-    // Disabled by I-21 (one fire count for each transaction): the two settles lifted from FIRST_STEP_BEFORE and FIRST_STEP_AFTER on.
-    // assert_eq!(consumes, vec![
-    //     lift_consume(counter, FIRST_STEP_BEFORE, random_state, None),
-    //     fired_receive,
-    //     lift_consume(counter, FIRST_STEP_AFTER, random_state, None),
-    // ]);
     assert_eq!(consumes, vec![
         lift_consume(counter, 0, random_state, None),
         fired_receive,
@@ -1266,170 +1168,6 @@ async fn space_stack_order_survives_a_restart() {
 }
 
 // ─── Replay and merge ────────────────────────────────────────────────────────────────────────
-
-// Retired by decision 90 (C6, step D): `space_stack_replay_reproduces_play` and its script helpers
-// ran through the rigged replay modes, which retire (decision 125). Native replay: the family
-// matrix `space_native_replay_equal_{hashmap,pathmap,array,vector}`. Its negative controls:
-// `space_native_forged_predecessor_fails_closed`,
-// `native_space_replay_rejects_a_tampered_candidate`,
-// `native_space_replay_rejects_an_outcome_that_does_not_fit`. The text before:
-// ```
-// /// Runs `op` of a script with the stack agent.
-// async fn script_op(env: &SpaceEnv, op: SpaceOp) -> Result<SpaceOutcome, SpaceError> {
-//     run(&stack(), env, op).await
-// }
-//
-// /// A script over five collections: the counterexample, a peek, a record in flight after a
-// /// peek waiter, a persistent drain, and a stored divergent pair for three rounds.
-// async fn run_script(env: &SpaceEnv) -> Result<Vec<SpaceOutcome>, SpaceError> {
-//     let mut outcomes = Vec::new();
-//     let cascade = string("cascade");
-//     outcomes.push(
-//         script_op(
-//             env,
-//             SpaceOp::Consume(receive_on(SPACE, &cascade, "w2", any())),
-//         )
-//         .await?,
-//     );
-//     outcomes.push(
-//         script_op(
-//             env,
-//             SpaceOp::Consume(receive_on(SPACE, &cascade, "w", exactly(2))),
-//         )
-//         .await?,
-//     );
-//     outcomes.push(script_op(env, SpaceOp::Produce(send_on(SPACE, &cascade, 1, false))).await?);
-//     outcomes.push(script_op(env, SpaceOp::Produce(send_on(SPACE, &cascade, 2, false))).await?);
-//     let peeking = string("peeking");
-//     outcomes.push(script_op(env, SpaceOp::Produce(send_on(SPACE, &peeking, 5, false))).await?);
-//     outcomes.push(
-//         script_op(
-//             env,
-//             SpaceOp::Consume(ConsumeOp {
-//                 peek: true,
-//                 ..receive_on(SPACE, &peeking, "p", any())
-//             }),
-//         )
-//         .await?,
-//     );
-//     let flight = string("flight");
-//     outcomes.push(
-//         script_op(
-//             env,
-//             SpaceOp::Consume(ConsumeOp {
-//                 peek: true,
-//                 ..receive_on(SPACE, &flight, "p", any())
-//             }),
-//         )
-//         .await?,
-//     );
-//     outcomes.push(
-//         script_op(
-//             env,
-//             SpaceOp::Consume(receive_on(SPACE, &flight, "b", exactly(9))),
-//         )
-//         .await?,
-//     );
-//     outcomes.push(script_op(env, SpaceOp::Produce(send_on(SPACE, &flight, 1, false))).await?);
-//     outcomes.push(script_op(env, SpaceOp::Produce(send_on(SPACE, &flight, 9, false))).await?);
-//     let drain = string("drain");
-//     for value in 1..=3 {
-//         outcomes
-//             .push(script_op(env, SpaceOp::Produce(send_on(SPACE, &drain, value, false))).await?);
-//     }
-//     outcomes.push(
-//         script_op(
-//             env,
-//             SpaceOp::Consume(ConsumeOp {
-//                 persistent: true,
-//                 ..receive_on(SPACE, &drain, "r", any())
-//             }),
-//         )
-//         .await?,
-//     );
-//     let divergent = string("divergent");
-//     outcomes.push(
-//         script_op(
-//             env,
-//             SpaceOp::Consume(ConsumeOp {
-//                 persistent: true,
-//                 ..receive_on(SPACE, &divergent, "w", any())
-//             }),
-//         )
-//         .await?,
-//     );
-//     outcomes.push(
-//         script_op(
-//             env,
-//             SpaceOp::Consume(receive_on(SPACE, &divergent, "b", exactly(999))),
-//         )
-//         .await?,
-//     );
-//     outcomes.push(script_op(env, SpaceOp::Produce(send_on(SPACE, &divergent, 1, true))).await?);
-//     let mut next = Some(SpaceOp::Produce(send_on(SPACE, &divergent, 999, false)));
-//     for _ in 0..3 {
-//         let Some(op) = next.take() else {
-//             break;
-//         };
-//         let outcome = script_op(env, op).await?;
-//         next = outcome.reissue.as_ref().map(|reissue| reissue.op.clone());
-//         outcomes.push(outcome);
-//     }
-//     Ok(outcomes)
-// }
-//
-// #[tokio::test]
-// async fn space_stack_replay_reproduces_play() {
-//     let (play, replay) = play_and_replay().await;
-//     let play_env = env_over(play.clone(), &budget());
-//     create(&stack(), &play_env, stack_creation()).await;
-//     let start = play
-//         .create_checkpoint()
-//         .await
-//         .expect("a checkpoint after the creation")
-//         .root;
-//     let played = run_script(&play_env).await.expect("the script plays");
-//     assert_eq!(
-//         played
-//             .iter()
-//             .map(|outcome| outcome.fires.len())
-//             .sum::<usize>(),
-//         12,
-//         "the script fires the cascade, the peeks, the drain and the divergent rounds"
-//     );
-//     assert!(played
-//         .last()
-//         .is_some_and(|outcome| outcome.reissue.is_some()));
-//     let Checkpoint { root, log } = play.create_checkpoint().await.expect("a checkpoint");
-//
-//     replay
-//         .rig_and_reset(start.clone(), log)
-//         .await
-//         .expect("the replay rigs the play log");
-//     let replay_env = env_over(replay.clone(), &budget());
-//     let replayed = run_script(&replay_env).await.expect("the script replays");
-//     assert_eq!(replayed, played);
-//     replay
-//         .check_replay_data()
-//         .await
-//         .expect("every recorded COMM is paired, the lifts and the repeated ones included");
-//     assert_eq!(
-//         replay.create_checkpoint().await.expect("a checkpoint").root,
-//         root
-//     );
-//
-//     replay
-//         .rig_and_reset(start, Vec::new())
-//         .await
-//         .expect("the replay rigs an empty log");
-//     match run_script(&replay_env).await {
-//         Err(error @ SpaceError::ReplayDivergence(_)) => {
-//             assert_eq!(error.code(), "ReplayDivergence")
-//         }
-//         other => panic!("negative control: a log without the COMMs diverges: {other:?}"),
-//     }
-// }
-// ```
 
 /// The merge index of a branch log over the pre-state `root`, with the pre-state closures of
 /// Casper (`block_index.rs`, `create_event_log_index`).
@@ -1547,19 +1285,6 @@ async fn space_stack_branches_race_on_the_counter() {
 // Changed by decision 90 (decision 69): this section held the legacy charges of Option P
 // (decision 45), which DR-134 deleted with the legacy meter.
 
-// Changed by decision 90 (decision 69): a fresh host records its observer calls, because DR-134
-// deleted the legacy meter and `ChargingRSpace` (`recorded_host`).
-//
-// /// A fresh legacy budget and a charging host over it.
-// async fn legacy_host() -> (
-//     RuntimeBudget,
-//     impl ISpace<Par, BindPattern, ListParWithRandom, TaggedContinuation>,
-// ) {
-//     let budget = RuntimeBudget::new(Cost::create(i64::MAX / 4, "rrs stack legacy host"));
-//     let host = charging_host(&budget).await;
-//     (budget, host)
-// }
-
 /// Added by decision 90 (decision 69): a fresh host with the Rholang matcher, and the recorder of
 /// its observer calls.
 async fn recorded_host() -> (Arc<Recorder>, ParRSpace) {
@@ -1605,191 +1330,6 @@ fn offer_fire(
         search: None,
     }
 }
-
-// Disabled by decision 90 (decision 69): Option P (the legacy charges of decision 45) is removed with the legacy meter (DR-134).
-// Its host differential continues in `space_stack_settle_observer_calls_equal_host`.
-//
-// /// `legacy_rebracket_eq_host` for the settle (decision 45, Option P): in a legacy deploy the
-// /// settle of a stack charges its staged operations what `ChargingRSpace` charges for the
-// /// equivalent host calls, in staging order. The send of 2 stages five operations: the take and
-// /// the put of the counter, its fire of the top waiter w, the lift of h, and the re-offer of h
-// /// to w2. The legacy log of the agent is the chain of the charges of these operations. The host
-// /// runs the three shapes that a host can run alone (the take, the put and the lift), and its
-// /// entries equal the charges of the same shapes. The host cannot run the two produce-side fires
-// /// alone, because the host matches the whole record and the agent matches its payload. The
-// /// property `prop_legacy_charges_equal_charging_rspace` covers the charges of that shape.
-// #[tokio::test]
-// async fn space_stack_settle_legacy_charges_equal_host() {
-//     let space = play().await;
-//     let budget = RuntimeBudget::new(Cost::create(i64::MAX / 4, "rrs stack legacy agent"));
-//     let _legacy = budget.enter_legacy_scope();
-//     let env = env_over(space.clone(), &budget);
-//     create(&stack(), &env, stack_creation()).await;
-//     consume(&env, receive("w2", any())).await;
-//     consume(&env, receive("w", exactly(2))).await;
-//     let h = ProduceOp {
-//         authority: region(2),
-//         data: ListParWithRandom {
-//             cost_authority: Some(region(2)),
-//             ..send(1).data
-//         },
-//         ..send(1)
-//     };
-//     produce(&env, h.clone()).await;
-//     let d = send(2);
-//     let before = budget.get_log().len();
-//     assert_eq!(fired(&produce(&env, d.clone()).await), vec![
-//         literal("w"),
-//         delivery("w2", 1)
-//     ]);
-//     let agent_log = budget.get_log()[before..].to_vec();
-//
-//     let random_d = Blake2b512Random::from_bytes(&d.data.random_state);
-//     let random_h = Blake2b512Random::from_bytes(&h.data.random_state);
-//     let stored_counter = record::counter_record(
-//         3,
-//         &RandomPurpose::Counter.derive(&random_h).split_byte(1),
-//         Some(region(2)),
-//     );
-//     let take_continuation = counter_continuation(
-//         3,
-//         &RandomPurpose::Counter.derive(&random_d).split_byte(0),
-//         None,
-//     );
-//     let next_counter = record::counter_record(
-//         4,
-//         &RandomPurpose::Counter.derive(&random_d).split_byte(1),
-//         None,
-//     );
-//     let record_d = record::wrap_datum(3, &d.data);
-//     let record_h = record::wrap_datum(2, &h.data);
-//     // Disabled by I-21 (one fire count for each transaction): the settle after the plan had the first step FIRST_STEP_AFTER. The step is now the
-//     // fire count of the transaction: the plan fired w once.
-//     // let k_lift = lift_continuation(3, FIRST_STEP_AFTER, &lift_random(&d.data.random_state), None);
-//     let k_lift = lift_continuation(3, 1, &lift_random(&d.data.random_state), None);
-//
-//     // The five staged operations of the send of 2, as the agent stages them.
-//     let counter_source = Produce::create(&counter_ch(), &stored_counter, false);
-//     let take = ParSpaceConsume {
-//         channels: vec![counter_ch()],
-//         patterns: vec![counter_pattern()],
-//         continuation: take_continuation.clone(),
-//         persist: false,
-//         peeks: BTreeSet::new(),
-//         outcome: ConsumeOutcome::Fire {
-//             data: vec![ConsumeCandidate {
-//                 channel: counter_ch(),
-//                 datum: Datum {
-//                     a: ListParWithRandom::default(),
-//                     persist: false,
-//                     source: counter_source,
-//                 },
-//                 removed_datum: stored_counter.clone(),
-//                 datum_index: 0,
-//             }],
-//         },
-//         before_observe: None,
-//     };
-//     let put = ParSpaceProduce {
-//         channel: counter_ch(),
-//         data: next_counter.clone(),
-//         persist: false,
-//         outcome: ProduceOutcome::Store,
-//         before_observe: None,
-//     };
-//     let plan_fire = offer_fire(
-//         record_d,
-//         parked_waiter(1, "w", exactly(2)),
-//         ListParWithRandom::default(),
-//     );
-//     let lift = ParSpaceConsume {
-//         channels: vec![data()],
-//         patterns: vec![lift_pattern()],
-//         continuation: k_lift.clone(),
-//         persist: false,
-//         peeks: BTreeSet::new(),
-//         outcome: ConsumeOutcome::Fire {
-//             data: vec![ConsumeCandidate {
-//                 channel: data(),
-//                 datum: Datum {
-//                     a: ListParWithRandom::default(),
-//                     persist: false,
-//                     source: Produce::create(&data(), &record_h, false),
-//                 },
-//                 removed_datum: record_h.clone(),
-//                 datum_index: 0,
-//             }],
-//         },
-//         before_observe: None,
-//     };
-//     let reoffer = offer_fire(
-//         record_h.clone(),
-//         parked_waiter(0, "w2", any()),
-//         ListParWithRandom {
-//             pars: vec![int(1)],
-//             ..ListParWithRandom::default()
-//         },
-//     );
-//     let charges = [
-//         consume_charges(&take).expect("the charges of the take"),
-//         produce_charges(&put).expect("the charges of the put"),
-//         produce_charges(&plan_fire).expect("the charges of the plan fire"),
-//         consume_charges(&lift).expect("the charges of the lift"),
-//         produce_charges(&reoffer).expect("the charges of the re-offer"),
-//     ];
-//     let expected: Vec<Cost> = charges.iter().cloned().flat_map(split).collect();
-//     assert_eq!(
-//         agent_log, expected,
-//         "the chain of the staged operations, in staging order"
-//     );
-//
-//     // The host charges the three shapes that it can run alone as the formulas do.
-//     {
-//         let (host_budget, host) = legacy_host().await;
-//         let _scope = host_budget.enter_legacy_scope();
-//         host.produce(counter_ch(), stored_counter, false)
-//             .await
-//             .expect("the counter record");
-//         let run = host_consume(
-//             &host,
-//             &host_budget,
-//             vec![counter_ch()],
-//             vec![counter_pattern()],
-//             take_continuation,
-//             false,
-//             false,
-//         )
-//         .await;
-//         assert!(run.fired.is_some(), "the take fires");
-//         assert_eq!(run.entries, split(charges[0].clone()), "the take");
-//     }
-//     {
-//         let (host_budget, host) = legacy_host().await;
-//         let _scope = host_budget.enter_legacy_scope();
-//         let run = host_produce(&host, &host_budget, counter_ch(), next_counter, false).await;
-//         assert!(run.fired.is_none(), "the put stores");
-//         assert_eq!(run.entries, split(charges[1].clone()), "the put");
-//     }
-//     {
-//         let (host_budget, host) = legacy_host().await;
-//         let _scope = host_budget.enter_legacy_scope();
-//         host.produce(data(), record_h, false)
-//             .await
-//             .expect("the store of h");
-//         let run = host_consume(
-//             &host,
-//             &host_budget,
-//             vec![data()],
-//             vec![lift_pattern()],
-//             k_lift,
-//             false,
-//             false,
-//         )
-//         .await;
-//         assert!(run.fired.is_some(), "the lift fires");
-//         assert_eq!(run.entries, split(charges[3].clone()), "the lift");
-//     }
-// }
 
 /// Added by decision 90 (decision 69): the host differential of the retired
 /// `space_stack_settle_legacy_charges_equal_host` compares the observer calls. The send of 2
@@ -1840,8 +1380,6 @@ async fn space_stack_settle_observer_calls_equal_host() {
     let stored_counter = record::counter_record(
         3,
         &RandomPurpose::Counter.derive(&random_h).split_byte(1),
-        // Changed by decision 124 (plan v2 C7.2, decision 99): the machinery seal. The text before:
-        // Some(region(2)),
         Some(
             system_residue_authority_with_caller(&region(2), &env.budget.deploy_id(), None)
                 .expect("the machinery seal builds"),
@@ -2405,8 +1943,6 @@ fn prop_stack_settle_bounded_any_schedule() {
             |expected, outcome, measure| {
                 prop_assert!(expected.settle_fires <= measure);
                 prop_assert!(outcome.fires.len() <= measure + 1);
-                // Disabled by I-21 (one fire count for each transaction): each settle and the plan had a cap of their own.
-                // prop_assert!(outcome.fires.len() <= 3 * FIRE_ROUND_CAP);
                 prop_assert!(outcome.fires.len() <= FIRE_ROUND_CAP);
                 Ok(())
             },

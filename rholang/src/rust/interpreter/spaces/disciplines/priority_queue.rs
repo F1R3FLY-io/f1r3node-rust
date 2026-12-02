@@ -86,9 +86,6 @@ use models::rhoapi::expr::ExprInstance;
 use models::rhoapi::{BindPattern, ListParWithRandom, Par};
 // Added by decision 124 (plan v4 C7.11, ruling RADD 1.4): the tail read of a head row.
 use rspace_plus_plus::rspace::space_store_handle::TailRead;
-// Changed by decision 124 (plan v4 C7.8, rule CR-20, ruling OP-F13): the book reader of a lane
-// receive names the consume of the receive. The text before:
-// use rspace_plus_plus::rspace::trace::event::Produce;
 use rspace_plus_plus::rspace::trace::event::{Consume, Produce};
 use serde::Serialize;
 
@@ -103,11 +100,6 @@ pub use crate::rust::interpreter::spaces::disciplines::lanes::{Lane, Level};
 use crate::rust::interpreter::spaces::disciplines::queue::QueueDiscipline;
 use crate::rust::interpreter::spaces::errors::SpaceError;
 use crate::rust::interpreter::spaces::factory::defaults::PRIORITIES_PARAM;
-// Changed by decision 102 (plan v4 C7.22): the offer names the datum that a fire offers.
-// use crate::rust::interpreter::spaces::generic::{
-//     open_plan, peek_set, Cx, Discipline, Held, JoinWindow, OfferFire, OpView, Ordered, ParDatum,
-//     ParWaiter, ReceiveFire, Side, StoredMatch,
-// };
 // Changed by decision 124 (plan v4 C7.11, ruling RADD 1.4): the view of the priority queue
 // reads the store through `StoreView`.
 use crate::rust::interpreter::spaces::generic::{
@@ -128,91 +120,6 @@ pub const PRIORITY_PARAM: &str = record::PRIORITY_KEY;
 
 /// The named send params and the named query params of a priority queue.
 const PRIORITY_PARAMS: &[&str] = &[PRIORITY_PARAM];
-
-// Changed by decision 128 (kind routing): the lanes window owns this item (`disciplines::lanes`),
-// and the re-export above keeps its name here. The text before:
-// ```
-// /// The level of a record of a priority queue. The derived order puts the priority levels in
-// /// ascending order and the unprioritized level after them (F6).
-// #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-// pub enum Level {
-//     /// The level `p ≥ 0` of a send with `priority = p`.
-//     Priority(i64),
-//     /// The level of a send without a priority.
-//     Unprioritized,
-// }
-//
-// impl Level {
-//     /// The level of the priority slot `slot` of a datum record: `Some(p)` is the level `p`, and
-//     /// `None` is the unprioritized level.
-//     pub const fn of_slot(slot: Option<i64>) -> Self {
-//         match slot {
-//             Some(level) => Level::Priority(level),
-//             None => Level::Unprioritized,
-//         }
-//     }
-//
-//     /// The priority slot of the level.
-//     pub const fn slot(self) -> Option<i64> {
-//         match self {
-//             Level::Priority(level) => Some(level),
-//             Level::Unprioritized => None,
-//         }
-//     }
-//
-//     /// The waiter lanes whose heads a datum of this level meets in a produce plan: the waiter
-//     /// queue of the level for a priority level, and the unrestricted queue (decision 38). The
-//     /// unprioritized level has no waiter queue of its own.
-//     pub const fn candidate_lanes(self) -> [Option<Lane>; 2] {
-//         match self {
-//             Level::Priority(level) => [Some(Lane::Level(level)), Some(Lane::Any)],
-//             Level::Unprioritized => [None, Some(Lane::Any)],
-//         }
-//     }
-// }
-// ```
-
-// Changed by decision 128 (kind routing): the lanes window owns this item (`disciplines::lanes`),
-// and the re-export above keeps its name here. The text before:
-// ```
-// /// The lane of a waiting continuation of a priority queue (decision 38).
-// #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-// pub enum Lane {
-//     /// The waiter queue of the level `p`: a receive with `priority = p`.
-//     Level(i64),
-//     /// The unrestricted waiter queue: a receive without a priority.
-//     Any,
-// }
-//
-// impl Lane {
-//     /// The lane of the policy slot `slot` of a parked continuation: `Some(p)` is the waiter queue
-//     /// of the level `p`, and `None` is the unrestricted queue.
-//     pub const fn of_slot(slot: Option<i64>) -> Self {
-//         match slot {
-//             Some(level) => Lane::Level(level),
-//             None => Lane::Any,
-//         }
-//     }
-//
-//     /// The policy slot of the lane.
-//     pub const fn slot(self) -> Option<i64> {
-//         match self {
-//             Lane::Level(level) => Some(level),
-//             Lane::Any => None,
-//         }
-//     }
-//
-//     /// True when a waiter of this lane sees the records of `level`. A level lane sees its own
-//     /// level only, and the unrestricted lane sees every level (decision 38).
-//     pub const fn sees(self, level: Level) -> bool {
-//         match (self, level) {
-//             (Lane::Any, _) => true,
-//             (Lane::Level(own), Level::Priority(other)) => own == other,
-//             (Lane::Level(_), Level::Unprioritized) => false,
-//         }
-//     }
-// }
-// ```
 
 /// The head of one lane of a side in the staged view: its index in the view of its channel, its
 /// order, and the number of entries of its lane.
@@ -431,34 +338,19 @@ impl PriorityQueueDiscipline {
     }
 
     /// The heads of the levels of the records of the collection in the staged view.
-    // Changed by decision 124 (plan v4 C7.11, ruling RADD 1.4): the reads of this fn go through
-    // the view `view` in place of `cx`. The comment above a changed line keeps its text before.
-    // fn record_heads(&self, cx: &mut Cx<'_, '_>)
-    // -> Result<BTreeMap<Level, LaneHead>, SpaceError> {
     fn record_heads<V: StoreView>(
         &self,
         view: &mut V,
     ) -> Result<BTreeMap<Level, LaneHead>, SpaceError> {
-        // let records = cx.data()?;
         let records = view.data()?;
         self.lane_heads(Side::Data, records, record_slots)
     }
 
     /// The heads of the lanes of the waiting continuations of the collection in the staged view.
-    // Changed by decision 124 (plan v4 C7.11, ruling RADD 1.4): the reads of this fn go through
-    // the view `view` in place of `cx`. The comment above a changed line keeps its text before.
-    // fn waiter_heads(&self, cx: &mut Cx<'_, '_>) -> Result<BTreeMap<Lane, LaneHead>, SpaceError> {
     fn waiter_heads<V: StoreView>(
         &self,
         view: &mut V,
     ) -> Result<BTreeMap<Lane, LaneHead>, SpaceError> {
-        // Changed by decision 124 (plan v2 C7.10, decision 100): the lane heads skip each inert
-        // machinery waiter, and each head keeps its index in the staged view. The text before:
-        // ```
-        // let waiters = cx.waiters()?;
-        // self.lane_heads(Side::Waiters, waiters, waiter_slots)
-        // ```
-        // let waiters = cx.waiters()?;
         let waiters = view.waiters()?;
         let mut live = Vec::<&ParWaiter>::with_capacity(waiters.len());
         let mut positions = Vec::<usize>::with_capacity(waiters.len());
@@ -509,16 +401,11 @@ impl PriorityQueueDiscipline {
     /// of its record in flight (`flight`). That record counts as the head of its level when its
     /// order is the least of the level: it was the head when the settle lifted it, and the settle
     /// stores no record while one is in flight.
-    // Changed by decision 124 (plan v4 C7.11, ruling RADD 1.4): the reads of this fn go through
-    // the view `view` in place of `cx`. The comment above a changed line keeps its text before.
-    // fn record_head_list(
     fn record_head_list<V: StoreView>(
         &self,
-        // cx: &mut Cx<'_, '_>,
         view: &mut V,
         flight: Option<(Level, i64)>,
     ) -> Result<Vec<RecordHead>, SpaceError> {
-        // let stored = self.record_heads(cx)?;
         let stored = self.record_heads(view)?;
         let length = stored.len().checked_add(1).ok_or(SpaceError::Inconsistent(
             "a collection holds too many levels",
@@ -578,12 +465,8 @@ impl PriorityQueueDiscipline {
     /// payload matches `pattern`: its position in `heads` and the values of the match. The
     /// payload of each head is decoded at most once (`payloads`). The guard is not part of this
     /// test (decision 38: the caller checks the guard once on the result).
-    // Changed by decision 124 (plan v4 C7.11, ruling RADD 1.4): the reads of this fn go through
-    // the view `view` in place of `cx`. The comment above a changed line keeps its text before.
-    // fn first_match(
     fn first_match<V: StoreView>(
         &self,
-        // cx: &mut Cx<'_, '_>,
         view: &mut V,
         lane: Lane,
         pattern: &BindPattern,
@@ -600,10 +483,8 @@ impl PriorityQueueDiscipline {
                 .ok_or(SpaceError::Inconsistent("a level head has no payload slot"))?;
             let payload = match slot {
                 Some(payload) => payload,
-                // None => slot.insert(head_payload(cx, head.at, in_flight)?),
                 None => slot.insert(head_payload(view, head.at, in_flight)?),
             };
-            // if let Some(matched) = cx.bind(pattern, payload) {
             if let Some(matched) = view.bind(pattern, payload) {
                 return Ok(Some((position, matched)));
             }
@@ -707,18 +588,13 @@ fn lookup_head<'h, K: Ord>(heads: &'h BTreeMap<K, LaneHead>, lane: &K) -> Option
 
 /// The payload of the head record at `at`, decoded from the staged view or from the record in
 /// flight.
-// Changed by decision 124 (plan v4 C7.11, ruling RADD 1.4): the reads of this fn go through
-// the view `view` in place of `cx`. The comment above a changed line keeps its text before.
-// fn head_payload(
 fn head_payload<V: StoreView>(
-    // cx: &mut Cx<'_, '_>,
     view: &mut V,
     at: HeadAt,
     in_flight: &InFlight,
 ) -> Result<ListParWithRandom, SpaceError> {
     match at {
         HeadAt::Stored(index) => {
-            // let records = cx.data()?;
             let records = view.data()?;
             let stored = records.get(index).ok_or(SpaceError::Inconsistent(
                 "a level head is not a record of the collection",
@@ -800,11 +676,7 @@ fn stored_match<'a>(
 }
 
 /// A copy of the record at the index `index` of the staged view.
-// Changed by decision 124 (plan v4 C7.11, ruling RADD 1.4): the reads of this fn go through
-// the view `view` in place of `cx`. The comment above a changed line keeps its text before.
-// fn stored_record(cx: &mut Cx<'_, '_>, index: usize) -> Result<ParDatum, SpaceError> {
 fn stored_record<V: StoreView>(view: &mut V, index: usize) -> Result<ParDatum, SpaceError> {
-    // let records = cx.data()?;
     let records = view.data()?;
     let stored = records.get(index).ok_or(SpaceError::Inconsistent(
         "a level head is not a record of the collection",
@@ -914,13 +786,6 @@ fn offer_pq(
     let lanes = level.candidate_lanes();
     let mut refused = [false; 2];
     loop {
-        // Changed by decision 124 (plan v4 C7.8, rule CR-20, ruling OP-F13): the pick reads the
-        // book with the produce of the datum. The text before:
-        // ```
-        // let Some((waiter, matched)) =
-        //     discipline.offer_target(cx, &lanes, &mut refused, &op.data)?
-        // else {
-        // ```
         let Some((waiter, matched)) =
             discipline.offer_target(cx, &lanes, &mut refused, &op.data, &source)?
         else {
@@ -929,10 +794,6 @@ fn offer_pq(
         };
         let spent = !op.persistent && waiter.peeks.is_empty();
         let stays = waiter.persist;
-        // Changed by decision 124 (plan v4 C7.9 and C7.11, rulings D-1 and RADD 1.4): the fire
-        // carries the head search of the priority queue, which the lines after the literal set
-        // with the fire count before this fire. The text before:
-        // let fire = OfferFire {
         let mut fire = OfferFire {
             persistent: op.persistent,
             waiter,
@@ -1079,18 +940,12 @@ fn receive_pq(
         match cx.rounds().after_fire(spent, stays) {
             FireStep::Continue => {
                 let fired = continuation.clone();
-                // Changed by decision 124 (plan v4 C7.9, ruling D-1): the fire takes its search.
-                // The text before:
-                // cx.fire_receive(&op, fire, fired, peeks.clone())?;
                 cx.fire_receive(&op, fire, fired, peeks.clone(), search)?;
                 if let Some(reissue) = restore_peeked(discipline, cx, restored)? {
                     return Ok(Some(reissue));
                 }
             }
             FireStep::Done => {
-                // Changed by decision 124 (plan v4 C7.9, ruling D-1): the fire takes its search.
-                // The text before:
-                // cx.fire_receive(&op, fire, continuation, peeks)?;
                 cx.fire_receive(&op, fire, continuation, peeks, search)?;
                 if let Some(reissue) = restore_peeked(discipline, cx, restored)? {
                     return Ok(Some(reissue));
@@ -1098,9 +953,6 @@ fn receive_pq(
                 return discipline.settle_after(cx, OpView::Consume(&op));
             }
             FireStep::Reissue(cause) => {
-                // Changed by decision 124 (plan v4 C7.9, ruling D-1): the fire takes its search.
-                // The text before:
-                // cx.fire_receive(&op, fire, continuation, peeks)?;
                 cx.fire_receive(&op, fire, continuation, peeks, search)?;
                 if let Some(reissue) = restore_peeked(discipline, cx, restored)? {
                     return Ok(Some(reissue));
@@ -1163,20 +1015,14 @@ impl SettleView for PriorityQueueView<'_> {
     /// of a waiter lane is fireable when the first level head that it sees and whose payload
     /// matches its pattern passes its guard (decision 38). A record in flight counts as the head
     /// of its level. An empty side plans nothing and reads nothing.
-    // Changed by decision 124 (plan v4 C7.11, ruling RADD 1.4): the reads of this fn go through
-    // the view `view` in place of `cx`. The comment above a changed line keeps its text before.
-    // fn next_fire(
     fn next_fire<V: StoreView>(
         &self,
-        // cx: &mut Cx<'_, '_>,
         view: &mut V,
         in_flight: &InFlight,
     ) -> Result<Option<FirePlan>, SpaceError> {
-        // if cx.side_len(Side::Waiters)? == 0 {
         if view.waiters()?.is_empty() {
             return Ok(None);
         }
-        // if !in_flight.is_some() && cx.side_len(Side::Data)? == 0 {
         if !in_flight.is_some() && view.data()?.is_empty() {
             return Ok(None);
         }
@@ -1187,16 +1033,13 @@ impl SettleView for PriorityQueueView<'_> {
             }
             None => None,
         };
-        // let heads = self.discipline.record_head_list(cx, flight)?;
         let heads = self.discipline.record_head_list(view, flight)?;
-        // let waiter_heads = self.discipline.waiter_heads(cx)?;
         let waiter_heads = self.discipline.waiter_heads(view)?;
         let mut payloads = Vec::<Option<ListParWithRandom>>::with_capacity(heads.len());
         payloads.resize(heads.len(), None);
         let mut chosen: Option<Chosen> = None;
         for (lane, head) in &waiter_heads {
             let waiter = {
-                // let waiters = cx.waiters()?;
                 let waiters = view.waiters()?;
                 let stored = waiters.get(head.index).ok_or(SpaceError::Inconsistent(
                     "a lane head is not an entry of its side",
@@ -1209,7 +1052,6 @@ impl SettleView for PriorityQueueView<'_> {
                 ));
             };
             let found = self.discipline.first_match(
-                // cx,
                 view,
                 *lane,
                 pattern,
@@ -1227,7 +1069,6 @@ impl SettleView for PriorityQueueView<'_> {
                 true => continue,
             }
             let stored = stored_match(&heads, &payloads, position, &matched)?;
-            // if !cx.admits(&waiter.continuation, &matched, stored.as_slice())? {
             if !view.admits_all(
                 &waiter.continuation,
                 std::slice::from_ref(&matched),
@@ -1260,7 +1101,6 @@ impl SettleView for PriorityQueueView<'_> {
         let record = match heads.get(position).map(|head| head.at) {
             Some(HeadAt::InFlight) => BoundRecord::InFlight,
             Some(HeadAt::Stored(index)) => BoundRecord::Stored {
-                // datum: stored_record(cx, index)?,
                 datum: stored_record(view, index)?,
                 view_index: i32::try_from(index)
                     .map_err(|_| SpaceError::Inconsistent("a record index exceeds i32"))?,
@@ -1268,7 +1108,6 @@ impl SettleView for PriorityQueueView<'_> {
             None => return Err(SpaceError::Inconsistent("a settle fire has no level head")),
         };
         let mut group = Vec::<Par>::with_capacity(1);
-        // group.push(cx.data_channel().clone());
         group.push(view.data_channel()?.clone());
         let mut bound = Vec::<Bound>::with_capacity(1);
         bound.push(Bound { record, matched });

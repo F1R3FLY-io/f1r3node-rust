@@ -23,11 +23,6 @@
 //! for example `touch-8` (decision 111). On each racing runtime, the parent then certifies every
 //! record of the children from the empty root (decision 93). The parent certifies them in one
 //! process over an in-memory store, as a validator in another process does.
-// Changed by decision 93 (decision 111): racing evaluation gives two runs other records, so the
-// parent certifies the records of its children. The old text follows.
-// //! evidence bytes and the event log. The parent then plays both blocks warm, in one process over
-// //! an in-memory store, and checks every record of the children against its own: R1, R2, the root
-// //! of each deploy, each cost vector, the evidence bytes and the event logs.
 //!
 //! The parent keeps the standard output of each child, so no test-harness line of a child
 //! reaches the output of the parent. It shows the standard error of a child that fails.
@@ -228,10 +223,6 @@ fn scratch_root() -> PathBuf {
 
 /// A fresh run directory `p7-restart-{workers}-{pid}` for the racing runtime with `workers`
 /// worker threads (decision 111).
-// Changed by decision 111: each racing runtime has its own run directory. The old lines follow.
-// /// A fresh run directory.
-// fn run_directory() -> PathBuf {
-//     let directory = scratch_root().join(format!("p7-restart-{}", std::process::id()));
 fn run_directory(workers: usize) -> PathBuf {
     let directory = scratch_root().join(format!("p7-restart-{workers}-{}", std::process::id()));
     if directory.exists() {
@@ -302,57 +293,6 @@ async fn replay(directory: &Path) {
     let touched = read_records(directory, "touch");
     let first = touched.first().expect("block 2 has deploys");
     let mut chain = NativeChain::open(&directory.join("lmdb"), Some(&root(&first.pre_root))).await;
-    // Changed by decision 93 (decision 111): the loop body moved to `certify_record`, which the
-    // parent also runs. The old loop follows.
-    // for (family, record) in STORED_FAMILIES.iter().zip(&touched) {
-    //     let label = &record.label;
-    //     chain.reset(&root(&record.pre_root)).await;
-    //     let (recording, journal) = decode_evidence(&record.budget_bytes, &record.journal_bytes);
-    //     let environment = replay_environment_from(
-    //         chain.history(),
-    //         decode_log(&record.log),
-    //         AMPLE_LIMIT,
-    //         &recording,
-    //         journal,
-    //     )
-    //     .await
-    //     .unwrap_or_else(|error| panic!("{label}: the evidence checks: {error}"));
-    //     let certification = finish_injected(
-    //         environment,
-    //         &family.touching(),
-    //         Blake2b512Random::create_from_bytes(label.as_bytes()),
-    //         Injections::new(),
-    //     )
-    //     .await;
-    //     let evaluation = certification
-    //         .evaluation
-    //         .as_ref()
-    //         .unwrap_or_else(|error| panic!("{label}: native replay evaluates: {error:?}"));
-    //     assert!(
-    //         evaluation.errors.is_empty(),
-    //         "{label}: {:?}",
-    //         evaluation.errors
-    //     );
-    //     assert_eq!(
-    //         certification.complete,
-    //         Ok(()),
-    //         "{label}: replay consumes every journal row"
-    //     );
-    //     assert_eq!(
-    //         certification.usage,
-    //         Ok(record.used),
-    //         "{label}: replay uses the phlo of play"
-    //     );
-    //     assert_eq!(
-    //         evaluation.native_phlo_usage, record.phlo,
-    //         "{label}: native phlo usage"
-    //     );
-    //     assert_eq!(
-    //         certification.root,
-    //         Ok(root(&record.post_root)),
-    //         "{label}: replay reaches the post-state root of play"
-    //     );
-    // }
     for (family, record) in STORED_FAMILIES.iter().zip(&touched) {
         certify_record(&mut chain, &family.touching(), record).await;
     }
@@ -412,47 +352,6 @@ async fn certify_record(chain: &mut NativeChain, term: &str, record: &DeployReco
     );
 }
 
-// Retired by decision 93 (decision 111): racing evaluation gives two runs other records, so no
-// test compares the records of two runs. The parent certifies them (`certify_record`). The old
-// helper follows.
-//
-// /// Checks the record `warm` of the warm run against the record `child` of a child.
-// fn assert_same_record(warm: &DeployRecord, child: &DeployRecord) {
-//     let label = &child.label;
-//     assert_eq!(warm.label, child.label);
-//     assert_eq!(warm.pre_root, child.pre_root, "{label}: pre-state root");
-//     assert_eq!(warm.post_root, child.post_root, "{label}: post-state root");
-//     assert_eq!(warm.phlo, child.phlo, "{label}: phlo usage");
-//     assert_eq!(warm.used, child.used, "{label}: budget usage");
-//     assert_eq!(
-//         warm.budget_bytes, child.budget_bytes,
-//         "{label}: evidence of the budget recording"
-//     );
-//     assert_eq!(
-//         warm.journal_bytes, child.journal_bytes,
-//         "{label}: evidence of the operation journal"
-//     );
-//     assert_eq!(warm.log, child.log, "{label}: event log");
-// }
-
-// Changed by decision 111: the test runs on each racing runtime, and the role of a child names
-// its racing runtime. The old lines follow.
-// #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-// async fn space_restart_rehydrate_three_processes() {
-//     if let Ok(role) = std::env::var(ROLE) {
-//         let directory =
-//             PathBuf::from(std::env::var_os(DIRECTORY).expect("a child knows its run directory"));
-//         return match role.as_str() {
-//             "create" => create(&directory).await,
-//             "touch" => touch(&directory).await,
-//             "replay" => replay(&directory).await,
-//             other => panic!("unknown role {other}"),
-//         };
-//     }
-//     let directory = run_directory();
-//     spawn("create", &directory).await;
-//     spawn("touch", &directory).await;
-//     spawn("replay", &directory).await;
 #[test]
 fn space_restart_rehydrate_three_processes() {
     if let Ok(role) = std::env::var(ROLE) {
@@ -489,19 +388,6 @@ async fn restart_run(workers: usize) {
         created.last().map(|record| &record.post_root),
         "block 2 starts at R1"
     );
-    // Changed by decision 93 (decision 111): the parent certifies the records of the children
-    // from the empty root, and it plays no warm run. The old warm run follows.
-    // // The warm run: both blocks in one process, over an in-memory store.
-    // let mut warm = NativeChain::new().await;
-    // for (family, record) in STORED_FAMILIES.iter().zip(&created) {
-    //     let (_, own) = play_recorded(&mut warm, &family.creation(), &creation_label(family)).await;
-    //     assert_same_record(&own, record);
-    // }
-    // for (family, record) in STORED_FAMILIES.iter().zip(&touched) {
-    //     let (_, own) = play_recorded(&mut warm, &family.touching(), &touch_label(family)).await;
-    //     assert_same_record(&own, record);
-    // }
-    // drop(warm);
     let mut validator = NativeChain::new().await;
     assert_eq!(
         created.first().map(|record| root(&record.pre_root)),

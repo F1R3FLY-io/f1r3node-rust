@@ -50,47 +50,24 @@ use rholang::rust::interpreter::matcher::r#match::Matcher;
 use rholang::rust::interpreter::spaces::agent::{
     ConsumeOp, JoinOp, ProduceOp, SpaceEnv, SpaceOp, SpaceOutcome,
 };
-// Disabled with `ProbeSet`, which `SetDiscipline` replaces (SET batch): only `ProbeSet` used it.
-// use rholang::rust::interpreter::spaces::agent::SpaceReissue;
 use rholang::rust::interpreter::spaces::disciplines::bag::BagDiscipline;
 use rholang::rust::interpreter::spaces::disciplines::cell::CellDiscipline;
 use rholang::rust::interpreter::spaces::disciplines::queue::QueueDiscipline;
-// Disabled with `ProbeSet`, which `SetDiscipline` replaces (SET batch): only `ProbeSet` used it.
-// use rholang::rust::interpreter::spaces::disciplines::scan::{self, ScanDiscipline};
 use rholang::rust::interpreter::spaces::disciplines::set::SetDiscipline;
 use rholang::rust::interpreter::spaces::errors::SpaceError;
 use rholang::rust::interpreter::spaces::generic::{Discipline, GenericSpace, OuterStore};
-// Disabled with `ProbeSet`, which `SetDiscipline` replaces (SET batch): only `ProbeSet` used them.
-// use rholang::rust::interpreter::spaces::generic::{Cx, Ordered, Side};
 use rholang::rust::interpreter::spaces::namespace::{Durability, NativeSpace, SID_LEN};
 use rholang::rust::interpreter::spaces::outer::hashmap::HashMapOuter;
 use rholang::rust::interpreter::spaces::record;
 use rholang::rust::interpreter::spaces::types::qualifier::SpaceQualifier;
 use rspace_plus_plus::rspace::hashing::stable_hash_provider;
-// Changed by decision 102 (plan v2 pins): no oracle reads the raw waiter of a snapshot, so the
-// test does not name `WaitingContinuation`. The old line follows.
-// use rspace_plus_plus::rspace::internal::{Datum, WaitingContinuation};
 use rspace_plus_plus::rspace::internal::Datum;
 use rspace_plus_plus::rspace::r#match::Match;
 use rspace_plus_plus::rspace::rspace_interface::ISpace;
 use rspace_plus_plus::rspace::shared::in_mem_store_manager::InMemoryStoreManager;
 use rspace_plus_plus::rspace::shared::key_value_store_manager::KeyValueStoreManager;
-// Changed by decision 102 (plan v2 pins): the send oracle follows the choice of the agent, so it
-// reads no canonical waiter order. The old lines follow.
-// use rspace_plus_plus::rspace::space_store_handle::{
-//     canonical_continuation_order, canonical_data_order,
-// };
 use rspace_plus_plus::rspace::space_store_handle::canonical_data_order;
-// Disabled with `ProbeSet`, which `SetDiscipline` replaces (SET batch): only `ProbeSet` used it.
-// use rspace_plus_plus::rspace::space_store_handle::metered_encode;
 use rspace_plus_plus::rspace::trace::event::{Event, IOEvent, Produce};
-// Disabled with `ProbeSet`, which `SetDiscipline` replaces (SET batch): only `ProbeSet` used it.
-// use serde::Serialize;
-// Changed by decision 92: the check of the anchor of an abort.
-// use support::agent::{
-//     any, budget, config_of, create, creation, data_channel, env_over, exactly, int, key_of, named,
-//     run, string, ParRSpace,
-// };
 use support::agent::{
     any, budget, config_of, create, creation, data_channel, env_over, exactly, int, key_of,
     logs_anchors_only, named, run, string, ParRSpace,
@@ -141,84 +118,6 @@ impl Hits {
 }
 
 // ── The test disciplines ────────────────────────────────────────────────────────────────────
-
-// Replaced by `SetDiscipline` of the SET batch (P5 wave W2, second wave): the set stand-in
-// below keyed a class by the bincode of the payload. The real set key is the F5 key of
-// `spaces/disciplines/set.rs`, which sorts each element and frames its length, so the engine
-// properties now run the real set discipline.
-// /// A set stand-in for the engine properties: the scan driver of A.7 with a class key. The key
-// /// is the bincode of the payload pars, so two equal payloads form one class, and the random
-// /// state, the authority and the cost stack play no part (F5). The SET batch owns the real key.
-// #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-// struct ProbeSet;
-//
-// impl Discipline for ProbeSet {
-//     const NAME: &'static str = "probeset";
-//     const USES_COUNTER: bool = false;
-//     const SEND_PARAMS: &'static [&'static str] = &[];
-//
-//     /// The head of the bag. Only the head driver uses it, and the scan driver does not.
-//     fn head_metered<T: Serialize>(
-//         &self,
-//         side: Side,
-//         entries: &[Ordered<'_, T>],
-//         meter: &ScanMeter,
-//     ) -> Result<Option<usize>, SpaceError> {
-//         BagDiscipline.head_metered(side, entries, meter)
-//     }
-//
-//     /// The rule of the bag. Only the head driver uses it.
-//     fn reaches_head(&self, side: Side, queued: usize) -> bool {
-//         BagDiscipline.reaches_head(side, queued)
-//     }
-//
-//     /// The rule of the bag. Only the head driver uses it.
-//     fn precedes(
-//         &self,
-//         side: Side,
-//         ord: i64,
-//         head: i64,
-//         meter: &ScanMeter,
-//     ) -> Result<bool, SpaceError> {
-//         BagDiscipline.precedes(side, ord, head, meter)
-//     }
-//
-//     /// OFFER-SCAN.
-//     fn offer(
-//         &self,
-//         cx: &mut Cx<'_, '_>,
-//         op: ProduceOp,
-//         ord: i64,
-//     ) -> Result<Option<SpaceReissue>, SpaceError> {
-//         scan::offer(self, cx, op, ord)
-//     }
-//
-//     /// RECEIVE-SCAN, with RESTORE-SCAN after a peek fire.
-//     fn receive(
-//         &self,
-//         cx: &mut Cx<'_, '_>,
-//         op: ConsumeOp,
-//         ord: i64,
-//     ) -> Result<Option<SpaceReissue>, SpaceError> {
-//         scan::receive(self, cx, op, ord)
-//     }
-//
-//     /// RESTORE-SCAN outside a receive.
-//     fn restore(
-//         &self,
-//         cx: &mut Cx<'_, '_>,
-//         record: ListParWithRandom,
-//     ) -> Result<Option<SpaceReissue>, SpaceError> {
-//         scan::restore(self, cx, record)
-//     }
-// }
-//
-// impl ScanDiscipline for ProbeSet {
-//     /// The metered bincode of the payload pars.
-//     fn class_key(&self, payload: &[Par], meter: &ScanMeter) -> Result<Option<Vec<u8>>, SpaceError> {
-//         Ok(Some(metered_encode(payload, meter)?))
-//     }
-// }
 
 /// A family under test.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -545,10 +444,6 @@ struct Rec {
 /// A parked waiter, decoded.
 #[derive(Clone, Debug)]
 struct Wtr {
-    // Changed by decision 102 (plan v2 pins): the send oracle follows the choice of the agent, so
-    // it reads no canonical waiter order, and no oracle reads the raw waiter. The old field
-    // follows.
-    // raw: WaitingContinuation<BindPattern, TaggedContinuation>,
     name: String,
     pattern: BindPattern,
     continuation: TaggedContinuation,
@@ -675,9 +570,6 @@ async fn snapshot(host: &ParRSpace, data: &Par) -> Snapshot {
                 pattern: raw.patterns.first().cloned().expect("one bind"),
                 persistent: raw.persist,
                 continuation,
-                // Changed by decision 102 (plan v2 pins): `Wtr` has no field `raw`. The old line
-                // follows.
-                // raw,
             }
         })
         .collect();
@@ -1031,106 +923,6 @@ fn prop_engine_match_is_the_injected_matcher() {
     });
 }
 
-// Changed by decision 102 (plan v2 pins): play picks a waiter and a record at random (rule CR-1),
-// so the oracles follow the choice of the agent instead of the canonical order. The old oracles
-// follow.
-// /// The choices of a send under decision 37 for a scan family: each fire takes the first
-// /// remaining waiter, in canonical order, that binds the datum and admits it, and a stored datum
-// /// has no such waiter.
-// fn check_offer_choices(
-//     obs: &Observation,
-//     payload: &ListParWithRandom,
-//     skipped: &Hits,
-// ) -> Result<(), TestCaseError> {
-//     let raw: Vec<_> = obs
-//         .before
-//         .waiters
-//         .iter()
-//         .map(|waiter| waiter.raw.clone())
-//         .collect();
-//     let order = canonical_continuation_order(&raw);
-//     let mut remaining: Vec<&Wtr> = order
-//         .iter()
-//         .map(|&index| &obs.before.waiters[index])
-//         .collect();
-//     let token = payload.random_state.clone();
-//     for fire in obs
-//         .fires
-//         .iter()
-//         .filter(|fire| fire.results.iter().any(|r| r.token == token))
-//     {
-//         let expected = remaining.iter().position(|waiter| takes(waiter, payload));
-//         prop_assert!(expected.is_some(), "a send fires only an admitting waiter");
-//         let expected = expected.expect("checked above");
-//         if remaining[..expected]
-//             .iter()
-//             .any(|waiter| binds(&waiter.pattern, payload).is_some())
-//         {
-//             skipped.hit();
-//         }
-//         prop_assert_eq!(
-//             &fire.name,
-//             &remaining[expected].name,
-//             "the first admitting waiter fires"
-//         );
-//         if !remaining[expected].persistent {
-//             remaining.remove(expected);
-//         }
-//     }
-//     if obs.after.record(&token).is_some() && obs.before.record(&token).is_none() {
-//         prop_assert!(
-//             !remaining.iter().any(|waiter| takes(waiter, payload)),
-//             "a datum is stored only when no waiter admits it"
-//         );
-//     }
-//     Ok(())
-// }
-//
-// /// The choice of a receive under decision 37 for a scan family: the first record, in canonical
-// /// order, that the pattern binds, and one guard check on it.
-// fn check_receive_choice(
-//     trace: &Trace,
-//     obs: &Observation,
-//     name: &str,
-//     refused: &Hits,
-// ) -> Result<(), TestCaseError> {
-//     let receiver = trace.receivers.get(name).expect("a receive of the script");
-//     let raw: Vec<_> = obs
-//         .before
-//         .records
-//         .iter()
-//         .map(|record| record.raw.clone())
-//         .collect();
-//     let order = canonical_data_order(&raw);
-//     let first = order
-//         .iter()
-//         .map(|&index| &obs.before.records[index])
-//         .find(|record| binds(&receiver.pattern, &record.payload).is_some());
-//     let own: Vec<&Fired> = obs.fires.iter().filter(|fire| fire.name == name).collect();
-//     match first {
-//         None => prop_assert!(own.is_empty(), "a receive with no spatial match parks"),
-//         Some(record) => {
-//             let matched = binds(&receiver.pattern, &record.payload).expect("checked above");
-//             match admits(&receiver.continuation, &matched) {
-//                 false => {
-//                     prop_assert!(own.is_empty(), "a guard refusal of the first match parks");
-//                     refused.hit();
-//                 }
-//                 true => {
-//                     let fire = own.first();
-//                     prop_assert!(fire.is_some(), "the first spatial match fires");
-//                     let fire = fire.expect("checked above");
-//                     prop_assert_eq!(
-//                         &fire.results[0].token,
-//                         &record.token,
-//                         "the first spatial match in canonical order fires"
-//                     );
-//                 }
-//             }
-//         }
-//     }
-//     Ok(())
-// }
 /// The choices of a send under decision 37 for a scan family.
 ///
 /// Changed by decision 102 (plan v2 pins): play visits the waiters in a random pick order (rule
@@ -1349,24 +1141,6 @@ fn prop_engine_guard_checked_once_as_the_host_checks_it() {
                 // trace had a choice.
                 let mut pick_free = true;
                 for obs in &trace.observations {
-                    // Changed by decision 102 (plan v2 pins): an unchecked operation ends no
-                    // loop, so that `pick_free` follows every operation. The old lines follow.
-                    // if obs.result.is_err()
-                    //     || (obs.before.records.len() > 1 && trace.family == Family::Cell)
-                    // {
-                    //     continue;
-                    // }
-                    // match &obs.op {
-                    //     SpaceOp::Produce(produce) if produce.reissued_ord.is_none() => {
-                    //         let payload = produce.data.clone();
-                    //         check_offer_choices(obs, &payload, &skipped)?;
-                    //     }
-                    //     SpaceOp::Consume(_) => {
-                    //         let name = receive_name(&obs.op).expect("a receive");
-                    //         check_receive_choice(trace, obs, &name, &refused)?;
-                    //     }
-                    //     SpaceOp::Produce(_) | SpaceOp::Settle(_) | SpaceOp::Join(_) => {}
-                    // }
                     let unchecked = obs.result.is_err()
                         || (obs.before.records.len() > 1 && trace.family == Family::Cell);
                     match (unchecked, &obs.op) {
@@ -1387,10 +1161,6 @@ fn prop_engine_guard_checked_once_as_the_host_checks_it() {
             },
         )
     });
-    // Changed by decision 102 (plan v2 pins): the coverage counts the states that no choice
-    // reached. The old lines follow.
-    // skipped.assert_at_least(4, "a send fires a later waiter after a guard refusal");
-    // refused.assert_at_least(1, "a receive parks on a guard refusal of its first match");
     skipped.assert_at_least(
         4,
         "a send fires an admitting waiter while a waiter binds the datum and refuses it",
@@ -2020,8 +1790,6 @@ fn prop_engine_cell_capacity() {
                 if let Err(error) = &obs.result {
                     aborts.hit();
                     prop_assert_eq!(error, &SpaceError::CellOccupied);
-                    // Changed by decision 92: an abort commits its anchor only.
-                    // prop_assert!(obs.events.is_empty(), "an abort stages nothing");
                     prop_assert!(
                         logs_anchors_only(&obs.events, SPACE, 1),
                         "an abort logs its anchor only"
@@ -2129,9 +1897,6 @@ fn engine_set_retirement_grows_the_staged_list() {
     let runtime = tokio_runtime();
     let build = || async {
         let host = host_with(Injected::Real).await;
-        // Changed by decision 102 (plan v2 pins): the setup retries a park, so it takes a large
-        // phlo limit. The old line follows.
-        // let budget = budget();
         let budget = RuntimeBudget::new(Cost::create(PARK_PHLO, "rrs engine set retirement"));
         let env = env_over(host.clone(), &budget);
         let agent = GenericSpace::<HashMapOuter, SetDiscipline>::default();
@@ -2158,49 +1923,6 @@ fn engine_set_retirement_grows_the_staged_list() {
             .await
             .expect("a member stores");
         }
-        // Changed by decision 102 (plan v2 pins): play picks the record of a receive at random
-        // (rule CR-1), so the setup stores `OTHERS` records of value 2 instead of one record of
-        // value 2 first in the canonical order. The old lines follow.
-        // // A record of value 2 that comes first in the canonical order.
-        // let mut index = MEMBERS;
-        // loop {
-        //     run(
-        //         &agent,
-        //         &env,
-        //         SpaceOp::Produce(send_op(&channel, index, 2, false)),
-        //     )
-        //     .await
-        //     .expect("the other record stores");
-        //     let stored: Vec<_> = host.get_data(&data).await;
-        //     let order = canonical_data_order(&stored);
-        //     let first = record::unwrap_datum(&stored[order[0]].a)
-        //         .expect("a record")
-        //         .datum;
-        //     if value_of(&first) == 2 {
-        //         break;
-        //     }
-        //     run(
-        //         &agent,
-        //         &env,
-        //         SpaceOp::Consume(receive_op(&channel, index, Wanted::Two, false, false)),
-        //     )
-        //     .await
-        //     .expect("the other record leaves");
-        //     index += 1;
-        //     assert!(
-        //         index < MEMBERS + 1_000,
-        //         "a record of value 2 comes first in time"
-        //     );
-        // }
-        // // The guarded waiter: its first spatial match is the record of value 2, which its guard
-        // // `x == 1` refuses, so it parks (decision 37).
-        // let guarded = ConsumeOp {
-        //     guard: Some(bound_equals(1)),
-        //     ..receive_op(&channel, index + 1, Wanted::Any, false, false)
-        // };
-        // run(&agent, &env, SpaceOp::Consume(guarded))
-        //     .await
-        //     .expect("the waiter parks");
         for index in MEMBERS..MEMBERS + OTHERS {
             run(
                 &agent,
@@ -2246,9 +1968,6 @@ fn engine_set_retirement_grows_the_staged_list() {
             1
         );
         host.take_event_log().await;
-        // Changed by decision 102 (plan v2 pins): the index of the next send follows the guarded
-        // waiter. The old line follows.
-        // (host, budget, agent, channel, data, index + 2)
         (host, budget, agent, channel, data, MEMBERS + OTHERS + 1)
     };
     let (host, budget, agent, channel, data, next) = runtime.block_on(build());
@@ -2271,10 +1990,6 @@ fn engine_set_retirement_grows_the_staged_list() {
         "one fire and one K_retire for each member"
     );
     let left = runtime.block_on(snapshot(&host, &data));
-    // Changed by decision 102 (plan v2 pins): the setup stores `OTHERS` records of value 2. The
-    // old lines follow.
-    // assert_eq!(left.records.len(), 1, "only the record of value 2 remains");
-    // assert_eq!(left.records[0].value, 2);
     assert_eq!(
         left.records.len(),
         OTHERS,
@@ -2301,9 +2016,6 @@ fn engine_set_retirement_grows_the_staged_list() {
 /// parks (decision 37)."
 async fn reoffer_witness<D: Discipline>() -> (Vec<Fired>, Snapshot) {
     let host = host_with(Injected::Real).await;
-    // Changed by decision 102 (plan v2 pins): the setup retries a park, so it takes a large phlo
-    // limit. The old line follows.
-    // let budget = budget();
     let budget = RuntimeBudget::new(Cost::create(PARK_PHLO, "rrs engine peek restore"));
     let env = env_over(host.clone(), &budget);
     let agent = GenericSpace::<HashMapOuter, D>::default();
@@ -2350,22 +2062,6 @@ async fn reoffer_witness<D: Discipline>() -> (Vec<Fired>, Snapshot) {
         index += 1;
         assert!(index < 1_000, "a record of value 1 comes first in time");
     }
-    // Changed by decision 102 (plan v2 pins): play picks the record of the guarded waiter at
-    // random (rule CR-1), so the waiter tries from a checkpoint until it parks. The old lines
-    // follow.
-    // run(
-    //     &agent,
-    //     &env,
-    //     SpaceOp::Consume(receive_op(
-    //         &channel,
-    //         index + 1,
-    //         Wanted::AnyTwo,
-    //         false,
-    //         false,
-    //     )),
-    // )
-    // .await
-    // .expect("the guarded waiter parks");
     let start = host
         .create_checkpoint()
         .await
@@ -2559,9 +2255,6 @@ fn engine_oracles_detect_a_lost_record_and_a_wrong_choice() {
         panic!("the fourth operation is a send")
     };
     let skipped = Hits::new();
-    // Changed by decision 102 (plan v2 pins): the oracle takes the coverage flag `pick_free`.
-    // The old line follows.
-    // assert!(check_offer_choices(second, &produce.data, &skipped).is_ok());
     assert!(check_offer_choices(second, &produce.data, false, &skipped).is_ok());
     let mut wrong = second.fires.clone();
     wrong[0].name = receiver(0);
@@ -2576,8 +2269,5 @@ fn engine_oracles_detect_a_lost_record_and_a_wrong_choice() {
         in_flight: BTreeSet::new(),
         counter: Vec::new(),
     };
-    // Changed by decision 102 (plan v2 pins): the oracle takes the coverage flag `pick_free`.
-    // The old line follows.
-    // assert!(check_offer_choices(&renamed, &produce.data, &skipped).is_err());
     assert!(check_offer_choices(&renamed, &produce.data, false, &skipped).is_err());
 }

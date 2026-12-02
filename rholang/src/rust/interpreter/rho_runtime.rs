@@ -1859,9 +1859,6 @@ async fn setup_reducer(
     let urn_map = Arc::new(urn_map);
 
     let replay_dispatch_table = dispatch_table_creator(
-        // Changed by Reified RSpaces (decision 34 item A18): the system processes reply through
-        // the R7 backend, which routes each reply by the routing rules without a use context.
-        // rspace.clone(),
         reified::execution::wrap(rspace.clone(), &reified_runtime, &reducer_cell),
         temp_dispatcher.clone(),
         block_data_ref,
@@ -2188,9 +2185,6 @@ impl NativeReplayEnvironment {
         if result.is_err() {
             self.restore_state(checkpoint).await?;
         }
-        // Retired by Reified RSpaces decision 98: native replay publishes nothing, as no base
-        // replay calls a service.
-        // self.reducer.reified.settle_mirror_journal(&result);
         self.unavailable = false;
         result
     }
@@ -2435,17 +2429,11 @@ pub async fn create_rho_env<T>(
 >
 where
     T: ISpace<Par, BindPattern, ListParWithRandom, TaggedContinuation>
-        // Retired by decision 90 (C6, step D): `create_rho_runtime` keeps this bound. The text
-        // before:
-        // + SpaceTxnHost<Par, BindPattern, ListParWithRandom, TaggedContinuation>
         + Clone
         + Send
         + Sync
         + 'static,
 {
-    // Changed by decision 90 (C6, step D): the caller gives the runtime of the space. The text
-    // before:
-    // let space_runtime = reified::runtime::for_host(rspace.clone(), cost.clone());
     reified::system_processes::register(extra_system_processes, &space_runtime);
     let maps_and_refs = setup_maps_and_refs(extra_system_processes);
     let (block_data_ref, invalid_blocks, deploy_data_ref, mut urn_map, proc_defs) = maps_and_refs;
@@ -2566,16 +2554,11 @@ async fn create_runtime<T>(
 ) -> Result<RhoRuntimeImpl, InterpreterError>
 where
     T: ISpace<Par, BindPattern, ListParWithRandom, TaggedContinuation>
-        // Retired by decision 90 (C6, step D): the text before:
-        // + SpaceTxnHost<Par, BindPattern, ListParWithRandom, TaggedContinuation>
         + Clone
         + Send
         + Sync
         + 'static,
 {
-    // Changed by decision 90 (C6, step D): the caller makes the budget, so that it can give the
-    // runtime of the space the budget of the runtime. The text before:
-    // let cost = CostAccounting::empty_cost();
     let merge_chs = Arc::new(tokio::sync::RwLock::new(HashMap::<Par, MergeType>::new()));
     // One FS handle table per runtime, shared by the dispatch-table-
     // side `FsProcesses` (via a clone) and exposed as a public field
@@ -2698,9 +2681,6 @@ pub async fn create_replay_rho_runtime<T>(
 ) -> Result<RhoRuntimeImpl, InterpreterError>
 where
     T: ISpace<Par, BindPattern, ListParWithRandom, TaggedContinuation>
-        // Retired by decision 90 (C6, step D): a rigged replay space no longer implements
-        // `SpaceTxnHost`. The text before:
-        // + SpaceTxnHost<Par, BindPattern, ListParWithRandom, TaggedContinuation>
         + Clone
         + Send
         + Sync
@@ -2737,9 +2717,6 @@ where
         + Sync
         + 'static,
     R: IReplayRSpace<Par, BindPattern, ListParWithRandom, TaggedContinuation>
-        // Retired by decision 90 (C6, step D): a rigged replay space no longer implements
-        // `SpaceTxnHost`. The text before:
-        // + SpaceTxnHost<Par, BindPattern, ListParWithRandom, TaggedContinuation>
         + Clone
         + Send
         + Sync

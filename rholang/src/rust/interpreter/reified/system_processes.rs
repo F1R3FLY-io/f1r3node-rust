@@ -51,8 +51,6 @@
 use std::sync::Arc;
 
 use models::rhoapi::expr::ExprInstance;
-// Changed by decision 90 (DR-132): no parameter names `CostAuthority` now.
-// use models::rhoapi::{CostAuthority, EList, Par};
 use models::rhoapi::{EList, Par};
 use models::rust::rholang::sorter::par_sort_matcher::ParSortMatcher;
 use models::rust::rholang::sorter::sortable::Sortable;
@@ -70,22 +68,12 @@ use super::system_channels::{
     SINK_OP_PROCESS, VECTOR_PROCESS,
 };
 use super::user_agent::{self, MatcherProcess};
-// Changed by decision 105: the base codes replace the Reified codes, and the base helpers build
-// the replies.
-// use super::vectordb_services::{
-//     self, channel_digest, collection_name, f32_list, failed_reply, is_ok_reply, list_par, ok_reply,
-//     EmbedFailure, Neighbour, ServiceReplyCode, VectorDbServices,
-// };
 use super::vectordb_services::{
     self, channel_digest, collection_name, f32_list, list_par, ok_reply, EmbedFailure, Neighbour,
     VectorDbServices,
 };
 use crate::rust::interpreter::accounting::RuntimeBudget;
 use crate::rust::interpreter::contract_call::{ContractCall, Producer};
-// Changed by decision 90 (DR-132): the scheduler and its space jobs are gone.
-// use crate::rust::interpreter::deterministic_reduction::reified_schedule::{
-//     submit_space, SpaceRequest,
-// };
 use crate::rust::interpreter::errors::{illegal_argument_error, InterpreterError};
 use crate::rust::interpreter::spaces::agent::SpaceAgent;
 use crate::rust::interpreter::spaces::disciplines::vectordb::{vdb_config, ID_LEN};
@@ -97,10 +85,6 @@ use crate::rust::interpreter::spaces::families::FamilyAgent;
 use crate::rust::interpreter::spaces::namespace::{CollectionKey, NativeSpace, SpaceId};
 use crate::rust::interpreter::spaces::record::{expr_par, sole_expr};
 use crate::rust::interpreter::spaces::types::config::{map_entries, SpaceConfig};
-// Changed by decision 105: the base codes replace the Reified codes, and the base helpers build
-// the replies.
-// use crate::rust::interpreter::system_processes::{Definition, ProcessContext, Remainder};
-// use crate::rust::interpreter::tensor::num::{self, NumError};
 use crate::rust::interpreter::system_processes::{
     native_failure_reply, native_played_reply, native_replayed_reply, Definition, ProcessContext,
     Remainder, EXT_BAD_ARG, EXT_FAILED,
@@ -333,12 +317,6 @@ async fn get_space_agent(
     contract: &ContractCall,
     contract_args: ContractArgs,
 ) -> Result<Vec<Par>, InterpreterError> {
-    // Changed by decision 90 (DR-132): the config read takes no cost authority, so only the
-    // arity of the call is checked here.
-    // let authority = match contract_args.0.as_slice() {
-    //     [call] => call.cost_authority.clone(),
-    //     _ => return Err(illegal_argument_error(GET_SPACE_AGENT_PROCESS.urn)),
-    // };
     let [_] = contract_args.0.as_slice() else {
         return Err(illegal_argument_error(GET_SPACE_AGENT_PROCESS.urn));
     };
@@ -388,41 +366,12 @@ fn dangling_reply(space: SpaceId) -> Par {
 /// Changed by decision 90 (DR-132): the job runs inline in the counted task of the caller.
 /// Before, it was an `Intent::Space` of the scheduler, whose footprint held the parameter
 /// `authority: Option<CostAuthority>`. Nothing else used the parameter, so it is gone.
-// async fn read_config(
-//     runtime: &Arc<ReifiedRuntime>,
-//     agent: &Arc<dyn SpaceAgent>,
-//     space: NativeSpace,
-//     authority: Option<CostAuthority>,
-// ) -> Result<Result<Par, SpaceError>, InterpreterError> {
 async fn read_config(
     runtime: &Arc<ReifiedRuntime>,
     agent: &Arc<dyn SpaceAgent>,
     space: NativeSpace,
 ) -> Result<Result<Par, SpaceError>, InterpreterError> {
-    // Replaced by decision 46: the mode alone does not decide availability, because a host
-    // runtime is unavailable in native play too.
-    // match runtime.mode() {
-    //     ReifiedRuntimeMode::Host => {}
-    //     ReifiedRuntimeMode::Detached => return Err(SpaceError::RuntimeUnavailable.into()),
-    //     ReifiedRuntimeMode::NativeReplay => {
-    //         return Err(SpaceError::SpacesUnsupportedInNativeReplay.into())
-    //     }
-    // }
     runtime.ensure_available()?;
-    // let runtime = Arc::clone(runtime);
-    // let agent = Arc::clone(agent);
-    // submit_space(SpaceRequest {
-    //     sid: space.sid,
-    //     authority,
-    //     channels: Vec::new(),
-    //     job: Box::new(move || {
-    //         Box::pin(async move {
-    //             let env = runtime.space_env()?;
-    //             Ok(agent.read_config(&env, space).await)
-    //         })
-    //     }),
-    // })
-    // .await
     let env = runtime.space_env()?;
     Ok(agent.read_config(&env, space).await)
 }
@@ -491,18 +440,6 @@ async fn embed(
     let [ret, input] = args.as_slice() else {
         return Err(illegal_argument_error(EMBED_PROCESS.urn));
     };
-    // Changed by decision 104 (DR-114): replay delivers the record after the checks of the base
-    // driver.
-    // record_present(EMBED_PROCESS.urn, is_replay, &previous_output)?;
-    // if is_replay {
-    //     produce(&previous_output, ret).await?;
-    //     return Ok(previous_output);
-    // }
-    // let output = vec![embed_reply(input).await];
-    // Changed by decision 89 (DR-114, decision 68): a success of native play takes its bytes
-    // from the record room.
-    // produce_recorded(produce, output, ret).await
-    // produce_recorded(produce, within_record_room(output, cost), ret).await
     let reply = match is_replay {
         true => native_replayed_reply(EMBED_NAME, previous_output)?,
         false => embed_reply(input, cost).await,
@@ -540,10 +477,8 @@ fn texts_of(input: &Par) -> Option<(Vec<String>, bool)> {
 /// over the quota gives `EXT_BAD_ARG`, and a failure of the embedder gives `EXT_FAILED`. A
 /// success takes its bytes from the record room through `native_played_reply`. Before, the reply
 /// was one value with a Reified code, and `embed` took the record room.
-// async fn embed_reply(input: &Par) -> Par {
 async fn embed_reply(input: &Par, cost: &RuntimeBudget) -> Vec<Par> {
     let Some((texts, single)) = texts_of(input) else {
-        // return failed_reply(ServiceReplyCode::BadArgument);
         return vec![native_failure_reply(
             EMBED_NAME,
             EXT_BAD_ARG,
@@ -552,7 +487,6 @@ async fn embed_reply(input: &Par, cost: &RuntimeBudget) -> Vec<Par> {
     };
     let bytes: usize = texts.iter().map(String::len).sum();
     if texts.len() > vectordb_services::MAX_TEXTS || bytes > vectordb_services::MAX_TEXT_BYTES {
-        // return failed_reply(ServiceReplyCode::EmbeddingRateLimited);
         return vec![native_failure_reply(
             EMBED_NAME,
             EXT_BAD_ARG,
@@ -561,17 +495,14 @@ async fn embed_reply(input: &Par, cost: &RuntimeBudget) -> Vec<Par> {
     }
     let services = vectordb_services::current();
     match embed_texts(&services, &texts).await {
-        // Ok(vectors) => {
         Some(vectors) => {
             let value = match (single, vectors.as_slice()) {
                 (true, [vector]) => f32_list(vector),
                 _ => list_par(vectors.iter().map(|vector| f32_list(vector)).collect()),
             };
             let model = expr_par(ExprInstance::GString(services.embedder.model().to_string()));
-            // ok_reply(vec![value, model])
             native_played_reply(EMBED_NAME, vec![ok_reply(vec![value, model])], cost)
         }
-        // Err(code) => failed_reply(code),
         None => vec![native_failure_reply(
             EMBED_NAME,
             EXT_FAILED,
@@ -584,20 +515,6 @@ async fn embed_reply(input: &Par, cost: &RuntimeBudget) -> Vec<Par> {
 ///
 /// Changed by decision 105: a failure gives `None`, because the base code `EXT_FAILED` names
 /// every failure of a service. Before, each failure gave its own Reified code.
-// async fn embed_texts(
-//     services: &VectorDbServices,
-//     texts: &[String],
-// ) -> Result<Vec<Vec<f32>>, ServiceReplyCode> {
-//     match services.embedder.embed(texts).await {
-//         Ok(vectors) if vectors.len() != texts.len() => Err(ServiceReplyCode::EmbeddingUnavailable),
-//         Ok(vectors) if vectors.iter().flatten().any(|value| !value.is_finite()) => {
-//             Err(ServiceReplyCode::NonFiniteEmbedding)
-//         }
-//         Ok(vectors) => Ok(vectors),
-//         Err(EmbedFailure::Unavailable) => Err(ServiceReplyCode::EmbeddingUnavailable),
-//         Err(EmbedFailure::NonFinite) => Err(ServiceReplyCode::NonFiniteEmbedding),
-//     }
-// }
 async fn embed_texts(services: &VectorDbServices, texts: &[String]) -> Option<Vec<Vec<f32>>> {
     match services.embedder.embed(texts).await {
         Ok(vectors) if vectors.len() != texts.len() => None,
@@ -623,12 +540,6 @@ async fn ann(
     contract_args: ContractArgs,
     cost: &RuntimeBudget,
 ) -> Result<Vec<Par>, InterpreterError> {
-    // Changed by decision 90 (DR-132): the config read takes no cost authority, so only the
-    // arity of the call is checked here.
-    // let authority = match contract_args.0.as_slice() {
-    //     [call] => call.cost_authority.clone(),
-    //     _ => return Err(illegal_argument_error(ANN_PROCESS.urn)),
-    // };
     let [_] = contract_args.0.as_slice() else {
         return Err(illegal_argument_error(ANN_PROCESS.urn));
     };
@@ -638,22 +549,6 @@ async fn ann(
     let [ret, space, channel, query, options] = args.as_slice() else {
         return Err(illegal_argument_error(ANN_PROCESS.urn));
     };
-    // Changed by decision 104 (DR-114): replay delivers the record after the checks of the base
-    // driver, and it makes no check of play.
-    // record_present(ANN_PROCESS.urn, is_replay, &previous_output)?;
-    // let request = ann_request(runtime, agent, authority, space, channel, query, options).await?;
-    // if is_replay {
-    //     produce(&previous_output, ret).await?;
-    //     return Ok(previous_output);
-    // }
-    // let reply = match request {
-    //     Ok(request) => ann_answer(&vectordb_services::current(), request).await,
-    //     Err(code) => failed_reply(code),
-    // };
-    // Changed by decision 89 (DR-114, decision 68): a success of native play takes its bytes
-    // from the record room.
-    // produce_recorded(produce, vec![reply], ret).await
-    // produce_recorded(produce, within_record_room(vec![reply], cost), ret).await
     let reply = match is_replay {
         true => native_replayed_reply(ANN_NAME, previous_output)?,
         false => match ann_request(runtime, agent, space, channel, query, options).await? {
@@ -706,15 +601,6 @@ enum AnnQuery {
 /// and each failed check had its own Reified code.
 // Changed by decision 90 (DR-132): the config read takes no cost authority, so the parameter
 // `authority: Option<CostAuthority>` after `agent` is gone.
-// Changed by decision 105: a failed check gives `None`, and `ann` replies `EXT_BAD_ARG`.
-// async fn ann_request(
-//     runtime: &Arc<ReifiedRuntime>,
-//     agent: &Arc<dyn SpaceAgent>,
-//     space: &Par,
-//     channel: &Par,
-//     query: &Par,
-//     options: &Par,
-// ) -> Result<Result<AnnRequest, ServiceReplyCode>, InterpreterError> {
 async fn ann_request(
     runtime: &Arc<ReifiedRuntime>,
     agent: &Arc<dyn SpaceAgent>,
@@ -725,40 +611,27 @@ async fn ann_request(
 ) -> Result<Option<AnnRequest>, InterpreterError> {
     let native = match classify_space_ref(space) {
         Ok(SpaceRef::Native(native)) => native,
-        // Ok(SpaceRef::Agent(_)) | Err(_) => return Ok(Err(ServiceReplyCode::NotAVectorDbSpace)),
         Ok(SpaceRef::Agent(_)) | Err(_) => return Ok(None),
     };
-    // let config_map = match read_config(runtime, agent, native, authority).await? {
     let config_map = match read_config(runtime, agent, native).await? {
         Ok(config_map) => config_map,
-        // Err(SpaceError::DanglingHandle { .. }) => {
-        //     return Ok(Err(ServiceReplyCode::NotAVectorDbSpace))
-        // }
         Err(SpaceError::DanglingHandle { .. }) => return Ok(None),
         Err(error) => return Err(error.into()),
     };
     let config = SpaceConfig::from_par(&config_map).map_err(SpaceError::from)?;
     if family_of(&config)?.inner != SpaceInner::VectorDb {
-        // return Ok(Err(ServiceReplyCode::NotAVectorDbSpace));
         return Ok(None);
     }
     if !config.params.contains_key(MIRROR_PARAM) {
-        // return Ok(Err(ServiceReplyCode::MirrorDisabled));
         return Ok(None);
     }
     let cfg = vdb_config(&config)?;
-    // let query = match query_of(query, cfg.dimensions) {
-    //     Ok(query) => query,
-    //     Err(code) => return Ok(Err(code)),
-    // };
     let Some(query) = query_of(query, cfg.dimensions) else {
         return Ok(None);
     };
     let Some(k) = option_k(options, cfg.capacity) else {
-        // return Ok(Err(ServiceReplyCode::InvalidOption));
         return Ok(None);
     };
-    // Ok(Ok(AnnRequest {
     Ok(Some(AnnRequest {
         collection: collection_name(&native.sid),
         channel: channel_digest(&CollectionKey::of_channel(channel)?),
@@ -773,17 +646,10 @@ async fn ann_request(
 ///
 /// Changed by decision 105: a failure gives `None`. Before, a failure gave `DimensionMismatch` or
 /// `BadArgument`.
-// fn query_of(query: &Par, dimensions: usize) -> Result<AnnQuery, ServiceReplyCode> {
 fn query_of(query: &Par, dimensions: usize) -> Option<AnnQuery> {
     if let (Some(ExprInstance::GString(text)), false) = (sole_expr(query), query.connective_used) {
-        // return Ok(AnnQuery::Text(text.clone()));
         return Some(AnnQuery::Text(text.clone()));
     }
-    // let vector = match num::vector_of(query, Some(dimensions)) {
-    //     Ok(vector) => vector,
-    //     Err(NumError::DimensionMismatch { .. }) => return Err(ServiceReplyCode::DimensionMismatch),
-    //     Err(_) => return Err(ServiceReplyCode::BadArgument),
-    // };
     let Ok(vector) = num::vector_of(query, Some(dimensions)) else {
         return None;
     };
@@ -792,11 +658,9 @@ fn query_of(query: &Par, dimensions: usize) -> Option<AnnQuery> {
     for value in values.iter() {
         match num::round_to_f64(value).map(|value| value as f32) {
             Ok(element) if element.is_finite() => elements.push(element),
-            // Ok(_) | Err(_) => return Err(ServiceReplyCode::BadArgument),
             Ok(_) | Err(_) => return None,
         }
     }
-    // Ok(AnnQuery::Vector(elements))
     Some(AnnQuery::Vector(elements))
 }
 
@@ -822,17 +686,10 @@ fn option_k(options: &Par, capacity: usize) -> Option<usize> {
 /// Changed by decisions 105 and 114: a failure gives `None`, and the reply carries no watermark.
 /// Before, a failure replied its Reified code, and the mirror also answered the watermark of the
 /// collection.
-// async fn ann_answer(services: &VectorDbServices, request: AnnRequest) -> Par {
 async fn ann_answer(services: &VectorDbServices, request: AnnRequest) -> Option<Par> {
     let vector = match request.query {
         AnnQuery::Vector(vector) => vector,
         AnnQuery::Text(text) => match embed_texts(services, std::slice::from_ref(&text)).await {
-            // Ok(vectors) => match <[Vec<f32>; 1]>::try_from(vectors) {
-            //     Ok([vector]) if vector.len() == request.dimensions => vector,
-            //     Ok(_) => return failed_reply(ServiceReplyCode::DimensionMismatch),
-            //     Err(_) => return failed_reply(ServiceReplyCode::EmbeddingUnavailable),
-            // },
-            // Err(code) => return failed_reply(code),
             Some(vectors) => match <[Vec<f32>; 1]>::try_from(vectors) {
                 Ok([vector]) if vector.len() == request.dimensions => vector,
                 Ok(_) | Err(_) => return None,
@@ -846,14 +703,8 @@ async fn ann_answer(services: &VectorDbServices, request: AnnRequest) -> Option<
         .await
     {
         Ok(neighbours) => neighbours,
-        // Err(_) => return failed_reply(ServiceReplyCode::MirrorUnavailable),
         Err(_) => return None,
     };
-    // Retired by decision 114: the reply carries no watermark.
-    // let watermark = match services.mirror.watermark(&request.collection).await {
-    //     Ok(watermark) => watermark,
-    //     Err(_) => return failed_reply(ServiceReplyCode::MirrorUnavailable),
-    // };
     let neighbours: Vec<Neighbour> = neighbours
         .into_iter()
         .filter(|neighbour| neighbour.id.len() == ID_LEN)
@@ -871,11 +722,6 @@ async fn ann_answer(services: &VectorDbServices, request: AnnRequest) -> Option<
             .map(|neighbour| expr_par(ExprInstance::GFloat32(neighbour.distance.to_bits())))
             .collect(),
     );
-    // Retired by decision 114: the reply carries no watermark.
-    // let watermark = expr_par(ExprInstance::GInt(
-    //     i64::try_from(watermark).unwrap_or(i64::MAX),
-    // ));
-    // ok_reply(vec![ids, distances, watermark])
     Some(ok_reply(vec![ids, distances]))
 }
 
@@ -896,55 +742,6 @@ async fn produce_recorded(
         }),
     }
 }
-
-// Retired by decision 105: `native_played_reply` and `native_replayed_reply` of the base take
-// their place.
-// /// The record room that the reply `output` of native play takes (DR-114, decision 5): the
-// /// encoded length of each reply value and 64 bytes. `None` when the sum overflows `u64`.
-// fn record_bytes(output: &[Par]) -> Option<u64> {
-//     output.iter().try_fold(0_u64, |total, par| {
-//         u64::try_from(par.encoded_len())
-//             .ok()
-//             .and_then(|bytes| bytes.checked_add(64))
-//             .and_then(|bytes| total.checked_add(bytes))
-//     })
-// }
-//
-// /// The reply that play records for the reply `output` of a call (decision 68). In native funded
-// /// execution a success takes its bytes from the record room of the deploy
-// /// (`RuntimeBudget::take_native_record_room`), and a success that does not fit becomes the
-// /// failure `OutputTooLarge`. A failure takes no room, because its size is small and fixed.
-// /// Outside native funded execution the reply stays as it is.
-// fn within_record_room(output: Vec<Par>, cost: &RuntimeBudget) -> Vec<Par> {
-//     let success = matches!(output.as_slice(), [reply] if is_ok_reply(reply));
-//     let fits = match (cost.native_execution_active(), success) {
-//         (true, true) => {
-//             record_bytes(&output).is_some_and(|bytes| cost.take_native_record_room(bytes))
-//         }
-//         (true, false) | (false, _) => true,
-//     };
-//     match fits {
-//         true => output,
-//         false => vec![failed_reply(ServiceReplyCode::OutputTooLarge)],
-//     }
-// }
-//
-// /// Replay of a recorded call needs the record of play, as the driver of DR-114 requires
-// /// (`native_recorded_call`). Play records every reply of `embed` and `ann`, and a call whose reply
-// /// play could not produce keeps its record too, so an empty record means a block without the
-// /// record. Replay then fails with `BugFoundError` before it reads anything.
-// fn record_present(
-//     urn: &str,
-//     is_replay: bool,
-//     previous_output: &[Par],
-// ) -> Result<(), InterpreterError> {
-//     match is_replay && previous_output.is_empty() {
-//         true => Err(InterpreterError::BugFoundError(format!(
-//             "replay of {urn} has no recorded output"
-//         ))),
-//         false => Ok(()),
-//     }
-// }
 
 #[cfg(test)]
 pub(crate) mod harness {
@@ -976,8 +773,6 @@ pub(crate) mod harness {
     };
     use crate::rust::interpreter::accounting::{NativeRuntimeConfig, RuntimeBudget};
     use crate::rust::interpreter::contract_call::ContractCall;
-    // Changed by decision 90 (DR-132): the scheduler is gone.
-    // use crate::rust::interpreter::deterministic_reduction::root;
     use crate::rust::interpreter::dispatch::RholangAndScalaDispatcher;
     use crate::rust::interpreter::errors::InterpreterError;
     use crate::rust::interpreter::external_services::ExternalServices;
@@ -1001,12 +796,6 @@ pub(crate) mod harness {
         .expect("an in-memory space")
     }
 
-    // Changed by decision 90 (C6, decision 69): a host runtime runs space jobs only in native
-    // execution, so the fixtures run on a native budget, as the native fixtures of the base do
-    // (`accounting/native_runtime/tests/racing_evaluation.rs`).
-    // pub(crate) fn budget() -> RuntimeBudget {
-    //     RuntimeBudget::new(Cost::create(i64::MAX, "reified system process test"))
-    // }
     pub(crate) fn budget() -> RuntimeBudget {
         let budget = RuntimeBudget::new(Cost::unsafe_max());
         budget
@@ -1186,8 +975,6 @@ pub(crate) mod harness {
         pub(crate) rspace: ParRSpace,
         pub(crate) runtime: Arc<ReifiedRuntime>,
         pub(crate) reducer: Arc<DebruijnInterpreter>,
-        // Disabled by decision 90 (DR-132): only the scheduler root of `reduce` read the budget.
-        // pub(crate) budget: RuntimeBudget,
     }
 
     impl Reduction {
@@ -1222,7 +1009,6 @@ pub(crate) mod harness {
                 rspace,
                 runtime,
                 reducer,
-                // budget,
             }
         }
 
@@ -1243,13 +1029,6 @@ pub(crate) mod harness {
         pub(crate) async fn reduce<T>(&self, future: impl Future<Output = T>) -> T {
             self.runtime.begin_evaluation_scope();
             self.reducer.core.reified.begin_evaluation_scope();
-            // root(
-            //     self.reducer.core.space.clone(),
-            //     self.budget.clone(),
-            //     self.reducer.core.reduction_coordinator.clone(),
-            //     future,
-            // )
-            // .await
             crate::rust::interpreter::reduce::with_dispatch_scope(future)
                 .await
                 .0
@@ -1295,38 +1074,6 @@ mod tests {
     use crate::rust::interpreter::spaces::namespace::{self, NameTail, GET_SPACE_AGENT, SINK_OP};
 
     fn typed(code: SpaceReplyCode) -> Par { typed_error(code, Vec::new()) }
-
-    // Retired by decision 105: the base helpers `native_played_reply` and `native_replayed_reply`
-    // replace `record_present`, `record_bytes` and `within_record_room`, and
-    // `vectordb_replay_delivers_the_record_without_a_check` covers the replay checks.
-    // /// Decision 68 (DR-114): replay of `embed` or `ann` without the record of play fails with
-    // /// `BugFoundError`. Play, and replay with a record, pass the check. The success predicate of
-    // /// the record room tells an `ok_reply` from a `failed_reply`.
-    // #[test]
-    // fn recorded_processes_need_their_record_in_replay() {
-    //     let reply = failed_reply(ServiceReplyCode::BadArgument);
-    //     for urn in [EMBED_PROCESS.urn, ANN_PROCESS.urn] {
-    //         assert_eq!(
-    //             record_present(urn, true, &[]),
-    //             Err(InterpreterError::BugFoundError(format!(
-    //                 "replay of {urn} has no recorded output"
-    //             )))
-    //         );
-    //         assert_eq!(
-    //             record_present(urn, true, std::slice::from_ref(&reply)),
-    //             Ok(())
-    //         );
-    //         assert_eq!(record_present(urn, false, &[]), Ok(()));
-    //     }
-    //     assert!(is_ok_reply(&ok_reply(vec![int(1)])));
-    //     assert!(!is_ok_reply(&reply));
-    //     assert!(!is_ok_reply(&int(1)));
-    //     assert_eq!(record_bytes(&[]), Some(0));
-    //     assert_eq!(
-    //         record_bytes(std::slice::from_ref(&reply)),
-    //         Some(u64::try_from(reply.encoded_len()).expect("a small reply") + 64)
-    //     );
-    // }
 
     /// Added by decisions 104 and 116 (DR-114): replay of `embed` and `ann` delivers the record of
     /// play through `native_replayed_reply`, and it makes no check of play. Play of `ann` reads the
@@ -1466,8 +1213,6 @@ mod tests {
             assert_eq!(definition.fixed_channel, channel.channel());
             assert_eq!(definition.arity, channel.arity);
             assert_eq!(definition.body_ref, channel.body_ref());
-            // Changed by P8 step 1: the sink has a wildcard remainder (design v2 TS-2).
-            // assert_eq!(definition.remainder, None);
             let expected_remainder = match channel.op {
                 SINK_OP => Some(new_wildcard_var()),
                 _ => None,

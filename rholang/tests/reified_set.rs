@@ -54,26 +54,6 @@
 //! decision 90 the differential compared the legacy charges of `ChargingRSpace` (Option P,
 //! decision 45), which DR-134 deleted with the legacy meter.
 
-// Changed by decision 101 (rule CR-13) and decision 102 (rule CR-1, plan v2 section 5): the text
-// before of the paragraph of the host differential in the module doc above.
-// The host differential runs the equivalent host program on an in-memory RSpace whose
-// accounting observer records its calls (decision 90, decision 69). The program makes the host
-// call of each staged operation of the agent. It also makes the calls of the reducer after a
-// fire: the re-produce of a persistent send, the re-consume of a persistent receive, and
-// `produce_peeks`. A class fire is the host consume over `[D; n]`. A K_retire is the host
-// consume of the retire continuation over `[D]`. The host matcher matches the payload of a
-// record without its envelope, as the agent does. No host program chooses a class, so the test
-// pins the host matcher to the records that the set semantics binds. The agent and the program
-// then make the same observer calls with the same arguments, and so the same COMMs, with the
-// same fires and the same stores. Before decision 90 the differential compared the legacy
-// charges of `ChargingRSpace` (Option P, decision 45), which DR-134 deleted with the legacy
-// meter. Host play picks
-// at random among candidates since DR-129. So before each host call, the program also pins
-// the matcher to the choice of the canonical order of decision 41 on the host records. A send
-// fires only the first waiter that takes its record, and a parked receive meets only the
-// record that the agent meets. A pin names a record by its bytes only. So the program makes a
-// consume again until it binds records with the canonical persist flags (decision 89).
-
 #[path = "support/mod.rs"]
 mod support;
 
@@ -97,24 +77,15 @@ use models::rust::utils::new_gbool_par;
 use proptest::collection::vec;
 use proptest::prelude::*;
 use proptest::test_runner::TestCaseError;
-// Changed by decision 124 (plan v2 C7.6, decision 99): the expected retire rows take the
-// machinery seal. The text before:
-// use rholang::rust::interpreter::accounting::authority::AuthorityByteEventKind;
 use rholang::rust::interpreter::accounting::authority::{
     system_residue_authority_with_caller, AuthorityByteEventKind,
 };
 use rholang::rust::interpreter::accounting::byte_accounting::{
     consume_introduction_identity, produce_introduction_identity,
 };
-// Changed by decision 90 (decision 69): the host differential compares observer calls, not the
-// legacy charges of a budget (DR-134 deleted the legacy meter).
-// use rholang::rust::interpreter::accounting::costs::Cost;
 use rholang::rust::interpreter::accounting::RuntimeBudget;
 use rholang::rust::interpreter::matcher::r#match::Matcher;
 use rholang::rust::interpreter::reified::costs::{ReissueCause, FIRE_ROUND_CAP};
-// Changed by decision 90 (decision 69): the host of a program is a plain RSpace, because
-// `ChargingRSpace` is deleted with the legacy meter (DR-134).
-// use rholang::rust::interpreter::rho_runtime::RhoISpace;
 use rholang::rust::interpreter::spaces::agent::{
     ConsumeOp, ProduceOp, SpaceEnv, SpaceOp, SpaceOutcome, SpaceReissue,
 };
@@ -128,9 +99,6 @@ use rholang::rust::interpreter::spaces::namespace::{
 use rholang::rust::interpreter::spaces::outer::hashmap::HashMapOuter;
 use rholang::rust::interpreter::spaces::record;
 use rholang::rust::interpreter::spaces::types::qualifier::SpaceQualifier;
-// Changed by decision 90 (decision 69): `ChargingRSpace` is deleted with the legacy meter
-// (DR-134).
-// use rholang::rust::interpreter::storage::charging_rspace::ChargingRSpace;
 use rspace_plus_plus::rspace::checkpoint::Checkpoint;
 use rspace_plus_plus::rspace::hashing::blake2b256_hash::Blake2b256Hash;
 use rspace_plus_plus::rspace::hashing::stable_hash_provider;
@@ -141,21 +109,6 @@ use rspace_plus_plus::rspace::shared::in_mem_store_manager::InMemoryStoreManager
 use rspace_plus_plus::rspace::shared::key_value_store_manager::KeyValueStoreManager;
 use rspace_plus_plus::rspace::space_store_handle::canonical_data_order;
 use rspace_plus_plus::rspace::trace::event::{Consume, Event, IOEvent, Produce, COMM};
-// Changed by decision 102 (rule CR-1): a parked rig keeps its replay space.
-// use support::agent::{
-//     any, body_name, budget, config_of, counter, counter_channel, create, creation, data_channel,
-//     env_over, exactly, fired, int, play, play_and_replay, receive_on, run, send_on,
-//     space_counter_channel, string, ParRSpace,
-// };
-// Changed by decision 90 (C6, step D): the rigged replay modes retire, so this file no longer uses
-// `play_and_replay`. The text before:
-// ```
-// use support::agent::{
-//     any, body_name, budget, config_of, counter, counter_channel, create, creation, data_channel,
-//     env_over, exactly, fired, int, play, play_and_replay, receive_on, run, send_on,
-//     space_counter_channel, string, ParRSpace,
-// };
-// ```
 use support::agent::{
     any, body_name, budget, config_of, counter, counter_channel, create, creation, data_channel,
     env_over, exactly, fired, int, play, receive_on, run, send_on, space_counter_channel, string,
@@ -180,12 +133,6 @@ const SPACE: NativeSpace = NativeSpace {
     sid: [23; SID_LEN],
     durability: Durability::Durable,
 };
-
-// Changed by decision 90 (decision 69): the host differential compares observer calls, so it has
-// no legacy budget (DR-134 deleted the legacy meter).
-//
-// /// The phlo of a legacy differential: far above every program of the suite.
-// const LEGACY_PHLO: i64 = 1_000_000_000_000;
 
 /// The family `hashmap:set`.
 fn set_family() -> SpaceFactoryUrn {
@@ -589,11 +536,6 @@ fn registered(budget: &RuntimeBudget, event: &Event) -> Option<CostAuthority> {
 
 /// The consume of K_retire of the stored record `member` after a fire of the element `element`,
 /// a datum record. Its retire continuation has the source hash of the member as its body. It
-// Changed by decision 124 (plan v2 C7.6, decision 99): the machinery seal. The text before:
-// ```
-// /// has the random state of the element under `RandomPurpose::Retire` and the cost authority of
-// /// the element.
-// ```
 /// has the random state of the element under `RandomPurpose::Retire` and the machinery seal of
 /// the cost authority of the element.
 fn retire_consume(element: &ListParWithRandom, member: &Blake2b256Hash) -> Consume {
@@ -601,8 +543,6 @@ fn retire_consume(element: &ListParWithRandom, member: &Blake2b256Hash) -> Consu
     Consume::create(
         &vec![data()],
         &vec![retire_pattern()],
-        // Changed by decision 124 (plan v2 C7.6, decision 99): the machinery seal. The text before:
-        // &retire_continuation(member, &random, element.cost_authority.clone()),
         &retire_continuation(
             member,
             &random,
@@ -901,154 +841,6 @@ struct SetModel {
 }
 
 impl SetModel {
-    // Changed by decision 102 (rule CR-1) and decision 101 (rule CR-13): the model follows the
-    // picks of the agent, and a receive retires the other members of its class with K_retire.
-    // `canonical` is retired. The methods before:
-    // /// Applies `op` and returns what it does.
-    // fn apply(&mut self, op: &SetOp) -> Predicted {
-    //     let mut out = Predicted::default();
-    //     match (op, op.space_op()) {
-    //         (
-    //             SetOp::Send {
-    //                 value, persistent, ..
-    //             },
-    //             SpaceOp::Produce(send),
-    //         ) => self.offer(*value, *persistent, record_hash(&send), &mut out),
-    //         (
-    //             SetOp::Receive {
-    //                 pat,
-    //                 guard,
-    //                 persistent,
-    //                 peek,
-    //                 ..
-    //             },
-    //             SpaceOp::Consume(receive),
-    //         ) => {
-    //             let waiter = ModelWaiter {
-    //                 name: body_name(&parked_body(&receive)),
-    //                 pat: *pat,
-    //                 guard: *guard,
-    //                 persist: *persistent,
-    //                 peek: *peek,
-    //                 hash: waiter_hash(&receive),
-    //             };
-    //             self.receive(waiter, &mut out)
-    //         }
-    //         _ => panic!("an operation and its space operation disagree"),
-    //     }
-    //     out
-    // }
-    //
-    // Retired by decision 102 (rule CR-1): the model reads each pick from the fires of the agent.
-    // /// The indices of `hashes` in canonical order. Equal hashes are byte-identical entries, so
-    // /// their order does not matter.
-    // fn canonical(hashes: impl Iterator<Item = Blake2b256Hash>) -> Vec<usize> {
-    //     let mut indexed: Vec<(Blake2b256Hash, usize)> = hashes
-    //         .enumerate()
-    //         .map(|(index, hash)| (hash, index))
-    //         .collect();
-    //     indexed.sort();
-    //     indexed.into_iter().map(|(_, index)| index).collect()
-    // }
-    //
-    // /// RETIRE-CLASS of `value`: removes the stored non-persistent members of the class.
-    // fn retire_class(&mut self, value: i64, out: &mut Predicted) {
-    //     let before = self.records.len();
-    //     self.records
-    //         .retain(|record| record.value != value || record.persist);
-    //     out.retired += before - self.records.len();
-    // }
-    //
-    // /// OFFER-SCAN: the datum fires the first waiter in canonical order that it fits and whose
-    // /// guard admits it. It fires again while it is not spent, and it is stored when no waiter
-    // /// takes it. A fire of a waiter that does not peek retires the class of the datum.
-    // fn offer(&mut self, value: i64, persist: bool, hash: Blake2b256Hash, out: &mut Predicted) {
-    //     loop {
-    //         let order = Self::canonical(self.waiters.iter().map(|waiter| waiter.hash.clone()));
-    //         let found = order.into_iter().find(|index| {
-    //             let waiter = &self.waiters[*index];
-    //             waiter.pat.fits(value) && waiter.guard.admits(value)
-    //         });
-    //         let Some(index) = found else {
-    //             self.records.push(ModelRecord {
-    //                 value,
-    //                 persist,
-    //                 hash,
-    //             });
-    //             return;
-    //         };
-    //         let waiter = self.waiters[index].clone();
-    //         out.fires
-    //             .push((waiter.name.clone(), waiter.pat.bound(value)));
-    //         if !waiter.persist {
-    //             self.waiters.remove(index);
-    //         }
-    //         if !waiter.peek {
-    //             out.classes.insert(value);
-    //             self.retire_class(value, out);
-    //         }
-    //         let spent = !persist && !waiter.peek;
-    //         assert!(
-    //             spent || !waiter.persist,
-    //             "the generators never make a divergent pair"
-    //         );
-    //         if spent {
-    //             return;
-    //         }
-    //     }
-    // }
-    //
-    // /// RECEIVE-SCAN: the first record in canonical order that the pattern fits, and the guard
-    // /// checked once on it. A refusal parks the receive. A receive that does not peek takes the
-    // /// whole class, and a peeked record is offered again.
-    // fn receive(&mut self, waiter: ModelWaiter, out: &mut Predicted) {
-    //     loop {
-    //         let order = Self::canonical(self.records.iter().map(|record| record.hash.clone()));
-    //         let found = order
-    //             .into_iter()
-    //             .find(|index| waiter.pat.fits(self.records[*index].value));
-    //         let admitted = found.filter(|index| waiter.guard.admits(self.records[*index].value));
-    //         let Some(index) = admitted else {
-    //             if !self.waiters.iter().any(|parked| parked.hash == waiter.hash) {
-    //                 self.waiters.push(waiter);
-    //             }
-    //             return;
-    //         };
-    //         let record = self.records[index].clone();
-    //         out.fires
-    //             .push((waiter.name.clone(), waiter.pat.bound(record.value)));
-    //         let class_stays = match waiter.peek {
-    //             true => {
-    //                 if !record.persist {
-    //                     self.records.remove(index);
-    //                 }
-    //                 record.persist
-    //             }
-    //             false => {
-    //                 out.classes.insert(record.value);
-    //                 let stays = self
-    //                     .records
-    //                     .iter()
-    //                     .any(|member| member.value == record.value && member.persist);
-    //                 self.records
-    //                     .retain(|member| member.value != record.value || member.persist);
-    //                 stays
-    //             }
-    //         };
-    //         if waiter.peek && !record.persist {
-    //             self.offer(record.value, false, record.hash.clone(), out);
-    //         }
-    //         let spent = !waiter.persist;
-    //         assert!(
-    //             spent || !(waiter.peek || class_stays),
-    //             "the generators never make a divergent pair"
-    //         );
-    //         if spent {
-    //             return;
-    //         }
-    //     }
-    // }
-
     /// Applies `op` with the choices that the agent made in its fires `fires`, and returns what
     /// the operation does. It fails when the plans do not allow a choice of the agent, or when
     /// the agent makes a fire that the plans do not make.
@@ -1484,8 +1276,6 @@ impl Match<BindPattern, ListParWithRandom, TaggedContinuation> for PinnedMatcher
         continuation: &TaggedContinuation,
         matched: &[ListParWithRandom],
     ) -> bool {
-        // Changed by decision 89 (DR-129): the waiter pin admits the fire first.
-        // Matcher.check_commit(continuation, matched)
         let allowed = self
             .waiter
             .lock()
@@ -1494,47 +1284,6 @@ impl Match<BindPattern, ListParWithRandom, TaggedContinuation> for PinnedMatcher
         allowed && Matcher.check_commit(continuation, matched)
     }
 }
-
-// Changed by decision 89 (DR-129): the matcher of the host also holds the waiter pin.
-//
-// /// A `ChargingRSpace` over a fresh in-memory space with the [`PinnedMatcher`] of `pin`, which
-// /// charges `budget`.
-// async fn pinned_host(
-//     budget: &RuntimeBudget,
-//     pin: &Pin,
-// ) -> impl ISpace<Par, BindPattern, ListParWithRandom, TaggedContinuation> {
-//     let mut stores = InMemoryStoreManager::new();
-//     let space = ParRSpace::create(
-//         stores.r_space_stores().await.expect("in-memory stores"),
-//         Arc::new(Box::new(PinnedMatcher { pin: pin.clone() })),
-//     )
-//     .expect("an in-memory space");
-//     let host: RhoISpace = Arc::new(Box::new(space));
-//     ChargingRSpace::charging_rspace(host, budget.clone())
-// }
-
-// Changed by decision 90 (decision 69): the host records its observer calls, because
-// `ChargingRSpace` is deleted with the legacy meter (DR-134).
-//
-// /// A `ChargingRSpace` over a fresh in-memory space with the [`PinnedMatcher`] of `pin` and
-// /// `waiter`, which charges `budget`.
-// async fn pinned_host(
-//     budget: &RuntimeBudget,
-//     pin: &Pin,
-//     waiter: &WaiterSlot,
-// ) -> impl ISpace<Par, BindPattern, ListParWithRandom, TaggedContinuation> {
-//     let mut stores = InMemoryStoreManager::new();
-//     let space = ParRSpace::create(
-//         stores.r_space_stores().await.expect("in-memory stores"),
-//         Arc::new(Box::new(PinnedMatcher {
-//             pin: pin.clone(),
-//             waiter: waiter.clone(),
-//         })),
-//     )
-//     .expect("an in-memory space");
-//     let host: RhoISpace = Arc::new(Box::new(space));
-//     ChargingRSpace::charging_rspace(host, budget.clone())
-// }
 
 /// A fresh in-memory space with the [`PinnedMatcher`] of `pin` and `waiter`, whose accounting
 /// observer is `recorder`.
@@ -1672,63 +1421,6 @@ fn host_fire(continuation: &TaggedContinuation, results: &[ParResult]) -> (Strin
     )
 }
 
-// Changed by decision 102 (plan v2 section 5) and decision 101 (rule CR-13): the retire reads the
-// receipts of the agent and takes the class, the random state and the authority of its fire. The
-// function before:
-// /// The host program of RETIRE-CLASS after a fire of the element `element`. It makes one host
-// /// consume of the retire continuation over `[D]` for each stored non-persistent member of the
-// /// class, in canonical order. Each consume is pinned to its member. It returns the legacy log
-// /// entries of the consumes, in order.
-// async fn host_retire(
-//     host: &impl ISpace<Par, BindPattern, ListParWithRandom, TaggedContinuation>,
-//     budget: &RuntimeBudget,
-//     pin: &Pin,
-//     element: &ListParWithRandom,
-// ) -> Result<Vec<Cost>, TestCaseError> {
-//     let key = key_of_record(element);
-//     let random = RandomPurpose::Retire.derive(&Blake2b512Random::from_bytes(&element.random_state));
-//     let members: Vec<Datum<ListParWithRandom>> = canonical_records(host)
-//         .await
-//         .into_iter()
-//         .filter(|stored| !stored.persist && key_of_record(&stored.a) == key)
-//         .collect();
-//     let mut entries = Vec::new();
-//     for member in members {
-//         set_pin(pin, Some(vec![member.a.clone()]));
-//         let continuation =
-//             retire_continuation(&member.source.hash, &random, element.cost_authority.clone());
-//         // Changed by decision 89 (DR-129): a persistent record with the bytes of the member can
-//         // take the retire, so the consume is drawn until it binds a non-persistent record.
-//         // let run = host_consume(
-//         //     host,
-//         //     budget,
-//         //     vec![data()],
-//         //     vec![retire_pattern()],
-//         //     continuation,
-//         //     false,
-//         //     false,
-//         // )
-//         // .await;
-//         let run = drawn_consume(host, &[false], || {
-//             host_consume(
-//                 host,
-//                 budget,
-//                 vec![data()],
-//                 vec![retire_pattern()],
-//                 continuation.clone(),
-//                 false,
-//                 false,
-//             )
-//         })
-//         .await
-//         .map_err(TestCaseError::fail)?;
-//         set_pin(pin, None);
-//         prop_assert!(run.fired.is_some(), "the host retire binds its member");
-//         entries.extend(run.entries);
-//     }
-//     Ok(entries)
-// }
-
 /// The host program of RETIRE-CLASS of the class `key` after a fire. It makes one host consume of
 /// the retire continuation over `[D]` for each stored non-persistent member of the class, in
 /// DR-75 order, with the random state `random` and the cost authority `authority`. A fire of a
@@ -1783,231 +1475,6 @@ async fn host_retire(
     }
     Ok(observed_calls)
 }
-
-// Retired by decision 102 (plan v2 section 5) and decision 101 (rule CR-13): the host program
-// takes the record of a fire from the receipt of the agent, and every fire is one bind over [D].
-// So no fire is inexpressible.
-// /// What a receive does on the host records under the set semantics.
-// enum HostClass {
-//     // Changed by decision 89 (DR-129): host play picks at random among the records that the
-//     // pattern binds, so a parked receive is pinned to the record that the agent meets.
-//     // /// The receive parks: no record binds its pattern, or its guard refuses the first one.
-//     // Park,
-//     /// The receive parks: no record binds its pattern (`None`), or its guard refuses the first
-//     /// one, which is the record of the pin.
-//     Park(Option<ListParWithRandom>),
-//     // Changed by decision 89 (DR-129): a fire names its stored records, so the host program can
-//     // check the persist flag of each bound record.
-//     // /// The receive fires over these records. The first is the first record in canonical order
-//     // /// that the pattern binds and the guard admits. The other members of its class follow in
-//     // /// canonical order, unless the receive peeks.
-//     // Fire(Vec<ListParWithRandom>),
-//     /// The receive fires over these stored records. The first is the first record in canonical
-//     /// order that the pattern binds and the guard admits. The other members of its class follow
-//     /// in canonical order, unless the receive peeks.
-//     Fire(Vec<Datum<ListParWithRandom>>),
-//     /// No host consume binds these members. The host binds a persistent record again for each
-//     /// later occurrence of its channel, because a persistent record stays a candidate. So a
-//     /// host consume over `[D; n]` binds the members of the agent only in one case. At most one
-//     /// member is persistent, and it comes last in canonical order.
-//     Inexpressible,
-// }
-//
-// /// The class fire of `receive` on the host records (see [`HostClass`]).
-// async fn host_class(
-//     host: &impl ISpace<Par, BindPattern, ListParWithRandom, TaggedContinuation>,
-//     receive: &ConsumeOp,
-// ) -> HostClass {
-//     let records = canonical_records(host).await;
-//     let Some((first, matched)) = records.iter().find_map(|stored| {
-//         let payload = record::unwrap_datum(&stored.a)
-//             .expect("a datum record")
-//             .datum;
-//         Matcher
-//             .get(&receive.pattern, &payload)
-//             .map(|matched| (stored.clone(), matched))
-//     }) else {
-//         // Changed by decision 89 (DR-129): see `HostClass::Park`.
-//         // return HostClass::Park;
-//         return HostClass::Park(None);
-//     };
-//     if !Matcher.check_commit(&parked(receive), std::slice::from_ref(&matched)) {
-//         // Changed by decision 89 (DR-129): see `HostClass::Park`.
-//         // return HostClass::Park;
-//         return HostClass::Park(Some(first.a));
-//     }
-//     if receive.peek {
-//         // Changed by decision 89 (DR-129): see `HostClass::Fire`.
-//         // return HostClass::Fire(vec![first.a]);
-//         return HostClass::Fire(vec![first]);
-//     }
-//     let key = key_of_record(&first.a);
-//     let members: Vec<Datum<ListParWithRandom>> = records
-//         .into_iter()
-//         .filter(|stored| key_of_record(&stored.a) == key)
-//         .collect();
-//     let persistent: Vec<usize> = members
-//         .iter()
-//         .enumerate()
-//         .filter(|(_, member)| member.persist)
-//         .map(|(index, _)| index)
-//         .collect();
-//     // Changed by decision 89 (DR-129): see `HostClass::Fire`.
-//     // match persistent.as_slice() {
-//     //     [] => HostClass::Fire(members.into_iter().map(|member| member.a).collect()),
-//     //     [index] if *index + 1 == members.len() => {
-//     //         HostClass::Fire(members.into_iter().map(|member| member.a).collect())
-//     //     }
-//     //     _ => HostClass::Inexpressible,
-//     // }
-//     match persistent.as_slice() {
-//         [] => HostClass::Fire(members),
-//         [index] if *index + 1 == members.len() => HostClass::Fire(members),
-//         _ => HostClass::Inexpressible,
-//     }
-// }
-
-// Changed by decision 102 (plan v2 section 5) and decision 101 (rule CR-13): the program follows
-// the receipts of the agent, and a fire of a receive is one bind over [D] with K_retire. The
-// function before:
-// /// Runs the host program of `op` on `host`: the host call of each staged operation of the set
-// /// semantics, then the calls of the reducer after each fire. A class fire is a consume over
-// /// `[D; n]`. The K_retire consumes of its class follow a fire of a waiter that does not peek. A
-// /// persistent send produces again, and a persistent receive consumes again. A fire of a peek
-// /// sends each removed non-persistent record again (`produce_peeks`). Each call is pinned first
-// /// to the canonical choice on the host records (decision 89, DR-129). The program returns the
-// /// legacy log entries of the calls and the fires, in order. It returns `None` when a class
-// /// fire has no host consume ([`HostClass`]).
-// async fn host_program(
-//     host: &impl ISpace<Par, BindPattern, ListParWithRandom, TaggedContinuation>,
-//     budget: &RuntimeBudget,
-//     pin: &Pin,
-//     waiter: &WaiterSlot,
-//     op: &SpaceOp,
-// ) -> Result<Option<(Vec<Cost>, Vec<(String, Vec<Par>)>)>, TestCaseError> {
-//     let mut calls = VecDeque::from([match op {
-//         SpaceOp::Produce(send) => HostCall::Send {
-//             record: record::wrap_datum(0, &send.data),
-//             persist: send.persistent,
-//         },
-//         SpaceOp::Consume(receive) => HostCall::Receive(Box::new(receive.clone())),
-//         SpaceOp::Settle(_) => panic!("a set issues no settle"),
-//         SpaceOp::Join(_) => panic!("the set programs of this suite issue no join"),
-//     }]);
-//     let mut entries = Vec::new();
-//     let mut fires = Vec::new();
-//     while let Some(call) = calls.pop_front() {
-//         let (again, reproduced) = match call {
-//             HostCall::Send { record, persist } => {
-//                 set_pin(pin, None);
-//                 // Added by decision 89 (DR-129): the produce fires the waiter of the canonical
-//                 // choice.
-//                 let choice = waiter_choice(host, &data(), &record).await;
-//                 set_waiter(waiter, choice);
-//                 let run = host_produce(host, budget, data(), record.clone(), persist).await;
-//                 set_waiter(waiter, WaiterPin::Any);
-//                 entries.extend(run.entries);
-//                 let mut again = None;
-//                 if let Some((continuation, results)) = &run.fired {
-//                     fires.push(host_fire(&continuation.continuation, results));
-//                     if !continuation.peek {
-//                         // Changed by decision 89 (DR-129): the retire returns its entries.
-//                         // host_retire(host, budget, pin, &record).await?;
-//                         entries.extend(host_retire(host, budget, pin, &record).await?);
-//                     }
-//                     if persist {
-//                         again = Some(HostCall::Send { record, persist });
-//                     }
-//                 }
-//                 (again, run.reproduced)
-//             }
-//             HostCall::Receive(receive) => match host_class(host, &receive).await {
-//                 HostClass::Inexpressible => return Ok(None),
-//                 // Changed by decision 89 (DR-129): the parked receive meets the record of the
-//                 // agent.
-//                 // HostClass::Park => {
-//                 //     set_pin(pin, None);
-//                 HostClass::Park(first) => {
-//                     set_pin(pin, Some(first.into_iter().collect()));
-//                     let run = host_consume(
-//                         host,
-//                         budget,
-//                         vec![data()],
-//                         vec![receive.pattern.clone()],
-//                         parked(&receive),
-//                         receive.persistent,
-//                         receive.peek,
-//                     )
-//                     .await;
-//                     set_pin(pin, None);
-//                     prop_assert!(run.fired.is_none(), "the host receive parks");
-//                     entries.extend(run.entries);
-//                     (None, Vec::new())
-//                 }
-//                 HostClass::Fire(class) => {
-//                     let width = class.len();
-//                     // Changed by decision 89 (DR-129): the class fire is drawn until it binds
-//                     // the persist flags of the class.
-//                     // set_pin(pin, Some(class));
-//                     // let run = host_consume(
-//                     //     host,
-//                     //     budget,
-//                     //     vec![data(); width],
-//                     //     vec![receive.pattern.clone(); width],
-//                     //     parked(&receive),
-//                     //     receive.persistent,
-//                     //     receive.peek,
-//                     // )
-//                     // .await;
-//                     let expected: Vec<bool> = class.iter().map(|member| member.persist).collect();
-//                     set_pin(
-//                         pin,
-//                         Some(class.into_iter().map(|member| member.a).collect()),
-//                     );
-//                     let run = drawn_consume(host, &expected, || {
-//                         host_consume(
-//                             host,
-//                             budget,
-//                             vec![data(); width],
-//                             vec![receive.pattern.clone(); width],
-//                             parked(&receive),
-//                             receive.persistent,
-//                             receive.peek,
-//                         )
-//                     })
-//                     .await
-//                     .map_err(TestCaseError::fail)?;
-//                     set_pin(pin, None);
-//                     let Some((continuation, results)) = &run.fired else {
-//                         return Err(TestCaseError::fail("the host class fire binds its class"));
-//                     };
-//                     fires.push(host_fire(&continuation.continuation, results));
-//                     entries.extend(run.entries);
-//                     let again = match receive.persistent {
-//                         true => Some(HostCall::Receive(receive)),
-//                         false => None,
-//                     };
-//                     (again, run.reproduced)
-//                 }
-//             },
-//         };
-//         let mut next: Vec<HostCall> = reproduced
-//             .into_iter()
-//             .map(|(_, record)| HostCall::Send {
-//                 record,
-//                 persist: false,
-//             })
-//             .collect();
-//         next.extend(again);
-//         for call in next.into_iter().rev() {
-//             calls.push_front(call);
-//         }
-//     }
-//     // Changed by decision 89 (DR-129): the program returns the entries of the calls that it
-//     // keeps, because a reverted draw leaves its charges in the log of the budget.
-//     // Ok(Some(fires))
-//     Ok(Some((entries, fires)))
-// }
 
 /// Runs the host program of `op` on `host`: the host call of each staged operation of the agent,
 /// then the calls of the reducer after each fire. A fire of a receive is a consume over `[D]` of
@@ -2227,71 +1694,27 @@ async fn store_bytes(
 /// (`HostClass::Inexpressible`). It returns `true` when it compares every operation. The host
 /// program pins each call to the canonical choice (decision 89, DR-129), so the comparison stays
 /// exact."
-// Changed by decision 102 (plan v2 section 5): the comparison returns what it compared.
-// async fn compare_with_host(ops: &[SpaceOp]) -> Result<bool, TestCaseError> {
 async fn compare_with_host(ops: &[SpaceOp]) -> Result<Compared, TestCaseError> {
-    // Changed by decision 90 (decision 69): each side records the observer calls of its host
-    // RSpace, because DR-134 deleted the legacy meter and its scopes.
-    // let agent_budget = RuntimeBudget::new(Cost::create(LEGACY_PHLO, "rrs set agent"));
-    // let _agent_scope = agent_budget.enter_legacy_scope();
-    // let rig = Rig::with_budget(&agent_budget).await;
-    // let host_budget = RuntimeBudget::new(Cost::create(LEGACY_PHLO, "rrs set host"));
-    // let _host_scope = host_budget.enter_legacy_scope();
     let rig = Rig::new().await;
     let agent_recorder = observed(&rig.host);
     let host_recorder = Recorder::new();
     let pin: Pin = Arc::new(Mutex::new(None));
-    // Changed by decision 89 (DR-129): the matcher of the host also holds the waiter pin.
-    // let host = pinned_host(&host_budget, &pin).await;
     let waiter = open_waiter();
-    // Changed by decision 90 (decision 69): the host records its observer calls.
-    // let host = pinned_host(&host_budget, &pin, &waiter).await;
     let host = pinned_host(&host_recorder, &pin, &waiter).await;
     // Added by decision 102 (plan v2 section 5).
     let mut compared = Compared::default();
     for (index, op) in ops.iter().enumerate() {
-        // let agent_before = agent_budget.get_log().len();
         let agent_before = agent_recorder.count();
         let outcome = rig
             .run(op.clone())
             .await
             .map_err(|error| TestCaseError::fail(format!("operation {index} fails: {error}")))?;
-        // let agent_entries = agent_budget.get_log()[agent_before..].to_vec();
         // Changed by decision 92: each row of the space names the footprint group, which the
         // host program does not have.
         let agent_calls = without_footprint(
             &agent_recorder.since(agent_before),
             &space_counter_channel(SPACE),
         );
-        // Changed by decision 89 (DR-129): a reverted draw leaves its charges in the log of the
-        // budget, so the host program returns the entries of the calls that it keeps.
-        // let host_before = host_budget.get_log().len();
-        // let Some(host_fires) = host_program(&host, &host_budget, &pin, op).await? else {
-        //     return Ok(false);
-        // };
-        // let host_entries = host_budget.get_log()[host_before..].to_vec();
-        // Changed by decision 90 (decision 69): the program returns the observer calls of the
-        // calls that it keeps.
-        // let Some((host_entries, host_fires)) =
-        //     host_program(&host, &host_budget, &pin, &waiter, op).await?
-        // else {
-        //     return Ok(false);
-        // };
-        // prop_assert!(!agent_entries.is_empty(), "operation {} charges", index);
-        // prop_assert_eq!(
-        //     &agent_entries,
-        //     &host_entries,
-        //     "the legacy charges of operation {}: {:?}",
-        //     index,
-        //     op
-        // );
-        // Changed by decision 102 (plan v2 section 5): the host program follows the receipts of
-        // the agent, and every fire has its host call.
-        // let Some((host_entries, host_fires)) =
-        //     host_program(&host, &host_budget, &pin, &waiter, op).await?
-        // else {
-        //     return Ok(false);
-        // };
         let receipts = operations(&agent_calls);
         let mut unread = receipts.iter();
         let (host_calls, host_fires) = host_program(
@@ -2330,8 +1753,6 @@ async fn compare_with_host(ops: &[SpaceOp]) -> Result<Compared, TestCaseError> {
         prop_assert_eq!(&outcome.reissue, &None, "operation {} re-issues", index);
     }
     prop_assert_eq!(store_bytes(&rig.host).await, store_bytes(&host).await);
-    // Changed by decision 102 (plan v2 section 5): the comparison returns what it compared.
-    // Ok(true)
     Ok(compared)
 }
 
@@ -2395,23 +1816,11 @@ async fn space_set_discipline_view_dedups_equal_pars() {
         for (value, salt) in [(1, 1), (1, 2), (2, 1), (2, 2), (2, 3)] {
             rig.send(salted(value, salt, false)).await;
         }
-        // Changed by decision 102 (rule CR-1): the two fires are known, so the vector is
-        // preallocated.
-        // let mut drained = Vec::new();
         let mut drained = Vec::with_capacity(2);
         for name in ["a", "b"] {
-            // Changed by decision 102 (rule CR-1): the receive picks its class at random, so the
-            // test finds the first member of the class of its pick.
-            // let first = canonical_records(&rig.host).await[0].a.clone();
             let before = canonical_records(&rig.host).await;
             let outcome = rig.receive(receiving(name, any())).await;
             assert_eq!(outcome.fires.len(), 1);
-            // assert_eq!(
-            //     removed(&outcome, 0),
-            //     first,
-            //     "the representative is the first record in canonical order"
-            // );
-            // let value = record_value(&first);
             let bound = removed(&outcome, 0);
             let value = record_value(&bound);
             let first = before
@@ -2458,11 +1867,6 @@ async fn space_set_discipline_consume_retires_all_equal_records() {
     members.sort_by_key(record_hash);
     for _ in 0..PICK_RUNS {
         let rig = Rig::new().await;
-        // Changed by decision 101 (rule CR-13): the test keeps the sends of 4 to find the first 4
-        // in DR-75 order.
-        // for salt in 1..=3 {
-        //     rig.send(salted(4, salt, false)).await;
-        // }
         for four in &fours {
             rig.send(four.clone()).await;
         }
@@ -2476,12 +1880,6 @@ async fn space_set_discipline_consume_retires_all_equal_records() {
             record::wrap_datum(0, &members[0].data),
             "the fire binds the first 4 in DR-75 order"
         );
-        // Changed by decision 101 (rule CR-13): the fire binds one record over [D], and one
-        // K_retire over [D] retires each other 4.
-        // assert_eq!(labels(&rig.log().await), vec![
-        //     "consume D,D,D",
-        //     "comm D,D,D"
-        // ]);
         assert_eq!(labels(&rig.log().await), vec![
             "consume D",
             "comm D",
@@ -2531,27 +1929,6 @@ async fn space_set_discipline_retire_comm_lists_every_member() {
         rig.log().await;
         rig.receive(receive.clone()).await;
         let log = rig.log().await;
-        // Changed by decision 101 (rule CR-13): the fire and each K_retire make one COMM over [D].
-        // let [comm] = comms(&log).try_into().expect("one COMM");
-        // let listed: Vec<Blake2b256Hash> = comm
-        //     .produces
-        //     .iter()
-        //     .map(|produce| produce.hash.clone())
-        //     .collect();
-        // let expected: Vec<Blake2b256Hash> = members.iter().map(record_hash).collect();
-        // assert_eq!(listed, expected, "every member, in canonical order");
-        // assert!(comm.peeks.is_empty());
-        // assert_eq!(comm.consume.channel_hashes, vec![data_hash; 3]);
-        // assert_eq!(
-        //     comm.consume,
-        //     Consume::create(
-        //         &vec![data(); 3],
-        //         &vec![receive.pattern.clone(); 3],
-        //         &parked(&receive),
-        //         false
-        //     ),
-        //     "the consume of the class fire over [D; 3]"
-        // );
         let log_comms = comms(&log);
         let listed: Vec<Vec<Blake2b256Hash>> = log_comms
             .iter()
@@ -2590,16 +1967,6 @@ async fn space_set_discipline_retire_comm_lists_every_member() {
 /// Changed by decision 102 (rule CR-1). The text before: "A peek binds the representative alone."
 #[tokio::test]
 async fn space_set_discipline_peek_restores_representative() {
-    // Changed by decision 102 (rule CR-1): the peek binds either member, so the members need no
-    // order, and each has its own authority.
-    // let mut representative = salted(7, 1, false);
-    // representative.authority = region(2);
-    // representative.data.cost_authority = Some(region(2));
-    // let other = (2..)
-    //     .map(|salt| salted(7, salt, false))
-    //     .find(|other| record_hash(&representative) < record_hash(other))
-    //     .expect("a salt that orders the other member after the representative");
-    // let members = [representative, other];
     let mut first = salted(7, 1, false);
     first.authority = region(2);
     first.data.cost_authority = Some(region(2));
@@ -2622,12 +1989,6 @@ async fn space_set_discipline_peek_restores_representative() {
         };
         let outcome = rig.receive(peek).await;
         assert_eq!(fired(&outcome), vec![delivery("p", &[7])]);
-        // Changed by decision 102 (rule CR-1): the peek binds its pick, either member.
-        // assert_eq!(
-        //     removed(&outcome, 0),
-        //     record::wrap_datum(0, &members[0].data),
-        //     "the representative"
-        // );
         let picked = removed(&outcome, 0);
         let member = members
             .iter()
@@ -2636,18 +1997,6 @@ async fn space_set_discipline_peek_restores_representative() {
         assert_eq!(outcome.reissue, None);
         let log = rig.log().await;
         assert_eq!(labels(&log), vec!["consume D", "comm D peek", "produce D"]);
-        // Changed by decision 102 (rule CR-1): the second send has the identity and the authority
-        // of the pick.
-        // assert_eq!(
-        //     produces(&log)[0].hash,
-        //     record_hash(&members[0]),
-        //     "the second send has the identity of the representative"
-        // );
-        // assert_eq!(
-        //     registered(&budget, &log[2]),
-        //     Some(region(2)),
-        //     "the second send registers the authority of the record"
-        // );
         assert_eq!(
             produces(&log)[0].hash,
             record_hash(member),
@@ -2679,18 +2028,7 @@ async fn space_set_discipline_peek_restores_representative() {
 /// representative is offered to the waiters first."
 #[tokio::test]
 async fn space_set_discipline_peek_restore_reoffer_retires_class() {
-    // Changed by decision 102 (rule CR-1): the waiter parks on a fresh rig where its pick meets 1.
-    // let rig = Rig::new().await;
     let sends = ordered_sends(&[(1, false), (2, false), (2, false)]);
-    // for send in &sends {
-    //     rig.send(send.clone()).await;
-    // }
-    // rig.receive(guarded(receiving("w", any()), equals(2))).await;
-    // assert_eq!(
-    //     rig.waiters().await,
-    //     vec!["w".to_string()],
-    //     "w meets 1 first"
-    // );
     let waiter = guarded(receiving("w", any()), equals(2));
     let mut peeked = BTreeSet::new();
     for _ in 0..PICK_RUNS {
@@ -2726,16 +2064,6 @@ async fn space_set_discipline_peek_restore_reoffer_retires_class() {
             record_hash(pick),
             "the second send has the identity of the pick"
         );
-        // Changed by decision 102 (rule CR-1): the peek binds either 2, so the second send of its
-        // pick retires the other 2.
-        // assert_eq!(
-        //     consumes(&log)[1],
-        //     retire_consume(
-        //         &record::wrap_datum(0, &sends[1].data),
-        //         &record_hash(&sends[2])
-        //     ),
-        //     "the second send of the first 2 retires the second 2"
-        // );
         assert_eq!(
             consumes(&log)[1],
             retire_consume(&record::wrap_datum(0, &pick.data), &record_hash(other)),
@@ -2773,22 +2101,12 @@ async fn space_set_discipline_members_in_canonical_order() {
             rig.send(member.clone()).await;
         }
         rig.log().await;
-        // Changed by decision 101 (rule CR-13): the receive is kept for its K_retire consumes.
-        // let outcome = rig.receive(receiving("k", exactly(3))).await;
         let outcome = rig.receive(receive.clone()).await;
         assert_eq!(
             removed(&outcome, 0),
             record::wrap_datum(0, &members[0].data)
         );
         let log = rig.log().await;
-        // Changed by decision 101 (rule CR-13): the fire and each K_retire make one COMM.
-        // let [comm] = comms(&rig.log().await).try_into().expect("one COMM");
-        // let listed: Vec<Blake2b256Hash> = comm
-        //     .produces
-        //     .iter()
-        //     .map(|produce| produce.hash.clone())
-        //     .collect();
-        // assert_eq!(listed, members.iter().map(record_hash).collect::<Vec<_>>());
         let listed: Vec<Vec<Blake2b256Hash>> = comms(&log)
             .iter()
             .map(|comm| {
@@ -2812,13 +2130,7 @@ async fn space_set_discipline_members_in_canonical_order() {
         );
     }
 
-    // Changed by decision 102 (rule CR-1): the waiter parks on a fresh rig where its pick meets 1.
-    // let rig = Rig::new().await;
     let stored = ordered_sends(&[(1, false), (3, false), (3, false), (3, false)]);
-    // for send in stored.iter().rev() {
-    //     rig.send(send.clone()).await;
-    // }
-    // rig.receive(guarded(receiving("w", any()), equals(3))).await;
     let reversed: Vec<ProduceOp> = stored.iter().rev().cloned().collect();
     let Parked { rig, .. } =
         parked_by_a_refused_pick(&reversed, &guarded(receiving("w", any()), equals(3))).await;
@@ -2848,11 +2160,6 @@ async fn space_set_discipline_members_in_canonical_order() {
 /// class again."
 #[tokio::test]
 async fn space_set_discipline_persistent_member_keeps_class() {
-    // Changed by decision 101 (rule CR-13): the test keeps the sends and the receive to check the
-    // bound record and the K_retire of the receive.
-    // for send in ordered_sends(&[(6, true), (6, false)]) {
-    //     rig.send(send).await;
-    // }
     let sends = ordered_sends(&[(6, true), (6, false)]);
     let receive = receiving("a", exactly(6));
     for _ in 0..PICK_RUNS {
@@ -2861,7 +2168,6 @@ async fn space_set_discipline_persistent_member_keeps_class() {
             rig.send(send.clone()).await;
         }
         rig.log().await;
-        // let outcome = rig.receive(receiving("a", exactly(6))).await;
         let outcome = rig.receive(receive.clone()).await;
         assert_eq!(fired(&outcome), vec![delivery("a", &[])]);
         assert_eq!(
@@ -2871,9 +2177,6 @@ async fn space_set_discipline_persistent_member_keeps_class() {
         );
         assert!(outcome.fires[0].results[0].persistent);
         let log = rig.log().await;
-        // Changed by decision 101 (rule CR-13): the fire binds one record over [D], and the
-        // K_retire of the receive retires the other 6.
-        // assert_eq!(labels(&rig.log().await), vec!["consume D,D", "comm D,D"]);
         assert_eq!(labels(&log), vec![
             "consume D",
             "comm D",
@@ -2937,9 +2240,6 @@ async fn space_set_discipline_key_ignores_random_state_and_authority() {
     rig.send(second).await;
     rig.log().await;
     rig.receive(receiving("k", exactly(9))).await;
-    // Changed by decision 101 (rule CR-13): the fire binds one record of 9, and a K_retire retires
-    // the other.
-    // assert_eq!(labels(&rig.log().await), vec!["consume D,D", "comm D,D"]);
     assert_eq!(labels(&rig.log().await), vec![
         "consume D",
         "comm D",
@@ -2948,44 +2248,6 @@ async fn space_set_discipline_key_ignores_random_state_and_authority() {
     ]);
     assert!(rig.values().await.is_empty(), "one class leaves at once");
 
-    // Changed by decision 101 (rule CR-13): the stacked member fails the fire when it comes first
-    // in DR-75 order, and it fails the K_retire of the receive when it comes later. So the test
-    // checks both orders.
-    // let rig = Rig::new().await;
-    // let plain = salted(4, 1, false);
-    // let stacked = (2..)
-    //     .map(|salt| {
-    //         let mut stacked = salted(4, salt, false);
-    //         stacked.data.cost_stack = Some(CostStack {
-    //             cells: vec![CostSignature {
-    //                 value: Some(CostSignatureValue::Ground(vec![7])),
-    //             }],
-    //         });
-    //         stacked
-    //     })
-    //     .find(|stacked| record_hash(&plain) < record_hash(stacked))
-    //     .expect("a salt that orders the stacked record after the plain one");
-    // assert_eq!(
-    //     record::unwrap_datum(&record::wrap_datum(0, &stacked.data))
-    //         .expect("a record")
-    //         .datum
-    //         .pars,
-    //     plain.data.pars,
-    //     "the cost stack lies outside the payload, so the key is the key of 4"
-    // );
-    // rig.send(plain).await;
-    // rig.send(stacked).await;
-    // rig.log().await;
-    // let before = store_bytes(&rig.host).await;
-    // assert_eq!(
-    //     rig.run(SpaceOp::Consume(receiving("k", exactly(4)))).await,
-    //     Err(SpaceError::Inconsistent(
-    //         "a member of a class does not bind the pattern of its representative"
-    //     )),
-    //     "the member with the cost stack does not bind, so the class fire fails closed"
-    // );
-    // assert!(rig.log().await.is_empty(), "nothing is staged");
-    // assert_eq!(store_bytes(&rig.host).await, before);
     let plain = salted(4, 1, false);
     let stacked_of = |salt: u64| {
         let mut stacked = salted(4, salt, false);
@@ -3089,9 +2351,6 @@ async fn space_set_discipline_key_length_prefix_no_collision() {
     }
     rig.log().await;
     rig.receive(receiving("k", literal(pair.clone()))).await;
-    // Changed by decision 101 (rule CR-13): the fire binds one record of (1, 2), and a K_retire
-    // retires the other.
-    // assert_eq!(labels(&rig.log().await), vec!["consume D,D", "comm D,D"]);
     assert_eq!(labels(&rig.log().await), vec![
         "consume D",
         "comm D",
@@ -3194,9 +2453,6 @@ async fn deep_term_member() {
 /// The case of readiness review S3 (decision 37). A guarded waiter parks while a stored member
 /// passes its guard, because the guard is checked once, on the class of its pick. A later send of
 /// an equal member fires the waiter with the incoming member. K_retire then retires the stored
-// Changed by decision 90 (C6, step D): the replay half retires with the rigged replay modes. The
-// text before:
-// /// member, so the class leaves the set. Replay stages the same events.
 /// member, so the class leaves the set.
 ///
 /// Changed by decision 102 (rule CR-1): play picks at random, so the test starts on a rig where
@@ -3204,49 +2460,21 @@ async fn deep_term_member() {
 /// the guard is checked once on its first spatial match."
 #[tokio::test]
 async fn space_set_discipline_guarded_waiter_then_equal_send_retires_class() {
-    // Changed by decision 102 (rule CR-1): the parked rig gives the play space, the replay space,
-    // the budget and the start root.
-    // let (play, replay) = play_and_replay().await;
-    // let budget = budget();
-    // let rig = Rig::over(play.clone(), &budget).await;
-    // let start = play.create_checkpoint().await.expect("a checkpoint").root;
     let waiter = guarded(receiving("w", any()), equals(2));
     let stored = ordered_sends(&[(1, false), (2, false)]);
     let incoming = salted(2, 1_000, false);
-    // Changed by CD-2 (clippy -D warnings, the final verification of merge 2): the test only
-    // indexes the script, so an array holds it (`clippy::useless_vec`). The text before:
-    // let script = vec![
     let script = [
         SpaceOp::Produce(stored[0].clone()),
         SpaceOp::Produce(stored[1].clone()),
-        // Changed by decision 102 (rule CR-1): the receive of the script is the parked waiter.
-        // SpaceOp::Consume(guarded(receiving("w", any()), equals(2))),
         SpaceOp::Consume(waiter.clone()),
         SpaceOp::Produce(incoming.clone()),
     ];
-    // Changed by decision 102 (rule CR-1): the order of the classes no longer decides the park.
-    // assert!(
-    //     record_hash(&stored[0]) < record_hash(&stored[1]),
-    //     "the class {{1}} precedes the class {{2}}"
-    // );
-    // Changed by decision 102 (rule CR-1): the waiter parks on a fresh rig where its pick meets 1.
-    // let mut outcomes = Vec::with_capacity(script.len());
-    // for op in &script {
-    //     outcomes.push(rig.run(op.clone()).await.expect("the script plays"));
-    // }
     let Parked { rig, mut outcomes } = parked_by_a_refused_pick(&stored, &waiter).await;
     outcomes.push(rig.run(script[3].clone()).await.expect("the script plays"));
-    // Changed by decision 102 (rule CR-1): the guard refuses the pick of the waiter.
-    // assert!(
-    //     outcomes[2].fires.is_empty(),
-    //     "the guard refuses its first match 1"
-    // );
     assert!(outcomes[2].fires.is_empty(), "the guard refuses its pick 1");
     assert_eq!(fired(&outcomes[3]), vec![delivery("w", &[2])]);
     assert_eq!(rig.values().await, vec![(1, false)]);
     assert!(rig.waiters().await.is_empty());
-    // Changed by decision 102 (rule CR-1): the play space is the host of the parked rig.
-    // let Checkpoint { root, log } = play.create_checkpoint().await.expect("a checkpoint");
     let Checkpoint { log, .. } = rig.host.create_checkpoint().await.expect("a checkpoint");
     let last = &log[log.len() - 4..];
     assert_eq!(labels(last), vec![
@@ -3272,61 +2500,19 @@ async fn space_set_discipline_guarded_waiter_then_equal_send_retires_class() {
         vec![record_hash(&stored[1])],
         "the retire binds the stored 2"
     );
-    // Retired by decision 90 (C6, step D): the replay half ran through the rigged replay modes,
-    // which retire (decision 125). Native replay: the family matrix
-    // `space_native_replay_equal_{hashmap,pathmap,array,vector}`. Its negative controls:
-    // `space_native_forged_predecessor_fails_closed`,
-    // `native_space_replay_rejects_a_tampered_candidate`,
-    // `native_space_replay_rejects_an_outcome_that_does_not_fit`. The text before:
-    // ```
-    // replay
-    //     .rig_and_reset(start, log)
-    //     .await
-    //     .expect("the replay rigs the play log");
-    // let replay_env = env_over(replay.clone(), &budget);
-    // let mut replayed = Vec::with_capacity(script.len());
-    // for op in script {
-    //     replayed.push(
-    //         run(&Set::default(), &replay_env, op)
-    //             .await
-    //             .expect("the script replays"),
-    //     );
-    // }
-    // assert_eq!(replayed, outcomes);
-    // replay
-    //     .check_replay_data()
-    //     .await
-    //     .expect("every recorded COMM is paired");
-    // assert_eq!(
-    //     replay.create_checkpoint().await.expect("a checkpoint").root,
-    //     root
-    // );
-    // ```
 }
 
 /// The shape of RETIRE-CLASS: one K_retire consume over `[D]` for each stored non-persistent
 /// member, in canonical order. Each retire has the retire pattern and the source hash of its
 /// member as its body. It has the random state of the element under `RandomPurpose::Retire`, the
-// Changed by decision 124 (plan v2 C7.6, decision 99): the machinery seal. The text before:
-// ```
-// /// cost authority of the element and no peek. Its COMM binds its member. A persistent member
-// /// stays, and the retires are not dispatched.
-// ```
 /// machinery seal of the cost authority of the element and no peek. Its COMM binds its member. A
 /// persistent member stays, and the retires are not dispatched.
 #[tokio::test]
 async fn space_set_discipline_produce_fire_retire_events_shape() {
-    // Changed by decision 102 (rule CR-1): the rig comes from the park below.
-    // let rig = Rig::new().await;
     let stored = ordered_sends(&[(1, false), (2, false), (2, false), (2, true)]);
     // Changed by decision 102 (rule CR-1): the waiter parks on a fresh rig where its pick meets 1.
     let Parked { rig, .. } =
         parked_by_a_refused_pick(&stored, &guarded(receiving("w", any()), equals(2))).await;
-    // for send in &stored {
-    //     rig.send(send.clone()).await;
-    // }
-    // rig.receive(guarded(receiving("w", any()), equals(2))).await;
-    // assert_eq!(rig.waiters().await, vec!["w".to_string()]);
     rig.log().await;
     let mut incoming = salted(2, 1_000, false);
     incoming.authority = region(9);
@@ -3363,15 +2549,11 @@ async fn space_set_discipline_produce_fire_retire_events_shape() {
     let continuation = retire_continuation(
         &record_hash(&stored[1]),
         &RandomPurpose::Retire.derive(&Blake2b512Random::from_bytes(&incoming.data.random_state)),
-        // Changed by decision 124 (plan v2 C7.6, decision 99): the machinery seal. The text before:
-        // Some(region(9)),
         Some(
             system_residue_authority_with_caller(&region(9), &rig.env.budget.deploy_id(), None)
                 .expect("the machinery seal builds"),
         ),
     );
-    // Changed by decision 124 (plan v2 C7.6, decision 99): the machinery seal. The text before:
-    // assert_eq!(continuation.cost_authority, Some(region(9)));
     assert_eq!(
         continuation.cost_authority,
         Some(
@@ -3412,12 +2594,6 @@ async fn space_set_discipline_equal_receives_stay_two_waiters() {
         rig.send(salted(1, 1, false)).await;
         let log = rig.log().await;
         let [comm] = comms(&log).try_into().expect("one COMM");
-        // Changed by decision 102 (rule CR-1): the send fires its pick, one of the two waiters.
-        // assert_eq!(
-        //     comm.consume.hash,
-        //     waiter_hash(&receives[0]),
-        //     "the first waiter in canonical order fires"
-        // );
         assert!(
             waiters.contains(&comm.consume.hash),
             "the send fires one of the two waiters"
@@ -3454,9 +2630,6 @@ async fn space_set_discipline_checkpoint_restart() {
             .await
             .expect("a checkpoint")
             .root;
-        // Changed by decision 102 (rule CR-1): a receive of any value picks its class at random,
-        // so the receives take the class of 1.
-        // let first = rig.receive(receiving("a", any())).await;
         let first = rig.receive(receiving("a", exactly(1))).await;
         let first_removed = removed(&first, 0);
         assert_eq!(
@@ -3475,8 +2648,6 @@ async fn space_set_discipline_checkpoint_restart() {
             .await
             .expect("the reset to the start");
         assert_eq!(rig.values().await.len(), 5);
-        // Changed by decision 102 (rule CR-1): the receive takes the class of 1 again.
-        // let again = rig.receive(receiving("a", any())).await;
         let again = rig.receive(receiving("a", exactly(1))).await;
         assert_eq!(fired(&again), fired(&first));
         assert_eq!(
@@ -3495,301 +2666,6 @@ async fn space_set_discipline_checkpoint_restart() {
     }
 }
 
-// Retired by decision 90 (C6, step D): `space_set_discipline_replay_equal`,
-// `space_set_discipline_rejected_replay_root_unchanged` and their replay script ran through the
-// rigged replay modes, which retire (decision 125). Native replay: the family matrix
-// `space_native_replay_equal_{hashmap,pathmap,array,vector}`. Its negative controls:
-// `space_native_forged_predecessor_fails_closed`,
-// `native_space_replay_rejects_a_tampered_candidate`,
-// `native_space_replay_rejects_an_outcome_that_does_not_fit`. The text before:
-// ```
-// /// The script of the replay test. It stores equal records and parks a guarded waiter. A peek
-// /// follows, whose second send fires the waiter and retires the class. A class fire takes two
-// /// byte-identical records, and a peek stores its record again. Then come parks, a persistent send
-// /// that fires and is stored, and a persistent receive that drains a class and parks. A divergent
-// /// pair ends the script. The records follow each other in canonical order, so every operation
-// /// makes a known number of fires ([`REPLAY_FIRES`]).
-// fn replay_script() -> Vec<SpaceOp> {
-//     let sends = ordered_sends(&[(1, false), (2, false), (2, false), (5, false)]);
-//     vec![
-//         SpaceOp::Produce(sends[0].clone()),
-//         SpaceOp::Produce(sends[1].clone()),
-//         SpaceOp::Produce(sends[2].clone()),
-//         SpaceOp::Produce(sends[3].clone()),
-//         SpaceOp::Produce(sends[3].clone()),
-//         SpaceOp::Consume(guarded(receiving("g", any()), equals(2))),
-//         SpaceOp::Consume(peeking(receiving("p", exactly(2)))),
-//         SpaceOp::Consume(receiving("a", exactly(5))),
-//         SpaceOp::Consume(peeking(receiving("q", any()))),
-//         SpaceOp::Consume(receiving("t", exactly(7))),
-//         SpaceOp::Consume(guarded(receiving("refuses", any()), refusing())),
-//         SpaceOp::Produce(salted(7, 1, true)),
-//         SpaceOp::Consume(persisting(receiving("drain", exactly(1)))),
-//         SpaceOp::Produce(salted(1, 9, true)),
-//     ]
-// }
-//
-// /// The fires of each operation of [`replay_script`]. The guarded waiter parks on 1. The peek of
-// /// the first 2 and its second send fire `p` and `g` and retire the second 2. `a` takes the class
-// /// of the two 5s, and `q` peeks 1 and stores it again. The persistent 7 fires `t` and is stored.
-// /// The drain takes 1 and parks, and the last persistent 1 fires the drain as a divergent pair.
-// const REPLAY_FIRES: [usize; 14] = [0, 0, 0, 0, 0, 0, 2, 1, 1, 0, 0, 1, 1, 1];
-//
-// /// Runs the replay script on `rig`.
-// async fn run_replay_script(rig: &Rig) -> Result<Vec<SpaceOutcome>, SpaceError> {
-//     let mut outcomes = Vec::new();
-//     for op in replay_script() {
-//         outcomes.push(rig.run(op).await?);
-//     }
-//     Ok(outcomes)
-// }
-//
-// /// Replay stages the transactions of play: equal outcomes, every recorded COMM paired (the class
-// /// fires and the K_retire COMMs included), and the root of play. A replay without the log
-// /// diverges.
-// #[tokio::test]
-// async fn space_set_discipline_replay_equal() {
-//     let (play, replay) = play_and_replay().await;
-//     let budget = budget();
-//     let play_rig = Rig::over(play.clone(), &budget).await;
-//     let start = play
-//         .create_checkpoint()
-//         .await
-//         .expect("a checkpoint after the creation")
-//         .root;
-//     let played = run_replay_script(&play_rig)
-//         .await
-//         .expect("the script plays");
-//     assert_eq!(
-//         played
-//             .iter()
-//             .map(|outcome| outcome.fires.len())
-//             .collect::<Vec<usize>>(),
-//         REPLAY_FIRES.to_vec()
-//     );
-//     assert_eq!(
-//         played
-//             .last()
-//             .and_then(|outcome| outcome.reissue.as_ref())
-//             .map(|reissue| reissue.cause),
-//         Some(ReissueCause::DivergentPair)
-//     );
-//     let Checkpoint { root, log } = play.create_checkpoint().await.expect("a checkpoint");
-//     assert!(
-//         log.iter().any(|event| matches!(
-//             event,
-//             Event::Comm(comm) if comm.consume.channel_hashes.len() == 2
-//         )),
-//         "the log holds the class fire over [D; 2]"
-//     );
-//     replay
-//         .rig_and_reset(start.clone(), log)
-//         .await
-//         .expect("the replay rigs the play log");
-//     let replay_rig = Rig {
-//         host: play.clone(),
-//         env: env_over(replay.clone(), &budget),
-//     };
-//     let replayed = run_replay_script(&replay_rig)
-//         .await
-//         .expect("the script replays");
-//     assert_eq!(replayed, played);
-//     replay
-//         .check_replay_data()
-//         .await
-//         .expect("every recorded COMM is paired");
-//     assert_eq!(
-//         replay.create_checkpoint().await.expect("a checkpoint").root,
-//         root
-//     );
-//     replay
-//         .rig_and_reset(start, Vec::new())
-//         .await
-//         .expect("the replay rigs an empty log");
-//     replay_rig
-//         .run(replay_script().remove(0))
-//         .await
-//         .expect("a store makes no COMM, so it replays without the log");
-//     match replay_rig
-//         .run(SpaceOp::Consume(receiving("x", any())))
-//         .await
-//     {
-//         Err(error @ SpaceError::ReplayDivergence(_)) => {
-//             assert_eq!(error.code(), "ReplayDivergence")
-//         }
-//         other => panic!("negative control: a log without the COMMs diverges: {other:?}"),
-//     }
-// }
-//
-// /// A replay whose log lacks a COMM of a set operation rejects the operation with
-// /// `ReplayDivergence`. A class fire is the first staged operation of its receive. So the rejected
-// /// receive applies nothing, and the replay state stays the state of its start. A K_retire
-// /// follows the fire of its send, so the rejected send keeps that prefix (D6). The revert of the
-// /// soft checkpoint of the deploy restores the start state.
-// #[tokio::test]
-// async fn space_set_discipline_rejected_replay_root_unchanged() {
-//     let (play, replay) = play_and_replay().await;
-//     let budget = budget();
-//     let play_rig = Rig::over(play.clone(), &budget).await;
-//     let stored = ordered_sends(&[(1, false), (2, false), (2, false), (3, false)]);
-//     for send in &stored {
-//         play_rig.send(send.clone()).await;
-//     }
-//     play_rig
-//         .receive(guarded(receiving("w", any()), equals(3)))
-//         .await;
-//     assert_eq!(
-//         play_rig.waiters().await,
-//         vec!["w".to_string()],
-//         "w meets 1 first"
-//     );
-//     let start = play.create_checkpoint().await.expect("a checkpoint").root;
-//     let class_receive = receiving("k", exactly(2));
-//     let class_fire = play_rig.receive(class_receive.clone()).await;
-//     assert_eq!(class_fire.fires.len(), 1);
-//     let incoming = salted(3, 77, false);
-//     let retiring = play_rig.send(incoming.clone()).await;
-//     assert_eq!(fired(&retiring), vec![delivery("w", &[3])]);
-//     let Checkpoint { root, log } = play.create_checkpoint().await.expect("a checkpoint");
-//     let class_consume = Consume::create(
-//         &vec![data(); 2],
-//         &vec![class_receive.pattern.clone(); 2],
-//         &parked(&class_receive),
-//         false,
-//     );
-//     let retire = retire_consume(
-//         &record::wrap_datum(0, &incoming.data),
-//         &record_hash(&stored[3]),
-//     );
-//     let without = |dropped: &Consume| -> Vec<Event> {
-//         log.iter()
-//             .filter(|event| !matches!(event, Event::Comm(comm) if comm.consume == *dropped))
-//             .cloned()
-//             .collect()
-//     };
-//     assert_eq!(without(&class_consume).len() + 1, log.len());
-//     assert_eq!(without(&retire).len() + 1, log.len());
-//     let replay_rig = Rig {
-//         host: play.clone(),
-//         env: env_over(replay.clone(), &budget),
-//     };
-//
-//     replay
-//         .rig_and_reset(start.clone(), without(&class_consume))
-//         .await
-//         .expect("the replay rigs the log without the class COMM");
-//     let before = store_bytes(&replay).await;
-//     match replay_rig
-//         .run(SpaceOp::Consume(class_receive.clone()))
-//         .await
-//     {
-//         Err(SpaceError::ReplayDivergence(_)) => {}
-//         other => panic!("the class fire diverges: {other:?}"),
-//     }
-//     assert_eq!(
-//         store_bytes(&replay).await,
-//         before,
-//         "the rejected receive applies nothing"
-//     );
-//     assert_eq!(
-//         replay.get_root().await,
-//         start,
-//         "the root stays the start root"
-//     );
-//
-//     replay
-//         .rig_and_reset(start.clone(), without(&retire))
-//         .await
-//         .expect("the replay rigs the log without the K_retire COMM");
-//     replay_rig
-//         .run(SpaceOp::Consume(class_receive.clone()))
-//         .await
-//         .expect("the class fire replays");
-//     let soft = replay.create_soft_checkpoint().await;
-//     let before = store_bytes(&replay).await;
-//     match replay_rig.run(SpaceOp::Produce(incoming.clone())).await {
-//         Err(SpaceError::ReplayDivergence(_)) => {}
-//         other => panic!("the K_retire diverges: {other:?}"),
-//     }
-//     assert_ne!(
-//         store_bytes(&replay).await,
-//         before,
-//         "the paired fire of the waiter stays applied (D6)"
-//     );
-//     replay
-//         .revert_to_soft_checkpoint(soft)
-//         .await
-//         .expect("the revert of the deploy");
-//     assert_eq!(
-//         store_bytes(&replay).await,
-//         before,
-//         "the revert restores the state"
-//     );
-//
-//     replay
-//         .rig_and_reset(start, log)
-//         .await
-//         .expect("the replay rigs the full log");
-//     for op in [SpaceOp::Consume(class_receive), SpaceOp::Produce(incoming)] {
-//         replay_rig.run(op).await.expect("the full log replays");
-//     }
-//     replay
-//         .check_replay_data()
-//         .await
-//         .expect("every recorded COMM is paired");
-//     assert_eq!(
-//         replay.create_checkpoint().await.expect("a checkpoint").root,
-//         root
-//     );
-// }
-// ```
-
-// Disabled by decision 90 (decision 69): Option P (the legacy charges of decision 45) is removed with the legacy meter (DR-134).
-// Its host differential continues in `space_set_discipline_observer_calls_equal_host`.
-//
-// /// In a legacy deploy, each set operation pays what `ChargingRSpace` charges for its host
-// /// program, entry by entry (decision 45, Option P and Rule E). This includes the class fires over
-// /// `[D; n]`, the K_retire consumes, and the second send of each peek with its fires.
-// #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-// async fn space_set_discipline_legacy_charges_equal_host() {
-//     let sends = ordered_sends(&[(1, false), (2, false), (2, false), (8, false), (8, false)]);
-//     // The persistent 6 follows the other 6 in canonical order, so a host consume over [D; 2]
-//     // binds both (see `HostClass`).
-//     let sixes = ordered_sends(&[(6, false), (6, true)]);
-//     // No persistent receive meets a persistent record, so the host program ends.
-//     let ops = vec![
-//         SpaceOp::Produce(sends[0].clone()),
-//         SpaceOp::Produce(sends[3].clone()),
-//         SpaceOp::Produce(sends[4].clone()),
-//         SpaceOp::Consume(guarded(receiving("g8", any()), equals(8))),
-//         SpaceOp::Produce(salted(8, 7, false)),
-//         SpaceOp::Produce(sends[1].clone()),
-//         SpaceOp::Produce(sends[2].clone()),
-//         SpaceOp::Consume(guarded(receiving("g", any()), equals(2))),
-//         SpaceOp::Consume(peeking(receiving("p", exactly(2)))),
-//         SpaceOp::Produce(salted(4, 1, false)),
-//         SpaceOp::Produce(salted(4, 2, false)),
-//         SpaceOp::Produce(salted(4, 3, false)),
-//         SpaceOp::Consume(receiving("w", exactly(4))),
-//         SpaceOp::Consume(peeking(receiving("q", any()))),
-//         SpaceOp::Consume(receiving("r", exactly(6))),
-//         SpaceOp::Produce(sixes[1].clone()),
-//         SpaceOp::Produce(sixes[0].clone()),
-//         SpaceOp::Consume(receiving("s", exactly(6))),
-//         SpaceOp::Produce(salted(5, 1, false)),
-//         SpaceOp::Consume(persisting(receiving("drain", exactly(5)))),
-//         SpaceOp::Produce(salted(5, 2, false)),
-//         SpaceOp::Consume(guarded(receiving("refuses", any()), refusing())),
-//         SpaceOp::Produce(salted(7, 1, false)),
-//     ];
-//     assert!(
-//         compare_with_host(&ops)
-//             .await
-//             .unwrap_or_else(|failure| panic!("{failure}")),
-//         "every operation has its host program"
-//     );
-// }
-
 /// Added by decision 90 (decision 69): the host differential of the retired
 /// `space_set_discipline_legacy_charges_equal_host`. Each set operation makes the observer calls
 /// of its host program, call by call and with the same arguments (Rule E). This includes the
@@ -3803,10 +2679,6 @@ async fn space_set_discipline_checkpoint_restart() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn space_set_discipline_observer_calls_equal_host() {
     let sends = ordered_sends(&[(1, false), (2, false), (2, false), (8, false), (8, false)]);
-    // Changed by decision 101 (rule CR-13): the fire of a receive binds one record, and no host
-    // consume binds a class.
-    // // The persistent 6 follows the other 6 in canonical order, so a host consume over [D; 2]
-    // // binds both (see `HostClass`).
     // The non-persistent 6 comes first in DR-75 order, so the fire of `s` binds it, and the
     // persistent 6 keeps the class (CR-9).
     let sixes = ordered_sends(&[(6, false), (6, true)]);
@@ -3836,14 +2708,6 @@ async fn space_set_discipline_observer_calls_equal_host() {
         SpaceOp::Consume(guarded(receiving("refuses", any()), refusing())),
         SpaceOp::Produce(salted(7, 1, false)),
     ];
-    // Changed by decision 102 (plan v2 section 5): the comparison returns what it compared, and
-    // the test runs it PICK_RUNS times, because play picks at random.
-    // assert!(
-    //     compare_with_host(&ops)
-    //         .await
-    //         .unwrap_or_else(|failure| panic!("{failure}")),
-    //     "every operation has its host program"
-    // );
     for _ in 0..PICK_RUNS {
         let compared = compare_with_host(&ops)
             .await
@@ -3855,8 +2719,6 @@ async fn space_set_discipline_observer_calls_equal_host() {
     }
 }
 
-// Changed by decision 102 (rule CR-1): the peek binds its random pick, so the name changes. The
-// name before: `space_set_discipline_persistent_twin_peek_binds_the_canonical_record`.
 /// A persistent record and a non-persistent record with equal bytes are two members of one class
 /// with two source hashes. A peek binds its pick, one of them at random (decision 102, rule CR-1).
 /// The pin of the host program names a record only by its bytes, and host play picks between the
@@ -3878,16 +2740,6 @@ async fn space_set_discipline_persistent_twin_peek_binds_the_pick() {
         SpaceOp::Consume(peeking(receiving("p", exactly(1)))),
     ];
     let mut flags = BTreeSet::new();
-    // Changed by decision 102 (rule CR-1): the test runs the program PICK_RUNS times and collects
-    // the persist flag of each pick.
-    // for _ in 0..TWIN_RUNS {
-    //     assert!(
-    //         compare_with_host(&ops)
-    //             .await
-    //             .unwrap_or_else(|failure| panic!("{failure}")),
-    //         "every operation has its host program"
-    //     );
-    // }
     for _ in 0..PICK_RUNS {
         let compared = compare_with_host(&ops)
             .await
@@ -3916,23 +2768,11 @@ async fn space_set_discipline_persistent_twin_peek_binds_the_pick() {
 /// parks on it."
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn space_set_discipline_persistent_twin_retire_binds_the_member() {
-    // Changed by decision 102 (rule CR-1) and decision 101 (rule CR-13): the twin comes first in
-    // DR-75 order, so a fire of the waiter binds the twin, and the K_retire of the receive retires
-    // the member. The waiter picks at random, so the first record needs no order.
-    // let member = salted(2, 1, false);
-    // let twin = salted(2, 1, true);
     let (member, twin) = (1..)
         .map(|salt| (salted(2, salt, false), salted(2, salt, true)))
         .find(|(member, twin)| record_hash(twin) < record_hash(member))
         .expect("a salt that orders the twin before the member");
     assert_eq!(twin.data, member.data, "the two members have equal bytes");
-    // let first = (1..)
-    //     .map(|salt| salted(1, salt, false))
-    //     .find(|candidate| {
-    //         record_hash(candidate) < record_hash(&member)
-    //             && record_hash(candidate) < record_hash(&twin)
-    //     })
-    //     .expect("a record before the class {2}");
     let first = salted(1, 1, false);
     let ops = vec![
         SpaceOp::Produce(first),
@@ -3942,14 +2782,6 @@ async fn space_set_discipline_persistent_twin_retire_binds_the_member() {
         SpaceOp::Produce(salted(2, 1_000, false)),
     ];
     for _ in 0..TWIN_RUNS {
-        // Changed by decision 102 (plan v2 section 5): the comparison returns what it compared,
-        // and every operation has its host program.
-        // assert!(
-        //     compare_with_host(&ops)
-        //         .await
-        //         .unwrap_or_else(|failure| panic!("{failure}")),
-        //     "every operation has its host program"
-        // );
         compare_with_host(&ops)
             .await
             .unwrap_or_else(|failure| panic!("{failure}"));
@@ -4224,27 +3056,15 @@ async fn view_case(
         for (value, salt) in order {
             rig.send(salted(*value, *salt, false)).await;
         }
-        // Changed by decision 102 (rule CR-1): each receive picks its class at random, so the drain
-        // is compared as a set of bound members.
-        // let mut drained = Vec::new();
         let mut drained = BTreeSet::new();
         for index in 0.. {
-            // Changed by decision 102 (rule CR-1): the test finds the first member of the class of
-            // the pick.
-            // let first = canonical_records(&rig.host).await.first().cloned();
             let before = canonical_records(&rig.host).await;
             let outcome = rig.receive(receiving(&format!("r{index}"), any())).await;
-            // let Some(first) = first else {
-            //     prop_assert!(outcome.fires.is_empty(), "an empty set parks the receive");
-            //     break;
-            // };
             if before.is_empty() {
                 prop_assert!(outcome.fires.is_empty(), "an empty set parks the receive");
                 break;
             }
             prop_assert_eq!(outcome.fires.len(), 1);
-            // prop_assert_eq!(&removed(&outcome, 0), &first.a, "the representative fires");
-            // let value = record_value(&first.a);
             let bound = removed(&outcome, 0);
             let value = record_value(&bound);
             let first = before
@@ -4263,7 +3083,6 @@ async fn view_case(
                     .all(|(stored, _)| *stored != value),
                 "the class leaves at once"
             );
-            // drained.push(first.source.hash);
             drained.insert(first.source.hash.clone());
         }
         prop_assert_eq!(drained.len(), classes.len(), "one fire for each class");
@@ -4316,68 +3135,6 @@ async fn consume_case(
     guard: Guard,
     classes: &Hits,
 ) -> Result<(), TestCaseError> {
-    // Changed by decision 102 (rule CR-1) and decision 101 (rule CR-13): the receive picks at
-    // random, its fire binds the first member of the class of its pick, and one K_retire binds
-    // each other non-persistent member. Each case runs CASE_RUNS times. The body before:
-    // let rig = Rig::new().await;
-    // for (value, salt, persistent) in &records {
-    //     rig.send(salted(*value, *salt, *persistent)).await;
-    // }
-    // let before = canonical_records(&rig.host).await;
-    // let values_before = rig.values().await;
-    // rig.log().await;
-    // let outcome = rig
-    //     .receive(ConsumeOp {
-    //         guard: guard.par(),
-    //         ..receiving("k", pat.pattern())
-    //     })
-    //     .await;
-    // let log = rig.log().await;
-    // let first = before
-    //     .iter()
-    //     .find(|stored| pat.fits(record_value(&stored.a)));
-    // match first {
-    //     Some(representative) if guard.admits(record_value(&representative.a)) => {
-    //         let value = record_value(&representative.a);
-    //         let members: Vec<&Datum<ListParWithRandom>> = before
-    //             .iter()
-    //             .filter(|stored| record_value(&stored.a) == value)
-    //             .collect();
-    //         if members.len() >= 2 {
-    //             classes.hit();
-    //         }
-    //         prop_assert_eq!(&removed(&outcome, 0), &representative.a);
-    //         let [comm] = <[COMM; 1]>::try_from(comms(&log))
-    //             .map_err(|comms| failure(format!("one COMM: {comms:?}")))?;
-    //         let listed: Vec<Blake2b256Hash> = comm
-    //             .produces
-    //             .iter()
-    //             .map(|produce| produce.hash.clone())
-    //             .collect();
-    //         let expected: Vec<Blake2b256Hash> = members
-    //             .iter()
-    //             .map(|member| member.source.hash.clone())
-    //             .collect();
-    //         prop_assert_eq!(listed, expected, "every member, in canonical order");
-    //         let mut expected_values: Vec<(i64, bool)> = values_before
-    //             .iter()
-    //             .filter(|(stored, persistent)| *stored != value || *persistent)
-    //             .cloned()
-    //             .collect();
-    //         expected_values.sort();
-    //         prop_assert_eq!(rig.values().await, expected_values);
-    //         prop_assert!(rig.waiters().await.is_empty());
-    //     }
-    //     _ => {
-    //         prop_assert!(
-    //             outcome.fires.is_empty(),
-    //             "no match, or the guard refuses it"
-    //         );
-    //         prop_assert_eq!(rig.values().await, values_before);
-    //         prop_assert_eq!(rig.waiters().await, vec!["k".to_string()]);
-    //     }
-    // }
-    // Ok(())
     let receive = ConsumeOp {
         guard: guard.par(),
         ..receiving("k", pat.pattern())
@@ -4531,24 +3288,17 @@ fn possible_retires(op: &SpaceOp, before: &[Datum<ListParWithRandom>]) -> BTreeS
 /// channel with each bound record. Its group is the data channel repeated."
 #[test]
 fn prop_set_retire_comm_lines_up() {
-    // Changed by decision 101 (rule CR-13): every COMM of a set binds one record, so no COMM has
-    // a group of two or more. The test counts the K_retire consumes of receives instead.
-    // let groups = Hits::new();
     let retires = Hits::new();
     let receive_retires = Hits::new();
     check(pure_config(), arb_any_program(), |program| {
-        // tokio_runtime().block_on(lines_up_case(program, &groups, &retires))
         tokio_runtime().block_on(lines_up_case(program, &retires, &receive_retires))
     });
-    // groups.assert_at_least(16, "a class fire over [D; n] with n of two or more");
     receive_retires.assert_at_least(16, "a K_retire after the fire of a receive");
     retires.assert_at_least(8, "a K_retire");
 }
 
 async fn lines_up_case(
     program: Vec<SetOp>,
-    // Changed by decision 101 (rule CR-13): the case counts the K_retire consumes of receives.
-    // groups: &Hits,
     retire_hits: &Hits,
     receive_retire_hits: &Hits,
 ) -> Result<(), TestCaseError> {
@@ -4572,8 +3322,6 @@ async fn lines_up_case(
         let mut dispatched = 0;
         for comm in comms(&log) {
             let width = comm.consume.channel_hashes.len();
-            // Changed by decision 101 (rule CR-13): a fire and a K_retire each bind one record.
-            // prop_assert!(width >= 1);
             prop_assert_eq!(width, 1, "a set COMM binds one record");
             prop_assert_eq!(width, comm.produces.len(), "one record for each channel");
             prop_assert!(comm
@@ -4581,10 +3329,6 @@ async fn lines_up_case(
                 .channel_hashes
                 .iter()
                 .all(|hash| *hash == data_hash));
-            // Changed by decision 101 (rule CR-13): no COMM of a set has a group of two or more.
-            // if width >= 2 {
-            //     groups.hit();
-            // }
             match retires.contains(&comm.consume.hash) {
                 true => {
                     retire_hit_check(&comm, &before)?;
@@ -4672,38 +3416,6 @@ fn arb_class_setup() -> BoxedStrategy<ClassSetup> {
 /// waiters. The target is a stored value other than the value of the first record in canonical
 /// order. So its waiter meets a refused record first and parks (decision 37)."
 async fn class_setup(setup: &ClassSetup) -> (Rig, Waiters, i64) {
-    // Changed by decision 102 (rule CR-1): the waiter of the target parks on a fresh rig where its
-    // pick meets a refused record, and no extra waiter has the target value. The body before:
-    // let rig = Rig::new().await;
-    // for (value, salt, persistent) in &setup.records {
-    //     rig.send(salted(*value, *salt, *persistent)).await;
-    // }
-    // let first = record_value(&canonical_records(&rig.host).await[0].a);
-    // let others: Vec<i64> = rig
-    //     .values()
-    //     .await
-    //     .into_iter()
-    //     .map(|(value, _)| value)
-    //     .filter(|value| *value != first)
-    //     .collect::<BTreeSet<i64>>()
-    //     .into_iter()
-    //     .collect();
-    // let target = match others.as_slice() {
-    //     [] => first + 10,
-    //     values => values[setup.target % values.len()],
-    // };
-    // let mut waiters = Vec::with_capacity(1 + setup.extra.len());
-    // waiters.push((target, setup.target_peeks));
-    // waiters.extend(setup.extra.iter().copied());
-    // for (index, (value, peek)) in waiters.iter().enumerate() {
-    //     rig.receive(ConsumeOp {
-    //         peek: *peek,
-    //         ..guarded(receiving(&format!("g{index}"), any()), equals(*value))
-    //     })
-    //     .await;
-    // }
-    // rig.log().await;
-    // (rig, waiters, target)
     let sends: Vec<ProduceOp> = setup
         .records
         .iter()
@@ -4865,15 +3577,6 @@ enum PeekOf {
 fn prop_set_peek_restores_representative_only() {
     let reoffers = Hits::new();
     let restored = Hits::new();
-    // Changed by decision 102 (rule CR-1): a case also peeks a 3 that no waiter takes, so the
-    // second send stores the record again.
-    // let strategy = (arb_class_setup(), prop_oneof![
-    //     2 => Just(None),
-    //     1 => arb_pat().prop_map(Some),
-    // ]);
-    // check(pure_config(), strategy, |(setup, pat)| {
-    //     tokio_runtime().block_on(peek_case(setup, pat, &reoffers, &restored))
-    // });
     let strategy = (arb_class_setup(), prop_oneof![
         3 => Just(PeekOf::Target),
         1 => Just(PeekOf::Unwaited),
@@ -4891,16 +3594,11 @@ fn prop_set_peek_restores_representative_only() {
 
 async fn peek_case(
     setup: ClassSetup,
-    // Changed by decision 102 (rule CR-1): the case names what the peek peeks.
-    // pat: Option<Pat>,
     peek_of: PeekOf,
     reoffers: &Hits,
     restored: &Hits,
 ) -> Result<(), TestCaseError> {
     let (rig, waiters, target) = class_setup(&setup).await;
-    // Changed by decision 102 (rule CR-1): the peek takes the target class, a 3 that no waiter
-    // takes, or a generated pattern.
-    // let pat = pat.unwrap_or(Pat::Lit(target));
     let pat = match peek_of {
         PeekOf::Target => Pat::Lit(target),
         PeekOf::Unwaited => {
@@ -4914,17 +3612,6 @@ async fn peek_case(
     let values_before = rig.values().await;
     let outcome = rig.receive(peeking(receiving("p", pat.pattern()))).await;
     let log = rig.log().await;
-    // Changed by decision 102 (rule CR-1): the peek binds its pick, a random record that its
-    // pattern binds, so the case reads the pick from the fire.
-    // let Some(representative) = before
-    //     .iter()
-    //     .find(|stored| pat.fits(record_value(&stored.a)))
-    // else {
-    //     prop_assert!(outcome.fires.is_empty());
-    //     prop_assert_eq!(rig.values().await, values_before);
-    //     return Ok(());
-    // };
-    // prop_assert_eq!(&removed(&outcome, 0), &representative.a);
     let Some(fire) = outcome.fires.first() else {
         prop_assert!(
             before
@@ -5082,11 +3769,6 @@ async fn membership_case(
     let before = canonical_records(&rig.host).await;
     rig.log().await;
     let outcome = rig.receive(receiving("k", any())).await;
-    // Changed by decision 102 (rule CR-1) and decision 101 (rule CR-13): the receive picks its
-    // class at random, and its fire binds the first member of that class in DR-75 order.
-    // let representative = &before[0];
-    // prop_assert_eq!(&removed(&outcome, 0), &representative.a);
-    // let representative_key = key_of_record(&representative.a);
     let bound = removed(&outcome, 0);
     let bound_key = key_of_record(&bound);
     let first = before
@@ -5100,20 +3782,9 @@ async fn membership_case(
     );
     let members: Vec<Blake2b256Hash> = before
         .iter()
-        // .filter(|stored| key_of_record(&stored.a) == representative_key)
         .filter(|stored| key_of_record(&stored.a) == bound_key)
         .map(|stored| stored.source.hash.clone())
         .collect();
-    // Changed by decision 101 (rule CR-13): the fire and each K_retire make one COMM.
-    // let [comm] = <[COMM; 1]>::try_from(comms(&rig.log().await))
-    //     .map_err(|comms| failure(format!("one COMM: {comms:?}")))?;
-    // prop_assert_eq!(
-    //     comm.produces
-    //         .iter()
-    //         .map(|produce| produce.hash.clone())
-    //         .collect::<Vec<_>>(),
-    //     members
-    // );
     let listed: Vec<Vec<Blake2b256Hash>> = comms(&rig.log().await)
         .iter()
         .map(|comm| {
@@ -5148,9 +3819,6 @@ fn prop_set_class_retired_any_schedule() {
     let large = Hits::new();
     let produced = Hits::new();
     check(pure_config(), arb_any_program(), |program| {
-        // Changed by decision 102 (rule CR-1): play picks at random, so each program runs
-        // CASE_RUNS times, each on a fresh rig, and the hits of all runs add up. The line before:
-        // tokio_runtime().block_on(class_retired_case(program, &large, &produced))
         tokio_runtime().block_on(async {
             for _ in 0..CASE_RUNS {
                 class_retired_case(program.clone(), &large, &produced).await?;
@@ -5175,9 +3843,6 @@ async fn class_retired_case(
     let mut model = SetModel::default();
     for (index, op) in program.iter().enumerate() {
         let values_before = rig.values().await;
-        // Changed by decision 102 (rule CR-1): the model reads the picks from the fires of the
-        // agent, so it applies the operation after the agent.
-        // let predicted = model.apply(op);
         let outcome = rig
             .run(op.space_op())
             .await
@@ -5223,35 +3888,12 @@ async fn class_retired_case(
                 large.hit();
             }
         }
-        // Changed by decision 101 (rule CR-13): a receive retires too, so the hit counts the
-        // retires of the fires of sends and of second sends.
-        // if predicted.retired > 0 {
         if predicted.offer_retired > 0 {
             produced.hit();
         }
     }
     Ok(())
 }
-
-// Disabled by decision 90 (decision 69): Option P (the legacy charges of decision 45) is removed with the legacy meter (DR-134).
-// Its host differential continues in `prop_set_observer_calls_equal_host`.
-//
-// /// Option P (decision 45): over generated programs, in a legacy deploy, each set operation
-// /// stages the operations of its host program and pays its charges. This includes the class
-// /// fires, the K_retire consumes, and the second sends of peeks with their fires. The stores end
-// /// equal.
-// #[test]
-// fn prop_set_legacy_charges_equal_host() {
-//     let compared = Hits::new();
-//     check(pure_config(), arb_any_program(), |program| {
-//         let ops: Vec<SpaceOp> = program.iter().map(SetOp::space_op).collect();
-//         if tokio_runtime().block_on(compare_with_host(&ops))? {
-//             compared.hit();
-//         }
-//         Ok(())
-//     });
-//     compared.assert_at_least(48, "a program whose every operation has its host program");
-// }
 
 /// Added by decision 90 (decision 69): the host differential of the retired
 /// `prop_set_legacy_charges_equal_host`. Over generated programs, each set operation makes the

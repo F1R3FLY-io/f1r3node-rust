@@ -1,8 +1,5 @@
 //! P9 step 2: N1, the pair of native play and native replay, and N9, the certified runs of one
 //! deploy set (P9 design v2, sections 2, 4 and 7, amendments A1, A5 and A9, decisions 93 and 111).
-// Changed by decision 93 (decision 111): N9 certifies each run. The old text follows.
-// //! P9 step 2: N1, the pair of native play and native replay, and N9, two runs of one deploy set
-// //! (P9 design v2, sections 2, 4 and 7, amendments A1, A5 and A9).
 //!
 //! Native replay keeps no event log (`native_session/space.rs`). Event equality of play and
 //! replay holds by construction. The trace binding requires that the log of play is exactly the
@@ -16,14 +13,9 @@
 //! | `n1_parked_wake_across_deploys_replay_equal` | Deploy 1 parks a waiter on a native space and a stored consume on the reference agent. Deploy 2 sends values that match neither, and deploy 3 wakes both. Each deploy certifies from its own pre-state. |
 //! | `n1_failed_deploy_reverts_replay_equal` | A deploy fails after a committed space write. Native replay reproduces the failure. The block then continues from the pre-state, as Casper's settlement does after a user failure, and the next deploy sees the pre-state. |
 //! | `n1_k_comm_replay_equal` | A same-space join logs a COMM with more than one produce. A set retirement and a VectorDB list delivery log a bind and a `K_retire` over one data channel, each with one produce (decision 101). Native replay reproduces each play. |
-// Changed by decision 101 (C5.4): a set retirement and a list delivery are one bind and K_retire
-// COMMs over `[D]`. The old row follows.
-// //! | `n1_k_comm_replay_equal` | COMMs with more than one produce replay: a same-space join, a set retirement over `[D; n]` and a VectorDB list delivery. |
 //! | `n1_trace_binding_rejects_swapped_events` | Negative control: the committed log with two adjacent events swapped fails the trace binding. |
 //! | `n1_trace_binding_rejects_permuted_comm` | Negative control: the committed log with the produce list of a COMM permuted fails the trace binding. |
 //! | `n9_run_twice_assert_canonical_equal` | The test makes three runs on each racing runtime. Each run plays the 24 family programs on one chain and the conformance kit of the reference agent on another. Each deploy logs events and certifies from its own pre-state. Each family program delivers an allowed label set, and the kit delivers its outputs in order (decisions 93 and 111). |
-// Changed by decision 93 (decision 111): N9 certifies each run. The old row follows.
-// //! | `n9_run_twice_assert_canonical_equal` | Two fresh native runtimes give the same roots, outputs, logs, evidence bytes and phlo for the 24 family programs and for the conformance kit of the reference agent. |
 //!
 //! Each program forwards each delivery to the public channel `rrs-native-out`, so the post-state
 //! root witnesses the order of the deliveries. The costs of N1 are the phlo usage, the budget
@@ -44,25 +36,11 @@ use models::rhoapi::{Expr, Par};
 use rholang::rust::interpreter::spaces::namespace::{self, ReifiedId};
 use rspace_plus_plus::rspace::hashing::blake2b256_hash::Blake2b256Hash;
 use rspace_plus_plus::rspace::hashing::stable_hash_provider::hash;
-// Changed by decision 101 (C5.4): the set and VectorDB rows read the produces of the COMMs over
-// one data channel. The old import follows.
-// use rspace_plus_plus::rspace::trace::event::Event;
 use rspace_plus_plus::rspace::trace::event::{Event, Produce};
-// Changed by decision 93 (decision 111): N9 checks each run against the allowed labels. The old
-// import follows.
-// use support::family_programs::{
-//     kit_deploys, program, reference_agent_creation, space_program, with_kit_names, Inner, Outer,
-//     JOIN, KIT_NAMES,
-// };
 use support::family_programs::{
     allowed_labels, kit_deploys, program, reference_agent_creation, space_program, with_kit_names,
     Inner, Outer, JOIN, KIT_NAMES,
 };
-// Changed by decision 93 (decision 111): N9 no longer compares two runs. The old import follows.
-// use support::native::{
-//     assert_reproduces, certify, committed_evidence, replay_environment_from,
-//     run_twice_assert_canonical_equal, NativeChain, Played, AMPLE_LIMIT, OUT,
-// };
 // Changed by decision 101 (C5.4): the footprints of the journal rows name the data channels.
 use support::native::{
     assert_reproduces, certify, committed_evidence, footprint_channels, replay_environment_from,
@@ -324,13 +302,6 @@ async fn n1_k_comm_replay_equal() {
             "{label}: the delivery"
         );
         let sizes = k_comm_sizes(&played.log);
-        // Changed by decision 101 (C5.4): only the join logs a COMM with more than one produce.
-        // The set retirement and the list delivery log a bind and a K_retire over one data
-        // channel. The check before:
-        // assert!(
-        //     !sizes.is_empty(),
-        //     "{label}: the log holds a COMM with more than one produce"
-        // );
         match label {
             "join" => assert!(
                 !sizes.is_empty(),
@@ -430,29 +401,6 @@ async fn n1_trace_binding_rejects_permuted_comm() {
 }
 
 // ─── N9 ────────────────────────────────────────────────────────────────────────────────────────
-
-// Changed by decision 93 (decision 111): racing evaluation gives each run its own logs, roots and
-// costs, so N9 certifies each run instead of comparing two runs. The old test follows.
-//
-// /// Two fresh native runtimes give the same canonical run: the roots, the outputs, the event
-// /// logs, the evidence bytes and the phlo usage of each deploy. The deploy sets are the 24 family
-// /// programs on one chain, and the conformance kit of the reference agent.
-// #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-// async fn n9_run_twice_assert_canonical_equal() {
-//     let families: Vec<String> = Outer::ALL
-//         .into_iter()
-//         .flat_map(|outer| {
-//             Inner::ALL
-//                 .into_iter()
-//                 .map(move |inner| program(outer, inner))
-//         })
-//         .collect();
-//     let terms: Vec<&str> = families.iter().map(String::as_str).collect();
-//     run_twice_assert_canonical_equal("rrs-p9-n9-families", &terms, LIMIT).await;
-//     let kit = kit_deploys();
-//     let terms: Vec<&str> = kit.iter().map(String::as_str).collect();
-//     run_twice_assert_canonical_equal("rrs-p9-n9-kit", &terms, LIMIT).await;
-// }
 
 /// N9 (decisions 93 and 111): three runs on each racing runtime. Each run plays the 24 family
 /// programs on one chain and the conformance kit of the reference agent on another. Each deploy

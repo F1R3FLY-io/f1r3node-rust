@@ -2479,9 +2479,6 @@ impl RuntimeManager {
         // the initial installed set and re-encoding the bootstrap
         // registry's continuations. Coordinated upgrade required.
         // (Prior update: 2026-04-29 by Phase 9 of where-clauses-and-match-guards.)
-        // Changed by decision 112: the new protobuf fields change the bincode of every Par, so
-        // the state root changes once. The text before:
-        // hex::decode("b38db9a0203b6b9cf5987024f325b83da33be5c1b820b3f86fd979578f2985d5")
         hex::decode("f1b15b8bf4287ab32571fd4609d71264a46b2d4b4f0e7b5376a5c395e8f5dfaa")
             .unwrap()
             .into()

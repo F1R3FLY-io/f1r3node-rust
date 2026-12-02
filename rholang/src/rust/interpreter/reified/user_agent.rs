@@ -63,16 +63,6 @@ use models::create_bit_vector;
 use models::rhoapi::connective::ConnectiveInstance;
 use models::rhoapi::expr::ExprInstance;
 use models::rhoapi::var::VarInstance;
-// Changed by decision 112: the guard walk reads the new fields. The text before:
-// ```
-// use models::rhoapi::{
-//     BindPattern, Bundle, Connective, ConnectiveBody, CostAuthority, CostSignedTerm, EAnd, EDiv,
-//     EEq, EGt, EGte, EList, ELt, ELte, EMap, EMatches, EMethod, EMinus, EMinusMinus, EMod, EMult,
-//     ENeg, ENeq, ENot, EOr, EPathMap, EPercentPercent, EPlus, EPlusPlus, ESet, ETuple, EVar,
-//     EZipper, Expr, If, KeyValuePair, ListParWithRandom, Match, MatchCase, New, Par, ParWithRandom,
-//     Receive, ReceiveBind, Send, TaggedContinuation, Var,
-// };
-// ```
 use models::rhoapi::{
     BindPattern, Bundle, Connective, ConnectiveBody, CostAuthority, CostSignedTerm, EAnd, EDiv,
     EEq, EFree, EGt, EGte, EList, ELt, ELte, EMap, EMatches, EMethod, EMinus, EMinusMinus, EMod,
@@ -764,9 +754,6 @@ fn guard_par<'a>(par: &'a Par, depth: u32, work: &mut GuardWork<'a>) -> Result<(
         work.optional(if_false, depth);
     }
     for term in cost_signed_terms {
-        // Changed by decision 90 (DR-135): a signed term also holds its held price, a plain
-        // integer with no variable in it.
-        // let CostSignedTerm { body, signature: _ } = term;
         let CostSignedTerm {
             body,
             signature: _,
@@ -1742,9 +1729,6 @@ mod tests {
     /// The message of a failed call.
     fn call_code(error: InterpreterError) -> String {
         match error {
-            // Changed by Reified RSpaces (user decision of 2026-10-25, as DR-128): a user failure
-            // of a space is a `SpaceUserError` with the text of its reduce error.
-            // InterpreterError::ReduceError(message) => message,
             InterpreterError::ReduceError(message) | InterpreterError::SpaceUserError(message) => {
                 message
             }

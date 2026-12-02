@@ -3,11 +3,6 @@
 //!
 //! This file is the child module `reified_hooks` of `reduce.rs`, so it uses the private items of
 //! the reducer. Hook H1, the term filter, is `util::is_evaluated_process_expr`.
-// Changed by decision 112: the use block and the annotated `new` are fields. The text before:
-// ```
-// //! * H2, `eval_marker`: `use s { P }` evaluates `P` under the use-context of the native space
-// //!   `s`. NEWSPACE moves the names of its annotated binders into their spaces.
-// ```
 //!
 //! * H2, `eval_use_block` and `eval_annotated_new`: `use s { P }` evaluates `P` under the
 //!   use-context of the native space `s`, and a `new` with `space_types` moves the names of its
@@ -16,33 +11,15 @@
 //!   rules for params and for persistent sends. The named params of a send to a collection go
 //!   to the agent of its space (P5b).
 //! * `reified_consume` and `reified_allocate`: the consume of `eval_receive` and the names of
-// Changed by decision 112: the query is a field of the bind. The text before:
-// ```
-// //!   `eval_new`, under the use-context of the reducer. A receive with a QUERY tuple as its source
-// //!   routes the inner channel of the query (P5b). A `new` that puts names into a space runs one
-// ```
 //!   `eval_new`, under the use-context of the reducer. A receive with a query routes the channel
 //!   of its bind (P5b). A `new` that puts names into a space runs one
 //!   allocation job for each space of its binders (P5d, F11).
-// Changed by decision 112: H4 checks the query field. The text before:
-// //! * H4, `reject_query_source`: a malformed QUERY tuple fails closed.
 //! * H4, `reject_query_source`: a malformed query field fails closed.
 //!
 //! A channel that a program names without Reified syntax routes to the default space. Then each
 //! hook calls the HEAD method with identical arguments, so ordinary execution does not change.
 //! A space route runs one `Intent::Space` operation with `space_op`.
-// Retired by decision 112: a field holds its own flags, so no hook needs the I-20 refresh. The
-// text before:
-// ```
-// //!
-// //! HEAD evaluation and substitution keep the `connective_used` flag of a tuple, a list or a map
-// //! when they replace a variable in it. So before each strict decode, a hook recomputes the flags
-// //! that the canonical encoder derives from the children (I-20). The decoder still accepts only
-// //! the canonical image of the encoder.
-// ```
 
-// Retired by decision 112: no hook reads a marker tuple through a borrowed Par.
-// use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap};
 use std::future::{Future, Ready};
 use std::pin::Pin;
@@ -50,32 +27,13 @@ use std::sync::Arc;
 
 use crypto::rust::hash::blake2b512_random::Blake2b512Random;
 use futures::future::Either;
-// Changed by decision 112: only the tests of this file read the expr and collection types. The
-// text before:
-// ```
-// use models::rhoapi::expr::ExprInstance;
-// use models::rhoapi::{
-//     BindPattern, Bundle, CostAuthority, EList, EMap, ETuple, Expr, ListParWithRandom, New, Par,
-//     ParWithRandom, TaggedContinuation,
-// };
-// ```
 use models::rhoapi::{
     BindPattern, CostAuthority, ListParWithRandom, New, Par, ParWithRandom, TaggedContinuation,
 };
-// Changed by decision 112: the fields replace the marker tuples, so the readers decode the fields.
-// The text before:
-// ```
-// use models::rust::reified::encoding::{
-//     decode_process_tuple, decode_query_source, marker_of, sole_marker_tuple, split_trailing_params,
-//     Marker, NewSpace, ProcessConstruct, QuerySpec, ReifiedDecodeError, SendParams, UseBlock,
-// };
-// ```
 use models::rust::reified::encoding::{
     check_query_spec, check_send_params, decode_new_space, decode_use_block, encode_params, Marker,
     NewSpace, QuerySpec, ReifiedDecodeError, SendParams, UseBlock,
 };
-// Retired by decision 112: no hook reads the bundle of a query tuple.
-// use models::rust::rholang::implicits::single_bundle;
 use models::rust::utils::{new_elist_par, union};
 
 use super::ReducerCore;
@@ -113,8 +71,6 @@ use crate::rust::interpreter::spaces::errors::SpaceError;
 use crate::rust::interpreter::spaces::namespace::{
     self, CollectionKey, NameTail, NativeSpace, RandomPurpose,
 };
-// Changed by decision 90 (DR-132): the scheduler module is gone.
-// use crate::rust::interpreter::{deterministic_reduction, unwrap_option_safe};
 use crate::rust::interpreter::unwrap_option_safe;
 
 /// A boxed reducer future, as `produce`, `consume` and `dispatch` return it.
@@ -124,13 +80,6 @@ type DispatchFuture<'a> =
 /// The dispatch data of a fired continuation: `(channel, matched datum, removed datum,
 /// persistent)` for each bind.
 type DispatchData = Vec<(Par, ListParWithRandom, ListParWithRandom, bool)>;
-
-// Retired by decision 112: `readable_channel` was the last production reader. The restated tests
-// hold the literal text.
-// ```
-// /// The text of HEAD for a receive on a bundle without the read flag (`unbundle_receive`).
-// const NOT_READABLE: &str = "Trying to read from non-readable channel.";
-// ```
 
 /// The target of a send after routing.
 enum SendRoute {
@@ -176,12 +125,8 @@ enum ReceiveRoute {
 struct RoutedBind {
     /// The pattern of the bind.
     pattern: BindPattern,
-    // Changed by decision 112: the query is a field of the bind. The text before:
-    // /// The channel of the bind: the source, or the inner channel of its QUERY tuple.
     /// The channel of the bind.
     channel: Par,
-    // Changed by decision 112: the query is a field of the bind. The text before:
-    // /// The query of the bind, or `None` for a source without a QUERY tuple.
     /// The query of the bind, or `None` for a bind without a query.
     query: Option<QueryParams>,
     /// The route of the channel.
@@ -260,23 +205,6 @@ impl ReducerCore {
         root
     }
 
-    // Disabled by decision 90 (DR-132): `inj` runs through `inj_with_observation`, which calls
-    // `end_root_evaluation_observed`, so this form has no caller.
-    //
-    // /// P7 (VR-4, VR-8): ends an evaluation that `begin_root_evaluation` started. A root
-    // /// evaluation sweeps its volatile channels on the `Ok` and the `Err` path. A sweep
-    // /// failure turns an `Ok` result into that failure, and an `Err` result keeps its first
-    // /// error.
-    // pub(in crate::rust::interpreter) async fn end_root_evaluation(
-    //     &self,
-    //     root: bool,
-    //     result: Result<(), InterpreterError>,
-    // ) -> Result<(), InterpreterError> {
-    //     self.end_root_evaluation_observed(root, result, EvaluationFailureSummary::default())
-    //         .await
-    //         .0
-    // }
-
     /// P7 (VR-4, VR-8): ends an evaluation that `begin_root_evaluation` started. A root
     /// evaluation sweeps its volatile channels on the `Ok` and the `Err` path. A sweep failure
     /// turns an `Ok` result into that failure, and an `Err` result keeps its first error. A
@@ -290,13 +218,6 @@ impl ReducerCore {
         if !root {
             return (result, summary);
         }
-        // Changed by decision 90 (DR-132): the sweep runs after the drain, without the
-        // scheduler's coordinator.
-        // match self
-        //     .reified
-        //     .sweep_volatile(&self.reduction_coordinator)
-        //     .await
-        // {
         match self.reified.sweep_volatile().await {
             Ok(()) => (result, summary),
             Err(sweep) => (
@@ -308,37 +229,6 @@ impl ReducerCore {
 }
 
 impl ReducerCore {
-    // Retired by decision 112: a use block and an annotated `new` are fields, so no marker tuple is
-    // a process. `eval_use_block` and `eval_annotated_new` replace this hook.
-    // ```
-    // /// Hook H2: evaluates a USE or NEWSPACE tuple in process position (P4 design C.3). The term
-    // /// filter (H1) admits no other tuple. A tuple that is not canonical after the I-20 refresh
-    // /// fails with `Malformed`.
-    // ///
-    // /// The future is boxed. The evaluation future of the reducer holds the future of each term
-    // /// kind, and the future of a USE or NEWSPACE tuple holds the allocation jobs of the spaces.
-    // /// Unboxed, it makes the layout of every evaluation future deeper, and the release build of
-    // /// `node` exceeds the query depth limit of rustc. Only marker tuples pay for the box.
-    // pub(super) fn eval_marker<'a>(
-    //     &'a self,
-    //     tuple: &'a ETuple,
-    //     env: &'a Env<Par>,
-    //     rand: Blake2b512Random,
-    //     authority: &'a CostAuthority,
-    // ) -> Pin<Box<dyn Future<Output = Result<(), InterpreterError>> + std::marker::Send + 'a>> {
-    //     Box::pin(async move {
-    //         let construct = decode_process_tuple(&refreshed_tuple(tuple))
-    //             .map_err(ReifiedReduceError::Malformed)?;
-    //         match construct {
-    //             ProcessConstruct::Use(block) => self.eval_use(block, env, rand, authority).await,
-    //             ProcessConstruct::NewSpace(new_space) => {
-    //                 self.eval_new_space(new_space, env, rand, authority).await
-    //             }
-    //         }
-    //     })
-    // }
-    // ```
-
     /// Hook H2: evaluates a use block of a process (decision 112). A block without its space or
     /// its body fails with `Malformed`.
     ///
@@ -376,8 +266,6 @@ impl ReducerCore {
     }
 
     /// `use s { P }`: evaluates `P` with the use-context of the space `s`. `P` gets the random
-    // Changed by decision 112: the use block is a field. The text before:
-    // /// state of the tuple, so the tuple is random-transparent (P4 design C.2).
     /// state of the block, so the block is random-transparent (P4 design C.2).
     ///
     /// P8 (design v2 AG-2, AG-4): a native space must be live (DG-1). The reference of a user
@@ -393,21 +281,11 @@ impl ReducerCore {
         authority: &CostAuthority,
     ) -> Result<(), InterpreterError> {
         let UseBlock { space, body } = block;
-        // Changed by P8 step 1 (design v2 AG-2): a `use` block on a user agent enters its context.
-        // let (space, native) = self.native_space_ref(&space, env)?;
-        // self.reified.check_live_space(native)?;
-        // let mut scoped = self.clone();
-        // scoped.space_ctx = Some(Arc::new(UseTarget { space, native }));
         let (space, kind) = match self.space_ref(&space, env)? {
             (space, SpaceRef::Native(native)) => {
                 self.reified.check_live_space(native)?;
                 (space, UseKind::Native(native))
             }
-            // Changed by P8 step 4 (design v2 AG-2, W4): the translation of `new` is in place, so
-            // a `use` block on a user agent enters its context.
-            // (_, SpaceRef::Agent(_)) => {
-            //     return Err(ReifiedReduceError::AgentSpacesUnavailable.into())
-            // }
             (space, SpaceRef::Agent(_)) => (space, UseKind::Agent),
         };
         let mut scoped = self.clone();
@@ -441,36 +319,6 @@ impl ReducerCore {
         let NewSpace { annotations, new } = new_space;
         self.metering
             .reserve_reduction(new_bindings_cost(i64::from(new.bind_count)))?;
-        // Changed by P8 step 1: a binder of a user agent fails closed until the translation of
-        // `new` (design v2 W4, P8 step 4). An annotation of an agent passes the write rule of
-        // AG-4 first, and a binder without an annotation takes the context.
-        // let context = self.context_space();
-        // let mut spaces = Vec::with_capacity(annotations.len());
-        // for annotation in &annotations {
-        //     spaces.push(match annotation {
-        //         Some(reference) => Some(self.native_space_ref(reference, env)?.1),
-        //         None => context,
-        //     });
-        // }
-        // Changed by P8 step 4 (design v2 W4): an annotation or a context of a user agent makes
-        // an agent binder, which the translation of `new` binds.
-        // let context = self.space_ctx.as_deref().map(|target| target.kind);
-        // let mut spaces = Vec::with_capacity(annotations.len());
-        // for annotation in &annotations {
-        //     spaces.push(match (annotation, context) {
-        //         (Some(reference), _) => match self.space_ref(reference, env)? {
-        //             (_, SpaceRef::Native(native)) => Some(native),
-        //             (_, SpaceRef::Agent(_)) => {
-        //                 return Err(ReifiedReduceError::AgentSpacesUnavailable.into())
-        //             }
-        //         },
-        //         (None, Some(UseKind::Native(native))) => Some(native),
-        //         (None, Some(UseKind::Agent)) => {
-        //             return Err(ReifiedReduceError::AgentSpacesUnavailable.into())
-        //         }
-        //         (None, None) => None,
-        //     });
-        // }
         let context = self.space_ctx.as_deref();
         let mut spaces = Vec::with_capacity(annotations.len());
         let mut agents = Vec::with_capacity(annotations.len());
@@ -519,24 +367,6 @@ impl ReducerCore {
             .await
     }
 
-    // Replaced by `space_ref` in P8 step 1 (design v2 AG-2, AG-4): a user agent is a space
-    // reference too.
-    // /// Evaluates a space reference as `unbundle_receive` evaluates a source, and classifies it
-    // /// (P4 design C.2). A space that a user agent implements fails closed until P8.
-    // fn native_space_ref(
-    //     &self,
-    //     reference: &Par,
-    //     env: &Env<Par>,
-    // ) -> Result<(Par, NativeSpace), InterpreterError> {
-    //     let evaluated = self.eval_expr(reference, env)?;
-    //     let space = self.substitute.substitute_and_charge(&evaluated, 0, env)?;
-    //     match classify_space_ref(&space) {
-    //         Ok(SpaceRef::Native(native)) => Ok((space, native)),
-    //         Ok(SpaceRef::Agent(_)) => Err(ReifiedReduceError::AgentSpacesUnavailable.into()),
-    //         Err(error) => Err(ReifiedReduceError::from(error).into()),
-    //     }
-    // }
-
     /// Evaluates a space reference as `unbundle_receive` evaluates a source, and classifies it
     /// (P4 design C.2). A user agent must pass the write rule of `eval_send` (P8, design v2
     /// AG-4): its reference must have a call channel (`call_channel`), or the reference fails
@@ -557,14 +387,6 @@ impl ReducerCore {
             Err(error) => Err(ReifiedReduceError::from(error).into()),
         }
     }
-
-    // Disabled by P8 step 1 (design v2 AG-2): the callers match the kind of the context
-    // (`UseKind`), because the context of a user agent has no native space and fails closed
-    // until the translation of `new` (P8 step 4). No caller remains.
-    // /// The native space of the use-context, or `None` outside every `use` block.
-    // fn context_space(&self) -> Option<NativeSpace> {
-    //     self.space_ctx.as_ref().map(|target| target.native)
-    // }
 
     /// One value of a params section or a query: the evaluated expression with its variables
     /// substituted, as the data of a send.
@@ -616,8 +438,6 @@ impl ReducerCore {
 
     /// Hook H3: the produce of `eval_send` (P4 design C.3, readiness review §4, P5 design v3
     /// A.8).
-    // Changed by decision 112: the params travel in the Send field. The text before:
-    // /// 1. A trailing PARAMS tuple is decoded after the I-20 refresh. A malformed tuple fails with
     ///
     /// 1. The field `Send.params` is checked (`check_send_params`). A malformed field fails with
     ///    `Malformed`.
@@ -627,12 +447,8 @@ impl ReducerCore {
     ///    its method and operands as one list (I-18). A handle call keeps its params. Every other
     ///    channel, `rho:lang:vector` included, rejects params.
     /// 4. On a native space, the produce runs with `space_op`. Its named params go to the agent
-    // Changed by decision 112: the params travel in the Send field. The text before:
-    // ///    in `ProduceOp::params` (`space_params`), and the PARAMS tuple leaves the datum.
     ///    in `ProduceOp::params` (`space_params`).
     ///    Positional params abort.
-    // Changed by P8 step 2 (design v2 TS-1 to TS-3): a send on an agent space is translated.
-    // /// 5. A space that a user agent implements fails closed until P8.
     /// 5. On a space that a user agent implements, the send becomes a call on the agent, which
     ///    routes as an ordinary send with no use-context (`route_send`).
     pub(super) fn reified_produce<'a>(
@@ -649,19 +465,6 @@ impl ReducerCore {
         // Added by decision 91: the datum carries the causal history of the task that sends
         // it, so a body that it fires knows that history (`Comm` of `SpaceCoordination.tla`).
         self.reified.record_item_history(&data.random_state);
-        // Changed by P8 step 3: the dispatch of a routed send is shared with the call of a
-        // translated receive (`dispatch_send`).
-        // match self.route_send(chan, data, persistent, introduction_authority) {
-        //     Ok(SendRoute::Host {
-        //         chan,
-        //         data,
-        //         authority,
-        //     }) => self.produce(chan, data, persistent, authority),
-        //     Ok(SendRoute::Space(op)) => Box::pin(self.space_op(SpaceOp::Produce(op), None)),
-        //     Err(error) => Box::pin(std::future::ready(Err(error))),
-        // }
-        // Changed by decision 112: the params travel beside the data. The text before:
-        // match self.route_send(chan, data, persistent, introduction_authority, measurement) {
         match self.route_send(
             chan,
             data,
@@ -710,8 +513,6 @@ impl ReducerCore {
     ///
     /// A send on a space that a user agent implements becomes the call
     /// `A'!(sink, "produce", raw, [d1, …, dk])` of [`user_agent::produce_call`]. The checks of
-    // Changed by decision 112: the params are a field of the send. The text before:
-    // /// TS-3 come first: the PARAMS tuple, the route, DG-1, the Seq scan of the data and of `raw`,
     /// TS-3 come first: the params, the route, DG-1, the Seq scan of the data and of `raw`,
     /// `!!` and params. The call is an ordinary send with no use-context (AG-4), so the next
     /// round of the loop routes it: R1 sends it to the default space, and R4 to an inner agent.
@@ -722,8 +523,6 @@ impl ReducerCore {
     fn route_send(
         &self,
         chan: Par,
-        // Changed by P8 step 2: the loop rebinds the send of each round.
-        // mut data: ListParWithRandom,
         data: ListParWithRandom,
         persistent: bool,
         authority: CostAuthority,
@@ -757,18 +556,11 @@ impl ReducerCore {
         params: Option<SendParams>,
     ) -> Result<SendRoute, InterpreterError> {
         let seq = self.reified.seq_spaces();
-        // Changed by P8 step 3: the loop starts from the given context and scan state.
-        // let mut ctx = &self.space_ctx;
         let mut ctx = context;
         let (mut chan, mut data, mut persistent, mut measurement) =
             (chan, data, persistent, measurement);
-        // let mut scanned = false;
         let mut scanned = scanned;
         loop {
-            // Changed by decision 112: the params travel in the Send field. The text before:
-            // let params = trailing_params(&mut data.pars)?;
-            // Changed by P8 step 2: a call routes with no use-context (AG-4).
-            // let route = self.route_channel(&chan)?;
             let route = route::route(ctx, &chan)?;
             // A21 judges the form of the send, so it comes before the liveness check of DG-1.
             if matches!(route, Route::Default) {
@@ -820,8 +612,6 @@ impl ReducerCore {
         &self,
         route: Route,
         chan: Par,
-        // Changed by decision 112: the params no longer sit in the data. The text before:
-        // mut data: ListParWithRandom,
         data: ListParWithRandom,
         persistent: bool,
         params: Option<SendParams>,
@@ -830,33 +620,6 @@ impl ReducerCore {
     ) -> Result<SendRoute, InterpreterError> {
         match route {
             Route::Default => {
-                // Moved by P7 step 1 before the liveness check of DG-1 (above).
-                // check_persistent_send(&chan, persistent)?;
-                // Changed by decision 112 (O-1): the params travel in the Send field, and the
-                // reducer forwards them to a factory or a handle as an EParams value. A packed send
-                // and a handle send with params carry other data than the reducer measured, so
-                // their observer measures the datum (DR-118). The text before:
-                // ```
-                // // A packed send carries other data than the reducer measured, so its
-                // // observer measures the datum (DR-118).
-                // let (data, measurement) = match (op_of(&chan), handle_of(&chan)) {
-                //     (Some(op), _) if is_factory_op(op) => {
-                //         reject_positional(params.as_ref())?;
-                //         (pack_arguments(data), None)
-                //     }
-                //     (Some(op), _) if packs_arguments(op) && params.is_none() => {
-                //         (pack_arguments(data), None)
-                //     }
-                //     (_, Some(_)) => {
-                //         reject_positional(params.as_ref())?;
-                //         (data, measurement)
-                //     }
-                //     _ if params.is_some() => {
-                //         return Err(ReifiedReduceError::ParamsUnsupported.into())
-                //     }
-                //     _ => (data, measurement),
-                // };
-                // ```
                 let (data, measurement) = match (op_of(&chan), handle_of(&chan), params) {
                     (Some(op), _, params) if is_factory_op(op) => {
                         reject_positional(params.as_ref())?;
@@ -881,14 +644,6 @@ impl ReducerCore {
             Route::Space { space, key } => {
                 let params = match params {
                     None => BTreeMap::new(),
-                    // Changed by decision 112: the params travel in the Send field, so the datum
-                    // holds no PARAMS tuple to remove. The text before:
-                    // ```
-                    // Some(params) => {
-                    //     data.pars.pop();
-                    //     space_params(params)?
-                    // }
-                    // ```
                     Some(params) => space_params(params)?,
                 };
                 Ok(SendRoute::Space(ProduceOp {
@@ -902,9 +657,6 @@ impl ReducerCore {
                     reissued_ord: None,
                 }))
             }
-            // Changed by P8 step 2: route_send turns an agent route into a call (TS-1) before
-            // it calls this function.
-            // Route::Agent { .. } => Err(ReifiedReduceError::AgentSpacesUnavailable.into()),
             Route::Agent { .. } => Err(InterpreterError::BugFoundError(
                 "an agent route reached the route of a native send".to_string(),
             )),
@@ -913,15 +665,6 @@ impl ReducerCore {
 
     /// The consume of `eval_receive` (P4 design C.3, P5 design v3 A.8). It takes the parameters
     /// of `consume`.
-    // Changed by decision 112: a query is a field of its bind, so no source is a marker tuple. The
-    // text before:
-    // ```
-    // ///
-    // /// Outside a use-context, a receive whose channels all route to the default space and are
-    // /// no marker tuples calls `consume` with identical arguments (`takes_fast_path`). Otherwise
-    // /// the body is wrapped in the USE tuple of the use-context first. Then each bind is read
-    // /// (`query_bind`) and routed, and the routes decide:
-    // ```
     ///
     /// Outside a use-context, a receive whose channels all route to the default space and whose
     /// binds hold no query calls `consume` with identical arguments. Otherwise the body is wrapped
@@ -953,10 +696,6 @@ impl ReducerCore {
         // Added by decision 91: the continuation carries the causal history of the task that
         // stores it, so its body knows that history (`Comm` of `SpaceCoordination.tla`).
         self.reified.record_item_history(&body.random_state);
-        // Changed by decision 112: a bind with a query never takes the fast path. The text before:
-        // ```
-        // if self.space_ctx.is_none() && binds.iter().all(|(_, channel)| takes_fast_path(channel)) {
-        // ```
         if self.space_ctx.is_none()
             && queries.iter().all(Option::is_none)
             && binds
@@ -985,8 +724,6 @@ impl ReducerCore {
             body: body.map(|body| wrap_body(&self.space_ctx, body)),
             random_state,
         };
-        // Changed by decision 112: the queries travel beside the binds. The text before:
-        // match self.route_receive(binds) {
         match self.route_receive(binds, queries) {
             Ok(ReceiveRoute::Host(binds)) => self.consume(
                 binds,
@@ -1053,9 +790,6 @@ impl ReducerCore {
     /// The raw channels are scanned for seq names first (A5). Then the receive makes, in this
     /// order, one persistent matcher receive for each bind, the body receive, and the call on
     /// the agent (TR-7). The receives are on fresh capability ids, so they fire nothing, and the
-    // Changed by decision 90 (DR-132): racing evaluation has no participants. The text before:
-    // /// call, which can fire, comes last: a fire ends the participant (F16). The call
-    // /// routes as
     /// call, which can fire, comes last (F16). The call routes as
     /// an ordinary send with no use-context, and the translation scanned its data.
     #[allow(clippy::too_many_arguments)]
@@ -1127,11 +861,6 @@ impl ReducerCore {
         self.dispatch_send(route, false).await
     }
 
-    // Changed by decision 112: the query of a bind travels beside the bind. The text before:
-    // ```
-    // /// Reads the source of each bind (`query_bind`) and routes its channel, in bind order. Then
-    // /// the routes decide the target of the receive (`single_bind_route`, `join_route`).
-    // ```
     /// Routes the channel of each bind, in bind order. Then the routes decide the target of the
     /// receive (`single_bind_route`, `join_route`).
     fn route_receive(
@@ -1140,12 +869,6 @@ impl ReducerCore {
         queries: Vec<Option<QueryParams>>,
     ) -> Result<ReceiveRoute, InterpreterError> {
         let mut routed = Vec::with_capacity(binds.len());
-        // Changed by decision 112: the query of a bind travels beside the bind (ruling 2). The text
-        // before:
-        // ```
-        // for (pattern, source) in binds {
-        //     let (channel, query) = query_bind(source)?;
-        // ```
         for ((pattern, channel), query) in binds.into_iter().zip(queries) {
             let route = self.route_channel(&channel)?;
             self.check_route_live(&channel, &route)?;
@@ -1214,8 +937,6 @@ impl ReducerCore {
     ///    random state after the draws.
     /// 4. The synthesized `Par` is evaluated with no use-context, with the state
     ///    `base.split_byte(7)` and the authority of the `new`. Each call and the resume term are
-    // Changed by decision 90 (DR-132): racing evaluation has no participants. The text before:
-    // ///    terms of their own, so each gets its own random state and reduction participant.
     ///    terms of their own, so each gets its own random state.
     async fn agent_new(
         &self,
@@ -1268,8 +989,6 @@ impl ReducerCore {
     ///
     /// Outside a use-context, the future is ready at once and allocates nothing, as the call of
     /// `allocate_new_bindings` was. Inside a use-context, the future of the allocation jobs is
-    // Changed by decision 112: `eval_use_block` replaces the marker hook. The text before:
-    // /// boxed, so it does not deepen the evaluation future of the reducer (see `eval_marker`).
     /// boxed, so it does not deepen the evaluation future of the reducer (see `eval_use_block`).
     #[allow(clippy::type_complexity)]
     pub(super) fn reified_allocate<'a>(
@@ -1282,25 +1001,6 @@ impl ReducerCore {
         Ready<Result<Env<Par>, InterpreterError>>,
         Pin<Box<dyn Future<Output = Result<Env<Par>, InterpreterError>> + std::marker::Send + 'a>>,
     > {
-        // Changed by P8 step 1 (design v2 AG-2): the context names a native space or an agent.
-        // A `new` in the `use` block of an agent runs the translation of `new` in `reified_new`
-        // (W4, P8 step 4).
-        // match self.context_space() {
-        //     None => Either::Left(std::future::ready(super::allocate_new_bindings(
-        //         new,
-        //         env,
-        //         rand,
-        //         &self.urn_map,
-        //     ))),
-        //     Some(space) => Either::Right(Box::pin(self.allocate_in_spaces(
-        //         native_agent(),
-        //         new,
-        //         env,
-        //         rand,
-        //         BinderSpaces::All(space),
-        //         authority,
-        //     ))),
-        // }
         match self.space_ctx.as_deref().map(|target| target.kind) {
             None => Either::Left(std::future::ready(super::allocate_new_bindings(
                 new,
@@ -1316,11 +1016,6 @@ impl ReducerCore {
                 BinderSpaces::All(space),
                 authority,
             ))),
-            // Changed by P8 step 4 (design v2 W4): `reified_new` runs the translation of `new` in
-            // the context of an agent, so no caller reaches this arm.
-            // Some(UseKind::Agent) => Either::Left(std::future::ready(Err(
-            //     ReifiedReduceError::AgentSpacesUnavailable.into(),
-            // ))),
             Some(UseKind::Agent) => {
                 Either::Left(std::future::ready(Err(InterpreterError::BugFoundError(
                     "reified_allocate runs in the context of a user agent".to_string(),
@@ -1365,19 +1060,6 @@ impl ReducerCore {
             self.reified.check_live_space(*space)?;
         }
         let random_state = rand.to_bytes();
-        // Changed by P9 step 2: a job took the authority of the process as it was. That authority
-        // is empty for a root term and for the body of a fired continuation (`reduce.rs`,
-        // `eval_inner` with `CostAuthority::default()`), so the allocator record of the job had no
-        // cost authority. A second job over that record then made a COMM with an empty merged
-        // authority, which is not billable (`MissingAuthority`), and native play failed with an
-        // incomplete recording. The job now takes the authority of the call `s!gensym()`.
-        // let mut allocated = Vec::with_capacity(groups.spaces.len());
-        // for &(space, count) in &groups.spaces {
-        //     allocated.push(
-        //         self.allocate_names(Arc::clone(&agent), space, count, &random_state, authority)
-        //             .await?,
-        //     );
-        // }
         let authority = self.call_authority(authority, &random_state)?;
         let mut allocated = Vec::with_capacity(groups.spaces.len());
         for &(space, count) in &groups.spaces {
@@ -1447,9 +1129,6 @@ impl ReducerCore {
             count,
             random_state: random_state.to_vec(),
             authority: authority.clone(),
-            // Disabled by the HOOKS review (P4 design B.7): the job takes the authority of the
-            // process that evaluates the `new`, not the empty authority.
-            // authority: CostAuthority::default(),
         };
         match self.reified.allocate(agent, op).await? {
             None => Ok(None),
@@ -1496,15 +1175,6 @@ impl ReducerCore {
     /// fire removes its non-persistent records, and the agent stores each one again in the same
     /// transaction (decision 45, Rule E). So a dispatch never produces a datum again, and it
     /// makes no `produce_peeks` call.
-    // Changed by decision 90 (DR-132): racing evaluation has no participants. The text before:
-    // ```
-    // /// In a reduction, a dispatch ends the participant that makes it: `eval_continuation`
-    // /// moves the participant to the detached task of the body. So the participant can make
-    // /// no operation after a dispatch. For this reason, `then` is a branch of the outcome,
-    // /// as the re-issue is. The branches are the fires in staging order, then the re-issue
-    // /// (a new `space_op`), then `then`. Each fire and the re-issue has its own metering
-    // /// child.
-    // ```
     ///
     /// `eval_continuation` runs the body of a fire as a task of the dispatch scope, or inline
     /// without a scope. `then` is a branch of the outcome, as the re-issue is. The branches are
@@ -1559,82 +1229,23 @@ impl ReducerCore {
                         .await
                 }) as DispatchFuture<'static>);
             }
-            // Changed by decision 124 (plan v4 C7.14, ruling OP2-25 option B, rule CR-19): the
-            // re-issue of a Stop for an owner refusal stages its anchor first (case 2). The text
-            // before:
-            // if let Some(SpaceReissue { op, .. }) = reissue {
             if let Some(SpaceReissue { op, cause }) = reissue {
                 let anchor_first = matches!(cause, ReissueCause::OwnerRefusal);
                 let branch = self.with_metering_child(branches.len());
-                // Changed by P7 step 2 (design v3 SQ-3, A3): a re-issue is an internal job.
-                // branches.push(Box::pin(async move { branch.space_op(op, None).await })
-                //     as DispatchFuture<'static>);
-                // Changed by decision 124 (plan v4 C7.14): the origin carries `anchor_first`.
-                // The text before:
-                // ```
-                // branches.push(Box::pin(async move {
-                //     branch.space_op_from(op, None, OpOrigin::Internal).await
-                // }) as DispatchFuture<'static>);
-                // ```
                 branches.push(Box::pin(async move {
                     let origin = OpOrigin::Internal { anchor_first };
                     branch.space_op_from(op, None, origin).await
                 }) as DispatchFuture<'static>);
             }
             branches.extend(then);
-            // Changed by decision 90 (DR-132): see the doc comment.
-            // match deterministic_reduction::current() {
-            //     Some(_) => self.run_parallel_dispatches(branches).await,
-            //     None => self.run_sequential_dispatches(branches).await,
-            // }
             self.run_parallel_dispatches(branches).await
         })
     }
-
-    // Disabled by decision 90 (DR-132): `run_parallel_dispatches` of the base awaits the
-    // branches in index order when no dispatch scope runs, so this copy has no caller.
-    //
-    // /// Runs dispatch branches one after another in index order, and aggregates their errors
-    // /// as `run_parallel_dispatches` does.
-    // async fn run_sequential_dispatches(
-    //     &self,
-    //     branches: Vec<DispatchFuture<'static>>,
-    // ) -> Result<DispatchType, InterpreterError> {
-    //     let mut errors = Vec::new();
-    //     for branch in branches {
-    //         if let Err(error) = branch.await {
-    //             errors.push(error);
-    //         }
-    //     }
-    //     self.aggregate_evaluator_errors(errors)
-    // }
 }
 
-// Changed by decision 112: H4 checks the query field. The text before:
-// ```
-// /// Hook H4: checks the evaluated source of a receive bind before `unbundle_receive` checks its
-// /// bundle. The I-20 refresh runs before the decode. A malformed QUERY tuple fails with
-// /// `Malformed`. Every other source passes: a well-formed QUERY tuple routes its inner channel in
-// /// `reified_consume` (P5 design v3 A.8), and an ordinary source is unchanged.
-// ```
 /// Hook H4: checks the query of a receive bind before `unbundle_receive` checks its bundle. A
 /// malformed query fails with `Malformed`. Every other bind passes, and the query travels with
 /// its bind to `reified_consume` (P5 design v3 A.8).
-// Changed by decision 112: H4 checks the query field. The text before:
-// ```
-// pub(super) fn reject_query_source(source: &Par) -> Result<(), InterpreterError> {
-//     match decode_query_source(&refreshed_marker_par(source, Marker::Query)) {
-//         Ok(None) => Ok(()),
-//         // Disabled by P5b (P5 design v3 A.8): a receive query has a meaning on a priority queue,
-//         // so a well-formed QUERY tuple no longer fails closed here. `reified_consume` routes its
-//         // inner channel and fills `ConsumeOp::query`. The default space and a discipline without
-//         // query params still fail with `QuerySpecUnsupported`.
-//         // Ok(Some(_)) => Err(ReifiedReduceError::QuerySpecUnsupported.into()),
-//         Ok(Some(_)) => Ok(()),
-//         Err(error) => Err(ReifiedReduceError::Malformed(error).into()),
-//     }
-// }
-// ```
 pub(super) fn reject_query_source(query: Option<&QuerySpec>) -> Result<(), InterpreterError> {
     match query {
         Some(query) => {
@@ -1652,68 +1263,6 @@ fn routes_to_default_without_context(channel: &Par) -> bool {
         ChannelClass::SpaceName(_) | ChannelClass::AgentTagged
     )
 }
-
-// Retired by decision 112: a query is a field of the bind, so `reified_consume` tests the queries
-// and the channels.
-// ```
-// /// True when a receive outside every `use` block can call `consume` without the routing of
-// /// `channel` (P5 design v3 A.8): the channel routes to the default space, and it is no marker
-// /// tuple. A QUERY tuple names its inner channel, so it must never become a channel of the host.
-// /// Every other marker tuple is a forged channel, which also routes to the default space on the
-// /// routing path, so only a QUERY tuple changes its result. The check allocates nothing.
-// fn takes_fast_path(channel: &Par) -> bool {
-//     routes_to_default_without_context(channel) && sole_marker_tuple(channel).is_none()
-// }
-// ```
-
-// Retired by decision 112: the query is a field of the bind, so no source holds a QUERY tuple and
-// H4 reads the field. `unbundle_receive` applies the read rule of a bundle to every source.
-// ```
-// /// Reads the source of a receive bind (P5 design v3 A.8, decision 21). The I-20 refresh runs
-// /// before the decode.
-// ///
-// /// * A source with a QUERY tuple names its inner channel. The inner channel takes the read rule
-// ///   of `unbundle_receive` (`readable_channel`), and the bind carries the payload and the named
-// ///   params of the query.
-// /// * Every other source is the channel itself, without a query.
-// ///
-// /// Hook H4 already rejects a malformed QUERY tuple, so the `Malformed` error here is defensive.
-// fn query_bind(source: Par) -> Result<(Par, Option<QueryParams>), InterpreterError> {
-//     let decoded = decode_query_source(&refreshed_marker_par(&source, Marker::Query))
-//         .map_err(ReifiedReduceError::Malformed)?;
-//     match decoded {
-//         None => Ok((source, None)),
-//         Some(QuerySpec {
-//             channel,
-//             payload,
-//             named,
-//         }) => Ok((
-//             readable_channel(channel)?,
-//             Some(QueryParams { payload, named }),
-//         )),
-//     }
-// }
-//
-// /// The inner channel of a query under the read rule of `unbundle_receive`: the body of a bundle
-// /// with the read flag, or the channel itself when it is no bundle. A bundle without the read flag
-// /// fails with the error of HEAD, a `BundlePermissionError` with the text of HEAD.
-// fn readable_channel(channel: Par) -> Result<Par, InterpreterError> {
-//     match single_bundle(&channel) {
-//         // Changed by decision 89 (DR-128): HEAD raises the text as a `BundlePermissionError`,
-//         // which the failure classifier maps to a user failure.
-//         // Some(Bundle {
-//         //     read_flag: false, ..
-//         // }) => Err(InterpreterError::ReduceError(NOT_READABLE.to_string())),
-//         Some(Bundle {
-//             read_flag: false, ..
-//         }) => Err(InterpreterError::BundlePermissionError(
-//             NOT_READABLE.to_string(),
-//         )),
-//         Some(Bundle { body, .. }) => unwrap_option_safe(body),
-//         None => Ok(channel),
-//     }
-// }
-// ```
 
 /// The target of a receive with one bind. A query on the default space has no meaning, so it
 /// fails with `QuerySpecUnsupported`. A bind on a user agent is translated (P8, design v2 TR-1),
@@ -1743,11 +1292,6 @@ fn single_bind_route(bind: RoutedBind) -> Result<ReceiveRoute, InterpreterError>
             pattern,
             query,
         }),
-        // Changed by P8 step 3 (design v2 TR-1, TR-2): a bind on a user agent is translated.
-        // RoutedBind {
-        //     route: Route::Agent { .. },
-        //     ..
-        // } => Err(ReifiedReduceError::AgentSpacesUnavailable.into()),
         RoutedBind {
             pattern,
             channel: _,
@@ -1797,9 +1341,6 @@ fn join_route(routed: Vec<RoutedBind>) -> Result<ReceiveRoute, InterpreterError>
                     )),
                 }
             }
-            // Changed by P8 step 3 (design v2 TR-1, TR-2): a join whose channels all route to
-            // one user agent is translated, and a query on it aborts.
-            // None => Err(join_error(routed.iter().map(|bind| &bind.route).collect()).into()),
             None => match one_agent(&routed) {
                 Some(_) if routed.iter().any(|bind| bind.query.is_some()) => {
                     Err(ReifiedReduceError::QuerySpecUnsupportedOnAgentSpace.into())
@@ -1873,41 +1414,6 @@ fn one_space(routed: &[RoutedBind]) -> Option<NativeSpace> {
         .then_some(first)
 }
 
-// Disabled by P8 step 3 (design v2 TR-1): a join whose channels all route to one user agent is
-// translated, so every other mix of routes is a CrossSpaceJoin, a channel of a user agent
-// included. join_route raises CrossSpaceJoin itself, and this function has no caller.
-// /// The error of a join with two or more binds whose channels neither all route to the default
-// /// space nor all route to one native space: a channel of a user agent fails closed until P8,
-// /// and every other mix is a `CrossSpaceJoin`.
-// fn join_error(routes: Vec<&Route>) -> ReifiedReduceError {
-//     // Disabled by decision 29: same-space joins run in the join engine (P5c). `join_route`
-//     // sends a join on one native space there, so this function sees only the other mixes.
-//     // let first = match routes.first() {
-//     //     Some(Route::Space { space, .. }) => Some(*space),
-//     //     _ => None,
-//     // };
-//     // let one_space = first.is_some_and(|first| {
-//     //     routes
-//     //         .iter()
-//     //         .all(|route| matches!(route, Route::Space { space, .. } if *space == first))
-//     // });
-//     // match (
-//     //     one_space,
-//     //     routes.iter().any(|route| matches!(route, Route::Agent)),
-//     // ) {
-//     //     (true, _) => ReifiedReduceError::OrderedJoinUnsupported,
-//     //     (false, true) => ReifiedReduceError::AgentSpacesUnavailable,
-//     //     (false, false) => ReifiedReduceError::CrossSpaceJoin,
-//     // }
-//     match routes
-//         .iter()
-//         .any(|route| matches!(route, Route::Agent { .. }))
-//     {
-//         true => ReifiedReduceError::AgentSpacesUnavailable,
-//         false => ReifiedReduceError::CrossSpaceJoin,
-//     }
-// }
-
 /// Added by decision 112 (O-1): the EParams value of a send that a factory or a handle reads.
 fn append_params(
     mut data: ListParWithRandom,
@@ -1936,17 +1442,10 @@ fn reject_positional(params: Option<&SendParams>) -> Result<(), InterpreterError
 }
 
 /// The named params of a send to a collection of a native space (P5 design v3 A.8, C.1 item
-// Changed by decision 112: the params travel in the Send field. The text before:
-// ```
-// /// 29). They go to the agent in `ProduceOp::params`, and `route_send` removes their PARAMS tuple
-// /// from the datum, so the record holds the payload only. The agent checks their keys against
-// ```
 /// 29). They go to the agent in `ProduceOp::params`. The params never enter the datum, so the
 /// record holds the payload only. The agent checks their keys against
 /// the schema of its discipline, and then their values, before the bump. So a queue, which takes
 /// no send param, still fails with `UnknownParam`. Positional params abort, as on a factory or a
-// Changed by decision 112: the params are a field of the send. The text before:
-// /// handle. A PARAMS tuple without params is an erased form, which no decoder accepts.
 /// handle. An empty `SendParams` is an erased form, which the send hook rejects with `Malformed`.
 fn space_params(params: SendParams) -> Result<BTreeMap<String, Par>, InterpreterError> {
     let SendParams { positional, named } = params;
@@ -1962,36 +1461,7 @@ fn space_params(params: SendParams) -> Result<BTreeMap<String, Par>, Interpreter
     }
 }
 
-// Disabled by P5b (P5 design v3 A.8 and C.1 item 29, rule R-8): `space_params` replaces this
-// function. The named params of a send to a collection now go to the agent in
-// `ProduceOp::params`, and the agent checks their keys against the schema of its discipline
-// before the bump. So the named arm below, which rejected every named param at the hook, no
-// longer applies. The positional arm and the erased form keep their errors in `space_params`.
-// /// The error of params on a collection of a queue space. The queue discipline has no send
-// /// params (P4 design B.4), so every named param is unknown and has no suggestion.
-// fn space_params_error(params: SendParams) -> InterpreterError {
-//     let SendParams { positional, named } = params;
-//     match (positional.is_empty(), named.into_keys().next()) {
-//         (false, _) => SpaceError::PositionalParamsUnsupported.into(),
-//         (true, Some(key)) => SpaceError::UnknownParam {
-//             key,
-//             suggestion: None,
-//         }
-//         .into(),
-//         (true, None) => ReifiedReduceError::Malformed(ReifiedDecodeError::EmptyCanonicalForm {
-//             marker: Marker::Params,
-//         })
-//         .into(),
-//     }
-// }
-
 /// Packs the arguments of a call into `[ret, [x…]]`, so the process has the fixed arity 2
-// Changed by decision 112: the params reach a factory as a value. The text before:
-// ```
-// /// (I-18): a factory call, whose list holds its constructor with the PARAMS tuple, and a call
-// /// of `rho:lang:vector`, whose list holds its method and its operands. A send without arguments
-// /// is unchanged.
-// ```
 /// (I-18): a factory call, whose list holds its constructor with the params value
 /// (`append_params`), and a call of `rho:lang:vector`, whose list holds its method and its
 /// operands. A send without arguments is unchanged.
@@ -2126,386 +1596,24 @@ fn put_index_name(
     Ok(())
 }
 
-// Retired by decision 112: a field holds its own flags, so no tuple needs the I-20 refresh.
-// ```
-// /// A field of a marker tuple after its head (I-20). The canonical encoder derives the
-// /// `connective_used` flag of each container field from the flags of its children. A value field
-// /// keeps the flags that the program gives it.
-// #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-// enum Field {
-//     /// A value of the program.
-//     Value,
-//     /// A list: the list and its `Par` take the disjunction over the elements.
-//     List,
-//     /// A map: the map and its `Par` take the disjunction over the keys and the values.
-//     Map,
-//     /// The annotations of NEWSPACE: a list of the lists `[]` and `[s]`.
-//     Annotations,
-//     /// `Par{news: [New]}`: the `Par` takes the flag of the body of the `New`.
-//     NewBody,
-// }
-//
-// /// The fields of the tuple of `marker`, in tuple order after the head.
-// const fn marker_fields(marker: Marker) -> &'static [Field] {
-//     match marker {
-//         Marker::Use => &[Field::Value, Field::Value],
-//         Marker::NewSpace => &[Field::Annotations, Field::NewBody],
-//         Marker::Params => &[Field::List, Field::Map],
-//         Marker::Query => &[Field::Value, Field::List, Field::Map],
-//         Marker::Free => &[Field::Value, Field::List],
-//     }
-// }
-//
-// /// The field at tuple index `index`. The head and the elements after the last field are values.
-// /// The decoder rejects a tuple with extra elements whatever their flags are.
-// fn field_at(fields: &[Field], index: usize) -> Field {
-//     index
-//         .checked_sub(1)
-//         .and_then(|field| fields.get(field))
-//         .copied()
-//         .unwrap_or(Field::Value)
-// }
-//
-// /// True when `par` holds nothing but its expressions and its news. The bit sets do not count.
-// fn only_exprs_and_news(par: &Par) -> bool {
-//     let Par {
-//         sends,
-//         receives,
-//         news: _,
-//         exprs: _,
-//         matches,
-//         unforgeables,
-//         bundles,
-//         connectives,
-//         conditionals,
-//         locally_free: _,
-//         connective_used: _,
-//         cost_signed_terms,
-//         cost_stacks,
-//     } = par;
-//     sends.is_empty()
-//         && receives.is_empty()
-//         && matches.is_empty()
-//         && unforgeables.is_empty()
-//         && bundles.is_empty()
-//         && connectives.is_empty()
-//         && conditionals.is_empty()
-//         && cost_signed_terms.is_empty()
-//         && cost_stacks.is_empty()
-// }
-//
-// /// The expression of a `Par` that holds exactly one expression and nothing else.
-// fn sole_expr(par: &Par) -> Option<&ExprInstance> {
-//     match (
-//         only_exprs_and_news(par),
-//         par.exprs.as_slice(),
-//         par.news.is_empty(),
-//     ) {
-//         (
-//             true,
-//             [Expr {
-//                 expr_instance: Some(instance),
-//             }],
-//             true,
-//         ) => Some(instance),
-//         _ => None,
-//     }
-// }
-//
-// /// The mutable expression of a `Par` that holds exactly one expression and nothing else.
-// fn sole_expr_mut(par: &mut Par) -> Option<&mut ExprInstance> {
-//     match (only_exprs_and_news(par), par.news.is_empty()) {
-//         (true, true) => match par.exprs.as_mut_slice() {
-//             [Expr {
-//                 expr_instance: Some(instance),
-//             }] => Some(instance),
-//             _ => None,
-//         },
-//         _ => None,
-//     }
-// }
-//
-// /// The `New` of a `Par` that holds exactly one `New` and nothing else.
-// fn sole_new(par: &Par) -> Option<&New> {
-//     match (
-//         only_exprs_and_news(par),
-//         par.exprs.is_empty(),
-//         par.news.as_slice(),
-//     ) {
-//         (true, true, [new]) => Some(new),
-//         _ => None,
-//     }
-// }
-//
-// /// The flag that the encoder derives for `par` as `field`. A `Par` without the shape of its field
-// /// keeps its own flag, because the decoder rejects the shape first.
-// fn derived_flag(par: &Par, field: Field) -> bool {
-//     match (field, sole_expr(par)) {
-//         (
-//             Field::List,
-//             Some(ExprInstance::EListBody(EList {
-//                 ps,
-//                 remainder: None,
-//                 ..
-//             })),
-//         ) => ps.iter().any(|element| element.connective_used),
-//         (
-//             Field::Annotations,
-//             Some(ExprInstance::EListBody(EList {
-//                 ps,
-//                 remainder: None,
-//                 ..
-//             })),
-//         ) => ps
-//             .iter()
-//             .any(|annotation| derived_flag(annotation, Field::List)),
-//         (
-//             Field::Map,
-//             Some(ExprInstance::EMapBody(EMap {
-//                 kvs,
-//                 remainder: None,
-//                 ..
-//             })),
-//         ) => kvs.iter().any(|pair| {
-//             pair.key.as_ref().is_some_and(|key| key.connective_used)
-//                 || pair
-//                     .value
-//                     .as_ref()
-//                     .is_some_and(|value| value.connective_used)
-//         }),
-//         (Field::NewBody, _) => match sole_new(par) {
-//             Some(new) => derived_flag_of_new(new),
-//             None => par.connective_used,
-//         },
-//         (Field::Value | Field::List | Field::Map | Field::Annotations, _) => par.connective_used,
-//     }
-// }
-//
-// /// True when every flag that the encoder derives inside `par` as `field` has its derived value.
-// fn field_is_current(par: &Par, field: Field) -> bool {
-//     let derived = derived_flag(par, field);
-//     match (field, sole_expr(par)) {
-//         (Field::List, Some(ExprInstance::EListBody(list))) if list.remainder.is_none() => {
-//             par.connective_used == derived && list.connective_used == derived
-//         }
-//         (Field::Annotations, Some(ExprInstance::EListBody(list))) if list.remainder.is_none() => {
-//             par.connective_used == derived
-//                 && list.connective_used == derived
-//                 && list
-//                     .ps
-//                     .iter()
-//                     .all(|annotation| field_is_current(annotation, Field::List))
-//         }
-//         (Field::Map, Some(ExprInstance::EMapBody(map))) if map.remainder.is_none() => {
-//             par.connective_used == derived && map.connective_used == derived
-//         }
-//         (Field::NewBody, _) => par.connective_used == derived,
-//         _ => true,
-//     }
-// }
-//
-// /// Sets every flag that the encoder derives inside `par` as `field` to its derived value.
-// fn refresh_field(par: &mut Par, field: Field) {
-//     if field == Field::NewBody {
-//         if let Some(flag) = sole_new(par).map(derived_flag_of_new) {
-//             par.connective_used = flag;
-//         }
-//         return;
-//     }
-//     let flag = match (field, sole_expr_mut(par)) {
-//         (Field::List, Some(ExprInstance::EListBody(list))) if list.remainder.is_none() => {
-//             list.connective_used = list.ps.iter().any(|element| element.connective_used);
-//             list.connective_used
-//         }
-//         (Field::Annotations, Some(ExprInstance::EListBody(list))) if list.remainder.is_none() => {
-//             for annotation in &mut list.ps {
-//                 refresh_field(annotation, Field::List);
-//             }
-//             list.connective_used = list.ps.iter().any(|annotation| annotation.connective_used);
-//             list.connective_used
-//         }
-//         (Field::Map, Some(ExprInstance::EMapBody(map))) if map.remainder.is_none() => {
-//             map.connective_used = map.kvs.iter().any(|pair| {
-//                 pair.key.as_ref().is_some_and(|key| key.connective_used)
-//                     || pair
-//                         .value
-//                         .as_ref()
-//                         .is_some_and(|value| value.connective_used)
-//             });
-//             map.connective_used
-//         }
-//         _ => return,
-//     };
-//     par.connective_used = flag;
-// }
-//
-// /// The flag that `Par{news: [new]}` takes in the encoder: the flag of the body of `new`.
-// fn derived_flag_of_new(new: &New) -> bool {
-//     new.p.as_ref().is_some_and(|body| body.connective_used)
-// }
-//
-// /// The fields of a tuple with a marker head, or `None` for every other tuple.
-// fn tuple_fields(tuple: &ETuple) -> Option<&'static [Field]> {
-//     tuple.ps.first().and_then(marker_of).map(marker_fields)
-// }
-//
-// /// The flag that the encoder derives for a marker tuple: the disjunction over its elements.
-// fn derived_tuple_flag(tuple: &ETuple, fields: &[Field]) -> bool {
-//     tuple
-//         .ps
-//         .iter()
-//         .enumerate()
-//         .any(|(index, element)| derived_flag(element, field_at(fields, index)))
-// }
-//
-// /// True when every flag that the encoder derives for a marker tuple has its derived value. A
-// /// tuple without a marker head is always current.
-// fn tuple_is_current(tuple: &ETuple) -> bool {
-//     match tuple_fields(tuple) {
-//         Some(fields) => {
-//             tuple
-//                 .ps
-//                 .iter()
-//                 .enumerate()
-//                 .all(|(index, element)| field_is_current(element, field_at(fields, index)))
-//                 && tuple.connective_used == derived_tuple_flag(tuple, fields)
-//         }
-//         None => true,
-//     }
-// }
-//
-// /// Sets every flag that the encoder derives for a marker tuple to its derived value (I-20). The
-// /// elements keep their values.
-// fn refresh_tuple(tuple: &mut ETuple) {
-//     let Some(fields) = tuple_fields(tuple) else {
-//         return;
-//     };
-//     for (index, element) in tuple.ps.iter_mut().enumerate() {
-//         refresh_field(element, field_at(fields, index));
-//     }
-//     tuple.connective_used = tuple.ps.iter().any(|element| element.connective_used);
-// }
-//
-// /// A marker tuple with the flags that the encoder derives. A current tuple is not copied.
-// fn refreshed_tuple(tuple: &ETuple) -> Cow<'_, ETuple> {
-//     match tuple_is_current(tuple) {
-//         true => Cow::Borrowed(tuple),
-//         false => {
-//             let mut refreshed = tuple.clone();
-//             refresh_tuple(&mut refreshed);
-//             Cow::Owned(refreshed)
-//         }
-//     }
-// }
-//
-// /// The tuple of a `Par` that holds exactly one tuple and nothing else.
-// fn held_tuple_mut(par: &mut Par) -> Option<&mut ETuple> {
-//     match sole_expr_mut(par) {
-//         Some(ExprInstance::ETupleBody(tuple)) => Some(tuple),
-//         _ => None,
-//     }
-// }
-//
-// /// Sets the derived flags of the marker tuple that `par` holds, and the flag of `par`, which the
-// /// encoder takes from the tuple.
-// fn refresh_tuple_par(par: &mut Par) {
-//     let flag = match held_tuple_mut(par) {
-//         Some(tuple) => {
-//             refresh_tuple(tuple);
-//             tuple.connective_used
-//         }
-//         None => return,
-//     };
-//     par.connective_used = flag;
-// }
-//
-// /// True when `par` holds a marker tuple with its derived flags and has the flag of that tuple.
-// fn tuple_par_is_current(par: &Par) -> bool {
-//     match sole_expr(par) {
-//         Some(ExprInstance::ETupleBody(tuple)) => match tuple_fields(tuple) {
-//             Some(fields) => {
-//                 tuple_is_current(tuple) && par.connective_used == derived_tuple_flag(tuple, fields)
-//             }
-//             None => true,
-//         },
-//         _ => true,
-//     }
-// }
-//
-// /// `par` with the derived flags of its tuple when it holds exactly a tuple of `marker`, and `par`
-// /// unchanged otherwise. The tuple of any other marker is inert data here and keeps its bytes.
-// fn refreshed_marker_par(par: &Par, marker: Marker) -> Cow<'_, Par> {
-//     match sole_marker_tuple(par) {
-//         Some((head, _)) if head == marker && !tuple_par_is_current(par) => {
-//             let mut refreshed = par.clone();
-//             refresh_tuple_par(&mut refreshed);
-//             Cow::Owned(refreshed)
-//         }
-//         _ => Cow::Borrowed(par),
-//     }
-// }
-// ```
-
 /// No use-context: the context of a call on a user agent (P8, design v2 AG-4).
 static NO_CONTEXT: SpaceCtx = None;
-
-// Retired by decision 112: the params travel in the `Send` field, so no PARAMS tuple leaves the
-// datum and none needs the I-20 refresh.
-// ```
-// /// Hook H3, step 1: refreshes a trailing PARAMS tuple in place and decodes it. The data of a send
-// /// without a PARAMS tuple keeps its bytes.
-// fn trailing_params(data: &mut [Par]) -> Result<Option<SendParams>, InterpreterError> {
-//     if let Some(last) = data.last_mut() {
-//         if matches!(sole_marker_tuple(last), Some((Marker::Params, _))) {
-//             refresh_tuple_par(last);
-//         }
-//     }
-//     split_trailing_params(data).map_err(|error| ReifiedReduceError::Malformed(error).into())
-// }
-// ```
 
 #[cfg(test)]
 mod tests {
     use std::collections::{BTreeMap, HashMap};
 
     use models::create_bit_vector;
-    // Changed by decision 112: the restated tests build no connective and no receive, and they
-    // import the expr types that the hooks no longer read. The text before:
-    // ```
-    // use models::rhoapi::connective::ConnectiveInstance;
-    // use models::rhoapi::tagged_continuation::TaggedCont;
-    // use models::rhoapi::{Connective, EEq, Receive, ReceiveBind, Send as SendProcess};
-    // ```
     use models::rhoapi::expr::ExprInstance;
     use models::rhoapi::tagged_continuation::TaggedCont;
     use models::rhoapi::{Bundle, EEq, EList, ETuple, Expr, ReceiveBind, Send as SendProcess};
-    // Changed by decision 112: the tests build the fields, so `push_process_expr` retires. The text
-    // before:
-    // ```
-    // use models::rust::reified::builders::{
-    //     new_space, push_process_expr, query_spec, send_params, use_block,
-    // };
-    // ```
     use models::rust::reified::builders::{new_space, query_spec, send_params, use_block};
     use models::rust::reified::params::SendParam;
     use models::rust::space_factory_urn::SpaceFactoryUrn;
-    // Changed by decision 112: the restated tests build no map. The text before:
-    // ```
-    // use models::rust::utils::{
-    //     new_boundvar_par, new_bundle_par, new_emap_par, new_etuple_par, new_freevar_par,
-    //     new_gint_par, new_gstring_par,
-    // };
-    // ```
     use models::rust::utils::{
         new_boundvar_par, new_bundle_par, new_etuple_par, new_freevar_par, new_gint_par,
         new_gstring_par,
     };
-    // Changed by decision 112: the restated tests use only `prop_assert_eq`. The text before:
-    // ```
-    // use proptest::prelude::{
-    //     any, prop_assert, prop_assert_eq, prop_oneof, Just, ProptestConfig, Strategy,
-    // };
-    // ```
     use proptest::prelude::{any, prop_assert_eq, prop_oneof, Just, ProptestConfig, Strategy};
     use proptest::test_runner::{RngSeed, TestRunner};
     use prost::Message;
@@ -2517,9 +1625,6 @@ mod tests {
     use super::*;
     use crate::rust::interpreter::accounting::cost_accounting::CostAccounting;
     use crate::rust::interpreter::accounting::costs::Cost;
-    // Changed by decision 90 (DR-132): the scheduler is gone. The tests run their steps in the
-    // per-call dispatch scope of the base (`with_dispatch_scope`).
-    // use crate::rust::interpreter::deterministic_reduction::root_with_observation;
     use crate::rust::interpreter::external_services::ExternalServices;
     use crate::rust::interpreter::matcher::r#match::Matcher;
     use crate::rust::interpreter::reduce::DebruijnInterpreter;
@@ -2537,8 +1642,6 @@ mod tests {
     use crate::rust::interpreter::spaces::record::unwrap_datum;
     use crate::rust::interpreter::spaces::types::config::SpaceConfig;
     use crate::rust::interpreter::spaces::types::qualifier::SpaceQualifier;
-    // Changed by decision 112: the restated tests read no marker expr. The text before:
-    // use crate::rust::interpreter::util::{allocate_new_bindings, is_evaluated_process_expr};
     use crate::rust::interpreter::util::allocate_new_bindings;
 
     type ParRSpace = RSpace<Par, BindPattern, ListParWithRandom, TaggedContinuation>;
@@ -2630,20 +1733,6 @@ mod tests {
         )
     }
 
-    // Retired by decision 112: the I-20 tests were its last readers.
-    // ```
-    // /// The process `Int`: a connective, which sets `connective_used`.
-    // fn int_connective() -> Par {
-    //     Par {
-    //         connectives: vec![Connective {
-    //             connective_instance: Some(ConnectiveInstance::ConnInt(true)),
-    //         }],
-    //         connective_used: true,
-    //         ..Par::default()
-    //     }
-    // }
-    // ```
-
     /// `chan!(data…)` with the flags of the normalizer.
     fn send(chan: Par, data: Vec<Par>) -> Par {
         let connective_used = chan.connective_used || data.iter().any(|par| par.connective_used);
@@ -2732,23 +1821,9 @@ mod tests {
 
     fn env_of(value: Par) -> Env<Par> { Env::new().put(value) }
 
-    // Retired by decision 112: the I-20 tests were its last readers.
-    // ```
-    // /// `par` after the substitution that `eval_receive` applies to a stored body.
-    // fn substituted(reducer: &ReducerCore, par: &Par, env: &Env<Par>) -> Par {
-    //     reducer
-    //         .substitute
-    //         .substitute_no_sort_and_charge(par, 0, env)
-    //         .expect("the substitution succeeds")
-    // }
-    // ```
-
     /// The `reified:<Code>` of a failed hook.
     fn code<T>(result: Result<T, InterpreterError>) -> Option<String> {
         match result {
-            // Changed by the user decision of 2026-10-25 (as DR-128): a user failure aborts with
-            // `SpaceUserError`, and the other codes keep `ReduceError`.
-            // Err(InterpreterError::ReduceError(message)) => message
             Err(
                 InterpreterError::ReduceError(message) | InterpreterError::SpaceUserError(message),
             ) => message
@@ -2798,346 +1873,6 @@ mod tests {
         };
         reducer.reified.create_space(native_agent(), creation).await
     }
-
-    // Retired by decision 112: these tests covered the I-20 refresh of marker tuples, and the
-    // fields hold their own flags.
-    // ```
-    // // ── I-20: the derived connective_used flags ────────────────────────────────────────────────
-    //
-    // /// A substitution that makes the body of a USE tuple the process `x!(Int)` leaves the flag
-    // /// of the tuple stale. The hook recognizes the tuple, recomputes the flag and decodes the
-    // /// canonical image.
-    // #[tokio::test]
-    // async fn reified_marker_flags_use_body_with_connective_send_is_canonical() {
-    //     let fixture = detached().await;
-    //     let space = handle(native(1));
-    //     let x = private(7);
-    //     let program = push_process_expr(Par::default(), use_block(space.clone(), bound(0)));
-    //     let process = substituted(
-    //         &fixture.reducer,
-    //         &program,
-    //         &env_of(send(x.clone(), vec![int_connective()])),
-    //     );
-    //     let tuple = sole_tuple(&process);
-    //     assert!(!tuple.connective_used);
-    //     assert!(tuple.ps[2].connective_used);
-    //     assert!(is_evaluated_process_expr(&process.exprs[0]));
-    //     assert_eq!(
-    //         decode_process_tuple(tuple),
-    //         Err(ReifiedDecodeError::NonCanonical {
-    //             marker: Marker::Use
-    //         })
-    //     );
-    //     assert!(!tuple_is_current(tuple));
-    //     let refreshed = refreshed_tuple(tuple);
-    //     assert!(matches!(refreshed, Cow::Owned(_)));
-    //     assert_eq!(
-    //         *refreshed,
-    //         use_block(tuple.ps[1].clone(), tuple.ps[2].clone())
-    //     );
-    //     assert_eq!(
-    //         decode_process_tuple(&refreshed),
-    //         Ok(ProcessConstruct::Use(UseBlock {
-    //             space,
-    //             body: tuple.ps[2].clone(),
-    //         }))
-    //     );
-    //     fixture
-    //         .reducer
-    //         .eval_marker(tuple, &Env::new(), rand(b"use"), &authority())
-    //         .await
-    //         .expect("the hook evaluates the recognized tuple");
-    //     assert_eq!(stored(&fixture.host, &x).await, vec![
-    //         vec![int_connective()]
-    //     ]);
-    // }
-    //
-    // /// A variable child bound to the connective value `Int` leaves the derived flags stale in
-    // /// each hook position. Each hook recognizes the canonical construct: the USE and NEWSPACE
-    // /// tuples decode, and PARAMS and QUERY fail with their own codes, not with `Malformed`. The
-    // /// NEWSPACE tuple of a native space reaches the allocation job of its space, which fails
-    // /// closed on the detached runtime (P5d, F11). The NEWSPACE tuple whose annotation is bound to
-    // /// `Int` names a user agent, and its translation makes the gensym call (P8 step 4).
-    // #[tokio::test]
-    // async fn reified_marker_flags_variable_bound_to_connective_is_canonical() {
-    //     let fixture = detached().await;
-    //     let value = int_connective();
-    //     let space = handle(native(2));
-    //
-    //     let use_process = substituted(
-    //         &fixture.reducer,
-    //         &push_process_expr(Par::default(), use_block(space.clone(), bound(0))),
-    //         &env_of(value.clone()),
-    //     );
-    //     let tuple = sole_tuple(&use_process);
-    //     assert_eq!(
-    //         decode_process_tuple(tuple),
-    //         Err(ReifiedDecodeError::NonCanonical {
-    //             marker: Marker::Use
-    //         })
-    //     );
-    //     assert_eq!(
-    //         decode_process_tuple(&refreshed_tuple(tuple)),
-    //         Ok(ProcessConstruct::Use(UseBlock {
-    //             space: space.clone(),
-    //             body: value.clone(),
-    //         }))
-    //     );
-    //     fixture
-    //         .reducer
-    //         .eval_marker(tuple, &Env::new(), rand(b"use"), &authority())
-    //         .await
-    //         .expect("an inert connective body evaluates");
-    //
-    //     let new = New {
-    //         bind_count: 1,
-    //         p: Some(bound(1)),
-    //         uri: Vec::new(),
-    //         injections: BTreeMap::new(),
-    //         locally_free: Vec::new(),
-    //     };
-    //     let new_process = substituted(
-    //         &fixture.reducer,
-    //         &push_process_expr(
-    //             Par::default(),
-    //             new_space(new, vec![Some(space.clone())]).expect("a NEWSPACE tuple builds"),
-    //         ),
-    //         &env_of(value.clone()),
-    //     );
-    //     let tuple = sole_tuple(&new_process);
-    //     assert!(!tuple.ps[2].connective_used);
-    //     assert_eq!(
-    //         decode_process_tuple(tuple),
-    //         Err(ReifiedDecodeError::NonCanonical {
-    //             marker: Marker::NewSpace
-    //         })
-    //     );
-    //     match decode_process_tuple(&refreshed_tuple(tuple)) {
-    //         Ok(ProcessConstruct::NewSpace(decoded)) => {
-    //             assert_eq!(decoded.annotations, vec![Some(space.clone())]);
-    //             assert_eq!(decoded.new.p, Some(value.clone()));
-    //         }
-    //         other => panic!("the refreshed NEWSPACE tuple decodes, got {other:?}"),
-    //     }
-    //     // Disabled by P5d (P5 design v3 A.10, F11): the annotated binder now runs the allocation
-    //     // job of its space, and the job fails closed on the detached runtime of this fixture.
-    //     // The tuple still decodes, so the code below is not `Malformed`.
-    //     // fixture
-    //     //     .reducer
-    //     //     .eval_marker(tuple, &Env::new(), rand(b"new"), &authority())
-    //     //     .await
-    //     //     .expect("the NEWSPACE tuple evaluates");
-    //     assert_eq!(
-    //         code(
-    //             fixture
-    //                 .reducer
-    //                 .eval_marker(tuple, &Env::new(), rand(b"new"), &authority())
-    //                 .await
-    //         ),
-    //         expected("RuntimeUnavailable")
-    //     );
-    //
-    //     let annotation_process = substituted(
-    //         &fixture.reducer,
-    //         &push_process_expr(
-    //             Par::default(),
-    //             new_space(
-    //                 New {
-    //                     bind_count: 1,
-    //                     p: Some(Par::default()),
-    //                     uri: Vec::new(),
-    //                     injections: BTreeMap::new(),
-    //                     locally_free: Vec::new(),
-    //                 },
-    //                 vec![Some(bound(0))],
-    //             )
-    //             .expect("a NEWSPACE tuple builds"),
-    //         ),
-    //         &env_of(value.clone()),
-    //     );
-    //     let tuple = sole_tuple(&annotation_process);
-    //     assert!(decode_process_tuple(tuple).is_err());
-    //     assert!(decode_process_tuple(&refreshed_tuple(tuple)).is_ok());
-    //     // Changed by P8 step 4 (design v2 W4): an annotation bound to `Int` names a user agent,
-    //     // so the translation of `new` makes its gensym call on the agent.
-    //     // assert_eq!(
-    //     //     code(
-    //     //         fixture
-    //     //             .reducer
-    //     //             .eval_marker(tuple, &Env::new(), rand(b"new"), &authority())
-    //     //             .await
-    //     //     ),
-    //     //     expected("AgentSpacesUnavailable")
-    //     // );
-    //     fixture
-    //         .reducer
-    //         .eval_marker(tuple, &Env::new(), rand(b"new"), &authority())
-    //         .await
-    //         .expect("the translated new evaluates");
-    //     let calls = stored(&fixture.host, &value).await;
-    //     let [call] = calls.as_slice() else {
-    //         panic!("one gensym call on the agent, not {calls:?}");
-    //     };
-    //     assert_eq!(call[1], string("gensym"));
-    //
-    //     let params = send_params(vec![SendParam::Named("k".to_string(), bound(0))])
-    //         .expect("named params build")
-    //         .expect("params are not empty");
-    //     let env = env_of(value.clone());
-    //     let evaluated = fixture
-    //         .reducer
-    //         .eval_expr(&params, &env)
-    //         .expect("the params evaluate");
-    //     let mut data = vec![fixture
-    //         .reducer
-    //         .substitute
-    //         .substitute_and_charge(&evaluated, 0, &env)
-    //         .expect("the params substitute")];
-    //     assert_eq!(
-    //         split_trailing_params(&data),
-    //         Err(ReifiedDecodeError::NonCanonical {
-    //             marker: Marker::Params
-    //         })
-    //     );
-    //     assert_eq!(
-    //         trailing_params(&mut data).expect("the refreshed params decode"),
-    //         Some(SendParams {
-    //             positional: Vec::new(),
-    //             named: BTreeMap::from([("k".to_string(), value.clone())]),
-    //         })
-    //     );
-    //     let send_term = SendProcess {
-    //         chan: Some(string("rrs-4c-params")),
-    //         data: vec![int(1), params],
-    //         persistent: false,
-    //         locally_free: Vec::new(),
-    //         connective_used: false,
-    //     };
-    //     assert_eq!(
-    //         code(
-    //             fixture
-    //                 .reducer
-    //                 .eval_send(&send_term, &env, rand(b"send"), &authority())
-    //                 .await
-    //         ),
-    //         expected("ParamsUnsupported")
-    //     );
-    //
-    //     let source =
-    //         query_spec(string("rrs-4c-query"), vec![bound(0)], Vec::new()).expect("a query builds");
-    //     let receive = Receive {
-    //         binds: vec![ReceiveBind {
-    //             patterns: vec![new_freevar_par(0, Vec::new())],
-    //             source: Some(source),
-    //             remainder: None,
-    //             free_count: 1,
-    //             cost_signature: None,
-    //         }],
-    //         body: Some(Par::default()),
-    //         persistent: false,
-    //         peek: false,
-    //         bind_count: 1,
-    //         locally_free: Vec::new(),
-    //         connective_used: false,
-    //         condition: None,
-    //     };
-    //     assert_eq!(
-    //         code(
-    //             fixture
-    //                 .reducer
-    //                 .eval_receive(&receive, &env, rand(b"receive"), &authority())
-    //                 .await
-    //         ),
-    //         expected("QuerySpecUnsupported")
-    //     );
-    // }
-    //
-    // /// The refresh changes only the flags that the encoder derives. A current tuple is not
-    // /// copied, the values keep their flags, and a tuple of another marker, or without a marker
-    // /// head, keeps its bytes.
-    // #[tokio::test]
-    // async fn reified_marker_flags_change_derived_flags_only() {
-    //     let fixture = detached().await;
-    //     let space = handle(native(3));
-    //     let canonical = [
-    //         use_block(space.clone(), send(private(1), vec![int_connective()])),
-    //         new_space(
-    //             New {
-    //                 bind_count: 2,
-    //                 p: Some(send(private(2), vec![bound(0)])),
-    //                 uri: Vec::new(),
-    //                 injections: BTreeMap::new(),
-    //                 locally_free: Vec::new(),
-    //             },
-    //             vec![Some(space.clone()), None],
-    //         )
-    //         .expect("a NEWSPACE tuple builds"),
-    //         sole_tuple(
-    //             &send_params(vec![
-    //                 SendParam::Positional(int_connective()),
-    //                 SendParam::Named("k".to_string(), int(1)),
-    //             ])
-    //             .expect("params build")
-    //             .expect("params are not empty"),
-    //         )
-    //         .clone(),
-    //         sole_tuple(
-    //             &query_spec(string("rrs-4c"), vec![int_connective()], vec![
-    //                 SendParam::Named("k".to_string(), int(2)),
-    //             ])
-    //             .expect("a query builds"),
-    //         )
-    //         .clone(),
-    //     ];
-    //     let env = env_of(int_connective());
-    //     let mut samples = Vec::with_capacity(2 * canonical.len() + 2);
-    //     for tuple in &canonical {
-    //         assert!(tuple_is_current(tuple));
-    //         assert!(matches!(refreshed_tuple(tuple), Cow::Borrowed(_)));
-    //         samples.push(tuple.clone());
-    //         let mut stale = tuple.clone();
-    //         stale.connective_used = !stale.connective_used;
-    //         samples.push(stale);
-    //     }
-    //     let stale_use = substituted(
-    //         &fixture.reducer,
-    //         &push_process_expr(Par::default(), use_block(space.clone(), bound(0))),
-    //         &env,
-    //     );
-    //     samples.push(sole_tuple(&stale_use).clone());
-    //     let plain = sole_tuple(&new_etuple_par(vec![int(1), int_connective()])).clone();
-    //     samples.push(plain.clone());
-    //     for tuple in samples {
-    //         let mut refreshed = tuple.clone();
-    //         refresh_tuple(&mut refreshed);
-    //         assert_eq!(tuple_is_current(&tuple), refreshed == tuple, "{tuple:?}");
-    //         assert_eq!(refreshed.ps.len(), tuple.ps.len());
-    //         if let Some(fields) = tuple_fields(&tuple) {
-    //             for (index, (before, after)) in tuple.ps.iter().zip(&refreshed.ps).enumerate() {
-    //                 if field_at(fields, index) == Field::Value {
-    //                     assert_eq!(before, after);
-    //                 }
-    //             }
-    //         }
-    //     }
-    //     assert!(tuple_is_current(&plain));
-    //     let mut forged_plain = plain.clone();
-    //     forged_plain.connective_used = false;
-    //     assert!(tuple_is_current(&forged_plain));
-    //
-    //     let inert = stale_use.clone();
-    //     let mut data = vec![int(1), inert.clone()];
-    //     assert_eq!(trailing_params(&mut data), Ok(None));
-    //     assert_eq!(data[1].encode_to_vec(), inert.encode_to_vec());
-    //     assert!(matches!(
-    //         refreshed_marker_par(&inert, Marker::Query),
-    //         Cow::Borrowed(_)
-    //     ));
-    //     let mut flagged_head = sole_tuple(&inert).clone();
-    //     flagged_head.ps[0].connective_used = true;
-    //     assert!(tuple_is_current(&flagged_head));
-    // }
-    // ```
 
     // ── H3: sends ──────────────────────────────────────────────────────────────────────────────
 
@@ -3267,8 +2002,6 @@ mod tests {
                 code(
                     fixture
                         .reducer
-                        // Changed by decision 112: the send takes no params. The text before:
-                        // .reified_produce(channel.clone(), call.clone(), true, authority(), None)
                         .reified_produce(
                             channel.clone(),
                             call.clone(),
@@ -3289,16 +2022,7 @@ mod tests {
                     code(
                         fixture
                             .reducer
-                            // Changed by decision 112: the send takes no params. The text before:
-                            // .reified_produce(channel.clone(), call, false, authority(), None)
-                            .reified_produce(
-                                channel.clone(),
-                                call,
-                                false,
-                                authority(),
-                                None,
-                                None,
-                            )
+                            .reified_produce(channel.clone(), call, false, authority(), None, None,)
                             .await
                     ),
                     expected("DanglingHandle")
@@ -3308,16 +2032,7 @@ mod tests {
             }
             fixture
                 .reducer
-                // Changed by decision 112: the send takes no params. The text before:
-                // .reified_produce(channel.clone(), call, false, authority(), None)
-                .reified_produce(
-                    channel.clone(),
-                    call,
-                    false,
-                    authority(),
-                    None,
-                    None,
-                )
+                .reified_produce(channel.clone(), call, false, authority(), None, None)
                 .await
                 .expect("a call without persistence runs");
             assert_eq!(fixture.host.get_data(&channel).await.len(), 1);
@@ -3353,100 +2068,6 @@ mod tests {
             .expect("positional params build")
             .expect("params are not empty");
         let ret = private(3);
-        // Changed by decision 112: the params are an argument of the hook, not a datum element. The
-        // text before:
-        // ```
-        // let send_to = |channel: Par, pars: Vec<Par>| {
-        //     fixture
-        //         .reducer
-        //         .reified_produce(channel, datum(pars), false, authority(), None)
-        // };
-        //
-        // let factory = namespace::gprivate(namespace::op_channel(0x01));
-        // send_to(factory.clone(), vec![
-        //     ret.clone(),
-        //     string("default"),
-        //     named.clone(),
-        // ])
-        // .await
-        // .expect("a factory call runs");
-        // assert_eq!(stored(&fixture.host, &factory).await, vec![vec![
-        //     ret.clone(),
-        //     list(vec![string("default"), named.clone()]),
-        // ]]);
-        // let bare = namespace::gprivate(namespace::op_channel(0x02));
-        // send_to(bare.clone(), vec![ret.clone()])
-        //     .await
-        //     .expect("a factory call without a constructor runs");
-        // assert_eq!(stored(&fixture.host, &bare).await, vec![vec![
-        //     ret.clone(),
-        //     list(Vec::new()),
-        // ]]);
-        // assert_eq!(
-        //     code(send_to(factory.clone(), vec![ret.clone(), positional.clone()]).await),
-        //     expected("PositionalParamsUnsupported")
-        // );
-        // assert_eq!(fixture.host.get_data(&factory).await.len(), 1);
-        //
-        // let this = handle(native(5));
-        // let call = vec![ret.clone(), string("produce"), int(4), named.clone()];
-        // send_to(this.clone(), call.clone())
-        //     .await
-        //     .expect("a handle call runs");
-        // assert_eq!(stored(&fixture.host, &this).await, vec![call]);
-        // assert_eq!(
-        //     code(send_to(this.clone(), vec![ret.clone(), positional.clone()]).await),
-        //     expected("PositionalParamsUnsupported")
-        // );
-        //
-        // for channel in [
-        //     private(4),
-        //     string("rrs-4c-params"),
-        //     namespace::gprivate(namespace::op_channel(GET_SPACE_AGENT)),
-        //     Marker::Use.par(),
-        // ] {
-        //     assert_eq!(
-        //         code(send_to(channel.clone(), vec![int(1), named.clone()]).await),
-        //         expected("ParamsUnsupported")
-        //     );
-        //     assert!(fixture.host.get_data(&channel).await.is_empty());
-        // }
-        //
-        // let name = space_name(native(6), [1; 32]);
-        // assert_eq!(
-        //     code(send_to(name.clone(), vec![int(1), positional.clone()]).await),
-        //     expected("PositionalParamsUnsupported")
-        // );
-        // // Disabled by P5b (P5 design v3 A.8 and C.1 item 29): the hook passes the named params
-        // // of a collection to the agent, which checks them before the bump. The detached runtime
-        // // runs no agent, so the send fails closed. The test
-        // // `reducer_space_routing_named_params_reach_the_agent` checks the `UnknownParam` of the
-        // // agent of a queue.
-        // // match send_to(name, vec![int(1), named.clone()]).await {
-        // //     Err(error) => assert_eq!(
-        // //         error,
-        // //         InterpreterError::from(SpaceError::UnknownParam {
-        // //             key: "k".to_string(),
-        // //             suggestion: None,
-        // //         })
-        // //     ),
-        // //     Ok(_) => panic!("a queue collection took a named param"),
-        // // }
-        // assert_eq!(
-        //     code(send_to(name, vec![int(1), named.clone()]).await),
-        //     expected("RuntimeUnavailable")
-        // );
-        //
-        // let erased = new_etuple_par(vec![
-        //     Marker::Params.par(),
-        //     list(Vec::new()),
-        //     new_emap_par(Vec::new(), Vec::new(), false, None, Vec::new(), false),
-        // ]);
-        // assert_eq!(
-        //     code(send_to(private(5), vec![erased]).await),
-        //     expected("Malformed")
-        // );
-        // ```
         let forwarded = |params: &SendParams| {
             encode_params(params)
                 .expect("the params encode")
@@ -3545,8 +2166,6 @@ mod tests {
             code(
                 fixture
                     .reducer
-                    // Changed by decision 112: the send takes no params. The text before:
-                    // .reified_produce(name.clone(), datum(vec![int(1)]), false, authority(), None)
                     .reified_produce(
                         name.clone(),
                         datum(vec![int(1)]),
@@ -3580,10 +2199,6 @@ mod tests {
         );
         assert_eq!(
             code(
-                // Changed by decision 112: the send takes no params. The text before:
-                // ```
-                // core.reified_produce(forged.clone(), datum(vec![int(1)]), true, authority(), None)
-                // ```
                 core.reified_produce(
                     forged.clone(),
                     datum(vec![int(1)]),
@@ -3626,8 +2241,6 @@ mod tests {
         assert_eq!(
             code(
                 replay
-                    // Changed by decision 112: the send takes no params. The text before:
-                    // .reified_produce(name.clone(), datum(vec![int(1)]), false, authority(), None)
                     .reified_produce(
                         name.clone(),
                         datum(vec![int(1)]),
@@ -3646,8 +2259,6 @@ mod tests {
             code(
                 hosted
                     .reducer
-                    // Changed by decision 112: the send takes no params. The text before:
-                    // .reified_produce(name.clone(), datum(vec![int(1)]), false, authority(), None)
                     .reified_produce(
                         name.clone(),
                         datum(vec![int(1)]),
@@ -3758,16 +2369,7 @@ mod tests {
         );
         fixture
             .reducer
-            // Changed by decision 112: the send takes no params. The text before:
-            // .reified_produce(outer, datum(vec![int(3)]), false, authority(), None)
-            .reified_produce(
-                outer,
-                datum(vec![int(3)]),
-                false,
-                authority(),
-                None,
-                None,
-            )
+            .reified_produce(outer, datum(vec![int(3)]), false, authority(), None, None)
             .await
             .expect("the calls are produced");
         let first = list(vec![int(3)]);
@@ -3794,8 +2396,6 @@ mod tests {
             &fixture.reducer,
             new_bundle_par(string("agent"), true, false),
         );
-        // Changed by decision 112: the send takes no params. The text before:
-        // core.reified_produce(string("x"), datum(vec![int(2)]), false, authority(), None)
         core.reified_produce(
             string("x"),
             datum(vec![int(2)]),
@@ -3815,12 +2415,6 @@ mod tests {
         assert!(fixture.host.get_data(&string("x")).await.is_empty());
     }
 
-    // Changed by decision 112: a send holds no PARAMS tuple to decode. The text before:
-    // ```
-    // /// P8 step 2 (design v2 TS-3): the checks of a send on an agent space, in their order. A
-    // /// malformed PARAMS tuple fails first, then `!!`, then params, then the write rule of the
-    // /// call (AG-4). No check stores a datum.
-    // ```
     /// P8 step 2 (design v2 TS-3): the checks of a send on an agent space, in their order: `!!`,
     /// then params, then the write rule of the call (AG-4). No check stores a datum.
     #[tokio::test]
@@ -3830,35 +2424,6 @@ mod tests {
         let params = send_params(vec![SendParam::Named("k".to_string(), int(2))])
             .expect("named params encode")
             .expect("one named param");
-        // Changed by decision 112: the malformed case retires with the PARAMS tuple, and the params
-        // are an argument of the hook. The text before:
-        // ```
-        // let malformed = new_etuple_par(vec![
-        //     namespace::gprivate(namespace::op_channel(Marker::Params as u8)),
-        //     int(1),
-        // ]);
-        // let cases = [
-        //     (vec![int(1), malformed.clone()], true, "Malformed"),
-        //     (vec![int(1)], true, "PersistentSendOnAgentSpace"),
-        //     (
-        //         vec![int(1), params.clone()],
-        //         true,
-        //         "PersistentSendOnAgentSpace",
-        //     ),
-        //     (vec![int(1), params], false, "ParamsUnsupportedOnAgentSpace"),
-        // ];
-        // for (data, persistent, error) in cases {
-        //     assert_eq!(
-        //         code(
-        //             fixture
-        //                 .reducer
-        //                 .reified_produce(tagged.clone(), datum(data), persistent, authority(), None)
-        //                 .await
-        //         ),
-        //         expected(error)
-        //     );
-        // }
-        // ```
         let cases = [
             (None, true, "PersistentSendOnAgentSpace"),
             (Some(params.clone()), true, "PersistentSendOnAgentSpace"),
@@ -3887,8 +2452,6 @@ mod tests {
             code(
                 fixture
                     .reducer
-                    // Changed by decision 112: the send takes no params. The text before:
-                    // .reified_produce(read_only, datum(vec![int(1)]), false, authority(), None)
                     .reified_produce(
                         read_only,
                         datum(vec![int(1)]),
@@ -3905,26 +2468,6 @@ mod tests {
         assert!(fixture.host.get_data(&tagged).await.is_empty());
     }
 
-    // Changed by P8 step 2: a send on an agent-tagged name makes the call (the three tests
-    // above). Receives and joins stay fail-closed until step 3.
-    // /// An agent-tagged name fails closed in a send, a receive and a join until P8.
-    // #[tokio::test]
-    // async fn reducer_space_routing_agent_names_fail_closed() {
-    //     let fixture = detached().await;
-    //     let tagged = new_etuple_par(vec![
-    //         namespace::gprivate(namespace::op_channel(AGENT_TAG)),
-    //         string("agent"),
-    //         int(1),
-    //     ]);
-    //     assert_eq!(
-    //         code(
-    //             fixture
-    //                 .reducer
-    //                 .reified_produce(tagged.clone(), datum(vec![int(1)]), false, authority(), None)
-    //                 .await
-    //         ),
-    //         expected("AgentSpacesUnavailable")
-    //     );
     /// The elements of a `Par` that holds exactly one list.
     fn list_items(par: &Par) -> &[Par] {
         match par.exprs.as_slice() {
@@ -4223,39 +2766,6 @@ mod tests {
         }
     }
 
-    // Changed by P8 step 3 (design v2 TR-1 to TR-7): a receive on an agent-tagged name is
-    // translated (the tests below), and every mixed join is a CrossSpaceJoin.
-    // /// An agent-tagged name fails closed in a receive and a join until P8 step 3.
-    // #[tokio::test]
-    // async fn reducer_space_routing_agent_receives_fail_closed() {
-    //     let fixture = detached().await;
-    //     let tagged = agent_tagged(string("agent"), int(1));
-    //     for channels in [
-    //         vec![tagged.clone()],
-    //         vec![tagged.clone(), private(1)],
-    //         vec![space_name(native(8), [2; 32]), tagged.clone()],
-    //     ] {
-    //         assert_eq!(
-    //             code(
-    //                 fixture
-    //                     .reducer
-    //                     .reified_consume(
-    //                         channels.into_iter().map(bind).collect(),
-    //                         body(Par::default()),
-    //                         false,
-    //                         false,
-    //                         None,
-    //                         authority(),
-    //                         authority(),
-    //                     , None)
-    //                     .await
-    //             ),
-    //             expected("AgentSpacesUnavailable")
-    //         );
-    //     }
-    //     assert!(fixture.host.get_data(&tagged).await.is_empty());
-    // }
-
     // ── Receives ───────────────────────────────────────────────────────────────────────────────
 
     /// A receive with one bind for each channel and a `Nil` body.
@@ -4323,8 +2833,6 @@ mod tests {
             name(first, 1),
         ]] {
             assert_eq!(
-                // Changed by decision 112: the queries travel beside the binds. The text before:
-                // route_join(reducer, channels.clone()),
                 route_join(reducer, channels.clone(), vec![None; channels.len()]),
                 (
                     first,
@@ -4345,8 +2853,6 @@ mod tests {
             name(first, 3),
         ]] {
             assert_eq!(
-                // Changed by decision 112: the queries travel beside the binds. The text before:
-                // route_join(&core, channels.clone()),
                 route_join(&core, channels.clone(), vec![None; channels.len()]),
                 (
                     first,
@@ -4424,10 +2930,6 @@ mod tests {
     /// `new` without plain binders runs no job.
     #[tokio::test]
     async fn reducer_space_routing_allocate_stamps_plain_binders_in_context() {
-        // Disabled by P5d (P5 design v3 A.10, F11): the names of a `new` in a use block now come
-        // from the allocation job of the space, which reads the config of the space. So the
-        // space must exist in a host runtime, and the detached runtime fails closed (below).
-        // let fixture = detached().await;
         let fixture = hosted().await;
         let reducer: &ReducerCore = &fixture.reducer;
         let space = native(14);
@@ -4448,11 +2950,6 @@ mod tests {
         let head = allocate_new_bindings(&new, &env, &mut head_rand, &fixture.reducer.urn_map)
             .expect("the HEAD names are allocated");
         let mut stamped_rand = rand(b"stamp");
-        // Disabled by P5d (P5 design v3 A.10, F11): `reified_allocate` is async, because it runs
-        // the allocation job of the space.
-        // let stamped = scoped(&fixture.reducer, space)
-        //     .reified_allocate(&new, &env, &mut stamped_rand)
-        //     .expect("the names are allocated");
         let stamped = in_root(
             reducer,
             scoped(reducer, space).reified_allocate(&new, &env, &mut stamped_rand, &authority()),
@@ -4568,26 +3065,17 @@ mod tests {
                 namespace::gprivate(namespace::op_channel(0x01)),
                 "NotASpaceRef",
             ),
-            // Changed by P8 step 4 (design v2 AG-2): a `use` block on a user agent enters its
-            // context, so its body runs (below).
-            // (string("agent"), "AgentSpacesUnavailable"),
             (handle(space), "RuntimeUnavailable"),
             (
                 new_bundle_par(handle(space), true, false),
                 "RuntimeUnavailable",
             ),
         ] {
-            // Changed by decision 112: a use block is a field, so the hook takes the block. The
-            // text before:
-            // let tuple = use_block(reference, use_body.clone());
             let block = use_block(reference, use_body.clone());
             assert_eq!(
                 code(
                     fixture
                         .reducer
-                        // Changed by decision 112: a use block is a field, so the hook takes the
-                        // block. The text before:
-                        // .eval_marker(&tuple, &Env::new(), rand(b"use"), &authority())
                         .eval_use_block(&block, &Env::new(), rand(b"use"), &authority())
                         .await
                 ),
@@ -4600,9 +3088,6 @@ mod tests {
         // `"agent"!(sink, "produce", "rrs-4c-use", [1])`.
         fixture
             .reducer
-            // Changed by decision 112: a use block is a field, so the hook takes the block. The
-            // text before:
-            // .eval_marker(
             .eval_use_block(
                 &use_block(string("agent"), use_body.clone()),
                 &Env::new(),
@@ -4623,9 +3108,6 @@ mod tests {
         let x = private(16);
         fixture
             .reducer
-            // Changed by decision 112: a use block is a field, so the hook takes the block. The
-            // text before:
-            // .eval_marker(
             .eval_use_block(
                 &use_block(handle(space), send(x.clone(), vec![int(2)])),
                 &Env::new(),
@@ -4635,9 +3117,6 @@ mod tests {
             .await
             .expect("a default channel in a use block reaches the host");
         assert_eq!(stored(&fixture.host, &x).await, vec![vec![int(2)]]);
-        // Changed by decision 112: a block without its space is the malformed form of the field.
-        // The text before:
-        // let short = sole_tuple(&new_etuple_par(vec![Marker::Use.par(), int(1)])).clone();
         let short = models::rhoapi::UseBlock {
             space: None,
             body: Some(int(1)),
@@ -4646,9 +3125,6 @@ mod tests {
             code(
                 fixture
                     .reducer
-                    // Changed by decision 112: a use block is a field, so the hook takes the block.
-                    // The text before:
-                    // .eval_marker(&short, &Env::new(), rand(b"use"), &authority())
                     .eval_use_block(&short, &Env::new(), rand(b"use"), &authority())
                     .await
             ),
@@ -4663,11 +3139,6 @@ mod tests {
     /// the job fails closed, and an annotation that names no native space fails before any job.
     #[tokio::test]
     async fn reducer_space_routing_newspace_moves_annotated_binders() {
-        // Disabled by P5d (P5 design v3 A.10, F11): each annotated space and the space of the
-        // use-context now run the allocation job of their binders, which reads their configs.
-        // So the spaces must exist in a host runtime, and the detached runtime fails closed
-        // (below).
-        // let fixture = detached().await;
         let fixture = hosted().await;
         let reducer: &ReducerCore = &fixture.reducer;
         let annotated = native(17);
@@ -4698,9 +3169,6 @@ mod tests {
         let out = private(19);
         in_root(
             reducer,
-            // Changed by decision 112: the annotations are a field of `New`, so the hook takes the
-            // `New`. The text before:
-            // reducer.eval_marker(
             reducer.eval_annotated_new(
                 &tuple_to(&out, handle(annotated)),
                 &Env::new(),
@@ -4718,9 +3186,6 @@ mod tests {
         let scoped_out = private(20);
         in_root(
             reducer,
-            // Changed by decision 112: the annotations are a field of `New`, so the hook takes the
-            // `New`. The text before:
-            // scoped(reducer, context).eval_marker(
             scoped(reducer, context).eval_annotated_new(
                 &tuple_to(&scoped_out, new_bundle_par(handle(annotated), true, false)),
                 &Env::new(),
@@ -4738,10 +3203,6 @@ mod tests {
         let detached = detached().await;
         let rejected = private(21);
         for (annotation, failure) in [
-            // Changed by P8 step 4 (design v2 W4): an annotation of a user agent makes an agent
-            // binder, which the translation of `new` binds
-            // (`reducer_space_routing_agent_new_makes_the_calls`).
-            // (string("agent"), "AgentSpacesUnavailable"),
             (Par::default(), "EmptySpaceRef"),
             (
                 new_bundle_par(handle(annotated), false, true),
@@ -4753,9 +3214,6 @@ mod tests {
                 code(
                     detached
                         .reducer
-                        // Changed by decision 112: the annotations are a field of `New`, so the
-                        // hook takes the `New`. The text before:
-                        // .eval_marker(
                         .eval_annotated_new(
                             &tuple_to(&rejected, annotation),
                             &Env::new(),
@@ -4772,9 +3230,6 @@ mod tests {
             code(
                 in_root(
                     reducer,
-                    // Changed by decision 112: the annotations are a field of `New`, so the hook
-                    // takes the `New`. The text before:
-                    // reducer.eval_marker(
                     reducer.eval_annotated_new(
                         &tuple_to(&rejected, handle(native(22))),
                         &Env::new(),
@@ -4871,9 +3326,6 @@ mod tests {
         .expect("a NEWSPACE tuple builds");
         fixture
             .reducer
-            // Changed by decision 112: the annotations are a field of `New`, so the hook takes the
-            // `New`. The text before:
-            // .eval_marker(&annotated, &Env::new(), rand(b"agent new"), &authority())
             .eval_annotated_new(&annotated, &Env::new(), rand(b"agent new"), &authority())
             .await
             .expect("the translated new evaluates");
@@ -4980,64 +3432,6 @@ mod tests {
 
     // ── H4 and the routing of query sources ────────────────────────────────────────────────────
 
-    // Disabled by P5b (P5 design v3 A.8): H4 accepts a well-formed QUERY tuple, because a receive
-    // query has a meaning on a priority queue. `reified_consume` routes its inner channel, and
-    // the default space and a discipline without query params still fail with
-    // `QuerySpecUnsupported`. The tests `reducer_space_routing_h4_rejects_only_malformed_queries`
-    // and `reducer_space_routing_query_routes_the_inner_channel` replace this test.
-    // /// A QUERY source fails closed with `QuerySpecUnsupported`, a malformed QUERY tuple with
-    // /// `Malformed`, and every other source passes.
-    // #[test]
-    // fn reducer_space_routing_query_sources_fail_closed() {
-    //     let query =
-    //         query_spec(string("rrs-4c-query"), vec![int(1)], Vec::new()).expect("a query builds");
-    //     assert_eq!(
-    //         code(reject_query_source(&query)),
-    //         expected("QuerySpecUnsupported")
-    //     );
-    //     let mut stale = query.clone();
-    //     stale.connective_used = true;
-    //     assert_eq!(
-    //         code(reject_query_source(&stale)),
-    //         expected("QuerySpecUnsupported")
-    //     );
-    //     let malformed = new_etuple_par(vec![Marker::Query.par(), int(1), list(vec![int(2)])]);
-    //     assert_eq!(code(reject_query_source(&malformed)), expected("Malformed"));
-    //     for source in [
-    //         private(1),
-    //         string("rrs-4c"),
-    //         new_etuple_par(vec![int(1), int(2)]),
-    //         push_process_expr(Par::default(), use_block(handle(native(1)), Par::default())),
-    //     ] {
-    //         assert_eq!(reject_query_source(&source), Ok(()));
-    //     }
-    // }
-
-    // Changed by decision 112: H4 reads the query field, so the source holds no tuple and no stale
-    // flag. The text before:
-    // ```
-    // /// H4 accepts a well-formed QUERY tuple, also with a stale flag (I-20), and every source
-    // /// without a QUERY tuple. Only a malformed QUERY tuple fails, with `Malformed`.
-    // #[test]
-    // fn reducer_space_routing_h4_rejects_only_malformed_queries() {
-    //     let query =
-    //         query_spec(string("rrs-4c-query"), vec![int(1)], Vec::new()).expect("a query builds");
-    //     assert_eq!(reject_query_source(&query), Ok(()));
-    //     let mut stale = query.clone();
-    //     stale.connective_used = true;
-    //     assert_eq!(reject_query_source(&stale), Ok(()));
-    //     let malformed = new_etuple_par(vec![Marker::Query.par(), int(1), list(vec![int(2)])]);
-    //     assert_eq!(code(reject_query_source(&malformed)), expected("Malformed"));
-    //     for source in [
-    //         private(1),
-    //         string("rrs-4c"),
-    //         new_etuple_par(vec![int(1), int(2)]),
-    //         push_process_expr(Par::default(), use_block(handle(native(1)), Par::default())),
-    //     ] {
-    //         assert_eq!(reject_query_source(&source), Ok(()));
-    //     }
-    // }
-    // ```
     /// H4 accepts a well-formed query field and a bind without a query. Only a malformed query
     /// field fails, with `Malformed`.
     #[test]
@@ -5056,26 +3450,6 @@ mod tests {
         assert_eq!(reject_query_source(None), Ok(()));
     }
 
-    // Retired by decision 112: a query is a field of the bind, so no source holds a QUERY tuple.
-    // ```
-    // /// A QUERY tuple with the inner channel `channel`, the payload `payload` and the named
-    // /// params `named`.
-    // fn query_source(channel: Par, payload: Vec<Par>, named: &[(&str, Par)]) -> Par {
-    //     query_spec(
-    //         channel,
-    //         payload,
-    //         named
-    //             .iter()
-    //             .map(|(key, value)| SendParam::Named((*key).to_string(), value.clone()))
-    //             .collect(),
-    //     )
-    //     .expect("a query builds")
-    // }
-    // ```
-
-    // Changed by decision 112: `query_source` retired, and the helper builds the field of a bind.
-    // The text before:
-    // /// The query params of [`query_source`].
     /// The query params of a bind: the payload `payload` and the named params `named`.
     fn query_params(payload: Vec<Par>, named: &[(&str, Par)]) -> QueryParams {
         QueryParams {
@@ -5087,19 +3461,6 @@ mod tests {
         }
     }
 
-    // Changed by decision 112: the query of a bind travels beside the bind (ruling 2). The text
-    // before:
-    // ```
-    // /// The route of a receive with one bind on `source`.
-    // fn route_one(core: &ReducerCore, source: Par) -> Result<ReceiveRoute, InterpreterError> {
-    //     core.route_receive(vec![bind(source)])
-    // }
-    //
-    // /// The space and the binds of the join route of a receive with one bind of `bind` on each
-    // /// of `sources`.
-    // fn route_join(core: &ReducerCore, sources: Vec<Par>) -> (NativeSpace, Vec<JoinBind>) {
-    //     match core.route_receive(sources.into_iter().map(bind).collect()) {
-    // ```
     /// The route of a receive with one bind on `channel` and the query `query`.
     fn route_one(
         core: &ReducerCore,
@@ -5161,168 +3522,6 @@ mod tests {
         }
     }
 
-    // Changed by decision 112: a query is a field of its bind, so no source holds a tuple to read,
-    // to refresh or to reject. The read rule of a bundle runs in `unbundle_receive` first. The text
-    // before:
-    // ```
-    // /// A QUERY tuple routes its inner channel (P5b). The tuple never takes the fast path. The
-    // /// inner channel takes the read rule of `unbundle_receive`, and its route decides: a space
-    // /// gets the query, the default space fails with `QuerySpecUnsupported`, and a user agent
-    // /// fails closed. A source without a QUERY tuple keeps its route of P4, and joins keep their
-    // /// errors.
-    // #[tokio::test]
-    // async fn reducer_space_routing_query_routes_the_inner_channel() {
-    //     let fixture = detached().await;
-    //     let reducer: &ReducerCore = &fixture.reducer;
-    //     let space = native(23);
-    //     let context = native(24);
-    //     let name = space_name(space, [6; 32]);
-    //     let host = string("rrs-p5-query-host");
-    //     let payload = vec![int(1)];
-    //     let named = [("k", int(2))];
-    //     let wanted = query_params(payload.clone(), &named);
-    //     let on_host = query_source(host.clone(), payload.clone(), &named);
-    //     let on_name = query_source(name.clone(), payload.clone(), &named);
-    //
-    //     assert!(routes_to_default_without_context(&on_host));
-    //     for marker_tuple in [
-    //         on_host.clone(),
-    //         on_name.clone(),
-    //         push_process_expr(Par::default(), use_block(handle(space), Par::default())),
-    //         send_params(vec![SendParam::Named("k".to_string(), int(1))])
-    //             .expect("params build")
-    //             .expect("params are not empty"),
-    //     ] {
-    //         assert!(!takes_fast_path(&marker_tuple), "{marker_tuple:?}");
-    //     }
-    //     for ordinary in [private(1), host.clone(), name.clone(), handle(space)] {
-    //         assert_eq!(
-    //             takes_fast_path(&ordinary),
-    //             routes_to_default_without_context(&ordinary)
-    //         );
-    //     }
-    //
-    //     let key = CollectionKey::of_channel(&name).expect("a key");
-    //     for core in [reducer.clone(), scoped(reducer, context)] {
-    //         assert_eq!(
-    //             space_route(route_one(&core, on_name.clone())),
-    //             (space, key.clone(), name.clone(), Some(wanted.clone()))
-    //         );
-    //     }
-    //     assert_eq!(
-    //         code(route_one(reducer, on_host.clone())),
-    //         expected("QuerySpecUnsupported")
-    //     );
-    //     assert_eq!(
-    //         space_route(route_one(&scoped(reducer, context), on_host.clone())),
-    //         (
-    //             context,
-    //             CollectionKey::of_channel(&host).expect("a key"),
-    //             host.clone(),
-    //             Some(wanted.clone())
-    //         )
-    //     );
-    //     let readable = new_bundle_par(name.clone(), false, true);
-    //     assert_eq!(
-    //         space_route(route_one(
-    //             reducer,
-    //             query_source(readable, payload.clone(), &named)
-    //         )),
-    //         (space, key.clone(), name.clone(), Some(wanted.clone()))
-    //     );
-    //     let write_only = new_bundle_par(name.clone(), true, false);
-    //     assert_eq!(
-    //         route_one(reducer, query_source(write_only, payload.clone(), &named)).err(),
-    //         // Changed by decision 89 (DR-128): the error of HEAD.
-    //         // Some(InterpreterError::ReduceError(NOT_READABLE.to_string()))
-    //         Some(InterpreterError::BundlePermissionError(
-    //             NOT_READABLE.to_string()
-    //         ))
-    //     );
-    //     let tagged = new_etuple_par(vec![
-    //         namespace::gprivate(namespace::op_channel(AGENT_TAG)),
-    //         string("agent"),
-    //         int(1),
-    //     ]);
-    //     // Changed by P8 step 3 (design v2 TR-2): a query on an agent route aborts with its own
-    //     // code. The P4 code was AgentSpacesUnavailable.
-    //     assert_eq!(
-    //         code(route_one(
-    //             reducer,
-    //             query_source(tagged, payload.clone(), &named)
-    //         )),
-    //         expected("QuerySpecUnsupportedOnAgentSpace")
-    //     );
-    //     let mut stale = on_name.clone();
-    //     stale.connective_used = !stale.connective_used;
-    //     assert_eq!(
-    //         space_route(route_one(reducer, stale)),
-    //         (space, key.clone(), name.clone(), Some(wanted.clone()))
-    //     );
-    //     let malformed = new_etuple_par(vec![Marker::Query.par(), int(1), list(vec![int(2)])]);
-    //     assert_eq!(code(route_one(reducer, malformed)), expected("Malformed"));
-    //     let bare = query_source(name.clone(), vec![int(7)], &[]);
-    //     assert_eq!(
-    //         space_route(route_one(reducer, bare)),
-    //         (
-    //             space,
-    //             key.clone(),
-    //             name.clone(),
-    //             Some(query_params(vec![int(7)], &[]))
-    //         )
-    //     );
-    //
-    //     assert_eq!(
-    //         space_route(route_one(reducer, name.clone())),
-    //         (space, key, name.clone(), None)
-    //     );
-    //     match route_one(reducer, host.clone()) {
-    //         Ok(ReceiveRoute::Host(binds)) => {
-    //             assert_eq!(binds, vec![bind(host.clone())]);
-    //         }
-    //         other => panic!("a host channel routes to {other:?}"),
-    //     }
-    //
-    //     for (channels, failure) in [
-    //         (
-    //             vec![on_host.clone(), string("rrs-p5-query-other")],
-    //             "QuerySpecUnsupported",
-    //         ),
-    //         (vec![on_name.clone(), private(2)], "CrossSpaceJoin"),
-    //     ] {
-    //         assert_eq!(
-    //             code(reducer.route_receive(channels.into_iter().map(bind).collect())),
-    //             expected(failure)
-    //         );
-    //     }
-    //     // A join on one space keeps the query of each bind (P5c): the first bind has the query,
-    //     // and the second has none. The P4 version expected `OrderedJoinUnsupported`.
-    //     let other = space_name(space, [7; 32]);
-    //     assert_eq!(
-    //         route_join(reducer, vec![on_name.clone(), other.clone()]),
-    //         (space, vec![
-    //             join_bind_of(&name, Some(wanted.clone())),
-    //             join_bind_of(&other, None),
-    //         ])
-    //     );
-    //
-    //     assert_eq!(
-    //         code(receive(reducer, vec![on_host.clone()]).await),
-    //         expected("QuerySpecUnsupported")
-    //     );
-    //     assert_eq!(
-    //         code(receive(reducer, vec![on_name.clone()]).await),
-    //         expected("RuntimeUnavailable")
-    //     );
-    //     for channel in [&on_host, &host] {
-    //         assert!(fixture
-    //             .host
-    //             .get_waiting_continuations(vec![channel.clone()])
-    //             .await
-    //             .is_empty());
-    //     }
-    // }
-    // ```
     /// A query is a field of its bind (decision 112). Its route decides: a space gets the query,
     /// the default space fails with `QuerySpecUnsupported`, and a user agent fails closed. A bind
     /// without a query keeps its route of P4, and joins keep their errors. The read rule of a
@@ -5465,20 +3664,6 @@ mod tests {
         }
     }
 
-    // Changed by decision 112: a field holds its own flags, so the property has no stale tuple
-    // flag. The text before:
-    // ```
-    // /// One generated receive source: a channel, an optional bundle around it with its write and
-    // /// read flags, an optional query, a stale tuple flag (I-20), and an optional use-context.
-    // #[derive(Clone, Debug)]
-    // struct SourceCase {
-    //     channel: Par,
-    //     bundle: Option<(bool, bool)>,
-    //     query: Option<(Vec<Par>, Vec<(String, Par)>)>,
-    //     stale: bool,
-    //     context: bool,
-    // }
-    // ```
     /// One generated receive source: a channel, an optional bundle around it with its write and
     /// read flags, an optional query, and an optional use-context.
     #[derive(Clone, Debug)]
@@ -5522,23 +3707,6 @@ mod tests {
                 }
                 (payload, named)
             });
-        // Changed by decision 112: the generator has no stale tuple flag. The text before:
-        // ```
-        // (
-        //     arb_channel(),
-        //     proptest::option::of(any::<(bool, bool)>()),
-        //     proptest::option::of(query),
-        //     any::<bool>(),
-        //     any::<bool>(),
-        // )
-        //     .prop_map(|(channel, bundle, query, stale, context)| SourceCase {
-        //         channel,
-        //         bundle,
-        //         query,
-        //         stale,
-        //         context,
-        //     })
-        // ```
         (
             arb_channel(),
             proptest::option::of(any::<(bool, bool)>()),
@@ -5590,11 +3758,6 @@ mod tests {
                 Target::Failed(ReifiedReduceError::QuerySpecUnsupported.into())
             }
             (Ok(Route::Space { space, key }), query) => Target::Space(space, key, channel, query),
-            // Changed by P8 step 3 (design v2 TR-1, TR-2): a bind on a user agent is
-            // translated, and a query on it aborts.
-            // (Ok(Route::Agent { .. }), _) => {
-            //     Target::Failed(ReifiedReduceError::AgentSpacesUnavailable.into())
-            // }
             (Ok(Route::Agent { agent, raw }), None) => {
                 let (pattern, _) = bind(channel);
                 Target::Agent(agent, vec![AgentBind { pattern, raw }])
@@ -5606,69 +3769,6 @@ mod tests {
         }
     }
 
-    // Changed by decision 112: the query is a field of the bind, and the read rule of a bundle runs
-    // in `unbundle_receive`. The tuple form, its fast path and its stale flag retire. The text
-    // before:
-    // ```
-    // /// Property of `query_source_routes_inner_channel` (`SpaceRefs.v`, P5b). A receive on a
-    // /// QUERY tuple routes the inner channel of the query: a bundle without the read flag fails
-    // /// with the text of HEAD, and otherwise the target is the route of the inner channel, with
-    // /// the query. The tuple never takes the fast path, and H4 accepts it, also with a stale
-    // /// flag. A source without a QUERY tuple keeps the route of P4, with no query.
-    // #[tokio::test]
-    // async fn prop_query_bind_routes_inner_channel() {
-    //     let fixture = detached().await;
-    //     let reducer: &ReducerCore = &fixture.reducer;
-    //     let scoped_core = scoped(reducer, native(42));
-    //     TestRunner::new(pure_config())
-    //         .run(&arb_source_case(), |case| {
-    //             let core = match case.context {
-    //                 true => &scoped_core,
-    //                 false => reducer,
-    //             };
-    //             let wrapped = match case.bundle {
-    //                 Some((write, read)) => new_bundle_par(case.channel.clone(), write, read),
-    //                 None => case.channel.clone(),
-    //             };
-    //             let (source, expected) = match &case.query {
-    //                 Some((payload, named)) => {
-    //                     let keyed: Vec<(&str, Par)> = named
-    //                         .iter()
-    //                         .map(|(key, value)| (key.as_str(), value.clone()))
-    //                         .collect();
-    //                     let mut source = query_source(wrapped.clone(), payload.clone(), &keyed);
-    //                     if case.stale {
-    //                         source.connective_used = !source.connective_used;
-    //                     }
-    //                     prop_assert!(!takes_fast_path(&source));
-    //                     prop_assert_eq!(reject_query_source(&source), Ok(()));
-    //                     let expected = match case.bundle {
-    //                         // Changed by decision 89 (DR-128): the error of HEAD.
-    //                         // Some((_, false)) => Target::Failed(InterpreterError::ReduceError(
-    //                         //     NOT_READABLE.to_string(),
-    //                         // )),
-    //                         Some((_, false)) => Target::Failed(
-    //                             InterpreterError::BundlePermissionError(NOT_READABLE.to_string()),
-    //                         ),
-    //                         Some((_, true)) | None => model_target(
-    //                             &core.space_ctx,
-    //                             case.channel.clone(),
-    //                             Some(query_params(payload.clone(), &keyed)),
-    //                         ),
-    //                     };
-    //                     (source, expected)
-    //                 }
-    //                 None => {
-    //                     let expected = model_target(&core.space_ctx, wrapped.clone(), None);
-    //                     (wrapped, expected)
-    //                 }
-    //             };
-    //             prop_assert_eq!(target_of(route_one(core, source)), expected);
-    //             Ok(())
-    //         })
-    //         .unwrap_or_else(|failure| panic!("{failure}"));
-    // }
-    // ```
     /// Property of `query_source_routes_inner_channel` (`SpaceRefs.v`, P5b). A bind with a query
     /// reads its channel under the read rule of `unbundle_receive`: a bundle without the read
     /// flag fails with the text of HEAD, and otherwise the target is the route of the channel,
@@ -5753,18 +3853,6 @@ mod tests {
         let key = CollectionKey::of_channel(&name).expect("a key");
         let counter = namespace::gprivate(namespace::collection_counter(space, &key));
         let collection = namespace::gprivate(namespace::data_channel(space, &key));
-        // Changed by decision 112: the query travels beside the bind. The text before:
-        // ```
-        // for query in [
-        //     query_source(name.clone(), vec![int(1)], &[]),
-        //     query_source(name.clone(), Vec::new(), &[("priority", int(0))]),
-        // ] {
-        //     assert_eq!(
-        //         in_root(reducer, receive(reducer, vec![query])).await.err(),
-        //         Some(InterpreterError::from(SpaceError::QuerySpecUnsupported))
-        //     );
-        // }
-        // ```
         for query in [
             query_params(vec![int(1)], &[]),
             query_params(Vec::new(), &[("priority", int(0))]),
@@ -5790,8 +3878,6 @@ mod tests {
             code(
                 in_root(
                     reducer,
-                    // Changed by decision 112: the query travels beside the bind. The text before:
-                    // receive(reducer, vec![query_source(missing, vec![int(1)], &[])])
                     query_receive(reducer, vec![missing], vec![Some(query_params(
                         vec![int(1)],
                         &[]
@@ -5823,16 +3909,6 @@ mod tests {
         let positional = send_params(vec![SendParam::Positional(int(2))])
             .expect("positional params build")
             .expect("params are not empty");
-        // Changed by decision 112: the params travel beside the data. The text before:
-        // ```
-        // match reducer.route_send(
-        //     name.clone(),
-        //     datum(vec![int(1), named.clone()]),
-        //     false,
-        //     authority(),
-        //     None,
-        // ) {
-        // ```
         match reducer.route_send(
             name.clone(),
             datum(vec![int(1)]),
@@ -5854,9 +3930,6 @@ mod tests {
                     reducer,
                     reducer.reified_produce(
                         name.clone(),
-                        // Changed by decision 112: the params travel beside the data. The text
-                        // before:
-                        // datum(vec![int(1), named.clone()]),
                         datum(vec![int(1)]),
                         persistent,
                         authority(),
@@ -5894,9 +3967,6 @@ mod tests {
                         reducer,
                         reducer.reified_produce(
                             missing.clone(),
-                            // Changed by decision 112: the params travel beside the data. The text
-                            // before:
-                            // datum(vec![int(1), params]),
                             datum(vec![int(1)]),
                             false,
                             authority(),
@@ -6054,9 +4124,6 @@ mod tests {
         for space in [first, second] {
             assert_eq!(
                 authorities(fixture.host.get_data(&allocator(space)).await),
-                // Changed by decision 124 (plan v2 C7.2, decision 99): the record carries the
-                // seal. The text before:
-                // vec![Some(region(7))]
                 vec![Some(seal(&region(7)))]
             );
         }
@@ -6076,9 +4143,6 @@ mod tests {
         );
         assert_eq!(
             authorities(fixture.host.get_data(&allocator(first)).await),
-            // Changed by decision 124 (plan v2 C7.2, decision 99): the record carries the seal.
-            // The text before:
-            // vec![Some(region(8))]
             vec![Some(seal(&region(8)))]
         );
     }
@@ -6225,9 +4289,6 @@ mod tests {
     fn assert_failures_in_index_order(result: Result<DispatchType, InterpreterError>) {
         match result {
             Err(InterpreterError::AggregateError { interpreter_errors }) => {
-                // Changed by decision 89 (DR-128): a send on a read-only bundle fails with a
-                // `BundlePermissionError`, a user failure with the text of HEAD.
-                // [InterpreterError::ReduceError(first), InterpreterError::ReduceError(second)] =>
                 match interpreter_errors.as_slice() {
                     [InterpreterError::BundlePermissionError(first), InterpreterError::ReduceError(second)] =>
                     {
@@ -6251,13 +4312,6 @@ mod tests {
     /// participant that made it.
     async fn in_root<T>(reducer: &ReducerCore, step: impl Future<Output = T>) -> T {
         reducer.reified.begin_evaluation_scope();
-        // let (result, _, errors) = root_with_observation(
-        //     reducer.space.clone(),
-        //     reducer.metering.budget(),
-        //     reducer.reduction_coordinator.clone(),
-        //     step,
-        // )
-        // .await;
         let (result, _, errors) = super::super::with_dispatch_scope(step).await;
         assert!(
             errors.is_empty(),
@@ -6293,8 +4347,6 @@ mod tests {
         let channel = channel.clone();
         Box::pin(async move {
             reducer
-                // Changed by decision 112: the send takes no params. The text before:
-                // .reified_produce(channel, datum(vec![int(value)]), false, authority(), None)
                 .reified_produce(
                     channel,
                     datum(vec![int(value)]),
@@ -6315,7 +4367,6 @@ mod tests {
     #[tokio::test]
     async fn reducer_space_routing_dispatch_without_a_scope_awaits_the_branches_in_index_order() {
         let fixture = detached().await;
-        // assert!(deterministic_reduction::current().is_none());
         assert!(super::super::DEFERRED_DISPATCHES.try_with(|_| ()).is_err());
         let out = private(30);
         fixture
@@ -6381,27 +4432,12 @@ mod tests {
             )
             .await
             .expect("the fires and then run");
-        // assert_eq!(*seen.lock().expect("the observation lock"), Some(2));
         assert!(seen.lock().expect("the observation lock").is_some());
         assert_eq!(stored(&fixture.host, &after).await, vec![
             vec![int(10)],
             vec![int(11)]
         ]);
     }
-
-    // Disabled by decision 90 (DR-132): `run_parallel_dispatches` of the base runs without a
-    // dispatch scope too (it awaits the branches in index order), so it no longer panics there,
-    // and `dispatch_space_outcome` calls it in both cases.
-    //
-    // /// Negative control of H6: `run_parallel_dispatches` without a reduction context panics,
-    // /// so `dispatch_space_outcome` must not call it there.
-    // #[tokio::test]
-    // #[should_panic(expected = "parallel dispatch requires a reduction context")]
-    // async fn reducer_space_routing_parallel_dispatch_needs_a_reduction_context() {
-    //     let fixture = detached().await;
-    //     let branch: DispatchFuture<'static> = Box::pin(async { Ok(DispatchType::Skip) });
-    //     let _ = fixture.reducer.run_parallel_dispatches(vec![branch]).await;
-    // }
 
     /// In a dispatch scope the branches run as tasks of the scope. The dispatch returns when it
     /// has started them, and the errors of the branches reach the drain in index order.
@@ -6414,7 +4450,6 @@ mod tests {
         let reducer: &ReducerCore = &fixture.reducer;
         let out = private(32);
         let dispatched = in_root(reducer, async {
-            // assert!(deterministic_reduction::current().is_some());
             assert!(super::super::DEFERRED_DISPATCHES.try_with(|_| ()).is_ok());
             reducer
                 .dispatch_space_outcome(
@@ -6432,11 +4467,6 @@ mod tests {
         assert_eq!(stored(&fixture.host, &out).await, vec![vec![int(4)], vec![
             int(5)
         ]]);
-        // let (failed, _, errors) = root_with_observation(
-        //     reducer.space.clone(),
-        //     reducer.metering.budget(),
-        //     reducer.reduction_coordinator.clone(),
-        //     reducer.dispatch_space_outcome(
         let (failed, _, errors) =
             super::super::with_dispatch_scope(reducer.dispatch_space_outcome(
                 SpaceOutcome {
@@ -6448,11 +4478,6 @@ mod tests {
             ))
             .await;
         assert!(matches!(failed, Ok(DispatchType::Skip)));
-        // assert_failures_in_index_order(
-        //     reducer
-        //         .finish_detached_errors(Ok(()), errors)
-        //         .map(|()| DispatchType::Skip),
-        // );
         assert_failures_in_index_order(reducer.aggregate_evaluator_errors(errors));
     }
 
@@ -6555,13 +4580,6 @@ mod tests {
 
     // ── A native space end to end ──────────────────────────────────────────────────────────────
 
-    // Changed by decision 90 (DR-132): racing evaluation opens no order scope at a root. The
-    // text before:
-    // /// FR-5': every root entry of the reducer begins an evaluation scope of the spaces. Each
-    // /// root evaluation starts at the order of the root participant, and the session is the
-    // /// deploy of the budget. So the creation and both runs commit their first transaction
-    // /// under one parent order. Without a new scope, the first run already fails with
-    // /// `ParentOrderReused`.
     /// FR-5': every root entry of the reducer begins an evaluation scope of the spaces. Racing
     /// evaluation opens no order scope at a root, so the creation and both runs admit no parent
     /// order, and both runs commit.
@@ -6596,29 +4614,6 @@ mod tests {
     }
 
     // ── P7: the volatile sweep at each root entry ──────────────────────────────────────────────
-
-    // Changed by P7 step 6: `to_map` makes a row only for a channel that holds data, so this
-    // check could not see a volatile channel with waiting continuations alone or with join
-    // entries alone (the finding of P7 step 5, dossier section 31.3). The check now reads every
-    // map of a hot-store snapshot.
-    //
-    // /// The volatile channels with records or waiting continuations in the hot store of `host`.
-    // async fn volatile_channels<S>(host: &S) -> Vec<Par>
-    // where
-    //     S: ISpace<Par, BindPattern, ListParWithRandom, TaggedContinuation>,
-    // {
-    //     use crate::rust::interpreter::spaces::ephemeral::ephemeral_space;
-    //
-    //     host.to_map()
-    //         .await
-    //         .into_iter()
-    //         .filter(|(_, row)| !row.data.is_empty() || !row.wks.is_empty())
-    //         .flat_map(|(channels, _)| channels)
-    //         .filter(|channel| {
-    //             namespace::sole_gprivate_id(channel).is_some_and(|id| ephemeral_space(id).is_some())
-    //         })
-    //         .collect()
-    // }
 
     /// The volatile channels with records, waiting continuations or join entries in the hot
     /// store of `host`. The soft checkpoint takes the event log of `host`, so a test calls this
@@ -6717,81 +4712,6 @@ mod tests {
         }
     }
 
-    // Retired by decision 90 (C6, step D):
-    // `reified_sweep_runs_at_each_entry_point_of_the_reporting_replay` ran through the rigged
-    // replay modes, which retire (decision 125).
-    // `reified_sweep_runs_at_each_entry_point_of_the_reducer` (this file) and
-    // `reified_sweep_runs_at_each_entry_point_native` (`rholang/tests/reified_temp_seq.rs`). The
-    // text before:
-    // ```
-    // /// P7 (VR-4, VR-8): reporting replay sweeps at each root entry. A play on a play host records
-    // /// its event log. A replay runtime over a fresh `ReportingRspace` rigs the log and runs the
-    // /// same root entry with the same random state, on the `Ok` and the `Err` path. The replay
-    // /// gives the result of the play and consumes the log, and the reporting host holds no
-    // /// volatile channel.
-    // #[tokio::test]
-    // async fn reified_sweep_runs_at_each_entry_point_of_the_reporting_replay() {
-    //     use rspace_plus_plus::rspace::reporting_rspace::ReportingRspace;
-    //
-    //     use crate::rust::interpreter::compiler::compiler::Compiler;
-    //     use crate::rust::interpreter::rho_runtime::{create_replay_rho_runtime, RhoRuntime};
-    //
-    //     let ok = r#"new factory(`rho:space:hashmap:bag`) in {
-    //   for (s <- factory!?("temp")) {
-    //     for (x <- s!?("gensym")) { x!(1) | x!(2) | for (@"never" <- x) { Nil } }
-    //   }
-    // }"#;
-    //     let err = r#"new factory(`rho:space:hashmap:cell`) in {
-    //   for (s <- factory!?("temp")) {
-    //     for (x <- s!?("gensym")) { x!(1) | x!(2) }
-    //   }
-    // }"#;
-    //     for entry in [RootEntry::Inj, RootEntry::Observation] {
-    //         for (source, fails) in [(ok, false), (err, true)] {
-    //             let term = Compiler::source_to_adt(source).expect("the program parses");
-    //             let fixture = hosted().await;
-    //             let played = run_root_entry(&fixture.reducer, entry, term.clone()).await;
-    //             assert_eq!(played.is_err(), fails, "{entry:?}: play {played:?}");
-    //             let log = fixture.host.take_event_log().await;
-    //
-    //             let mut stores = InMemoryStoreManager::new();
-    //             let reporting = ReportingRspace::create(
-    //                 stores.r_space_stores().await.expect("in-memory stores"),
-    //                 Arc::new(Box::new(Matcher)),
-    //             )
-    //             .expect("a reporting space");
-    //             let runtime = create_replay_rho_runtime(
-    //                 reporting.clone(),
-    //                 Arc::new(HashMap::new()),
-    //                 false,
-    //                 &mut Vec::new(),
-    //                 ExternalServices::noop(),
-    //             )
-    //             .await
-    //             .expect("create the reporting runtime");
-    //             runtime
-    //                 .cost
-    //                 .set(Cost::create(i64::MAX, "reified hooks test".to_string()));
-    //             runtime.rig(log).await.expect("rig the reporting runtime");
-    //             let replayed = run_root_entry(&runtime.reducer, entry, term).await;
-    //             assert_eq!(
-    //                 format!("{replayed:?}"),
-    //                 format!("{played:?}"),
-    //                 "{entry:?}: the reporting replay gives the result of the play"
-    //             );
-    //             runtime.check_replay_data().await.unwrap_or_else(|error| {
-    //                 panic!("{entry:?}: the replay leaves events: {error:?}")
-    //             });
-    //             assert_eq!(
-    //                 volatile_channels(&reporting).await,
-    //                 Vec::<Par>::new(),
-    //                 "{entry:?}: the reporting replay sweeps (failing: {fails})"
-    //             );
-    //         }
-    //     }
-    // }
-    // ```
-
     /// P7 (VR-3): only a call with no reduction context starts a root evaluation. A nested call
     /// neither resets the book of the ephemeral spaces nor sweeps: a `temp` space that the book
     /// holds stays live across a nested call (the control of the mutant `reset-not-guarded`).
@@ -6857,8 +4777,6 @@ mod tests {
         .expect("park the waiter");
         in_root(
             reducer,
-            // Changed by decision 112: the send takes no params. The text before:
-            // reducer.reified_produce(name.clone(), datum(vec![int(7)]), false, authority(), None),
             reducer.reified_produce(
                 name.clone(),
                 datum(vec![int(7)]),
@@ -6872,8 +4790,6 @@ mod tests {
         .expect("fire the waiter");
         in_root(
             reducer,
-            // Changed by decision 112: the send takes no params. The text before:
-            // reducer.reified_produce(name.clone(), datum(vec![int(8)]), false, authority(), None),
             reducer.reified_produce(
                 name.clone(),
                 datum(vec![int(8)]),
@@ -6903,9 +4819,6 @@ mod tests {
         .expect("take the datum");
         in_root(
             reducer,
-            // Changed by decision 112: a use block is a field, so the hook takes the block. The
-            // text before:
-            // reducer.eval_marker(
             reducer.eval_use_block(
                 &use_block(handle(space), send(forged.clone(), vec![int(9)])),
                 &Env::new(),

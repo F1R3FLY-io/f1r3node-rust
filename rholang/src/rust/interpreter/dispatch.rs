@@ -89,12 +89,6 @@ impl RholangAndScalaDispatcher {
                     // reducer
                     //     .eval_continuation(body, env, merged_rand, system_body)
                     //     .await?;
-                    // Changed by Reified RSpaces (decision 91): the body runs under the
-                    // union of the causal histories of its participants, for the claims
-                    // of seq spaces. A book without a seq use gives no history.
-                    // reducer
-                    //     .eval_continuation(body, env, merged_rand, context)
-                    //     .await?;
                     let history = reducer
                         .reified
                         .fired_body_history(&par_with_rand.random_state, &data_list);

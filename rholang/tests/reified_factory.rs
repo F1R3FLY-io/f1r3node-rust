@@ -10,8 +10,7 @@
 // execution. So the tests run on the native session of the shared harness (`support::session`),
 // which checkpoints a deploy that succeeds, reverts a deploy that fails, and certifies each
 // deploy by native replay. The setup of this file is a free function over the session, so a call
-// `session.setup()` became `setup(&mut session)`. The legacy session of this file is commented
-// out below.
+// `session.setup()` became `setup(&mut session)`.
 
 #[path = "../../models/tests/support/reified_strategies.rs"]
 mod reified_strategies;
@@ -28,14 +27,7 @@ use models::rhoapi::{BindPattern, Bundle, ListParWithRandom, Par, TaggedContinua
 use models::rust::space_factory_urn::{SpaceFactoryUrn, HASHMAP_BAG_ALIAS, PATHMAP_BAG_ALIAS};
 use models::rust::utils::{new_bundle_par, new_gbytearray_par, new_wildcard_var};
 use prost::Message;
-// Changed by decision 90 (C6): the native session holds the runtime and plays the deploys.
-// use reified_strategies::{gbool, gstring};
 use reified_strategies::gbool;
-// Disabled by decision 90 (C6): the native session holds the runtime and plays the deploys.
-// use rholang::rust::interpreter::accounting::costs::Cost;
-// use rholang::rust::interpreter::accounting::Sig;
-// use rholang::rust::interpreter::errors::InterpreterError;
-// use rholang::rust::interpreter::interpreter::EvaluateResult;
 use rholang::rust::interpreter::reified::factory::{
     handle_capability, handle_continuation, handle_pattern,
 };
@@ -48,8 +40,6 @@ use rholang::rust::interpreter::reified::system_channels::{
     HANDLE_OP_PROCESS, HASHMAP_QUEUE_FACTORY, P4_SYSTEM_CHANNELS, P6_PROCESSES, P8_PROCESSES,
 };
 use rholang::rust::interpreter::reified::system_processes::definitions;
-// Changed by decision 90 (C6): the native session holds the runtime and plays the deploys.
-// use rholang::rust::interpreter::rho_runtime::{RhoRuntime, RhoRuntimeImpl};
 use rholang::rust::interpreter::rho_runtime::RhoRuntime;
 use rholang::rust::interpreter::spaces::errors::SpaceReplyCode;
 use rholang::rust::interpreter::spaces::factory::urn::{
@@ -63,27 +53,13 @@ use rholang::rust::interpreter::spaces::namespace::{
 use rholang::rust::interpreter::spaces::record;
 use rholang::rust::interpreter::spaces::types::config::SpaceConfig;
 use rholang::rust::interpreter::spaces::types::qualifier::SpaceQualifier;
-// Changed by decision 90 (C6): the native session holds the runtime and plays the deploys.
-// use rholang::rust::interpreter::system_processes::{
-//     test_framework_contracts, BodyRefs, Definition,
-// };
 use rholang::rust::interpreter::system_processes::{test_framework_contracts, BodyRefs};
-// Disabled by decision 90 (C6): the native session holds the runtime and plays the deploys.
-// use rholang::rust::interpreter::test_utils::resources::create_runtimes;
 use rspace_plus_plus::rspace::hashing::blake2b256_hash::Blake2b256Hash;
 use rspace_plus_plus::rspace::hashing::stable_hash_provider::hash;
 use rspace_plus_plus::rspace::internal::{Datum, WaitingContinuation};
-// Disabled by decision 90 (C6): the native session holds the runtime and plays the deploys.
-// use rspace_plus_plus::rspace::shared::in_mem_store_manager::InMemoryStoreManager;
-// use rspace_plus_plus::rspace::shared::key_value_store_manager::KeyValueStoreManager;
 use rspace_plus_plus::rspace::trace::event::{Event, IOEvent};
 // Added by decision 90 (C6): the native session of the shared harness.
 use support::session::Session;
-
-// Disabled by decision 90 (C6): the native session funds its own deploy signature and limit.
-// const DEPLOY_SIGNATURE: &[u8] = b"rrs-p4-factory-deploy";
-// const FUNDING_SIGNATURE: &[u8] = b"rrs-p4-factory-payer";
-// const PHLO: i64 = 100_000_000;
 
 /// A deploy that creates a space and two names of it. The handle goes to `@"rrs-handle"` and
 /// the names go to `@"rrs-names"`.
@@ -105,193 +81,6 @@ fn injected(name: &str) -> String { format!("rho:rrs:test:{name}") }
 
 /// The names that a deploy receives through URI binders.
 type Injections = HashMap<String, Par>;
-
-// Changed by decision 90 (C6, decision 69): the shared harness (`support::session`) has the
-// native session, the deploy and the error codes. The setup of this file follows as a free
-// function. The legacy copies follow.
-//
-// /// One deploy: its result, its event log, and the space-scoped channels with data that it
-// /// left in the store before the revert of a failed deploy.
-// struct Deploy {
-//     result: EvaluateResult,
-//     log: Vec<Event>,
-//     residue: BTreeSet<Vec<u8>>,
-// }
-//
-// impl Deploy {
-//     /// The codes of the errors: `<Code>` of `reified:<Code>: …`, or the debug form of any
-//     /// other error.
-//     fn codes(&self) -> Vec<String> { error_codes(&self.result.errors) }
-// }
-//
-// fn error_codes(errors: &[InterpreterError]) -> Vec<String> {
-//     let mut codes = Vec::with_capacity(errors.len());
-//     for error in errors {
-//         push_codes(error, &mut codes);
-//     }
-//     codes
-// }
-//
-// fn push_codes(error: &InterpreterError, codes: &mut Vec<String>) {
-//     match error {
-//         InterpreterError::AggregateError { interpreter_errors } => {
-//             for inner in interpreter_errors {
-//                 push_codes(inner, codes);
-//             }
-//         }
-//         InterpreterError::ReduceError(message) => codes.push(
-//             message
-//                 .strip_prefix("reified:")
-//                 .and_then(|rest| rest.split(':').next())
-//                 .map(str::to_owned)
-//                 .unwrap_or_else(|| message.clone()),
-//         ),
-//         other => codes.push(format!("{other:?}")),
-//     }
-// }
-//
-// /// A play runtime over a fresh in-memory store, with a funded deploy.
-// struct Session {
-//     play: RhoRuntimeImpl,
-// }
-//
-// impl Session {
-//     async fn new() -> Self { Self::with_processes(&mut Vec::new()).await }
-//
-//     async fn with_processes(processes: &mut Vec<Definition>) -> Self {
-//         let mut manager = InMemoryStoreManager::new();
-//         let stores = manager
-//             .r_space_stores()
-//             .await
-//             .expect("create the in-memory RSpace stores");
-//         let (play, _replay, _history) = create_runtimes(stores, false, processes).await;
-//         play.cost
-//             .set_deploy_signature_funded(DEPLOY_SIGNATURE, Sig::Ground(FUNDING_SIGNATURE.to_vec()));
-//         Self { play }
-//     }
-//
-//     async fn deploy_with(&mut self, source: &str, label: &str, injections: &Injections) -> Deploy {
-//         let fallback = self.play.create_soft_checkpoint().await;
-//         let before = self.space_data_channels().await;
-//         let result = self
-//             .play
-//             .evaluate(
-//                 source,
-//                 Cost::create(PHLO, label.to_owned()),
-//                 injections.clone(),
-//                 Blake2b512Random::create_from_bytes(label.as_bytes()),
-//             )
-//             .await
-//             .unwrap_or_else(|error| panic!("{label}: the evaluation returns no result: {error:?}"));
-//         let log = self.play.take_event_log().await;
-//         let residue = self
-//             .space_data_channels()
-//             .await
-//             .difference(&before)
-//             .cloned()
-//             .collect();
-//         if !result.errors.is_empty() {
-//             self.play.revert_to_soft_checkpoint(fallback).await;
-//         }
-//         Deploy {
-//             result,
-//             log,
-//             residue,
-//         }
-//     }
-//
-//     async fn deploy(&mut self, source: &str, label: &str) -> Deploy {
-//         self.deploy_with(source, label, &Injections::new()).await
-//     }
-//
-//     /// A deploy that must succeed.
-//     async fn run(&mut self, source: &str, label: &str) -> Deploy {
-//         let deploy = self.deploy(source, label).await;
-//         assert!(
-//             deploy.result.errors.is_empty(),
-//             "{label}: the deploy fails: {:?}",
-//             deploy.result.errors
-//         );
-//         deploy
-//     }
-//
-//     /// A deploy that must fail with exactly the error codes `expected` and leave no space data.
-//     async fn fail_with(
-//         &mut self,
-//         source: &str,
-//         label: &str,
-//         injections: &Injections,
-//         expected: &[&str],
-//     ) -> Deploy {
-//         let deploy = self.deploy_with(source, label, injections).await;
-//         assert_eq!(deploy.codes(), expected, "{label}: the error codes");
-//         assert!(
-//             deploy.residue.is_empty(),
-//             "{label}: a failed deploy wrote space data before it failed: {} channels",
-//             deploy.residue.len()
-//         );
-//         deploy
-//     }
-//
-//     /// The data of every datum on `@channel`.
-//     async fn values(&self, channel: &str) -> Vec<Vec<Par>> {
-//         self.play
-//             .get_data(&gstring(channel))
-//             .await
-//             .into_iter()
-//             .map(|datum| datum.a.pars)
-//             .collect()
-//     }
-//
-//     /// The only value of the only datum on `@channel`.
-//     async fn sole(&self, channel: &str) -> Par {
-//         match <[Vec<Par>; 1]>::try_from(self.values(channel).await) {
-//             Ok([pars]) => match <[Par; 1]>::try_from(pars) {
-//                 Ok([value]) => value,
-//                 Err(pars) => panic!("@{channel:?} holds a datum of {} values", pars.len()),
-//             },
-//             Err(data) => panic!("@{channel:?} holds {} data instead of one", data.len()),
-//         }
-//     }
-//
-//     async fn data(&self, channel: &Par) -> Vec<Datum<ListParWithRandom>> {
-//         self.play.get_data(channel).await
-//     }
-//
-//     async fn waiters(
-//         &self,
-//         channel: &Par,
-//     ) -> Vec<WaitingContinuation<BindPattern, TaggedContinuation>> {
-//         self.play.get_continuations(vec![channel.clone()]).await
-//     }
-//
-//     /// The ids of the space-scoped `0xE0` channels that hold data in the store.
-//     async fn space_data_channels(&self) -> BTreeSet<Vec<u8>> {
-//         self.play
-//             .get_hot_changes()
-//             .await
-//             .into_iter()
-//             .filter(|(_, row)| !row.data.is_empty())
-//             .filter_map(|(channels, _)| match channels.as_slice() {
-//                 [channel] => namespace::sole_gprivate_id(channel)
-//                     .filter(|id| id.first() == Some(&REIFIED_TAG) && id.len() > 2)
-//                     .map(<[u8]>::to_vec),
-//                 _ => None,
-//             })
-//             .collect()
-//     }
-//
-//     /// Runs `SETUP` and returns the space, its handle and its two names.
-//     async fn setup(&mut self) -> (NativeSpace, Par, Vec<Par>) {
-//         self.run(SETUP, "rrs-p4-factory-setup").await;
-//         let handle = self.sole("rrs-handle").await;
-//         let names = match <[Vec<Par>; 1]>::try_from(self.values("rrs-names").await) {
-//             Ok([names]) => names,
-//             Err(data) => panic!("@\"rrs-names\" holds {} data", data.len()),
-//         };
-//         (native(&handle), handle, names)
-//     }
-// }
 
 /// Runs `SETUP` and returns the space, its handle and its two names.
 async fn setup(session: &mut Session) -> (NativeSpace, Par, Vec<Par>) {
@@ -725,10 +514,6 @@ async fn space_private_channels_body_refs_disjoint() {
     }
     // A runtime with the test framework contracts installed holds every body ref once, and each
     // Reified process still answers its own calls.
-    // Changed by decision 90 (C6): the native session takes the constructor of its extra
-    // processes, so its replay installs them again. The legacy lines follow.
-    // let mut processes = test_framework_contracts();
-    // let mut session = Session::with_processes(&mut processes).await;
     let mut session = Session::with_processes(test_framework_contracts).await;
     let installed: BTreeSet<i64> = session
         .play
@@ -1010,17 +795,6 @@ async fn reified_factory_kwargs_fold() {
         .await;
     // The params come last in the constructor list, so the earlier gates see them after the
     // qualifier and the theory.
-    // Changed by decision 90 (C6): the hashmap queue takes `seq` in native execution, so a
-    // HashSet store, which takes only `seq` (P7), refuses the `default` qualifier at gate 3
-    // before the params gate. The legacy case follows.
-    // session
-    //     .fail_with(
-    //         r#"new factory(`rho:space:hashmap:queue`) in { for (q <- factory!?("seq"; capacity=4)) { Nil } }"#,
-    //         "rrs-p4-kwargs-after-qualifier",
-    //         &Injections::new(),
-    //         &["QualifierUnavailable"],
-    //     )
-    //     .await;
     session
         .fail_with(
             r#"new factory(`rho:space:hashset:bag`) in { for (q <- factory!?("default"; capacity=4)) { Nil } }"#,
@@ -1029,16 +803,6 @@ async fn reified_factory_kwargs_fold() {
             &["BadConstructorArgument"],
         )
         .await;
-    // Changed by P7 step 4 (design v3 TH-4): gate 4 accepts the builtin theories, so an
-    // unknown theory shows that the theory gate runs before the params gate.
-    // session
-    //     .fail_with(
-    //         r#"new factory(`rho:space:hashmap:queue`) in { for (q <- factory!?(free Nat(); capacity=4)) { Nil } }"#,
-    //         "rrs-p4-kwargs-after-theory",
-    //         &Injections::new(),
-    //         &["TheoryUnavailable"],
-    //     )
-    //     .await;
     session
         .fail_with(
             r#"new factory(`rho:space:hashmap:queue`) in { for (q <- factory!?(free Bounded(); capacity=4)) { Nil } }"#,
@@ -1220,19 +984,6 @@ async fn reified_factory_rejects_bad_constructor() {
 async fn reified_factory_p4_gates_fail_closed() {
     let mut session = Session::new().await;
     for (label, arguments, expected) in [
-        // Changed by P7 step 1 (design v3 QT-1): `temp` creates a space for one deploy.
-        // ("temp", r#""temp""#, "QualifierUnavailable"),
-        // Changed by decision 90 (C6): spaces run only in native execution, where gate 3 takes
-        // `seq` (P7). The legacy case follows.
-        // ("seq", r#""seq""#, "QualifierUnavailable"),
-        // Changed by P7 step 4 (design v3 TH-4): gate 4 accepts the builtin theories and
-        // refuses every other name.
-        // ("theory", "free Nat()", "TheoryUnavailable"),
-        // (
-        //     "theory-with-args",
-        //     "free Bounded(1, 2)",
-        //     "TheoryUnavailable",
-        // ),
         ("theory", "free Bounded()", "UnknownTheory"),
         ("theory-with-args", "free Bounded(1, 2)", "UnknownTheory"),
         (
@@ -1240,14 +991,6 @@ async fn reified_factory_p4_gates_fail_closed() {
             "free Nat(1)",
             "BadConstructorArgument",
         ),
-        // Changed by decision 90 (C6): the hashmap queue takes every qualifier in native
-        // execution, so the order of gates 3 and 4 is checked on a HashSet store below. The
-        // legacy case follows.
-        // (
-        //     "qualifier-before-theory",
-        //     r#""seq", free Nat()"#,
-        //     "QualifierUnavailable",
-        // ),
     ] {
         let source = format!(
             "new factory(`rho:space:hashmap:queue`) in {{ for (q <- factory!?({arguments})) {{ Nil }} }}"
@@ -1313,8 +1056,6 @@ async fn reified_factory_p4_gates_fail_closed() {
     {
         let source =
             format!("new factory(`{urn}`) in {{ for (q <- factory!?(\"default\")) {{ Nil }} }}");
-        // Changed by decision 90 (C6): the shared session deploys with explicit injections.
-        // let deploy = session.deploy(&source, &format!("rrs-p4-gate-{urn}")).await;
         let deploy = session
             .deploy_with(&source, &format!("rrs-p4-gate-{urn}"), &Injections::new())
             .await;
@@ -1325,17 +1066,6 @@ async fn reified_factory_p4_gates_fail_closed() {
         );
         assert!(deploy.residue.is_empty(), "{urn}");
     }
-    // Changed by P8 step 4 (design v2 AG-2): a `use` block on a user agent enters its context,
-    // so the block no longer fails closed. rholang/tests/reified_user_agents.rs runs the spaces
-    // of user agents natively.
-    // session
-    //     .fail_with(
-    //         r#"use @"user agent" { @"x"!(1) }"#,
-    //         "rrs-p4-gate-agent",
-    //         &Injections::new(),
-    //         &["AgentSpacesUnavailable"],
-    //     )
-    //     .await;
     assert!(session.space_data_channels().await.is_empty());
 }
 
@@ -1444,18 +1174,6 @@ async fn space_system_ops_get_space_agent_dangling_handle() {
     );
     assert_eq!(session.sole("rrs-out").await, dangling(missing));
     // A handle of a space whose creation was reverted is dangling too.
-    // Changed by decision 90 (C6): the shared session deploys with explicit injections. The
-    // legacy call follows.
-    // let reverted = session
-    //     .deploy(
-    //         r#"
-    // new factory(`rho:space:hashmap:queue`) in {
-    //   for (queue <- factory!?("default")) { @"rrs-reverted"!(*queue) | @"rrs-x"!!(1) | @"rrs-x"!!(1; k=1) }
-    // }
-    // "#,
-    //         "rrs-p4-get-space-agent-reverted",
-    //     )
-    //     .await;
     let reverted = session
         .deploy_with(
             r#"
@@ -1562,8 +1280,6 @@ async fn space_system_ops_arity_and_body_refs_stable() {
         );
         assert_eq!(definition.arity, arity, "{urn}");
         assert_eq!(definition.body_ref, body, "{urn}");
-        // Changed by P8 step 1: the sink takes a reply of any arity (design v2 TS-2).
-        // assert_eq!(definition.remainder, None, "{urn} has a fixed arity");
         match urn {
             "rho:reified:internal:sinkOp" => assert_eq!(
                 definition.remainder,

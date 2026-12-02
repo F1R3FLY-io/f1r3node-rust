@@ -22,12 +22,6 @@
 //!   They run 64 cases.
 //! * The queue properties run the real agent `GenericSpace<HashMapOuter, QueueDiscipline>` over
 //!   an in-memory RSpace. They run 64 cases.
-// Changed by decision 90 (C6, decision 69): spaces have one execution model, native funded
-// execution. So the runtime properties play natively, and native replay certifies each deploy.
-// The legacy bullet follows.
-// //! * The properties that need a Rholang runtime evaluate deploys on the play and replay
-// //!   runtimes of `create_runtimes`. The merge properties also run the merger of HEAD: check #1
-// //!   to #3, `depends`, `StateChange` and the trie actions. These properties run 16 cases.
 //! * The properties that need a Rholang runtime play deploys natively on one runtime. Native
 //!   replay certifies each deploy from its pre-state, as proposer self-certification does. The
 //!   merge properties also run the merger of HEAD: check #1 to #3, `depends`, `StateChange` and
@@ -61,14 +55,6 @@ use models::rhoapi::{
     BindPattern, Bundle, CostAuthority, CostRegion, CostSignature, EList, Expr, GDeployId,
     GDeployerId, GUnforgeable, ListParWithRandom, New, Par, ParWithRandom, TaggedContinuation, Var,
 };
-// Changed by decision 112: the wrapper of a use block is a Par field, so the test reads it with
-// the field decoder. The text before:
-// ```
-// use models::rust::reified::encoding::{
-//     decode_process_tuple, encode_free, encode_params, Marker, ProcessConstruct, SendParams,
-//     UseBlock,
-// };
-// ```
 use models::rust::reified::encoding::{
     decode_use_block, encode_free, encode_params, Marker, SendParams, UseBlock,
 };
@@ -91,8 +77,6 @@ use rholang::rust::interpreter::accounting::byte_accounting::{
     consume_introduction_identity, produce_introduction_identity,
 };
 use rholang::rust::interpreter::accounting::costs::Cost;
-// Changed by decision 90 (C6): the node funds the deploy signature of the shared harness.
-// use rholang::rust::interpreter::accounting::{RuntimeBudget, Sig};
 use rholang::rust::interpreter::accounting::RuntimeBudget;
 use rholang::rust::interpreter::env::Env;
 use rholang::rust::interpreter::errors::InterpreterError;
@@ -122,8 +106,6 @@ use rholang::rust::interpreter::spaces::disciplines::queue::QueueDiscipline;
 use rholang::rust::interpreter::spaces::errors::{
     SpaceError, SpaceReplyCode, SPACE_ERROR_REPLY_TAG,
 };
-// Changed by decision 90 (C6, step D): the factory reads no execution model.
-// use rholang::rust::interpreter::spaces::factory::constructor::{Execution, FactoryConstructor};
 use rholang::rust::interpreter::spaces::factory::constructor::FactoryConstructor;
 use rholang::rust::interpreter::spaces::factory::defaults::{constructor_schema, required_params};
 use rholang::rust::interpreter::spaces::factory::urn::{factory_capability, factory_channel};
@@ -150,8 +132,6 @@ use rholang::rust::interpreter::spaces::types::config::SpaceConfig;
 use rholang::rust::interpreter::spaces::types::id::derive_space_id;
 use rholang::rust::interpreter::spaces::types::qualifier::SpaceQualifier as ConfigQualifier;
 use rholang::rust::interpreter::system_processes::byte_name;
-// Disabled by decision 90 (C6): the node plays natively on the runtime of the shared harness.
-// use rholang::rust::interpreter::test_utils::resources::create_runtimes;
 use rholang::rust::interpreter::util::allocate_new_bindings;
 use rspace_plus_plus::rspace::hashing::blake2b256_hash::Blake2b256Hash;
 use rspace_plus_plus::rspace::hashing::stable_hash_provider::hash as stable_hash;
@@ -583,8 +563,6 @@ fn named_ops() -> Vec<u8> {
 fn use_ctx(space: NativeSpace) -> SpaceCtx {
     Some(Arc::new(UseTarget {
         space: gprivate(namespace::handle_channel(space)),
-        // Changed by P8 step 1 (design v2 AG-2): the context names a native space or an agent.
-        // native: space,
         kind: UseKind::Native(space),
     }))
 }
@@ -610,10 +588,6 @@ fn arb_agent_ref() -> BoxedStrategy<Par> {
         .boxed()
 }
 
-// Changed by P8 step 1: a context can name a user agent.
-// fn arb_ctx() -> BoxedStrategy<SpaceCtx> {
-//     prop_oneof![Just(None), arb_space().prop_map(use_ctx)].boxed()
-// }
 fn arb_ctx() -> BoxedStrategy<SpaceCtx> {
     prop_oneof![
         Just(None),
@@ -1450,9 +1424,6 @@ fn config_entries(config: &SpaceConfig) -> Vec<(String, Par)> {
             "params".to_string(),
             reified_strategies::map(config.params.clone().into_iter().collect()),
         ),
-        // Changed by P7 step 4 (design v3 TH-2, decision 74): the slot holds `Nil` or the
-        // canonical bytes of the identity.
-        // ("theory".to_string(), Par::default()),
         (
             "theory".to_string(),
             config
@@ -2199,8 +2170,6 @@ fn prop_check1_restatement_matches_merger() {
                 join_channels.into_iter().map(check1_channel).collect();
             let mergeable: BTreeSet<Blake2b256Hash> =
                 mergeable_channels.into_iter().map(check1_channel).collect();
-            // Changed by decision 90: the base keeps number-channel diffs as `BigInt`.
-            // .map(|channel| (channel.clone(), (0, MergeType::IntegerAdd)))
             let number_channels: NumberChannelsDiff = mergeable
                 .iter()
                 .map(|channel| {
@@ -2594,20 +2563,6 @@ fn string_of(par: &Par) -> Option<&str> {
         _ => None,
     }
 }
-
-// Disabled by decision 42: the agent rig, its only caller, injects a counting matcher through
-// `in_memory_rspace_with`, which this helper became.
-// async fn in_memory_rspace() -> ParRSpace {
-//     let mut manager = InMemoryStoreManager::new();
-//     ParRSpace::create(
-//         manager
-//             .r_space_stores()
-//             .await
-//             .expect("the in-memory stores"),
-//         Arc::new(Box::new(Matcher)),
-//     )
-//     .expect("an in-memory RSpace")
-// }
 
 /// An in-memory host with the injected matcher `matcher`.
 async fn in_memory_rspace_with(
@@ -4778,13 +4733,6 @@ type RhoHistory = Arc<
     >,
 >;
 
-// Disabled by decision 90 (C6): the node funds the deploy signature of the shared harness, and
-// each deploy plays at the native limit of the shared harness.
-// const DEPLOY_SIGNATURE: &[u8] = b"rrs-p4-props-deploy";
-// const FUNDING_SIGNATURE: &[u8] = b"rrs-p4-props-payer";
-// const DEPLOY_PHLO: i64 = 100_000_000;
-// const DEPLOY_LABEL: &str = "rrs-p4-props";
-
 /// The public channel of the deliveries of the receives of a test.
 const OUT: &str = "rrs-p4-out";
 
@@ -4820,12 +4768,6 @@ impl DeploySpec {
 }
 
 /// The result of a deploy, as casper processes it: the evaluation and the event log.
-// Changed by decision 90 (C6): a deploy also keeps the post-state root of a deploy that
-// succeeds, which native replay must reach. The legacy record follows.
-// struct Deployed {
-//     result: EvaluateResult,
-//     log: Vec<Event>,
-// }
 struct Deployed {
     result: EvaluateResult,
     log: Vec<Event>,
@@ -4840,9 +4782,6 @@ fn error_codes(errors: &[InterpreterError]) -> Vec<String> {
     errors
         .iter()
         .map(|error| match error {
-            // Changed by Reified RSpaces (user decision of 2026-10-25, as DR-128): a user failure
-            // of a space is a `SpaceUserError` with the text of its reduce error.
-            // InterpreterError::ReduceError(message) => message
             InterpreterError::ReduceError(message) | InterpreterError::SpaceUserError(message) => {
                 message
                     .strip_prefix("reified:")
@@ -4887,117 +4826,6 @@ async fn certify_record(
     )
     .await
 }
-
-// Changed by decision 90 (C6, decision 69): spaces have one execution model, native funded
-// execution. So the node plays each deploy natively on one runtime, and native replay certifies
-// each deploy from its pre-state, as the native session of the shared harness does
-// (`support::session::Session::deploy_full`). The legacy node and its rigged replay follow.
-//
-// /// A play runtime and a replay runtime over one in-memory store, as `create_runtimes` makes
-// /// them, with a funded deploy signature.
-// struct Node {
-//     manager: InMemoryStoreManager,
-//     play: RhoRuntimeImpl,
-//     replay: RhoRuntimeImpl,
-//     history: RhoHistory,
-// }
-//
-// impl Node {
-//     async fn new() -> Node {
-//         let mut manager = InMemoryStoreManager::new();
-//         let (play, replay, history) = Node::runtimes(&mut manager).await;
-//         Node {
-//             manager,
-//             play,
-//             replay,
-//             history,
-//         }
-//     }
-//
-//     async fn runtimes(
-//         manager: &mut InMemoryStoreManager,
-//     ) -> (RhoRuntimeImpl, RhoRuntimeImpl, RhoHistory) {
-//         let stores = manager
-//             .r_space_stores()
-//             .await
-//             .expect("the in-memory RSpace stores");
-//         let (play, replay, history) = create_runtimes(stores, false, &mut Vec::new()).await;
-//         for runtime in [&play, &replay] {
-//             runtime.cost.set_deploy_signature_funded(
-//                 DEPLOY_SIGNATURE,
-//                 Sig::Ground(FUNDING_SIGNATURE.to_vec()),
-//             );
-//         }
-//         (play, replay, history)
-//     }
-//
-//     /// New runtimes over the same stores, with empty hot stores: a process restart.
-//     async fn restart(&mut self) {
-//         let (play, replay, history) = Node::runtimes(&mut self.manager).await;
-//         self.play = play;
-//         self.replay = replay;
-//         self.history = history;
-//     }
-//
-//     /// Evaluates a deploy on the play runtime as casper processes a user deploy. It takes a soft
-//     /// checkpoint, evaluates, takes the event log, and reverts when the deploy failed.
-//     async fn deploy(&mut self, spec: &DeploySpec) -> Deployed {
-//         let checkpoint = self.play.create_soft_checkpoint().await;
-//         let result = self
-//             .play
-//             .evaluate(
-//                 &spec.program,
-//                 Cost::create(DEPLOY_PHLO, DEPLOY_LABEL),
-//                 injections(&spec.injected),
-//                 Blake2b512Random::create_from_bytes(&spec.seed),
-//             )
-//             .await
-//             .expect("the evaluation returns a result");
-//         let log = self.play.take_event_log().await;
-//         if !result.errors.is_empty() {
-//             self.play.revert_to_soft_checkpoint(checkpoint).await;
-//         }
-//         Deployed { result, log }
-//     }
-//
-//     /// Replays a deploy from `root` with its play log on the replay runtime.
-//     async fn replay(
-//         &mut self,
-//         root: &Blake2b256Hash,
-//         spec: &DeploySpec,
-//         played: &Deployed,
-//     ) -> EvaluateResult {
-//         self.replay
-//             .reset(root)
-//             .await
-//             .expect("reset the replay runtime");
-//         self.replay
-//             .rig(played.log.clone())
-//             .await
-//             .expect("rig the replay runtime");
-//         let checkpoint = self.replay.create_soft_checkpoint().await;
-//         let result = self
-//             .replay
-//             .evaluate(
-//                 &spec.program,
-//                 Cost::create(DEPLOY_PHLO, DEPLOY_LABEL),
-//                 injections(&spec.injected),
-//                 Blake2b512Random::create_from_bytes(&spec.seed),
-//             )
-//             .await
-//             .expect("the replay evaluation returns a result");
-//         self.replay
-//             .check_replay_data()
-//             .await
-//             .expect("the replay consumes the complete play log");
-//         if !result.errors.is_empty() {
-//             self.replay.revert_to_soft_checkpoint(checkpoint).await;
-//         }
-//         result
-//     }
-//
-//     // The other methods of the legacy node are unchanged. They follow in `impl Node` below.
-// }
 
 /// A native play runtime over one in-memory store, with a funded deploy signature (decision 90,
 /// C6). Native replay certifies each deploy of the node from its pre-state.
@@ -5986,11 +5814,6 @@ fn prop_nonracing_queue_branches_serializable() {
             vec(any::<u8>(), 4),
         ),
         |(records, first, second, seed)| {
-            // Changed by decision 111: each case runs on every racing runtime, and each run
-            // replays its own records. The legacy runtime of the case follows.
-            // tokio_runtime().block_on(nonracing_queue_branches_serializable_case(
-            //     records, first, second, seed,
-            // ))
             for workers in RACING_WORKERS {
                 racing_runtime(workers).block_on(nonracing_queue_branches_serializable_case(
                     records.clone(),
@@ -6035,13 +5858,6 @@ async fn nonracing_queue_branches_serializable_case(
         (&first_run.post, &first_index),
         (&second_run.post, &second_index),
     ]);
-    // Changed by decision 93 (step E, design R2): the operations of a branch race on its queue,
-    // so a fresh serial play can take another allowed order. The serial state replays the record
-    // of each branch on the root before it. The legacy fresh serial plays follow.
-    // let serial = rig.branch(&[first.clone(), second.clone()]).await;
-    // let reversed = rig.branch(&[second, first]).await;
-    // prop_assert_eq!(&merged, &serial.post);
-    // prop_assert_eq!(&merged, &reversed.post);
     let serial = rig
         .replayed(&[(&first, &first_run), (&second, &second_run)])
         .await;
@@ -6298,13 +6114,6 @@ fn expected_route(class: ChannelClass, channel: &Par, ctx: &SpaceCtx) -> Route {
             _,
         ) => Route::Default,
         (ChannelClass::SpaceName(space), _) => Route::Space { space, key: key() },
-        // Changed by P8 step 1 (design v2 AG-1): R4 carries the parts of the tag, and R5 routes
-        // to the agent of an agent context.
-        // (ChannelClass::AgentTagged, _) => Route::Agent,
-        // (ChannelClass::Forged, Some(target)) => Route::Space {
-        //     space: target.native,
-        //     key: key(),
-        // },
         (ChannelClass::AgentTagged, _) => {
             let (agent, raw) = agent_parts(channel).expect("an agent-tagged channel has parts");
             Route::Agent {
@@ -6753,29 +6562,11 @@ async fn use_wrapper_restores_ctx_case(
 ) -> Result<(), TestCaseError> {
     let target = UseTarget {
         space: gprivate(namespace::handle_channel(RIG_SPACE)),
-        // Changed by P8 step 1 (design v2 AG-2).
-        // native: RIG_SPACE,
         kind: UseKind::Native(RIG_SPACE),
     };
     prop_assert_eq!(wrap_body(&None, body.clone()), body.clone());
     let wrapped = wrap_body(&Some(Arc::new(target.clone())), body.clone());
     prop_assert_eq!(&wrapped.locally_free, &body.locally_free);
-    // Changed by decision 112: the wrapper is one use block field of the Par. The text before:
-    // ```
-    // let tuple = match wrapped.exprs.as_slice() {
-    //     [Expr {
-    //         expr_instance: Some(ExprInstance::ETupleBody(tuple)),
-    //     }] => tuple.clone(),
-    //     other => panic!("the wrapper is one tuple: {other:?}"),
-    // };
-    // prop_assert_eq!(
-    //     decode_process_tuple(&tuple),
-    //     Ok(ProcessConstruct::Use(UseBlock {
-    //         space: target.space.clone(),
-    //         body
-    //     }))
-    // );
-    // ```
     let block = match wrapped.use_blocks.as_slice() {
         [block] => block,
         other => panic!("the wrapper is one use block: {other:?}"),
@@ -7067,16 +6858,6 @@ fn prop_aliases_map_to_family() {
     );
 }
 
-// Changed by decision 90 (C6, step D): spaces run only in native execution, so gate 3 reads no
-// execution model, and no factory refuses `seq`. The legacy text follows.
-//
-// /// `qualifier_matrix`: the HashSet store takes the `seq` qualifier only, every other store
-// /// takes every qualifier. In native execution every factory with a constructor schema accepts
-// /// `default`, `temp` and `seq` (P7 steps 1 and 2, design v3 QT-1). Legacy execution refuses `seq`
-// /// with `QualifierUnavailable` before the params, because the Seq rules need the job order of
-// /// native execution (QT-5). An Array factory then also needs its `size` (F7, P5 design v3 A.10).
-// /// Every family without a schema is unavailable. Since P7 the HashSet families have a schema, so
-// /// a HashSet factory refuses `default` and `temp` with `BadConstructorArgument` (HS-6).
 /// `qualifier_matrix`: the HashSet store takes the `seq` qualifier only, and every other store
 /// takes every qualifier. A factory with a constructor schema accepts each qualifier that its
 /// store takes (P7 steps 1 and 2, design v3 QT-1). Gate 3 reads no execution model, because
@@ -7087,36 +6868,14 @@ fn prop_aliases_map_to_family() {
 fn prop_qualifier_matrix() {
     check(
         pure_config(),
-        // Changed by decision 90 (C6, step D): the property draws no execution model.
-        // (arb_family(), arb_factory_qualifier(), any::<bool>()),
-        // |(family, qualifier, native)| {
         (arb_family(), arb_factory_qualifier()),
         |(family, qualifier)| {
             prop_assert_eq!(
                 family.supports_qualifier(qualifier),
                 family.outer != SpaceOuter::HashSet || qualifier == SpaceQualifier::Seq
             );
-            // Retired by decision 90 (C6, step D): gate 3 reads no execution model.
-            // let execution = match native {
-            //     true => Execution::Native,
-            //     false => Execution::Legacy,
-            // };
             let ctor = list(vec![gstring(qualifier.as_str())]);
-            // Changed by decision 90 (C6, step D): gate 3 reads no execution model, so the property
-            // calls `validate`, as before P7 step 2.
-            // let validated = FactoryConstructor::validate_in(family, &ctor, execution);
             let validated = FactoryConstructor::validate(family, &ctor);
-            // Changed by P7 step 2 (design v3 QT-5): `seq` passes gate 3 in native execution.
-            // let validated = FactoryConstructor::validate(family, &ctor);
-            // Retired by decision 90 (C6, step D): no execution model refuses `seq`.
-            // let passes_gate_3 = qualifier != SpaceQualifier::Seq || native;
-            // Changed by P7 step 3 (design v3 HS-7): a HashSet family has a schema, so the store
-            // check of gate 3 decides before the execution check.
-            // match (
-            //     constructor_schema(family).is_some(),
-            //     required_params(family),
-            //     passes_gate_3,
-            // ) {
             if constructor_schema(family).is_some() && !family.supports_qualifier(qualifier) {
                 prop_assert_eq!(
                     validated,
@@ -7128,23 +6887,10 @@ fn prop_qualifier_matrix() {
                 );
                 return Ok(());
             }
-            // Changed by decision 90 (C6, step D): the cases read no execution model.
-            // match (
-            //     constructor_schema(family).is_some(),
-            //     required_params(family),
-            //     passes_gate_3,
-            // ) {
             match (
                 constructor_schema(family).is_some(),
                 required_params(family),
             ) {
-                // Changed by P7 step 1 (design v3 QT-1): `temp` is accepted like `default`.
-                // (true, [], SpaceQualifier::Default) => {
-                //     let validated = validated.expect("a family with a schema accepts default");
-                //     prop_assert_eq!(validated.qualifier, SpaceQualifier::Default);
-                //     prop_assert_eq!(validated.durability(), Durability::Durable);
-                // }
-                // (true, [], true) => {
                 (true, []) => {
                     let validated =
                         validated.expect("a family with a schema accepts the qualifier");
@@ -7155,7 +6901,6 @@ fn prop_qualifier_matrix() {
                     };
                     prop_assert_eq!(validated.durability(), durability);
                 }
-                // (true, [required, ..], true) => {
                 (true, [required, ..]) => {
                     prop_assert_eq!(
                         validated,
@@ -7164,14 +6909,6 @@ fn prop_qualifier_matrix() {
                         })
                     )
                 }
-                // Retired by decision 90 (C6, step D): no factory refuses `seq`.
-                // (true, _, false) => prop_assert_eq!(
-                //     validated,
-                //     Err(SpaceError::QualifierUnavailable(
-                //         SpaceQualifier::Seq.as_str().to_string()
-                //     ))
-                // ),
-                // (false, _, _) => prop_assert_eq!(
                 (false, _) => prop_assert_eq!(
                     validated,
                     Err(SpaceError::FamilyUnavailable {
@@ -7343,14 +7080,7 @@ async fn sid_derivation_deterministic_case(
     prop_assert_eq!(published_space(&second.play, out).await, Some(created));
     let replayed = first.replay(&start, &spec, &played).await;
     prop_assert!(replayed.errors.is_empty(), "{:?}", replayed.errors);
-    // Changed by decision 90 (C6): native replay uses the native phlo of play. The legacy cost
-    // check follows.
-    // prop_assert_eq!(replayed.cost.value, played.result.cost.value);
     prop_assert_eq!(replayed.native_phlo_usage, played.result.native_phlo_usage);
-    // Changed by decision 90 (C6): the replay reaches the post-state root of play
-    // (`Node::replay`), so the state of the replay is the state at that root. The legacy read of
-    // the replay runtime follows.
-    // prop_assert_eq!(published_space(&first.replay, out).await, Some(created));
     let replay_state = first
         .runtime_at(
             played
@@ -7425,9 +7155,6 @@ async fn persistent_op_call_aborts_case(
     );
     let replayed = node.replay(&start, &persistent, &played).await;
     prop_assert_eq!(error_codes(&replayed.errors), codes);
-    // Changed by decision 90 (C6): native replay uses the native phlo of play. The legacy cost
-    // check follows.
-    // prop_assert_eq!(replayed.cost.value, played.result.cost.value);
     prop_assert_eq!(replayed.native_phlo_usage, played.result.native_phlo_usage);
     let plain = DeploySpec::new(
         with_binders(&[("x", ID_URI)], "x!(1)"),
@@ -7479,9 +7206,6 @@ async fn space_already_exists_is_deterministic_abort_case(
         prop_assert_eq!(second.codes(), vec!["SpaceAlreadyExists".to_string()]);
         let replayed = node.replay(&root, &spec, &second).await;
         prop_assert_eq!(error_codes(&replayed.errors), second.codes());
-        // Changed by decision 90 (C6): native replay uses the native phlo of play. The legacy
-        // cost check follows.
-        // prop_assert_eq!(replayed.cost.value, second.result.cost.value);
         prop_assert_eq!(replayed.native_phlo_usage, second.result.native_phlo_usage);
         prop_assert_eq!(published_space(&node.play, out).await, Some(space));
         let config = node
@@ -7501,9 +7225,6 @@ async fn space_already_exists_is_deterministic_abort_case(
             .get_continuations(vec![gprivate(namespace::handle_channel(space))])
             .await;
         prop_assert_eq!(handles.len(), 1);
-        // Changed by decision 90 (C6): the outcome of a node holds the native phlo of the abort.
-        // The legacy outcome follows.
-        // outcomes.push((space, second.codes(), second.result.cost.value));
         outcomes.push((space, second.codes(), second.result.native_phlo_usage));
     }
     prop_assert_eq!(&outcomes[0], &outcomes[1]);
@@ -7886,11 +7607,6 @@ fn prop_merged_queue_state_is_serial() {
             vec(any::<u8>(), 4),
         ),
         |(opened, layout, first, second, seed)| {
-            // Changed by decision 111: each case runs on every racing runtime, and each run
-            // replays its own records. The legacy runtime of the case follows.
-            // tokio_runtime().block_on(merged_queue_state_is_serial_case(
-            //     opened, layout, first, second, seed,
-            // ))
             for workers in RACING_WORKERS {
                 racing_runtime(workers).block_on(merged_queue_state_is_serial_case(
                     opened.clone(),
@@ -7977,16 +7693,6 @@ async fn merged_queue_state_is_serial_case(
             (&first_run.post, &first_index),
             (&second_run.post, &second_index),
         ]);
-        // Changed by decision 93 (step E, design R2): the operations of a branch race on its
-        // collections, so a fresh serial play can take another allowed order. The serial state
-        // replays the record of each branch on the root before it. The legacy fresh serial plays
-        // follow.
-        // let serial = rig.branch(&[first.clone(), second.clone()]).await;
-        // let reversed = rig.branch(&[second, first]).await;
-        // prop_assert!(
-        //     merged == serial.post || merged == reversed.post,
-        //     "the merge is not serial"
-        // );
         let serial = rig
             .replayed(&[(&first, &first_run), (&second, &second_run)])
             .await;
@@ -8156,20 +7862,12 @@ async fn dangling_deterministic_error_case(
         );
         let replayed = node.replay(&start, &spec, &played).await;
         prop_assert_eq!(error_codes(&replayed.errors), played.codes());
-        // Changed by decision 90 (C6): native replay uses the native phlo of play. The legacy
-        // cost check follows.
-        // prop_assert_eq!(replayed.cost.value, played.result.cost.value);
         prop_assert_eq!(replayed.native_phlo_usage, played.result.native_phlo_usage);
         let key = CollectionKey::of_channel(&name).expect("a name has a key");
         let data = gprivate(namespace::data_channel(space, &key));
         prop_assert!(node.play.get_data(&data).await.is_empty());
         prop_assert!(node.play.get_continuations(vec![data]).await.is_empty());
         if expected.is_none() {
-            // Changed by P7 step 1 (design v3 DG-3): the detail map names the space id.
-            // prop_assert_eq!(node.values("rrs-p4-agent").await, vec![typed_error(
-            //     SpaceReplyCode::DanglingHandle,
-            //     Vec::new()
-            // )]);
             prop_assert_eq!(node.values("rrs-p4-agent").await, vec![typed_error(
                 SpaceReplyCode::DanglingHandle,
                 vec![(
@@ -8178,9 +7876,6 @@ async fn dangling_deterministic_error_case(
                 )]
             )]);
         }
-        // Changed by decision 90 (C6): the result of a node holds the native phlo of the deploy.
-        // The legacy result follows.
-        // results.push((played.codes(), played.result.cost.value));
         results.push((played.codes(), played.result.native_phlo_usage));
     }
     prop_assert_eq!(&results[0], &results[1]);
@@ -8350,15 +8045,6 @@ fn prop_handle_calls_merge_like_contracts() {
             vec(any::<u8>(), 4),
         ),
         |(records, first, second, join_control, seed)| {
-            // Changed by decision 111: each case runs on every racing runtime, and each run
-            // replays its own records. The legacy runtime of the case follows.
-            // tokio_runtime().block_on(handle_calls_merge_like_contracts_case(
-            //     records,
-            //     first,
-            //     second,
-            //     join_control,
-            //     seed,
-            // ))
             for workers in RACING_WORKERS {
                 racing_runtime(workers).block_on(handle_calls_merge_like_contracts_case(
                     records.clone(),
@@ -8424,14 +8110,6 @@ async fn handle_calls_merge_like_contracts_case(
                 (&first_run.post, &first_index),
                 (&second_run.post, &second_index),
             ]);
-            // Changed by decision 93 (step E, design R2): two produce calls of a branch on one
-            // queue race, so a fresh serial play can take another allowed order. The serial
-            // state replays the record of each branch on the root before it. The legacy fresh
-            // serial plays follow.
-            // let serial = rig.branch(&[first.clone(), second.clone()]).await;
-            // let reversed = rig.branch(&[second, first]).await;
-            // prop_assert_eq!(&merged, &serial.post);
-            // prop_assert_eq!(&merged, &reversed.post);
             let serial = rig
                 .replayed(&[(&first, &first_run), (&second, &second_run)])
                 .await;
@@ -8551,12 +8229,6 @@ fn arg_par(arg: ArgKind) -> Par {
         ArgKind::Number => gint(5),
         ArgKind::Arrow => gstring("<-"),
         ArgKind::BadArrow => gstring("->"),
-        // Changed by P8 step 3 (design v2 W6): the matcher of the pairs holds a translation
-        // state, so a handle runs the consume. The P4 id is now FabricatedPairs.
-        // ArgKind::MatcherPairs => list(vec![tuple(vec![
-        //     gprivate(kind_id(Kind::Matcher, Durability::Durable, &[7; 32])),
-        //     gstring("c"),
-        // ])]),
         ArgKind::MatcherPairs => list(vec![tuple(vec![
             translation_matcher_id(),
             gstring(CONSUME_CHANNEL),
@@ -8588,9 +8260,6 @@ fn params_par(params: ParamsKind) -> Option<Par> {
         ParamsKind::PersistentNumber => encoded(Vec::new(), vec![("persistent", gint(1))]),
         ParamsKind::Misspelled => encoded(Vec::new(), vec![("priorty", gint(1))]),
         ParamsKind::Positional => encoded(vec![gint(1)], Vec::new()),
-        // Changed by decision 112: the params of a message travel in an EParams value, and a
-        // value that holds no parameter is the malformed form. The text before:
-        // ParamsKind::Malformed => Some(tuple(vec![Marker::Params.par(), gint(1), gint(2)])),
         ParamsKind::Malformed => Some(reified_strategies::expr_par(
             ExprInstance::EParamsBody(SendParams::default()),
             Vec::new(),

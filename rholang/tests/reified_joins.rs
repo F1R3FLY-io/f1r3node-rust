@@ -3,11 +3,6 @@
 //! A receive with two or more binds whose channels all route to one native space is a join
 //! (`SpaceOp::Join`). The join engine (`spaces/join.rs`) runs every join. It also runs every
 //! produce, consume or settle whose collection has a join group, and every settle with a cascade
-// Changed by decision 90 (C6, step D): no test of this file takes a replay space. The text
-// before:
-// ```
-// //! state. The tests drive the family agent over an in-memory play space and its replay space.
-// ```
 //! state. The tests drive the family agent over an in-memory play space.
 //! The Rholang tests run deploys through the runtime session of the P5 suites.
 //!
@@ -15,9 +10,6 @@
 //!
 //! | Test | What it shows |
 //! |---|---|
-// Changed by decision 102 (plan v4 C5.3, rule CR-1): play picks the window of a collection that
-// the group names once at random. The row before:
-// //! | `space_joins_bag_greedy` | the first spatial match of each bind in DR-75 order, and the computed greedy limit that parks (decision 37) |
 //! | `space_joins_bag_greedy` | a random match of each bind on a collection that the group names once (decision 102), and the computed greedy limit that parks (decision 37) |
 //! | `space_joins_set_classes` | two binds on one set take two classes, and a class is never bound twice |
 //! | `space_joins_set_bind_retires_class` | a fire that does not peek retires the other members of each bound class with `K_retire` |
@@ -25,10 +17,6 @@
 //! | `space_joins_queue_heads_only` | a join waiter fires only as the head of each queue, and a head that does not match blocks |
 //! | `space_joins_stack_heads_only` | tops only, and a fresh join becomes the top waiter |
 //! | `space_joins_pq_heads_only` | one lane for each bind, and the older lane head fires first (decision 38) |
-// Changed by decision 103 (decision 118, rule CR-9, decision-c6 §6.1 and §6.2): a persistent
-// entry claims nothing, so it can bind several positions. The rows before:
-// //! | `space_joins_repeated_channel_distinct_records` | k binds on one channel bind k distinct records, persistent ones included (decision 28) |
-// //! | `space_joins_incoming_binds_once` | the incoming datum binds exactly one position, with the position retry |
 //! | `space_joins_persistent_record_binds_two_positions` | a persistent record binds several positions, and a non-persistent record binds one (decision 118, rule (a)) |
 //! | `space_joins_incoming_binds_once` | a non-persistent incoming datum binds one position, with the position retry, and a persistent one binds two |
 //! | `space_joins_multi_ord_envelope_roundtrip` | the record of version 2 survives the commit, a checkpoint and a reset |
@@ -59,9 +47,6 @@
 //! | `space_joins_legacy_charges_equal_host` | retired by decision 90 (decision 69) with Option P: each staged shape charged what `ChargingRSpace` charged for its host call |
 //! | `space_joins_classification_fires_as_check_joins` | a collection without joins fires as it fired at the second-wave commit |
 //! | `space_joins_native_execution_fails_closed` | decision 46: a join fails before any space work |
-// Changed by decision 118: the trace of F-JF-1 is vacuous (NoSetCascadeUnsafe.cfg). The row
-// before:
-// //! | `space_joins_set_join_cascade_fires_exposed_waiter` | decision 50: a set waiter that a class move exposes fires in the same transaction |
 //! | `space_joins_set_join_cascade_fires_exposed_waiter` | decision 118: the waiter of the F-JF-1 trace fires at its arrival, because its class has a persistent member |
 //!
 //! Added by decision 103 (decision 118, rule CR-9, decision-c6 §6): the tests of rule (a), the
@@ -92,8 +77,6 @@
 #[path = "support/mod.rs"]
 mod support;
 
-// Changed by decision 90 (C6): the native session holds the runtime and plays the deploys.
-// use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
@@ -120,19 +103,12 @@ use rholang::rust::interpreter::accounting::native_phlo_rules::{
 use rholang::rust::interpreter::accounting::phlo_controls::{
     check_phlo_controls, PhloScheduleBinding, SignedPhloControls,
 };
-// Changed by decision 90 (C6): the native session holds the runtime and plays the deploys.
-// use rholang::rust::interpreter::accounting::{
-//     funding_sig_compound, NativeRuntimeConfig, RuntimeBudget, Sig,
-// };
 use rholang::rust::interpreter::accounting::{
     funding_sig_compound, NativeRuntimeConfig, RuntimeBudget,
 };
 use rholang::rust::interpreter::errors::InterpreterError;
 use rholang::rust::interpreter::matcher::r#match::Matcher;
 use rholang::rust::interpreter::reified::costs::{ReissueCause, FIRE_ROUND_CAP};
-// Changed by decision 90 (decision 69): the module `reified::legacy_charges` of Option P is
-// deleted with the legacy meter (DR-134).
-// use rholang::rust::interpreter::reified::legacy_charges::{consume_charges, produce_charges};
 use rholang::rust::interpreter::reified::runtime;
 use rholang::rust::interpreter::rho_runtime::RhoRuntime;
 use rholang::rust::interpreter::spaces::agent::{
@@ -149,8 +125,6 @@ use rholang::rust::interpreter::spaces::namespace::{
 use rholang::rust::interpreter::spaces::record::{self, JoinSlot, WaiterPolicy};
 use rholang::rust::interpreter::spaces::settle::{lift_continuation, lift_pattern};
 use rholang::rust::interpreter::spaces::types::qualifier::SpaceQualifier;
-// Disabled by decision 90 (C6): the native session runs no legacy deploy.
-// use rholang::rust::interpreter::test_utils::resources::create_runtimes;
 use rspace_plus_plus::rspace::checkpoint::Checkpoint;
 use rspace_plus_plus::rspace::hashing::blake2b256_hash::Blake2b256Hash;
 use rspace_plus_plus::rspace::merger::event_log_index::EventLogIndex;
@@ -159,34 +133,8 @@ use rspace_plus_plus::rspace::merger::merging_logic::{
 };
 use rspace_plus_plus::rspace::r#match::Match;
 use rspace_plus_plus::rspace::rspace_interface::ISpace;
-// Disabled by decision 90 (C6): the native session runs no legacy deploy.
-// use rspace_plus_plus::rspace::shared::in_mem_store_manager::InMemoryStoreManager;
-// use rspace_plus_plus::rspace::shared::key_value_store_manager::KeyValueStoreManager;
-// Changed by decision 90 (decision 69): only the retired lone host differential used these
-// imports (see the note of `lone_calls_step`).
-// use rspace_plus_plus::rspace::space_store_handle::{
-//     canonical_data_order, ConsumeOutcome, ProduceOutcome,
-// };
 use rspace_plus_plus::rspace::space_store_handle::canonical_data_order;
 use rspace_plus_plus::rspace::trace::event::{Consume, Event, IOEvent, Produce, COMM};
-// Changed by decision 90 (decision 69): only the retired lone host differential used these
-// imports (see the note of `lone_calls_step`).
-// use support::agent::{
-//     any, budget, config_of, counter_channel, create, creation, data_channel, env_over, exactly,
-//     fired, int, join_group, join_on, join_waiters_on, joins_on, play, play_and_replay, play_with,
-//     receive_on, run, send_on, string, AnyRecord, AnyWaiter, CountingMatcher, HostRecord,
-//     JoinWaiterRow, ParRSpace, RecordingHost, SharedRecord, StagedCopy,
-// };
-// Changed by decision 90 (C6, step D): the rigged replay modes retire, so no test of this file
-// takes a play and replay pair. The text before:
-// ```
-// use support::agent::{
-//     any, budget, config_of, counter_channel, create, creation, data_channel, env_over, exactly,
-//     fired, int, join_group, join_on, join_waiters_on, joins_on, play, play_and_replay, play_with,
-//     receive_on, run, send_on, string, AnyRecord, AnyWaiter, CountingMatcher, HostRecord,
-//     JoinWaiterRow, ParRSpace, RecordingHost, SharedRecord,
-// };
-// ```
 use support::agent::{
     any, budget, config_of, counter_channel, create, creation, data_channel, env_over, exactly,
     fired, int, join_group, join_on, join_waiters_on, joins_on, play, play_with, receive_on, run,
@@ -195,9 +143,6 @@ use support::agent::{
 };
 use support::family_programs::space_program;
 use support::native::{assert_reproduces, certify, native_play, AMPLE_LIMIT};
-// Changed by decision 90 (decision 69): the lone host calls return observer calls, and the
-// legacy charges of Option P are deleted with the legacy meter (DR-134).
-// use support::legacy::{lone_host_consume, lone_host_produce, split};
 // Changed by decision 90 (decision 69): only the retired lone host differential ran lone host
 // calls (see the note of `lone_calls_step`).
 use support::observed::{observed, Call, Recorder};
@@ -211,12 +156,6 @@ const SPACE: NativeSpace = NativeSpace {
     sid: [0x4A; SID_LEN],
     durability: Durability::Durable,
 };
-
-// Changed by decision 90 (decision 69): no budget of the suite is a legacy budget, because DR-134
-// deleted the legacy meter (`STEP_PHLO`).
-//
-// /// The phlo of a legacy budget: far above every script of the suite.
-// const LEGACY_PHLO: i64 = 1_000_000_000_000;
 
 // Retired by decision 90 (C6, step D): the replay scripts of this suite were its only users, and
 // they retire (decision 125).
@@ -834,17 +773,6 @@ fn join_binds_on(log: &[Event], channel: &Par) -> Vec<Blake2b256Hash> {
 
 // ─── 7.1: windows and searches ───────────────────────────────────────────────────────────────
 
-// Changed by decision 102 (plan v4 C5.3, rule CR-1): play picks the window of a collection that
-// the group names once at random, so the doc below replaces this one.
-// /// GREEDY on a bag (joins plan 3.4, decision 37). Each bind takes the first record of its
-// /// window that its pattern binds, in the canonical order of DR-75. There is no backtracking.
-// ///
-// /// * Two binds on two bags take the first record of each bag in canonical order.
-// /// * A literal pattern skips the records that it does not bind: the first spatial match wins.
-// /// * The computed greedy limit: the join `[c, c]` has the patterns `any` and `1`, and the records
-// ///   1 and 2 come in this canonical order. Greedy binds 1 to the first bind and finds no 1 for
-// ///   the second bind. So the join parks, although the assignment of 2 and 1 exists. With 2
-// ///   first in canonical order, greedy finds that assignment and fires.
 /// GREEDY on a bag (joins plan 3.4, decision 37). Each bind takes the first record of its
 /// window that its pattern binds. There is no backtracking. Play picks the window of a collection
 /// that the group names once at random (decision 102, rule CR-1). A collection that the group
@@ -865,33 +793,6 @@ fn join_binds_on(log: &[Event], channel: &Par) -> Vec<Blake2b256Hash> {
 async fn space_joins_bag_greedy() {
     let rig = Rig::new(SpaceInner::Bag).await;
     let (a, b) = (ch("a"), ch("b"));
-    // Changed by decision 102 (plan v4 C5.3, rule CR-1): play picks the records of g at random.
-    // So this part runs PICK_RUNS times, each run on a fresh rig with its replay, and checks the
-    // allowed set and a coverage set. The body before:
-    // for value in [1, 2, 3] {
-    //     rig.ok(put_salted(&a, value, 1)).await;
-    // }
-    // for value in [10, 20] {
-    //     rig.ok(put(&b, value)).await;
-    // }
-    // let order_a = canonical_values(&rig.host, &a).await;
-    // let order_b = canonical_values(&rig.host, &b).await;
-    // let outcome = rig.ok(joined(join(&[(&a, any()), (&b, any())], "g"))).await;
-    // assert_eq!(fired(&outcome), vec![delivery("g", &[
-    //     order_a[0], order_b[0]
-    // ])]);
-    // let rest = canonical_values(&rig.host, &a).await;
-    // assert_eq!(rest, order_a[1..].to_vec());
-    // let target = rest[1];
-    // let outcome = rig
-    //     .ok(joined(join(&[(&a, exactly(target)), (&b, any())], "h")))
-    //     .await;
-    // assert_eq!(
-    //     fired(&outcome),
-    //     vec![delivery("h", &[order_b[1]])],
-    //     "the literal skips the first record of the bag"
-    // );
-    // assert_eq!(canonical_values(&rig.host, &a).await, vec![rest[0]]);
     let mut bound_a = BTreeSet::<i64>::new();
     let mut bound_b = BTreeSet::<i64>::new();
     for _ in 0..PICK_RUNS {
@@ -1031,12 +932,6 @@ async fn space_joins_set_classes() {
     );
 }
 
-// Changed by decision 102 (plan v4 C5.3, rule CR-1): play picks the bound member of a class at
-// random, so the doc below replaces this one.
-// /// RETIRE-SET-BINDS (joins plan 4.7). After a fire that does not peek, the other stored members
-// /// of each bound class leave with single-channel `K_retire` COMMs, unless they are persistent.
-// /// The consume side retires with the random state of the join. The produce side retires with the
-// /// random state of the incoming element. A persistent member keeps its class and stays.
 /// RETIRE-SET-BINDS (joins plan 4.7). After a fire that does not peek, the other stored members
 /// of each bound class leave with single-channel `K_retire` COMMs in canonical order, unless they
 /// are persistent. The consume side retires with the random state of the join. The produce side
@@ -1052,68 +947,6 @@ async fn space_joins_set_classes() {
 /// `2·10^-11`.
 #[tokio::test]
 async fn space_joins_set_bind_retires_class() {
-    // Changed by decision 102 (plan v4 C5.3, rule CR-1): play picks the bound member of each class
-    // at random. So the test runs PICK_RUNS times, each run on a fresh rig with its replay, and
-    // reads the bound members from the join COMMs of the play log. The body before:
-    // let rig = Rig::new(SpaceInner::Set).await;
-    // let (a, b) = (ch("a"), ch("b"));
-    // let members = ordered_sends(&a, &[(5, false), (5, false), (5, true)]);
-    // for member in &members {
-    //     rig.ok(SpaceOp::Produce(member.clone())).await;
-    // }
-    // rig.ok(put(&b, 7)).await;
-    // rig.log().await;
-    // let op = join(&[(&a, exactly(5)), (&b, any())], "j");
-    // let outcome = rig.ok(joined(op.clone())).await;
-    // assert_eq!(fired(&outcome), vec![delivery("j", &[7])]);
-    // let log = rig.log().await;
-    // assert_eq!(
-    //     consumes_on(&log, &data(&a)),
-    //     vec![retire_consume(
-    //         &a,
-    //         &op.body.random_state,
-    //         None,
-    //         &record_hash(&members[1])
-    //     )],
-    //     "one K_retire retires the second member, with the random state of the join"
-    // );
-    // assert_eq!(
-    //     rig.records(&a).await,
-    //     vec![(0, None, vec![int(5)], true)],
-    //     "the persistent member keeps its class"
-    // );
-    // rig.ok(put(&b, 8)).await;
-    // let again = rig
-    //     .ok(joined(join(&[(&a, exactly(5)), (&b, any())], "k")))
-    //     .await;
-    // assert_eq!(fired(&again), vec![delivery("k", &[8])]);
-    // assert_eq!(rig.records(&a).await, vec![(0, None, vec![int(5)], true)]);
-    //
-    // // The produce side: the incoming 9 fires the waiter. The second member of the class of 3
-    // // retires with the random state of the incoming element.
-    // let (c, d) = (ch("c"), ch("d"));
-    // let threes = ordered_sends(&c, &[(3, false), (3, false)]);
-    // for member in &threes {
-    //     rig.ok(SpaceOp::Produce(member.clone())).await;
-    // }
-    // let parked = rig
-    //     .ok(joined(join(&[(&c, exactly(3)), (&d, any())], "w")))
-    //     .await;
-    // assert!(parked.fires.is_empty());
-    // rig.log().await;
-    // let incoming = send_salted(&d, 9, 1);
-    // let outcome = rig.ok(SpaceOp::Produce(incoming.clone())).await;
-    // assert_eq!(fired(&outcome), vec![delivery("w", &[9])]);
-    // assert_eq!(consumes_on(&rig.log().await, &data(&c)), vec![
-    //     retire_consume(
-    //         &c,
-    //         &incoming.data.random_state,
-    //         None,
-    //         &record_hash(&threes[1])
-    //     )
-    // ]);
-    // assert!(rig.values(&c).await.is_empty());
-    // assert!(rig.values(&d).await.is_empty());
     let (a, b) = (ch("a"), ch("b"));
     let members = ordered_sends(&a, &[(5, false), (5, false), (5, true)]);
     let op = join(&[(&a, exactly(5)), (&b, any())], "j");
@@ -1233,12 +1066,6 @@ async fn space_joins_set_bind_retires_class() {
     );
 }
 
-// Changed by decision 92: a failed join commits its anchor only, so the doc below replaces this
-// one.
-// /// A join over cells (F15): a cell holds one record and one waiter. A join over two cells parks
-// /// and fires. A second waiter on a cell fails with `CellOccupied` before it stages anything. A
-// /// join `[c, c]` needs two records. So it fires with the incoming record and the stored record,
-// /// because the incoming record reaches the head of a cell.
 /// A join over cells (F15): a cell holds one record and one waiter. A join over two cells parks
 /// and fires. A second waiter on a cell fails with `CellOccupied`, and its transaction commits its
 /// anchor only (decision 92). A join `[c, c]` needs two records. So it fires with the incoming
@@ -1256,8 +1083,6 @@ async fn space_joins_cell_join() {
             .await,
         Err(SpaceError::CellOccupied)
     );
-    // Changed by decision 92: the failed join commits its anchor only.
-    // assert!(rig.log().await.is_empty(), "the failed join stages nothing");
     assert!(
         support::agent::logs_anchors_only(&rig.log().await, SPACE, 1),
         "the failed join logs its anchor only"
@@ -1423,63 +1248,6 @@ async fn space_joins_pq_heads_only() {
     assert_eq!(rig.waiters(&e).await.len(), 1, "v3 still waits");
 }
 
-// Changed by decision 103 (decision 118, rule CR-9, decision-c6 §6 item 1): a persistent entry
-// claims nothing (rule (a)), so a persistent record binds several positions of one join. The test
-// is renamed to `space_joins_persistent_record_binds_two_positions`. The test before:
-// /// Decision 28: k binds on one channel bind k distinct records. A persistent record binds one
-// /// bind only, so a join `[a, a]` over one persistent record parks, where HEAD would bind the
-// /// record twice. A second record completes the join, and the persistent record stays.
-// #[tokio::test]
-// async fn space_joins_repeated_channel_distinct_records() {
-//     let rig = Rig::new(SpaceInner::Bag).await;
-//     let a = ch("a");
-//     rig.ok(put_forever(&a, 1)).await;
-//     let parked = rig.ok(joined(join(&[(&a, any()), (&a, any())], "w"))).await;
-//     assert!(
-//         parked.fires.is_empty(),
-//         "one persistent record binds one bind only"
-//     );
-//     let outcome = rig.ok(put(&a, 2)).await;
-//     assert_eq!(fired(&outcome), vec![delivery("w", &[2, 1])]);
-//     assert_eq!(rig.records(&a).await, vec![(0, None, vec![int(1)], true)]);
-//
-//     let c = ch("c");
-//     rig.ok(put_forever(&c, 1)).await;
-//     rig.ok(put(&c, 3)).await;
-//     let three = rig
-//         .ok(joined(join(&[(&c, any()), (&c, any()), (&c, any())], "t")))
-//         .await;
-//     assert!(
-//         three.fires.is_empty(),
-//         "two records cannot bind three binds"
-//     );
-//     let outcome = rig.ok(put(&c, 4)).await;
-//     let [(name, values)] = <[(String, Vec<Par>); 1]>::try_from(fired(&outcome)).expect("one fire");
-//     assert_eq!(name, "t");
-//     assert_eq!(
-//         values[0],
-//         int(4),
-//         "the incoming record binds the first bind"
-//     );
-//     let mut rest = values[1..].to_vec();
-//     rest.sort_by_key(|value| format!("{value:?}"));
-//     let mut expected = vec![int(1), int(3)];
-//     expected.sort_by_key(|value| format!("{value:?}"));
-//     assert_eq!(rest, expected);
-//     assert_eq!(rig.records(&c).await, vec![(0, None, vec![int(1)], true)]);
-//
-//     // On a queue the window of two binds is the first two records.
-//     let queue = Rig::new(SpaceInner::Queue).await;
-//     let e = ch("e");
-//     for value in [1, 2, 3] {
-//         queue.ok(put(&e, value)).await;
-//     }
-//     let outcome = queue
-//         .ok(joined(join(&[(&e, any()), (&e, any())], "q")))
-//         .await;
-//     assert_eq!(fired(&outcome), vec![delivery("q", &[1, 2])]);
-//     assert_eq!(queue.values(&e).await, vec![3]);
-// }
 /// Decision 118, rule (a) of the claim rule (decision-c6.md section 3). A persistent record
 /// claims nothing, so it binds several positions of one join. A non-persistent record claims its
 /// record, so it binds one position (decision 28). A collection that a group names two or more
@@ -1563,13 +1331,6 @@ async fn space_joins_persistent_record_binds_two_positions() {
     assert_eq!(queue.values(&e).await, vec![3]);
 }
 
-// Changed by decision 103 (decision 118, rule CR-9, decision-c6 §6 item 2): a persistent
-// incoming datum claims nothing, so it binds two positions of its collection. The doc before:
-// /// Decision 28 on the produce side (joins plan 3.5): the incoming datum binds exactly one
-// /// position. The search tries each position of its collection in group order. On `[c, c]` with
-// /// the patterns `any` and `9`, the incoming 9 first binds the first position, and then no stored
-// /// record binds `9`. So the search retries the second position, where the stored 5 completes the
-// /// join. Without the retry the 9 would be stored next to a waiter that it completes.
 /// Decision 28 on the produce side (joins plan 3.5), restated by decision 118 (rule (a),
 /// decision-c6.md section 6, item 2). The search pins the incoming datum at each position of its
 /// collection in group order (rule CR-10). On `[c, c]` with the patterns `any` and `9` over the
@@ -1585,49 +1346,6 @@ async fn space_joins_persistent_record_binds_two_positions() {
 ///   the produce channel. The stored 5 stays, and the 9 is stored after the fire.
 #[tokio::test]
 async fn space_joins_incoming_binds_once() {
-    // Changed by decision 103 (decision 118, rule CR-9, decision-c6 §6 item 2): a persistent
-    // incoming 9 claims nothing, so it binds both positions of its collection, and each case
-    // replays its play. The body before:
-    // for persistent in [false, true] {
-    //     let rig = Rig::new(SpaceInner::Bag).await;
-    //     let c = ch("c");
-    //     let stored = send_salted(&c, 5, 1);
-    //     rig.ok(SpaceOp::Produce(stored.clone())).await;
-    //     let parked = rig
-    //         .ok(joined(join(&[(&c, any()), (&c, exactly(9))], "w")))
-    //         .await;
-    //     assert!(parked.fires.is_empty());
-    //     let incoming = ProduceOp {
-    //         persistent,
-    //         ..send_salted(&c, 9, 2)
-    //     };
-    //     let outcome = rig.ok(SpaceOp::Produce(incoming.clone())).await;
-    //     assert_eq!(fired(&outcome), vec![delivery("w", &[5])]);
-    //     let [fire] = outcome.fires.as_slice() else {
-    //         panic!("one fire");
-    //     };
-    //     let removed: Vec<ListParWithRandom> = fire
-    //         .results
-    //         .iter()
-    //         .map(|result| result.removed_datum.clone())
-    //         .collect();
-    //     assert_eq!(
-    //         removed,
-    //         vec![
-    //             record::wrap_datum(0, &stored.data),
-    //             record::wrap_datum(0, &incoming.data)
-    //         ],
-    //         "the stored 5 binds the first bind and the incoming 9 binds the second"
-    //     );
-    //     match persistent {
-    //         false => assert!(rig.values(&c).await.is_empty()),
-    //         true => assert_eq!(
-    //             rig.records(&c).await,
-    //             vec![(0, None, vec![int(9)], true)],
-    //             "a persistent incoming record is stored after the fire"
-    //         ),
-    //     }
-    // }
     for persistent in [false, true] {
         let mut pair = PairRig::new(SpaceInner::Bag).await;
         let c = ch("c");
@@ -2246,12 +1964,6 @@ async fn space_joins_bind_order_restored_for_body() {
     );
 }
 
-// Changed by decision 102 (plan v4 C5.3, rule CR-1) and decision 124 (LP-1, L5): play picks the
-// order of the join waiters of an offer at random, so the doc below replaces this one.
-// /// Decision 37 in joins (joins plan 3.4, 4.4, 4.5): the guard is checked once, after every bind
-// /// matched, over the values in bind order. On the consume side a refusal parks. On the produce
-// /// side a refusal of a bag moves on to the next waiter, and the head of a queue blocks. A counting
-// /// matcher shows one guard check for each attempt.
 /// Decision 37 in joins (joins plan 3.4, 4.4, 4.5): the guard is checked once, after every bind
 /// matched, over the values in bind order. On the consume side a refusal parks. On the produce
 /// side a refusal of a bag moves on to the next waiter, and the head of a queue blocks. A counting
@@ -2310,34 +2022,6 @@ async fn space_joins_guard_checked_once_after_all_binds() {
         ),
         guarded(join(&[(&c, any()), (&d, any())], "w2"), first_greater()),
     ]);
-    // Changed by decision 102 (plan v4 C5.3, rule CR-1) and decision 124 (LP-1, L5): play picks
-    // the order of w1 and w2 at random. So this part runs PICK_RUNS times, each run on a fresh
-    // counting rig and a fresh play and replay pair, and checks the allowed set and a coverage
-    // set. The body before:
-    // for op in &ordered {
-    //     assert!(rig.ok(joined(op.clone())).await.fires.is_empty());
-    // }
-    // let before = counting.count();
-    // assert!(rig.ok(put(&d, 1)).await.fires.is_empty());
-    // assert_eq!(
-    //     counting.count(),
-    //     before,
-    //     "no search completes, so no guard runs"
-    // );
-    // let outcome = rig.ok(put(&c, 3)).await;
-    // assert_eq!(fired(&outcome), vec![delivery("w2", &[3, 1])]);
-    // assert_eq!(
-    //     counting.count() - before,
-    //     2,
-    //     "w1 refuses and w2 admits: one check for each attempt"
-    // );
-    // let left: Vec<String> = rig
-    //     .join_waiters(&[&c, &d])
-    //     .await
-    //     .into_iter()
-    //     .map(|row| row.name)
-    //     .collect();
-    // assert_eq!(left, vec!["w1".to_string()]);
     let mut counts = BTreeSet::<usize>::new();
     for _ in 0..PICK_RUNS {
         let bag_counting = CountingMatcher::default();
@@ -2776,63 +2460,6 @@ async fn space_joins_default_and_space_join_aborts() {
 
 // ─── 7.1: merge check #3 ─────────────────────────────────────────────────────────────────────
 
-// Changed by decision 90 (C6, decision 69): the node runs native deploys through the native
-// session, and native replay certifies each deploy (`support::session`). The legacy node
-// follows.
-//
-// /// A play runtime with its history, as a validator evaluates the deploys of a block.
-// struct MergeNode {
-//     play: rholang::rust::interpreter::rho_runtime::RhoRuntimeImpl,
-//     history: rholang::rust::interpreter::rho_runtime::RhoHistoryRepository,
-// }
-//
-// impl MergeNode {
-//     /// A node over a fresh in-memory store, with a funded deploy signature.
-//     async fn new() -> MergeNode {
-//         let mut manager = InMemoryStoreManager::new();
-//         let stores = manager
-//             .r_space_stores()
-//             .await
-//             .expect("create the in-memory RSpace stores");
-//         let (play, _replay, history) = create_runtimes(stores, false, &mut Vec::new()).await;
-//         play.cost.set_deploy_signature_funded(
-//             support::session::DEPLOY_SIGNATURE,
-//             Sig::Ground(support::session::FUNDING_SIGNATURE.to_vec()),
-//         );
-//         MergeNode { play, history }
-//     }
-//
-//     /// Evaluates one deploy that must succeed, and returns its event log.
-//     async fn run(&mut self, source: &str, label: &str) -> Vec<Event> {
-//         let result = self
-//             .play
-//             .evaluate(
-//                 source,
-//                 Cost::create(support::session::PHLO, label.to_owned()),
-//                 HashMap::new(),
-//                 Blake2b512Random::create_from_bytes(label.as_bytes()),
-//             )
-//             .await
-//             .unwrap_or_else(|error| panic!("{label}: the evaluation returns no result: {error:?}"));
-//         assert!(
-//             result.errors.is_empty(),
-//             "{label}: the deploy fails: {:?}",
-//             result.errors
-//         );
-//         self.play.take_event_log().await
-//     }
-//
-//     /// Checkpoints the play runtime and returns the root.
-//     async fn checkpoint(&mut self) -> Blake2b256Hash { self.play.create_checkpoint().await.root }
-//
-//     /// Resets the play runtime to `root`.
-//     async fn reset(&mut self, root: &Blake2b256Hash) {
-//         self.play
-//             .reset(root)
-//             .await
-//             .expect("reset the play runtime to a checkpoint root");
-//     }
-
 /// A native session with its history, as a validator evaluates the deploys of a block
 /// (decision 90, C6).
 struct MergeNode {
@@ -2884,17 +2511,6 @@ impl MergeNode {
         )
     }
 
-    // Changed by decision 90 (C6): the session reads the data. The legacy reader follows.
-    //
-    // /// The pars of each datum on the public channel `channel`.
-    // async fn values(&self, channel: &str) -> Vec<Vec<Par>> {
-    //     self.play
-    //         .get_data(&string(channel))
-    //         .await
-    //         .into_iter()
-    //         .map(|datum| datum.a.pars)
-    //         .collect()
-    // }
     /// The pars of each datum on the public channel `channel`.
     async fn values(&self, channel: &str) -> Vec<Vec<Par>> { self.session.values(channel).await }
 }
@@ -3077,75 +2693,6 @@ async fn recorded(
     )
 }
 
-// Disabled by decision 94: two-phase locking replaced the escalation. An operation takes phase
-// B over its scope keys in its one transaction, so no first transaction is dropped and no second
-// one begins. `space_joins_phase_b_locks_the_closure_once` below replaces this test.
-// /// "Plan, then lock" (joins plan 4.1). An operation can have a closure that is larger than its
-// /// own collections. Then it drops its first transaction, which stages nothing, and begins one
-// /// second transaction over the lock keys of the closure. It commits once. A join that a second
-// /// join reaches is in the closure. Every staged channel lies in the lock keys of its transaction
-// /// (L1). A join whose closure is its own collections begins once, as a collection without a join
-// /// does.
-// #[tokio::test]
-// async fn space_joins_escalation_relocks_once() {
-//     let (rig, record) = Rig::recording(SpaceInner::Queue, &budget()).await;
-//     let (a, b, c, d) = (ch("a"), ch("b"), ch("c"), ch("d"));
-//     let (begins, staged, commits) = recorded(
-//         &rig,
-//         &record,
-//         joined(join(&[(&a, any()), (&b, exactly(5))], "w1")),
-//     )
-//     .await;
-//     assert_eq!(
-//         begins,
-//         vec![closure_keys(&[&a, &b])],
-//         "a closure of its own binds"
-//     );
-//     assert_eq!(commits, vec![0]);
-//     assert!(staged.iter().all(|(txn, _)| *txn == 0));
-//
-//     let (begins, staged, commits) = recorded(
-//         &rig,
-//         &record,
-//         joined(join(&[(&b, exactly(6)), (&c, any())], "w2")),
-//     )
-//     .await;
-//     assert_eq!(begins, vec![
-//         closure_keys(&[&b, &c]),
-//         closure_keys(&[&a, &b, &c])
-//     ]);
-//     assert_eq!(commits, vec![1], "one commit, on the second transaction");
-//     assert!(
-//         staged.iter().all(|(txn, _)| *txn == 1),
-//         "the first transaction stages nothing"
-//     );
-//
-//     let (begins, staged, commits) = recorded(&rig, &record, put(&a, 1)).await;
-//     assert_eq!(begins, vec![
-//         collection_keys(&a),
-//         closure_keys(&[&a, &b, &c])
-//     ]);
-//     assert_eq!(commits, vec![1]);
-//     assert!(!staged.is_empty());
-//     for (txn, channels) in &staged {
-//         assert_eq!(*txn, 1);
-//         for channel in channels {
-//             assert!(
-//                 begins[1].contains(channel),
-//                 "L1: a staged channel lies in the lock keys"
-//             );
-//         }
-//     }
-//     assert!(
-//         begins[1].contains(&data(&c)),
-//         "the join of b and c is reached through the join of a and b"
-//     );
-//
-//     let (begins, _, commits) = recorded(&rig, &record, put(&d, 1)).await;
-//     assert_eq!(begins, vec![collection_keys(&d)], "no join, no escalation");
-//     assert_eq!(commits, vec![0]);
-// }
-
 /// Added by decision 94: "plan, then lock" in two phases (joins plan 4.1, `JoinScopeLock.tla`).
 /// An operation takes phase A over its own keys and classifies its route under phase A. Then it
 /// takes phase B over its own keys and the keys of its join scope, in one sorted call of the same
@@ -3224,13 +2771,6 @@ async fn space_joins_phase_b_locks_the_closure_once() {
     assert_eq!(commits, vec![0]);
 }
 
-// Changed by decision 90 (C6, step D): the replay test no longer runs these scripts. The text
-// before:
-// ```
-// /// The scripts of the replay and restart tests for `inner`: joins that park, fire on both
-// /// sides, peek, cascade, persist and refuse. A cell fails some operations with `CellOccupied`,
-// /// and a failed operation replays as the same failure.
-// ```
 /// The scripts of the restart test for `inner`: joins that park, fire on both
 /// sides, peek, cascade, persist and refuse. A cell fails some operations with `CellOccupied`.
 fn join_script(inner: SpaceInner) -> Vec<SpaceOp> {
@@ -3281,57 +2821,6 @@ async fn run_script(rig: &Rig, script: &[SpaceOp]) -> Vec<Result<SpaceOutcome, S
     }
     results
 }
-
-// Changed by decision 92: every start of a play row names the space counter `S(sid)` as its last
-// join group, and the replay of `SpaceMode::Replay` names no such group.
-// /// Replay stages the transactions of play (decision 36, joins plan 4.9 "Determinism"). For each
-// /// discipline, the join script replays with the checkpoint log of an undrained play run. The
-// /// results, the roots, the legacy logs and the phlo of the two budgets are equal. Every recorded
-// /// COMM is paired. The capped queue of the cap tests replays too, with its settle job. A replay
-// /// without the log diverges at the first COMM.
-// Changed by decision 90 (C6, step D): the test replayed over the rigged replay modes, which
-// retire, so it runs as a native deploy (decision 125). The capped queue case of the old test has
-// its native successor in the capped chain of `pathmap_replay_equal` (the settle job and the
-// restored offer), and the replay without the log has its native successor in the cut journal of
-// that test. The text before:
-// ```
-// /// Replay stages the transactions of play (decision 36, joins plan 4.9 "Determinism"). For each
-// /// discipline, the join script replays with the checkpoint log of an undrained play run. The
-// /// results, the roots, the legacy logs and the phlo of the two budgets are equal. Every recorded
-// /// COMM is paired. The capped queue of the cap tests replays too, with its settle job. A replay
-// /// without the log diverges at the first COMM.
-// #[tokio::test]
-// async fn space_joins_replay_equal() {
-//     for inner in INNERS {
-//         replay_case(inner, join_script(inner)).await;
-//     }
-//     let (q1, q2) = (ch("q1"), ch("q2"));
-//     let mut capped = Vec::new();
-//     for value in 0..FIRE_ROUND_CAP + 2 {
-//         capped.push(put(&q2, i64::try_from(value).expect("a small value")));
-//     }
-//     capped.push(joined(join(&[(&q1, any()), (&q2, any())], "w")));
-//     for index in 0..=FIRE_ROUND_CAP {
-//         capped.push(take(&q2, &format!("v{index}"), any()));
-//     }
-//     capped.push(put(&q1, -5));
-//     let settle = SpaceOp::Settle(SettleOp {
-//         space: SPACE,
-//         key: key(&q1),
-//         channel: q1.clone(),
-//         random_state: send_salted(&q1, -5, 0).data.random_state,
-//         authority: CostAuthority::default(),
-//         introduction_authority: CostAuthority::default(),
-//         cascade: Some(Box::new(CascadeState {
-//             seeds: vec![key(&q2)],
-//             pending: Vec::new(),
-//             resume: None,
-//         })),
-//     });
-//     capped.push(settle);
-//     replay_case(SpaceInner::Queue, capped).await;
-// }
-// ```
 
 /// Added by decision 90 (C6, step D): the join script of [`space_joins_replay_equal`] as the body
 /// of a space program (`support::family_programs::space_program`, which binds `a` to `e` and
@@ -3384,102 +2873,6 @@ fn space_joins_replay_equal() {
         });
     }
 }
-
-// Retired by decision 90 (C6, step D): `Metered`, `run_metered` and `replay_case` ran through the
-// rigged replay modes, which retire (decision 125). `space_joins_replay_equal`,
-// `pathmap_replay_equal`. The text before:
-// ```
-// /// What one operation of a replay script shows: its result, its legacy log and its phlo.
-// type Metered = (Result<SpaceOutcome, SpaceError>, Vec<Cost>, i64);
-//
-// /// Runs `script` over the host of `env` and returns what each operation shows. Each operation has
-// /// a legacy budget of its own (decision 45, Option P). A budget keeps at most 1024 log entries,
-// /// so one budget for each operation keeps every entry of a long script.
-// async fn run_metered(env: &SpaceEnv, script: &[SpaceOp]) -> Vec<Metered> {
-//     let mut steps = Vec::with_capacity(script.len());
-//     for op in script {
-//         let budget = RuntimeBudget::new(Cost::create(LEGACY_PHLO, "rrs join replay step"));
-//         let _scope = budget.enter_legacy_scope();
-//         let env = SpaceEnv {
-//             budget: budget.clone(),
-//             ..env.clone()
-//         };
-//         let before = budget.get().value;
-//         let result = run(&FamilyAgent, &env, op.clone()).await;
-//         steps.push((result, budget.get_log(), before - budget.get().value));
-//     }
-//     steps
-// }
-//
-// /// One case of `space_joins_replay_equal`.
-// async fn replay_case(inner: SpaceInner, script: Vec<SpaceOp>) {
-//     let (play_space, replay_space) = play_and_replay().await;
-//     let play_rig = Rig::over(play_space.clone(), inner, &budget()).await;
-//     let start = play_space
-//         .create_checkpoint()
-//         .await
-//         .expect("a checkpoint after the creation")
-//         .root;
-//     let played = run_metered(&play_rig.env, &script).await;
-//     assert!(
-//         played.iter().any(|(result, _, _)| result
-//             .as_ref()
-//             .is_ok_and(|outcome| !outcome.fires.is_empty())),
-//         "{inner:?}: the script fires"
-//     );
-//     assert!(
-//         played
-//             .iter()
-//             .all(|(_, log, spent)| !log.is_empty() || *spent == 0),
-//         "{inner:?}: a step that costs phlo logs its charges"
-//     );
-//     let Checkpoint { root, log } = play_space.create_checkpoint().await.expect("a checkpoint");
-//     assert!(
-//         log.iter().any(
-//             |event| matches!(event, Event::Comm(comm) if comm.consume.channel_hashes.len() >= 2)
-//         ),
-//         "{inner:?}: the play log holds a join COMM"
-//     );
-//     replay_space
-//         .rig_and_reset(start.clone(), log)
-//         .await
-//         .expect("the replay rigs the play log");
-//     let replay_env = env_over(replay_space.clone(), &budget());
-//     let replayed = run_metered(&replay_env, &script).await;
-//     assert_eq!(
-//         replayed, played,
-//         "{inner:?}: the results, the legacy logs and the costs"
-//     );
-//     // A replay space logs no events of its own, so the event check is the pairing. Every
-//     // recorded event of play is used, and no fire of the replay is unpaired.
-//     replay_space.take_event_log().await;
-//     replay_space
-//         .check_replay_data()
-//         .await
-//         .expect("every recorded COMM is paired");
-//     let replay_root = replay_space
-//         .create_checkpoint()
-//         .await
-//         .expect("a checkpoint")
-//         .root;
-//     assert_eq!(replay_root, root, "{inner:?}: the root");
-//
-//     replay_space
-//         .rig_and_reset(start, Vec::new())
-//         .await
-//         .expect("the replay rigs an empty log");
-//     let mut diverged = false;
-//     for op in &script {
-//         if let Err(SpaceError::ReplayDivergence(_)) =
-//             run(&FamilyAgent, &replay_env, op.clone()).await
-//         {
-//             diverged = true;
-//             break;
-//         }
-//     }
-//     assert!(diverged, "{inner:?}: a replay without the log diverges");
-// }
-// ```
 
 /// The rows of the collections of `channels` in `host`, as sorted bytes. The rows of a channel
 /// are its records, its single-bind waiters, its join waiters and its join groups.
@@ -3567,26 +2960,6 @@ async fn space_joins_restart() {
 
 // ─── The five programs of the P4 join rejection, now joins ───────────────────────────────────
 
-// Changed by decision 90 (C6): the programs below run on the native session, which plays and
-// certifies each deploy. The legacy evaluation follows.
-//
-// /// Evaluates the deploy `source` with the label `label` on `runtime`, which must give a result.
-// async fn evaluate_deploy(
-//     runtime: &rholang::rust::interpreter::rho_runtime::RhoRuntimeImpl,
-//     source: &str,
-//     label: &str,
-// ) -> rholang::rust::interpreter::interpreter::EvaluateResult {
-//     runtime
-//         .evaluate(
-//             source,
-//             Cost::create(support::session::PHLO, label.to_owned()),
-//             HashMap::new(),
-//             Blake2b512Random::create_from_bytes(label.as_bytes()),
-//         )
-//         .await
-//         .unwrap_or_else(|error| panic!("{label}: the evaluation returns no result: {error:?}"))
-// }
-
 /// The values that a host join `[h, h]` binds when it parks, then 3 arrives, then 4. This is the
 /// repeated-channel program of the P4 test on a host channel. The normalizer may order the binds
 /// of a receive, so the test compares the space join with the host join of the same program.
@@ -3627,12 +3000,6 @@ async fn host_repeated_join() -> [i64; 2] {
 /// (decision 29). The programs are two names, a repeated channel, forged channels under `use`, a
 /// peek, and a persistent join. Native replay certifies each deploy with its own record (decision
 /// 90, C6). Replay uses every journal row, and it reaches the phlo usage and the root of play.
-// Changed by decision 90 (C6): the legacy doc follows.
-//
-// /// The five programs of the P4 test `space_queue_join_rejected` run as joins of a queue space
-// /// (decision 29). The programs are two names, a repeated channel, forged channels under `use`, a
-// /// peek, and a persistent join. Each deploy replays with its own log (protocol D). Replay uses
-// /// every event and reaches the cost and the root of play.
 ///
 /// * Two names: the join parks, and the two sends fire it with the values in bind order.
 /// * A repeated channel: the join of `[a, a]` parks. The second record fires it with the values
@@ -3645,14 +3012,6 @@ async fn host_repeated_join() -> [i64; 2] {
 async fn space_joins_queue_programs_run_as_joins() {
     let mut session = Session::new().await;
     let space = session.setup(QUEUE, DEFAULT).await;
-    // Changed by decision 90 (C6): the session certifies each deploy from its own pre-state, so
-    // the test keeps no replay runtime.
-    // let start = session.play.create_checkpoint().await.root;
-    // session
-    //     .replay
-    //     .reset(&start)
-    //     .await
-    //     .expect("reset the replay runtime to the setup");
     let host_repeated = host_repeated_join().await;
     let steps: Vec<(&str, String, Option<[i64; 2]>)> = vec![
         (
@@ -3717,34 +3076,6 @@ async fn space_joins_queue_programs_run_as_joins() {
     let mut expected: Vec<Vec<Par>> = Vec::new();
     for (label, body, output) in steps {
         let source = with_space(&body);
-        // Changed by decision 90 (C6): the session plays the deploy natively, checkpoints it and
-        // certifies it by native replay. The legacy play and rigged replay follow.
-        // let played = evaluate_deploy(&session.play, &source, label).await;
-        // assert!(played.errors.is_empty(), "{label}: {:?}", played.errors);
-        // let Checkpoint { root, log } = session.play.create_checkpoint().await;
-        // session
-        //     .replay
-        //     .rig(log.clone())
-        //     .await
-        //     .expect("rig the replay runtime with the play log");
-        // let replayed = evaluate_deploy(&session.replay, &source, label).await;
-        // assert!(replayed.errors.is_empty(), "{label}: {:?}", replayed.errors);
-        // // The replay takes its log after each deploy, as the replay suites of P4 and P5 do. The
-        // // take also clears the produce counters of the replay space, which its checkpoint keeps.
-        // // A replay space logs no events of its own, so the event check is the pairing below.
-        // // Every recorded event of play is used, and no fire is unpaired.
-        // session.replay.take_event_log().await;
-        // session
-        //     .replay
-        //     .check_replay_data()
-        //     .await
-        //     .unwrap_or_else(|error| panic!("{label}: the replay leaves events: {error:?}"));
-        // assert_eq!(replayed.cost, played.cost, "{label}: the cost");
-        // assert_eq!(
-        //     session.replay.create_checkpoint().await.root,
-        //     root,
-        //     "{label}: the root"
-        // );
         session.run(&source, label).await;
         expected.extend(output.map(pair));
         assert_eq!(
@@ -3889,13 +3220,6 @@ fn forward_pair() -> (Par, Par) {
     (second, first)
 }
 
-// Changed by decision 102 (plan v4 C5.3, rule CR-1) and decision 124 (LP-1, L5): play picks the
-// order of the join waiters of an offer at random, so the doc below replaces this one.
-// /// The A.9 correction case (joins plan 4.8). A peek join P on `[b, c]` fires on the produce side
-// /// with the incoming `x` on `b` and the stored `r` on `c`. Both are sent again in receipt order.
-// /// The store keeps `x`, and the second send of `r` completes the join W on `[b, c]`. The
-// /// sequential host program does the same with `produce_peeks` in result order. It gives the same
-// /// fires, the same legacy charges for each call, and the same stores.
 /// The A.9 correction case (joins plan 4.8). A peek join P on `[b, c]` fires on the produce side
 /// with the incoming `x` on `b` and the stored `r` on `c`. Both are sent again in receipt order.
 /// The store keeps `x`, and the second send of `r` completes the join W on `[b, c]`. The
@@ -3918,113 +3242,6 @@ async fn space_joins_produce_side_peek_reproduces_in_receipt_order() {
     ]);
     let stored = send_salted(&c, 2, 1);
     let incoming = send_salted(&b, 1, 1);
-    // Changed by decision 102 (plan v4 C5.3, rule CR-1) and decision 124 (LP-1, L5): play picks
-    // the order of the join waiters of the offer of x at random. So the rest of the test runs
-    // PICK_RUNS times, each run on a fresh rig, a fresh host and a fresh play and replay pair,
-    // and checks the allowed set and a coverage set. The body before:
-    // let agent_budget = RuntimeBudget::new(Cost::create(LEGACY_PHLO, "rrs join a9 agent"));
-    // let _agent_scope = agent_budget.enter_legacy_scope();
-    // let rig = Rig::over(play().await, SpaceInner::Bag, &agent_budget).await;
-    // let host_budget = RuntimeBudget::new(Cost::create(LEGACY_PHLO, "rrs join a9 host"));
-    // let _host_scope = host_budget.enter_legacy_scope();
-    // let pin: support::legacy::Pin = Arc::new(std::sync::Mutex::new(None));
-    // // Changed by decision 89 (DR-129): host play picks a waiter at random, so the matcher of the
-    // // host also holds a waiter pin.
-    // // let host = support::legacy::pinned_charging_host(&host_budget, &pin).await;
-    // let waiter = support::legacy::open_waiter();
-    // let host = support::legacy::pinned_charging_host(&host_budget, &pin, &waiter).await;
-    // let group = join_group(SPACE, &[&b, &c]);
-    // let channels = [&b, &c];
-    // let parked = |op: &JoinOp| {
-    //     record::wrap_join_continuation(&slots_of(&channels, &[0, 0]), &join_body(op))
-    //         .expect("a record of version 2")
-    // };
-    // let mut agent_logs = Vec::new();
-    // let mut host_logs = Vec::new();
-    // let mut agent_fires = Vec::new();
-    // let mut host_fires = Vec::new();
-    // // 1: the stored record r on c.
-    // let mark = agent_budget.get_log().len();
-    // rig.ok(SpaceOp::Produce(stored.clone())).await;
-    // agent_logs.push(agent_budget.get_log()[mark..].to_vec());
-    // let run = support::legacy::host_produce(
-    //     &host,
-    //     &host_budget,
-    //     data(&c),
-    //     record::wrap_datum(0, &stored.data),
-    //     false,
-    // )
-    // .await;
-    // assert!(run.fired.is_none());
-    // host_logs.push(run.entries);
-    // // 2 and 3: the peek join P and the join W park.
-    // for op in &ordered {
-    //     let mark = agent_budget.get_log().len();
-    //     assert!(rig.ok(joined(op.clone())).await.fires.is_empty());
-    //     agent_logs.push(agent_budget.get_log()[mark..].to_vec());
-    //     let run = support::legacy::host_consume(
-    //         &host,
-    //         &host_budget,
-    //         group.clone(),
-    //         vec![any(), any()],
-    //         parked(op),
-    //         false,
-    //         op.peek,
-    //     )
-    //     .await;
-    //     assert!(run.fired.is_none());
-    //     host_logs.push(run.entries);
-    // }
-    // // 4: the incoming x on b fires P, and the second send of r fires W.
-    // let mark = agent_budget.get_log().len();
-    // let outcome = rig.ok(SpaceOp::Produce(incoming.clone())).await;
-    // agent_logs.push(agent_budget.get_log()[mark..].to_vec());
-    // agent_fires.extend(fired(&outcome));
-    // let mut calls = vec![(data(&b), record::wrap_datum(0, &incoming.data))];
-    // let mut entries = Vec::new();
-    // // Added by decision 89 (DR-129): the incoming x completes both P and W, and P comes first in
-    // // canonical order. So the first call fires only P. The later calls have one waiter at most.
-    // support::legacy::set_waiter(
-    //     &waiter,
-    //     support::legacy::WaiterPin::Only(Box::new(parked(&ordered[0]))),
-    // );
-    // while !calls.is_empty() {
-    //     let (channel, record) = calls.remove(0);
-    //     let run = support::legacy::host_produce(&host, &host_budget, channel, record, false).await;
-    //     support::legacy::set_waiter(&waiter, support::legacy::WaiterPin::Any);
-    //     entries.extend(run.entries);
-    //     if let Some((cont, results)) = &run.fired {
-    //         let name = support::agent::body_name(
-    //             &record::unwrap_join_continuation(&cont.continuation)
-    //                 .expect("a join continuation record")
-    //                 .continuation,
-    //         );
-    //         let mut by_bind: Vec<(usize, Vec<Par>)> = slots_of(&channels, &[0, 0])
-    //             .iter()
-    //             .zip(results)
-    //             .map(|(slot, result)| (slot.bind, result.matched_datum.pars.clone()))
-    //             .collect();
-    //         by_bind.sort_by_key(|(bind, _)| *bind);
-    //         host_fires.push((
-    //             name,
-    //             by_bind.into_iter().flat_map(|(_, pars)| pars).collect(),
-    //         ));
-    //     }
-    //     calls.extend(run.reproduced);
-    // }
-    // host_logs.push(entries);
-    // assert_eq!(agent_fires, vec![
-    //     delivery("p", &[1, 2]),
-    //     delivery("w", &[1, 2])
-    // ]);
-    // assert_eq!(agent_fires, host_fires, "the fires of the host program");
-    // assert_eq!(agent_logs, host_logs, "the legacy charges of each call");
-    // for channel in [&b, &c] {
-    //     assert!(rig.records(channel).await.is_empty());
-    //     assert!(host.get_data(&data(channel)).await.is_empty());
-    // }
-    // assert!(rig.join_waiters(&channels).await.is_empty());
-    // assert!(host.get_waiting_continuations(group).await.is_empty());
     let group = join_group(SPACE, &[&b, &c]);
     let channels = [&b, &c];
     let parked = |op: &JoinOp| {
@@ -4516,16 +3733,6 @@ async fn space_joins_cap_carries_pending_second_sends() {
     let settle = first.reissue.clone().expect("the cap re-issues a settle");
     let job = rig.ok(settle.op).await;
     assert!(job.fires.is_empty(), "the job only stores the two records");
-    // Changed by decision 92: the first operation of the job is not its own, so the job stages
-    // its anchor first.
-    // assert_eq!(
-    //     rig.log().await,
-    //     vec![
-    //         Event::IoEvent(IOEvent::Produce(stored_produce(&on_c))),
-    //         Event::IoEvent(IOEvent::Produce(stored_produce(&on_d))),
-    //     ],
-    //     "the job sends in receipt order, with the identities of the records"
-    // );
     let log = rig.log().await;
     assert_eq!(log.len(), 4, "the anchor and the two sends: {log:?}");
     assert!(
@@ -4800,227 +4007,6 @@ async fn space_joins_txn_fires_bounded_at_the_cap() {
 // Changed by decision 90 (decision 69): Option P (decision 45) is removed with the legacy meter
 // (DR-134). Its lone host calls cannot compare observer calls (see the note of `lone_calls_step`).
 
-// Changed by decision 90 (decision 69): Option P (the legacy charges of decision 45) is removed with the legacy meter (DR-134).
-//
-// /// The legacy log entries of the charges of the staged operation `staged` (decision 45,
-// /// Option P): the pre-charge, then the post-charges.
-// fn charges_of(staged: &StagedCopy) -> Vec<Cost> {
-//     split(match staged {
-//         StagedCopy::Produce(op) => produce_charges(op).expect("the charges of a staged produce"),
-//         StagedCopy::Consume(op) => consume_charges(op).expect("the charges of a staged consume"),
-//     })
-// }
-
-// Changed by decision 90 (decision 69): only the retired lone host differential classified its
-// staged operations (see the note of `lone_calls_step`).
-//
-// /// The shape of a staged operation of the Option P differential.
-// #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-// enum Shape {
-//     /// A take or a put of a counter: the touch of a collection.
-//     Counter,
-//     /// A store of a record: a send, a second send or a re-offer that fires nothing.
-//     Store,
-//     /// A single-bind waiter that parks.
-//     Park,
-//     /// A join waiter that parks.
-//     JoinPark,
-//     /// A consume-side join fire.
-//     JoinFire,
-//     /// A produce-side fire of a join waiter.
-//     GroupFire,
-//     /// A produce-side fire of a single-bind waiter: a re-offer, a send or a second send.
-//     SingleFire,
-//     /// A single-bind consume fire on a data channel: a `K_lift`, a `K_retire` or a receive.
-//     Removal,
-// }
-
-// Changed by decision 90 (decision 69): only the retired lone host differential classified its
-// staged operations (see the note of `lone_calls_step`).
-//
-// /// The shape of the staged operation `staged`. The counter channels of the collections are
-// /// `counters`.
-// fn shape_of(staged: &StagedCopy, counters: &[Par]) -> Shape {
-//     match staged {
-//         StagedCopy::Produce(op) if counters.contains(&op.channel) => Shape::Counter,
-//         StagedCopy::Consume(op) if op.channels.iter().any(|channel| counters.contains(channel)) => {
-//             Shape::Counter
-//         }
-//         StagedCopy::Produce(op) => match &op.outcome {
-//             ProduceOutcome::Store => Shape::Store,
-//             ProduceOutcome::Fire { channels, .. } if channels.len() >= 2 => Shape::GroupFire,
-//             ProduceOutcome::Fire { .. } => Shape::SingleFire,
-//         },
-//         StagedCopy::Consume(op) => match (&op.outcome, op.channels.len() >= 2) {
-//             (ConsumeOutcome::Park, true) => Shape::JoinPark,
-//             (ConsumeOutcome::Park, false) => Shape::Park,
-//             (ConsumeOutcome::Fire { .. }, true) => Shape::JoinFire,
-//             (ConsumeOutcome::Fire { .. }, false) => Shape::Removal,
-//         },
-//     }
-// }
-
-// Disabled by decision 90 (decision 69): Option P (the legacy charges of decision 45) is removed with the legacy meter (DR-134).
-//
-// /// Runs `op` in the recording rig `rig`, whose host records into `record`, with a fresh legacy
-// /// budget, and checks Option P (decision 45). The legacy log of the job is the concatenation of
-// /// the charges of its committed staged operations, in staging order. A fresh host that runs one
-// /// staged operation alone logs exactly the charges of that operation. It returns the shapes of
-// /// the staged operations. The counter channels of the collections are `counters`.
-// async fn option_p_step(
-//     rig: &Rig,
-//     record: &SharedRecord,
-//     op: SpaceOp,
-//     counters: &[Par],
-// ) -> Vec<Shape> {
-//     let budget = RuntimeBudget::new(Cost::create(LEGACY_PHLO, "rrs join option p"));
-//     let _scope = budget.enter_legacy_scope();
-//     let env = SpaceEnv {
-//         budget: budget.clone(),
-//         ..rig.env.clone()
-//     };
-//     let label = format!("{op:?}");
-//     run(&FamilyAgent, &env, op)
-//         .await
-//         .unwrap_or_else(|error| panic!("the operation commits: {error:?}: {label}"));
-//     let seen = std::mem::take(&mut *record.lock().expect("the record lock"));
-//     let staged: Vec<&StagedCopy> = seen
-//         .staged
-//         .iter()
-//         .filter(|(txn, _)| seen.commits.contains(txn))
-//         .map(|(_, staged)| staged)
-//         .collect();
-//     let expected: Vec<Cost> = staged
-//         .iter()
-//         .flat_map(|staged| charges_of(staged))
-//         .collect();
-//     assert_eq!(budget.get_log(), expected, "the legacy log of {label}");
-//     let mut shapes = Vec::with_capacity(staged.len());
-//     for staged in staged {
-//         let lone = match staged {
-//             StagedCopy::Produce(op) => lone_host_produce(op).await,
-//             StagedCopy::Consume(op) => lone_host_consume(op).await,
-//         };
-//         assert_eq!(lone, charges_of(staged), "a lone host call of {label}");
-//         shapes.push(shape_of(staged, counters));
-//     }
-//     shapes
-// }
-
-// Disabled by decision 90 (decision 69): Option P (the legacy charges of decision 45) is removed with the legacy meter (DR-134).
-//
-// /// Runs the operations `ops` in a fresh recording rig of `inner` through [`option_p_step`] and
-// /// returns the shapes of all their staged operations. `channels` are the inner channels of the
-// /// scenario.
-// async fn option_p_scenario(
-//     inner: SpaceInner,
-//     channels: &[&Par],
-//     ops: Vec<SpaceOp>,
-// ) -> BTreeSet<Shape> {
-//     let (rig, record) = Rig::recording(inner, &budget()).await;
-//     let counters: Vec<Par> = channels
-//         .iter()
-//         .map(|channel| counter_channel(SPACE, channel))
-//         .collect();
-//     let mut shapes = BTreeSet::new();
-//     for op in ops {
-//         shapes.extend(option_p_step(&rig, &record, op, &counters).await);
-//     }
-//     shapes
-// }
-
-// Disabled by decision 90 (decision 69): Option P (the legacy charges of decision 45) is removed with the legacy meter (DR-134).
-// Its lone host calls cannot move to the observer calls (see the note of `lone_calls_step`).
-//
-// /// Option P for joins (decision 45, joins plan 4.12). Every operation that the join engine stages
-// /// charges what `ChargingRSpace` charges for the equal host call. A recording host shows that the
-// /// legacy log of each job equals the charges of its staged operations. Each staged operation alone
-// /// on a fresh host logs its charges.
-// ///
-// /// * A queue: a join park, a produce-side group fire, a lift, a re-offer and the counters.
-// /// * A stack: a consume-side join fire, whose lift and re-offer fire a receive.
-// /// * A bag: a consume-side peek join and its second send. Also the A.9 case: a produce-side peek
-// ///   fire whose second sends store one record and fire a join.
-// /// * A set: a consume-side join fire and the `K_retire` of the other member of its class.
-// #[tokio::test]
-// async fn space_joins_legacy_charges_equal_host() {
-//     let (q1, q2) = (ch("q1"), ch("q2"));
-//     let queue = option_p_scenario(SpaceInner::Queue, &[&q1, &q2], vec![
-//         put(&q2, 10),
-//         joined(join(&[(&q1, any()), (&q2, any())], "w")),
-//         take(&q2, "v", any()),
-//         put(&q2, 20),
-//         put(&q1, 1),
-//     ])
-//     .await;
-//     for shape in [
-//         Shape::Counter,
-//         Shape::Store,
-//         Shape::Park,
-//         Shape::JoinPark,
-//         Shape::GroupFire,
-//         Shape::Removal,
-//         Shape::SingleFire,
-//     ] {
-//         assert!(
-//             queue.contains(&shape),
-//             "the queue stages {shape:?}: {queue:?}"
-//         );
-//     }
-//
-//     let (c, d) = (ch("c"), ch("d"));
-//     let stack = option_p_scenario(SpaceInner::Stack, &[&c, &d], vec![
-//         put(&c, 1),
-//         put(&c, 2),
-//         take(&c, "v", exactly(1)),
-//         put(&d, 5),
-//         joined(join(&[(&c, exactly(2)), (&d, any())], "w")),
-//     ])
-//     .await;
-//     for shape in [Shape::JoinFire, Shape::Removal, Shape::SingleFire] {
-//         assert!(
-//             stack.contains(&shape),
-//             "the stack stages {shape:?}: {stack:?}"
-//         );
-//     }
-//
-//     let (a, b) = (ch("a"), ch("b"));
-//     let (pb, pc) = forward_pair();
-//     let ordered = ordered_joins(vec![
-//         peeking(join(&[(&pb, any()), (&pc, any())], "p")),
-//         join(&[(&pb, any()), (&pc, any())], "w"),
-//     ]);
-//     let mut ops = vec![
-//         put_salted(&a, 1, 1),
-//         put_forever(&b, 2),
-//         joined(peeking(join(&[(&a, any()), (&b, any())], "q"))),
-//         SpaceOp::Produce(send_salted(&pc, 2, 1)),
-//     ];
-//     ops.extend(ordered.into_iter().map(joined));
-//     ops.push(SpaceOp::Produce(send_salted(&pb, 1, 1)));
-//     let bag = option_p_scenario(SpaceInner::Bag, &[&a, &b, &pb, &pc], ops).await;
-//     for shape in [
-//         Shape::JoinFire,
-//         Shape::Store,
-//         Shape::JoinPark,
-//         Shape::GroupFire,
-//     ] {
-//         assert!(bag.contains(&shape), "the bag stages {shape:?}: {bag:?}");
-//     }
-//
-//     let (s, t) = (ch("s"), ch("t"));
-//     let set = option_p_scenario(SpaceInner::Set, &[&s, &t], vec![
-//         put_salted(&s, 1, 1),
-//         put_salted(&s, 1, 2),
-//         put(&t, 5),
-//         joined(join(&[(&s, exactly(1)), (&t, any())], "r")),
-//     ])
-//     .await;
-//     for shape in [Shape::JoinFire, Shape::Removal] {
-//         assert!(set.contains(&shape), "the set stages {shape:?}: {set:?}");
-//     }
-// }
-
 // Disabled by decision 90 (decision 69): a lone host cannot make the observer calls of the agent,
 // because the calls name the history of the store of the agent. A run on 2026-10-26 found 9
 // staged operations whose calls differ:
@@ -5095,71 +4081,6 @@ fn native_config() -> NativeRuntimeConfig {
     })
 }
 
-// Disabled by decision 47: native execution runs joins, so no operation fails with
-// `SpacesUnsupportedInNativeExecution`. Its successor is
-// `space_joins_native_play_commits_as_legacy`. Decision 90 (C6) restates that successor as
-// `space_joins_native_play_commits_and_legacy_fails_closed`.
-//
-// ```
-// /// Decision 46: native play and native replay fail closed before any space work. A join, a send
-// /// on a joined collection and a settle job with a cascade fail with
-// /// `SpacesUnsupportedInNativeExecution`. They fail in a host runtime whose deploy runs natively,
-// /// and in the native replay runtime. The recording host sees no transaction, and the space keeps
-// /// its events and its root. A deploy routes a join to this gate with no read of the space. The
-// /// route of a channel is a function of its name (`reified/route.rs`).
-// #[tokio::test]
-// async fn space_joins_native_execution_fails_closed() {
-//     let (rig, record) = Rig::recording(SpaceInner::Queue, &budget()).await;
-//     let (a, b, c) = (ch("a"), ch("b"), ch("c"));
-//     rig.ok(put(&a, 1)).await;
-//     rig.ok(put(&b, 2)).await;
-//     rig.ok(joined(join(&[(&a, exactly(9)), (&c, any())], "parked")))
-//         .await;
-//     rig.log().await;
-//     let before = rig.root().await;
-//     *record.lock().expect("the record lock") = HostRecord::default();
-//     let native = RuntimeBudget::new(Cost::create(1_000_000, "rrs join native"));
-//     native.set_deploy_signature_funded(
-//         b"rrs-join-native",
-//         funding_sig_compound(&[&1u64.to_be_bytes()]),
-//     );
-//     native
-//         .reset_for_native_execution(native_config())
-//         .expect("the budget enters native execution");
-//     assert!(native.native_execution_active());
-//     let send = send_salted(&a, 3, 0);
-//     let ops = [
-//         joined(join(&[(&a, any()), (&b, any())], "w")),
-//         SpaceOp::Produce(send.clone()),
-//         settle_after(&send, &[&c], Vec::new(), None),
-//     ];
-//     let (recording, _) = RecordingHost::new(rig.host.clone());
-//     let recorded = Arc::clone(&record);
-//     let host_runtime = runtime::for_host(recording, native);
-//     for reified in [host_runtime, runtime::native_replay()] {
-//         for op in &ops {
-//             match reified.run_op(Arc::new(FamilyAgent), op.clone()).await {
-//                 Err(InterpreterError::ReduceError(message)) => assert_eq!(
-//                     message,
-//                     "reified:SpacesUnsupportedInNativeExecution: native execution does not \
-//                      support Reified RSpaces",
-//                     "{op:?}"
-//                 ),
-//                 other => panic!("a space operation ran in native execution: {other:?}: {op:?}"),
-//             }
-//         }
-//     }
-//     assert!(recorded.lock().expect("the record lock").begins.is_empty());
-//     assert!(rig.log().await.is_empty(), "no space work");
-//     assert_eq!(rig.root().await, before);
-// }
-// ```
-
-// Changed by decision 90 (C6): the test that compared native play with legacy execution names
-// its native form. The legacy text follows.
-//
-// /// The outcomes of the operations of `space_joins_native_play_commits_as_legacy`, the events of
-// /// the play space, its root, and the number of transactions that the host of the runtime saw.
 /// The outcomes of the operations of `space_joins_native_play_commits_and_legacy_fails_closed`,
 /// the events of the play space, its root, and the number of transactions that the host of the
 /// runtime saw.
@@ -5199,61 +4120,6 @@ async fn join_run(deploy: RuntimeBudget) -> JoinRun {
     let transactions = record.lock().expect("the record lock").begins.len();
     (outcomes, log, root, transactions)
 }
-
-// Changed by decision 90 (C6, decision 69): spaces have one execution model, so a host runtime
-// outside native execution fails closed, and the comparison of native play with legacy execution
-// has no legacy side. The legacy test follows.
-//
-// /// Decision 47: native play runs joins. A join, a send on a joined collection and a settle job
-// /// with a cascade commit in a host runtime whose deploy runs natively as they commit in legacy
-// /// execution: the same outcomes, the same events and the same root, with as many transactions.
-// /// A native replay runtime that is not bound yet fails each operation closed with
-// /// `RuntimeUnavailable`.
-// #[tokio::test]
-// async fn space_joins_native_play_commits_as_legacy() {
-//     let native = RuntimeBudget::new(Cost::create(1_000_000, "rrs join native"));
-//     native.set_deploy_signature_funded(
-//         b"rrs-join-native",
-//         funding_sig_compound(&[&1u64.to_be_bytes()]),
-//     );
-//     native
-//         .reset_for_native_execution(native_config())
-//         .expect("the budget enters native execution");
-//     assert!(native.native_execution_active());
-//     let (legacy_outcomes, legacy_log, legacy_root, legacy_transactions) = join_run(budget()).await;
-//     let (native_outcomes, native_log, native_root, native_transactions) = join_run(native).await;
-//     assert_eq!(native_outcomes, legacy_outcomes);
-//     assert_eq!(native_log, legacy_log);
-//     assert_eq!(native_root, legacy_root);
-//     assert!(legacy_transactions > 0);
-//     assert_eq!(native_transactions, legacy_transactions);
-//
-//     let (rig, _) = Rig::recording(SpaceInner::Queue, &budget()).await;
-//     let a = ch("a");
-//     rig.ok(put(&a, 1)).await;
-//     rig.log().await;
-//     let before = rig.root().await;
-//     let unbound = runtime::native_replay();
-//     let send = send_salted(&a, 3, 0);
-//     for op in [
-//         joined(join(&[(&a, any()), (&ch("b"), any())], "w")),
-//         SpaceOp::Produce(send.clone()),
-//         settle_after(&send, &[&ch("c")], Vec::new(), None),
-//     ] {
-//         match unbound
-//             .run_op(Arc::new(FamilyAgent), op.clone(), OpOrigin::Program)
-//             .await
-//         {
-//             Err(InterpreterError::ReduceError(message)) => assert!(
-//                 message.starts_with("reified:RuntimeUnavailable: "),
-//                 "{message}: {op:?}"
-//             ),
-//             other => panic!("an unbound native replay runtime ran {op:?}: {other:?}"),
-//         }
-//     }
-//     assert!(rig.log().await.is_empty(), "no space work");
-//     assert_eq!(rig.root().await, before);
-// }
 
 /// Decision 47: native play runs joins. A join, a send on a joined collection and a settle job
 /// with a cascade commit in a host runtime whose deploy runs natively. The join waits behind the
@@ -5338,110 +4204,6 @@ async fn space_joins_native_play_commits_and_legacy_fails_closed() {
 
 // ─── 7.2: decision 50 ────────────────────────────────────────────────────────────────────────
 
-// Changed by decision 118: the trace of F-JF-1 is vacuous (NoSetCascadeUnsafe.cfg). Rule
-// (a) of decision 118 makes W fire at its arrival, so the case below replaces this one. The case
-// before:
-// /// One case of `space_joins_set_join_cascade_fires_exposed_waiter`. The set holds a1 and the
-// /// persistent a2 of the class 1 and b of the class 2, in the canonical order a1, b, a2. With
-// /// `second_member`, the set also holds b2 of the class 2 after b.
-// async fn set_cascade_case(second_member: bool) {
-//     let s = ch("s");
-//     let entries: Vec<(i64, bool)> = match second_member {
-//         false => vec![(1, false), (2, false), (1, true)],
-//         true => vec![(1, false), (2, false), (2, false), (1, true)],
-//     };
-//     let members = ordered_sends(&s, &entries);
-//     let (a1, b, a2) = (&members[0], &members[1], &members[members.len() - 1]);
-//     let w = join(&[(&s, any()), (&s, exactly(1))], "w");
-//     let v = receive_on(SPACE, &s, "v", exactly(1));
-//     let mut script: Vec<SpaceOp> = members.iter().cloned().map(SpaceOp::Produce).collect();
-//     script.push(joined(w.clone()));
-//     script.push(SpaceOp::Consume(v.clone()));
-//
-//     let rig = Rig::new(SpaceInner::Set).await;
-//     for member in &members {
-//         rig.ok(SpaceOp::Produce(member.clone())).await;
-//     }
-//     assert!(
-//         rig.ok(joined(w.clone())).await.fires.is_empty(),
-//         "the greedy search parks W"
-//     );
-//     rig.log().await;
-//     let outcome = rig.ok(SpaceOp::Consume(v.clone())).await;
-//     assert_eq!(
-//         fired(&outcome),
-//         vec![delivery("v", &[]), delivery("w", &[2])],
-//         "W fires in the transaction of V"
-//     );
-//     assert_eq!(outcome.reissue, None);
-//     let log = rig.log().await;
-//     let lift_random =
-//         RandomPurpose::Lift.derive(&Blake2b512Random::from_bytes(&v.body.random_state));
-//     let lift = Consume::create(
-//         &vec![data(&s)],
-//         &vec![lift_pattern()],
-//         &retire_continuation(&record_hash(b), &lift_random, None),
-//         false,
-//     );
-//     let mut expected = vec![lift];
-//     if second_member {
-//         expected.push(retire_consume(
-//             &s,
-//             &b.data.random_state,
-//             None,
-//             &record_hash(&members[2]),
-//         ));
-//     }
-//     assert_eq!(
-//         consumes_on(&log, &data(&s)),
-//         expected,
-//         "the K_lift of b by its source hash, and the K_retire of b2 when b2 exists"
-//     );
-//     let comms: Vec<&COMM> = log
-//         .iter()
-//         .filter_map(|event| match event {
-//             Event::Comm(comm) => Some(comm),
-//             _ => None,
-//         })
-//         .collect();
-//     let bound_of = |comm: &COMM| {
-//         let mut bound: Vec<Blake2b256Hash> = comm
-//             .produces
-//             .iter()
-//             .map(|produce| produce.hash.clone())
-//             .collect();
-//         bound.sort();
-//         bound
-//     };
-//     let sorted = |mut hashes: Vec<Blake2b256Hash>| {
-//         hashes.sort();
-//         hashes
-//     };
-//     let class_key = rspace_plus_plus::rspace::hashing::stable_hash_provider::hash(&data(&s));
-//     assert_eq!(
-//         comms[0].consume.channel_hashes,
-//         vec![class_key.clone(), class_key],
-//         "V fires first, as the class fire [D;2]"
-//     );
-//     assert_eq!(
-//         bound_of(comms[0]),
-//         sorted(vec![record_hash(a1), record_hash(a2)]),
-//         "V binds the whole class 1: a1 and the persistent a2"
-//     );
-//     let w_comm = comms
-//         .iter()
-//         .find(|comm| comm.consume.hash == join_waiter_hash(&w))
-//         .expect("W fires in the transaction of V");
-//     assert_eq!(
-//         bound_of(w_comm),
-//         sorted(vec![record_hash(b), record_hash(a2)]),
-//         "W binds the re-offered b and the persistent a2"
-//     );
-//     assert_eq!(rig.records(&s).await, vec![(0, None, vec![int(1)], true)]);
-//     assert!(rig.join_waiters(&[&s, &s]).await.is_empty());
-//     assert!(rig.waiters(&s).await.is_empty());
-//     replay_case(SpaceInner::Set, script).await;
-// }
 /// One case of `space_joins_set_join_cascade_fires_exposed_waiter`. The set holds a1 and the
 /// persistent a2 of the class 1 and b of the class 2, in the canonical order a1, b, a2. With
 /// `second_member`, the set also holds b2 of the class 2 after b. W fires at its arrival with a1
@@ -5457,14 +4219,6 @@ async fn set_cascade_case(second_member: bool) {
     let (a1, a2) = (&members[0], &members[members.len() - 1]);
     let w = join(&[(&s, any()), (&s, exactly(1))], "w");
     let v = receive_on(SPACE, &s, "v", exactly(1));
-    // Retired by decision 90 (C6, step D): the replay half ran through the rigged replay modes,
-    // which retire (decision 125). `space_joins_replay_equal`, `pathmap_replay_equal`. The text
-    // before:
-    // ```
-    // let mut script: Vec<SpaceOp> = members.iter().cloned().map(SpaceOp::Produce).collect();
-    // script.push(joined(w.clone()));
-    // script.push(SpaceOp::Consume(v.clone()));
-    // ```
     let class_key = rspace_plus_plus::rspace::hashing::stable_hash_provider::hash(&data(&s));
     let comms_of = |log: &[Event]| -> Vec<COMM> {
         log.iter()
@@ -5544,31 +4298,8 @@ async fn set_cascade_case(second_member: bool) {
     assert_eq!(rig.records(&s).await, expected);
     assert!(rig.join_waiters(&[&s, &s]).await.is_empty());
     assert!(rig.waiters(&s).await.is_empty());
-    // Retired by decision 90 (C6, step D): the replay half ran through the rigged replay modes,
-    // which retire (decision 125). `space_joins_replay_equal`, `pathmap_replay_equal`. The text
-    // before:
-    // replay_case(SpaceInner::Set, script).await;
 }
 
-// Changed by decision 118: the trace of F-JF-1 is vacuous (NoSetCascadeUnsafe.cfg). The doc
-// before:
-// /// Decision 50 (finding F-JF-1, joins plan 4.9). A fire on a joined set can remove the
-// /// non-persistent first member of a class while a persistent member stays. Then the class moves to
-// /// the place of the persistent member. The waiter that the move exposes fires in the same
-// /// transaction.
-// ///
-// /// The first case is the computed trace of `set_join_class_shift_breaks_inv_scan`
-// /// (`JoinCascade.v`) and of `NoSetCascadeUnsafe` (`JoinCascade.tla`). It has three sends on one
-// /// set collection: a, b and a persistent a, in this canonical order. The join W on `[s, s]` with
-// /// the patterns any and a parks. The greedy search gives the class of a to the first bind
-// /// (decision 37). The receive V of a takes the class of a with the class fire `[D; 2]`. The first
-// /// a leaves and the persistent a stays, so the class of a now sits after b. In the same
-// /// transaction, the cascade lifts b with `K_lift`, whose continuation has the source hash of b as
-// /// its key. It offers b again and fires W with b and the persistent a. The set holds the
-// /// persistent a, and replay equals play.
-// ///
-// /// The second case adds a second member b2 of the class of b. The fire of W then retires b2 with
-// /// `K_retire` and the random state of b (RETIRE-SET-BINDS).
 /// Decision 50 (finding F-JF-1, joins plan 4.9), restated by decision 118. The trace of F-JF-1 is
 /// vacuous (NoSetCascadeUnsafe.cfg): a set class with a persistent member never blocks as a
 /// class, so the join of that trace fires at its arrival and never parks.

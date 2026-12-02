@@ -901,58 +901,11 @@ impl NativeReplayReservation {
 
     pub fn slot(&self) -> usize { self.slot }
 
-    // Changed by decision 124 (LP-8): the body moved to `NativeOperationReplay::operation_at`.
-    // The text before:
-    // pub fn operation(&self) -> &NativeOperationRecord {
-    //     self.replay
-    //         .inner
-    //         .trace
-    //         .operation(self.slot)
-    //         .expect("reserved native replay slot")
-    // }
     pub fn operation(&self) -> &NativeOperationRecord { self.replay.operation_at(self.slot) }
 
-    // Changed by decision 124 (LP-8): the body moved to
-    // `NativeOperationReplay::expected_outcome_at`. The text before:
-    // pub fn expected_outcome(&self) -> NativeReplayOutcome {
-    //     let row = self.operation();
-    //     match row.completion {
-    //         RSpaceOperationCompletion::Stored => NativeReplayOutcome::Stored,
-    //         RSpaceOperationCompletion::Matched => NativeReplayOutcome::Matched,
-    //         RSpaceOperationCompletion::Rejected if row.comm.is_some() => {
-    //             NativeReplayOutcome::DeniedComm
-    //         }
-    //         // Added by G3 (DR-135, S6): a row whose introduction its owner
-    //         // could not pay stores nothing and is skipped (R8).
-    //         RSpaceOperationCompletion::Rejected if self.introduction_owner_refused() => {
-    //             NativeReplayOutcome::SkippedIntroduction
-    //         }
-    //         RSpaceOperationCompletion::Rejected => NativeReplayOutcome::DeniedIntroduction,
-    //     }
-    // }
     pub fn expected_outcome(&self) -> NativeReplayOutcome {
         self.replay.expected_outcome_at(self.slot)
     }
-
-    // Retired by decision 124 (LP-8): the body moved to
-    // `NativeOperationReplay::introduction_owner_refused_at`, and `expected_outcome_at` calls it.
-    // The text before:
-    // /// Added by G3 (DR-135, S6): whether the owner of the row's introduction
-    // /// could not pay (R8). A retry links a granted attempt, so it never is.
-    // fn introduction_owner_refused(&self) -> bool {
-    //     match self.operation().introduction {
-    //         NativeObservationLink::Attempt(index) => self
-    //             .replay
-    //             .inner
-    //             .trace
-    //             .journal
-    //             .recording
-    //             .attempts
-    //             .get(index)
-    //             .is_some_and(|attempt| attempt.owner_refused),
-    //         NativeObservationLink::Retry(_) => false,
-    //     }
-    // }
 
     pub fn prepare_completion(
         mut self,

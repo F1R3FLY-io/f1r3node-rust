@@ -101,9 +101,6 @@ fn params_tuple(positional: &[Par], named: &BTreeMap<String, Par>) -> Option<Par
             .iter()
             .map(|(key, value)| SendParam::Named(key.clone(), value.clone())),
     );
-    // Changed by decision 112: `send_params` returns the protobuf field, and a factory call reads
-    // the value form of the params. The text before:
-    // builders::send_params(params).expect("valid params")
     let params = builders::send_params(params).expect("valid params")?;
     encode_params(&params).expect("valid params")
 }
@@ -141,11 +138,6 @@ fn family_ctor(family: SpaceFactoryUrn, positional: &[Par], named: &BTreeMap<Str
     )
 }
 
-// Changed by decision 90 (C6, step D): spaces run only in native execution. The legacy text
-// follows.
-//
-// /// True when legacy execution creates a space of `family`: the family takes `default`. A HashSet
-// /// family takes only `seq`, which legacy execution refuses (QT-5).
 /// True when the deploys of this file create a space of `family` with their constructor, which
 /// names `default`: the family takes `default`. A HashSet family takes only `seq`, and
 /// `reified_hashset.rs` creates its spaces.
@@ -233,9 +225,6 @@ fn messages(errors: &[InterpreterError]) -> Vec<String> {
             InterpreterError::AggregateError { interpreter_errors } => {
                 pending.extend(interpreter_errors.iter());
             }
-            // Changed by Reified RSpaces (user decision of 2026-10-25, as DR-128): a user
-            // failure of a space is a `SpaceUserError` with the text of its reduce error.
-            // InterpreterError::ReduceError(message) => found.push(message.clone()),
             InterpreterError::ReduceError(message) | InterpreterError::SpaceUserError(message) => {
                 found.push(message.clone())
             }
@@ -646,13 +635,6 @@ async fn space_factory_families_registered() {
     );
 }
 
-// Changed by decision 90 (C6, step D): the session runs native deploys, where a HashSet factory
-// creates a seq space. The legacy text follows.
-//
-// /// Each registered factory creates a space whose config names its family, with the canonical
-// /// required params, and `getSpaceAgent` replies the capability of the family (decision 9.4).
-// /// Legacy execution refuses the only qualifier of a HashSet factory, so it creates nothing
-// /// (QT-5).
 /// Each registered factory creates a space whose config names its family, with the canonical
 /// required params, and `getSpaceAgent` replies the capability of the family (decision 9.4).
 /// The deploys name `default`, which a HashSet factory refuses, so the test skips the HashSet
@@ -663,19 +645,6 @@ async fn space_factory_registered_families_create_their_spaces() {
     let urn_map = session.play.reducer.urn_map.clone();
     for (index, (family, _)) in registered_families().enumerate() {
         if !legacy_creates(family) {
-            // Changed by decision 90 (C6, step D): the session runs native deploys, and a HashSet
-            // factory creates a seq space, which lives for one deploy. `reified_hashset.rs` creates
-            // HashSet spaces, so this loop skips them. The legacy check follows.
-            // session
-            //     .fail_with(
-            //         &format!(
-            //             "new factory(`{family}`) in {{ for (space <- factory!?(\"seq\")) {{ Nil }} }}"
-            //         ),
-            //         &format!("rrs-p7-legacy {family}"),
-            //         &Injections::new(),
-            //         &["QualifierUnavailable"],
-            //     )
-            //     .await;
             continue;
         }
         let params = minimal_params(family);
@@ -958,10 +927,6 @@ async fn space_factory_kwargs_unknown_param_with_suggestion() {
             "{family}"
         );
     }
-    // Changed by decision 90 (C6, step D): the session runs native deploys. The legacy comment
-    // follows.
-    // // Legacy execution refuses the qualifier of a HashSet factory before its params
-    // // (`reified_hashset.rs` checks the params natively).
     // The deploys name `default`, which a HashSet factory refuses before its params, so the loop
     // skips the HashSet families (`reified_hashset.rs` checks their params).
     let mut session = Session::new().await;
@@ -1427,14 +1392,6 @@ fn prop_registered_families_complete() {
                 .map(|channel| (channel.urn.to_string(), channel.body_ref())),
         );
         prop_assert_eq!(&defined, &expected);
-        // Changed by P7 step 3: the P7 factories follow the processes of P6.
-        // let factories = &defined[P4_SYSTEM_CHANNELS.len()..defined.len() - P6_PROCESSES.len()];
-        // Changed by P8 step 2: the internal ops of P8 follow the P7 factories.
-        // let p7 = registered_p7_families().count();
-        // let p6_processes = defined.len() - p7 - P6_PROCESSES.len();
-        // let factories = defined[P4_SYSTEM_CHANNELS.len()..p6_processes]
-        //     .iter()
-        //     .chain(defined[defined.len() - p7..].iter());
         let p7 = registered_p7_families().count();
         let p7_end = defined.len() - P8_PROCESSES.len();
         let p6_processes = p7_end - p7 - P6_PROCESSES.len();
@@ -1730,13 +1687,6 @@ fn prop_vectordb_params_validated() {
     );
 }
 
-// Changed by decision 90 (C6, step D): the session runs native deploys. The legacy text follows.
-//
-// /// The factory of a registered family creates a space whose config names the family and holds
-// /// the canonical params of the constructor, for random valid params of the schema. A VectorDB
-// /// constructor takes `capacity` and `dimensions`, any metric, and a mirror only with a metric
-// /// that ChromaDB indexes. The deploys run in legacy execution, which creates no HashSet space
-// /// (QT-5).
 /// The factory of a registered family creates a space whose config names the family and holds
 /// the canonical params of the constructor, for random valid params of the schema. A VectorDB
 /// constructor takes `capacity` and `dimensions`, any metric, and a mirror only with a metric

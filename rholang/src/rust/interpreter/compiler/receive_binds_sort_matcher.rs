@@ -1,7 +1,5 @@
 // See rholang/src/main/scala/coop/rchain/rholang/interpreter/compiler/ReceiveBindsSortMatcher.scala
 
-// Changed by decision 112: the tuple carries the query of the bind. The text before:
-// use models::rhoapi::{CostSignature, Par, ReceiveBind, Var};
 use models::rhoapi::{CostSignature, Par, QuerySpec, ReceiveBind, Var};
 use models::rust::rholang::sorter::receive_sort_matcher::ReceiveSortMatcher;
 use models::rust::rholang::sorter::score_tree::ScoredTerm;
@@ -22,8 +20,6 @@ pub fn pre_sort_binds<T: Clone + std::fmt::Debug>(
     let mut bind_sortings: Vec<ScoredTerm<(ReceiveBind, FreeMap<T>)>> = binds
         .into_iter()
         .map(
-            // Changed by decision 112: the query is a field of the bind. The text before:
-            // |(patterns, remainder, channel, known_free, cost_signature)| {
             |(patterns, remainder, channel, known_free, cost_signature, query_spec)| {
                 let sorted_bind = ReceiveSortMatcher::sort_bind(ReceiveBind {
                     patterns,

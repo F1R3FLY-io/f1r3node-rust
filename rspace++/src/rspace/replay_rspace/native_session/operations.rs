@@ -7,14 +7,6 @@ use crate::rspace::hashing::native_source::{GroupKeys, OperationKeys, StoreKey};
 use crate::rspace::replay_rspace::native_candidate::selection::{
     CandidateReader, ProduceSelection,
 };
-// Changed by decision 123 (plan v4, V3-16): the identity of a refusal in the
-// shared refusal loop. The old import:
-// ```
-// use crate::rspace::replay_rspace::native_epoch::{
-//     NativeOperationEpoch, NativeOperationPublication, NativeOperationTicket,
-//     NativeReplayDecision, NativeReplayOutcome,
-// };
-// ```
 use crate::rspace::replay_rspace::native_epoch::{
     NativeCandidateIdentity, NativeOperationEpoch, NativeOperationPublication,
     NativeOperationTicket, NativeReplayDecision, NativeReplayOutcome,
@@ -23,10 +15,6 @@ use crate::rspace::replay_rspace::native_epoch::{
 type Authority<C, P, A, K, E> =
     <<E as NativeOperationEpoch<C, P, A, K>>::Ticket as NativeOperationTicket<C, P, A, K>>::Authority;
 
-// Changed by decision 124 (L11): the commit of a space transaction fails a
-// cut without CanStop with this error (space_store_handle.rs). The text
-// before:
-// fn mismatch() -> RSpaceError {
 pub(in crate::rspace) fn mismatch() -> RSpaceError {
     RSpaceError::InterpreterError("native session outcome differs from actual execution".to_owned())
 }
@@ -110,9 +98,6 @@ where
         + Send,
     E: NativeOperationEpoch<C, P, A, K>,
 {
-    // Changed by decision 123 (plan v4, V3-16, R20): the Reified replay of a
-    // space transaction publishes its denials through this base function.
-    // fn publish_denial(
     // Changed by decision 123 (plan v4 errata V4-16, R20): the body is the two
     // shared steps `publish_denial_row` and `denial_error`. The Reified replay
     // calls the two steps, and it sets its denial flag between them, so a
@@ -272,32 +257,6 @@ where
         // Added by G3 (DR-135, S6): the refused COMM of the row, which the
         // ticket verifies with its live tuple (R7, SA4). A consume refuses at
         // most one tuple.
-        // Changed by decision 123 (plan v4, V3-16): the loop is the shared
-        // `verify_row_refusals`, which the Reified replay also runs.
-        // for index in 0..ticket.refusal_count() {
-        //     let refused = {
-        //         let identity = ticket.refusal_identity(index).ok_or_else(mismatch)?;
-        //         self.space.find_refused_consume_tuple(
-        //             &channels,
-        //             &keys.channels,
-        //             &patterns,
-        //             &continuation,
-        //             &source,
-        //             &peeks,
-        //             identity,
-        //             &reader,
-        //         )?
-        //     };
-        //     let refused = refused.ok_or_else(mismatch)?;
-        //     ticket.verify_refusal(
-        //         index,
-        //         &refused.comm,
-        //         &continuation,
-        //         persist,
-        //         &refused.data,
-        //         None,
-        //     )?;
-        // }
         verify_row_refusals(
             &mut ticket,
             |identity| {
@@ -583,32 +542,6 @@ where
         // Added by G3 (DR-135, S6): each refused COMM of the row, which the
         // ticket verifies with its live tuple (R7, SA4). The tuple keeps the
         // produce's own datum, as in play (R6).
-        // Changed by decision 123 (plan v4, V3-16): the loop is the shared
-        // `verify_row_refusals`, which the Reified replay also runs. The R6
-        // flag is a pure read, so it is computed once before the loop. The
-        // old loop:
-        // ```
-        // for index in 0..ticket.refusal_count() {
-        //     let refused = {
-        //         let identity = ticket.refusal_identity(index).ok_or_else(mismatch)?;
-        //         let own_datum = ticket
-        //             .owner_filter()
-        //             .is_some_and(|filter| filter.requires_own_datum());
-        //         self.space.find_refused_produce_tuple(
-        //             &channel, &incoming, &joins, &join_keys, identity, own_datum, &reader,
-        //         )?
-        //     };
-        //     let refused = refused.ok_or_else(mismatch)?;
-        //     ticket.verify_refusal(
-        //         index,
-        //         &refused.comm,
-        //         &refused.continuation.continuation,
-        //         refused.continuation.persist,
-        //         &refused.data,
-        //         Some(&incoming.a),
-        //     )?;
-        // }
-        // ```
         let own_datum = ticket
             .owner_filter()
             .is_some_and(|filter| filter.requires_own_datum());

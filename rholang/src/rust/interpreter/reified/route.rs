@@ -49,9 +49,6 @@ pub enum Route {
         space: NativeSpace,
         key: CollectionKey,
     },
-    // Changed by P8 step 1 (design v2 AG-1): the route carries the agent and the raw channel.
-    // /// A space that a user agent implements (P8).
-    // Agent,
     /// A space that a user agent implements (P8): the agent reference `agent`, as the program
     /// evaluated it (AG-3), and the channel `raw` of the agent.
     Agent { agent: Par, raw: Par },
@@ -185,8 +182,6 @@ pub fn route(ctx: &SpaceCtx, channel: &Par) -> Result<Route, SpaceError> {
             space,
             key: CollectionKey::of_channel(channel)?,
         }),
-        // Changed by P8 step 1 (design v2 AG-1): R4 carries the parts of the tag.
-        // (ChannelClass::AgentTagged, _) => Ok(Route::Agent),
         (ChannelClass::AgentTagged, _) => match agent_parts(channel) {
             Some((agent, raw)) => Ok(Route::Agent {
                 agent: agent.clone(),
@@ -196,12 +191,6 @@ pub fn route(ctx: &SpaceCtx, channel: &Par) -> Result<Route, SpaceError> {
                 "an agent-tagged channel has no parts",
             )),
         },
-        // Changed by P8 step 1 (design v2 AG-1, AG-2): the context names a native space or an
-        // agent.
-        // (ChannelClass::Forged, Some(target)) => Ok(Route::Space {
-        //     space: target.native,
-        //     key: CollectionKey::of_channel(channel)?,
-        // }),
         (
             ChannelClass::Forged,
             Some(UseTarget {

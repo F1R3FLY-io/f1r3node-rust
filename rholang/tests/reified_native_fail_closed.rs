@@ -63,19 +63,6 @@ const SPACE_PROGRAM: &str =
 /// A deploy without spaces, the control.
 const HOST_PROGRAM: &str = r#"new ch in { ch!(1) | for (@x <- ch) { Nil } }"#;
 
-// Disabled by decision 47: native execution runs spaces, so no space operation fails with this
-// error.
-//
-// ```
-// /// The error of a space operation in native execution, as a deploy reports it.
-// fn native_execution_error() -> InterpreterError {
-//     InterpreterError::ReduceError(
-//         "reified:SpacesUnsupportedInNativeExecution: native execution does not support Reified RSpaces"
-//             .to_owned(),
-//     )
-// }
-// ```
-
 type RhoHistoryRepository = Arc<
     Box<
         dyn HistoryRepository<Par, BindPattern, ListParWithRandom, TaggedContinuation>
@@ -303,21 +290,6 @@ async fn replay(
     (replayed, complete, usage, root)
 }
 
-// Disabled by decision 47: native play runs the factory call of a space deploy, so it rejects
-// nothing. Its successor is `reified_native_play_runs_a_space_deploy`.
-//
-// ```
-// #[tokio::test]
-// async fn reified_native_play_rejects_a_space_deploy_before_any_space_work() {
-//     let played = play(SPACE_PROGRAM).await;
-//     assert_eq!(played.result.errors, vec![native_execution_error()]);
-//     assert_eq!(
-//         played.space_channels, 0,
-//         "native play staged no record on a channel of a space"
-//     );
-// }
-// ```
-
 /// Decision 47: native play runs the factory call. It stages the config record C(sid), the space
 /// counter S(sid) and the handle continuation on H(sid). The hot changes list the two channels
 /// with a record. H(sid) holds only the continuation, which the replay test checks through the
@@ -336,34 +308,6 @@ async fn reified_native_play_runs_a_space_deploy() {
         "native play stored the records of C(sid) and S(sid)"
     );
 }
-
-// Disabled by decision 47: native replay no longer reproduces a rejection, because play rejects
-// nothing. Its successor is `reified_native_replay_reproduces_a_space_deploy`.
-//
-// ```
-// #[tokio::test]
-// async fn reified_native_replay_reproduces_the_rejection_of_play() {
-//     let played = play(SPACE_PROGRAM).await;
-//     let (replayed, complete, usage) = replay(&played, SPACE_PROGRAM).await;
-//     assert_eq!(replayed.errors, played.result.errors);
-//     assert_eq!(
-//         complete,
-//         Ok(()),
-//         "replay consumed every journal row of play"
-//     );
-//     let recording = played
-//         .result
-//         .native_budget_recording
-//         .as_ref()
-//         .expect("native play records its budget");
-//     assert_eq!(usage, recording.used, "replay used the phlo of play");
-//     assert_eq!(replayed.authority_events, played.result.authority_events);
-//     assert_eq!(
-//         replayed.byte_observations.rows,
-//         played.result.byte_observations.rows
-//     );
-// }
-// ```
 
 /// Decision 47: native replay replays each staged operation of the factory against its journal
 /// row. It reproduces play: no error, a complete journal, the phlo usage of play, the same

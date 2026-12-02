@@ -128,34 +128,6 @@ async fn create(
     inner: SpaceInner,
     identity: Option<TheoryIdentity>,
 ) -> Result<(), SpaceError> {
-    // Changed by decision 124 (L6): the body moved to `create_with`, which takes the config map
-    // as an input. The text before:
-    // let family = SpaceFactoryUrn::all()
-    //     .find(|urn| urn.outer == SpaceOuter::HashMap && urn.inner == inner)
-    //     .expect("a factory family");
-    // let config = config_of(inner, identity);
-    // FamilyAgent
-    //     .prepare_create(env, SpaceCreation {
-    //         space: SPACE,
-    //         config,
-    //         handle_pattern: BindPattern {
-    //             patterns: Vec::new(),
-    //             remainder: Some(new_freevar_var(0)),
-    //             free_count: 1,
-    //         },
-    //         handle_continuation: TaggedContinuation {
-    //             tagged_cont: Some(TaggedCont::ParBody(body_of("handle"))),
-    //             guard: None,
-    //             cost_authority: None,
-    //         },
-    //         random: Blake2b512Random::create_from_bytes(b"theory seam factory"),
-    //         authority: CostAuthority::default(),
-    //         family,
-    //     })
-    //     .await?
-    //     .commit()
-    //     .await?;
-    // Ok(())
     create_with(env, inner, config_of(inner, identity)).await
 }
 
@@ -365,12 +337,6 @@ async fn theory_nested_commit_guard() {
         "two values give two leases"
     );
     assert_eq!(records(&host, &a).await, 0);
-    // Changed by decision 92: the guard discards the staged operations and commits the anchor of
-    // the job alone, a consume of the config record on `C(sid)` and its COMM.
-    // assert!(
-    //     host.take_event_log().await.is_empty(),
-    //     "the guard aborts before the commit"
-    // );
     let config = stable_hash_provider::hash(&namespace::gprivate(namespace::config_channel(SPACE)));
     match host.take_event_log().await.as_slice() {
         [Event::IoEvent(IOEvent::Consume(consume)), Event::Comm(comm)] => {

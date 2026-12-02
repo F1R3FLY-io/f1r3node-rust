@@ -6,21 +6,12 @@
 //! * [`props`]: the property runner, with the fixed seed of P5 and the case counts of P4: 64
 //!   cases for a pure property or a property over the in-memory agent, and 16 cases for a
 //!   property that evaluates deploys. It also holds the racing runtimes of decisions 93 and 111.
-// Changed by decision 93 (decision 111): the props bullet names the racing runtimes. The old text
-// follows.
-// //! * [`props`]: the property runner, with the fixed seed of P5 and the case counts of P4: 64
-// //!   cases for a pure property or a property over the in-memory agent, and 16 cases for a
-// //!   property that evaluates deploys.
 //! * [`agent`]: an in-memory agent environment over play and replay, with the operations and
 //!   the readers of the agent tests.
 //! * [`session`]: a native session over one runtime, as the P4 queue suite runs deploys: the
 //!   setup of a space of any family, deploys that must fail with exact error codes, the native
 //!   replay certification of each deploy, and the readers of records, waiters, counters and
 //!   values (decision 90, C6).
-// Changed by decision 90 (C6): the session runs native deploys. The legacy text follows.
-// //! * [`session`]: a runtime session over a play runtime and a replay runtime, as the P4 queue
-// //!   suite runs deploys: the setup of a space of any family, deploys that must fail with exact
-// //!   error codes, and the readers of records, waiters, counters and values.
 //! * [`observed`]: a recording accounting observer. It records each call of the accounting
 //!   observer of an RSpace with its arguments (decision 90, decision 69).
 //! * [`legacy`]: the host side of the host differentials. A host program runs on an RSpace whose

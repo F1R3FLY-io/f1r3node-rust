@@ -79,19 +79,9 @@ impl Session {
                         AuthorityByteEventKind::ConsumeIntroduction,
                     ),
                 };
-                // Changed by decision 89 (DR-118): the resolved introduction is the
-                // record, as for a host operation.
-                // budget
-                //     .introduction_authority(identity, kind)
-                //     .map_err(Into::into)
                 budget.introduction(identity, kind).map_err(Into::into)
             }),
             installed,
-            // Added by decision 90 (DR-132): the readiness wait of the transactions over the
-            // journal of this session.
-            // Disabled by decision 95: the session epoch gives the readiness check and the
-            // wait (`space_transaction_ready` and `wait_space_change` in `operations.rs`).
-            // Arc::new(space_readiness::SpaceReadiness::new(self.replay.clone())),
         );
         SpaceStoreHandle::new(host)
     }

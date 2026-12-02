@@ -164,8 +164,6 @@ pub(crate) fn single_private_name(par: &Par) -> Option<&GPrivate> {
                 && par.connectives.is_empty()
                 && par.conditionals.is_empty()
                 && par.cost_signed_terms.is_empty()
-                // Changed by decision 112 (decision 121): a use block is a process. The text before:
-                // && par.cost_stacks.is_empty() =>
                 && par.cost_stacks.is_empty()
                 && par.use_blocks.is_empty() =>
         {
@@ -360,8 +358,6 @@ mod tests {
         assert_eq!(payer.address, VaultAddress::from_unforgeable(&gprivate));
     }
 
-    // Changed by decision 112 (decision 121): a use block is a process, so a private name with a
-    // use block is no valid payer.
     #[test]
     fn single_private_name_rejects_a_use_block() {
         let private = private_name(vec![7; 32]);

@@ -232,8 +232,6 @@ mod tests {
     use rspace_plus_plus::rspace::shared::in_mem_store_manager::InMemoryStoreManager;
     use rspace_plus_plus::rspace::shared::key_value_store_manager::KeyValueStoreManager;
     use rspace_plus_plus::rspace::space_store_handle::SpaceStoreHandle;
-    // Changed by decision 102 (decision 119 G1): the test names the DR-75 order of the members.
-    // use rspace_plus_plus::rspace::trace::event::{Event, IOEvent};
     use rspace_plus_plus::rspace::trace::event::{Event, IOEvent, Produce};
 
     use super::*;
@@ -555,14 +553,6 @@ mod tests {
         let [fire] = outcome.fires.as_slice() else {
             panic!("one fire: {outcome:?}");
         };
-        // Changed by decision 102 (decision 119 G1, decision 101): the fire binds the first
-        // member of the class in DR-75 order, and one `K_retire` row retires the other member.
-        // The text before:
-        // assert_eq!(
-        //     fire.results.len(),
-        //     1,
-        //     "the representative alone is dispatched"
-        // );
         let [result] = fire.results.as_slice() else {
             panic!("the fire binds one member: {fire:?}");
         };
@@ -584,8 +574,6 @@ mod tests {
                 Event::IoEvent(IOEvent::Produce(_)) => None,
             })
             .collect();
-        // Changed by decision 102 (decision 101). The text before:
-        // assert_eq!(widths, vec![2, 2], "one consume and one COMM over [D; 2]");
         assert_eq!(
             widths,
             vec![1, 1, 1, 1],

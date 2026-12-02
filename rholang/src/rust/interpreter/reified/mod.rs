@@ -15,11 +15,10 @@ pub mod errors;
 pub mod execution;
 pub mod factory;
 pub mod handle;
-// Deleted by decision 90 (decision 69): Option P is gone.
-// pub mod legacy_charges;
 // Retired by decision 114: the mirror is an oracle store, and nothing repairs it (File I/O
-// oracle mode). The file `mirror_reconciler.rs` stays unchanged, and nothing of it compiles.
-// To restore it, undo each change with a decision 114 note in `rholang`, `node` and the tests.
+// oracle mode). The file `mirror_reconciler.rs` stays unchanged (decision 120), and nothing of it
+// compiles. The commit `df25662c3` holds the hooks that the retirement removed, as comments with
+// a decision 114 note.
 // pub mod mirror_reconciler;
 pub mod route;
 pub mod runtime;

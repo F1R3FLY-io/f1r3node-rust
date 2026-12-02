@@ -957,9 +957,6 @@ fn count_plan_work(root: &Par) -> WorkCounts {
         children.clear();
         plan_children(par, depth, execution, &mut children);
         counts.peak_binders = counts.peak_binders.max(binders);
-        // Changed by decision 112 (ruling 1): a walk of `par.news` skips a New with a space
-        // annotation, as a marker body was never walked (decision 90 R-2). The text before:
-        // for new in &par.news {
         for new in par.news.iter().filter(|new| new.space_types.is_empty()) {
             counts.peak_binders = counts
                 .peak_binders
@@ -1012,9 +1009,6 @@ fn plan_children<'a>(
                 .map(|body| (body, 0, true, count(receive.bind_count))),
         );
     }
-    // Changed by decision 112 (ruling 1): a walk of `par.news` skips a New with a space
-    // annotation, as a marker body was never walked (decision 90 R-2). The text before:
-    // for new in &par.news {
     for new in par.news.iter().filter(|new| new.space_types.is_empty()) {
         out.extend(
             new.p
@@ -1710,9 +1704,6 @@ impl<'e> Estimator<'e> {
             Err(reason) => return Ok(Err(reason)),
         };
         let mut pars = 0u64;
-        // Changed by decision 112 (O-3): a send's params take the size rule of its data.
-        // The text before:
-        // for datum in &send.data {
         for datum in send.data.iter().chain(
             send.params
                 .iter()
@@ -2062,9 +2053,6 @@ impl<'e> Estimator<'e> {
         }
         let mut channels = Vec::with_capacity(receive.binds.len());
         for bind in &receive.binds {
-            // Changed by decision 112 (O-3): a query keeps the class of a non-fresh channel.
-            // The text before:
-            // let channel = self.fresh_channel(bind.source.as_ref());
             let channel = match bind.query_spec {
                 Some(_) => None,
                 None => self.fresh_channel(bind.source.as_ref()),
@@ -2232,11 +2220,11 @@ impl<'e> Estimator<'e> {
                     let mut ordered = Vec::with_capacity(
                         par.sends.len()
                             + par.receives.len()
-                            // Changed by decision 112 (ruling 1): a walk of `par.news` skips a New
-                            // with a space annotation, as a marker body was never walked
-                            // (decision 90 R-2). The text before:
-                            // + par.news.len()
-                            + par.news.iter().filter(|new| new.space_types.is_empty()).count()
+                            + par
+                                .news
+                                .iter()
+                                .filter(|new| new.space_types.is_empty())
+                                .count()
                             + par.matches.len()
                             + par.conditionals.len()
                             + par.bundles.len()
@@ -2249,10 +2237,6 @@ impl<'e> Estimator<'e> {
                             .iter()
                             .map(|receive| Task::Receive(receive, scope)),
                     );
-                    // Changed by decision 112 (ruling 1): a walk of `par.news` skips a New with a
-                    // space annotation, as a marker body was never walked (decision 90 R-2).
-                    // The text before:
-                    // ordered.extend(par.news.iter().map(|new| Task::New(new, scope, resolving)));
                     ordered.extend(
                         par.news
                             .iter()

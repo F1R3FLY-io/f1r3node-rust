@@ -19,11 +19,7 @@ use crate::rust::interpreter::compiler::normalizer::cost_accounting::sig::{
 };
 use crate::rust::interpreter::compiler::normalizer::name_normalize_matcher::normalize_name;
 use crate::rust::interpreter::compiler::normalizer::processes::reified_syntax::{
-    // Changed by decision 112: the query is a field of the bind. The text before:
-    // alloc_desugared_send, check_query_source, normalize_bind_source,
-    alloc_desugared_send,
-    check_query_source,
-    normalize_bind_query,
+    alloc_desugared_send, check_query_source, normalize_bind_query,
 };
 use crate::rust::interpreter::compiler::normalizer::processes::utils::fail_on_invalid_connective;
 use crate::rust::interpreter::compiler::normalizer::remainder_normalizer_matcher::normalize_match_name;
@@ -347,8 +343,6 @@ pub fn normalize_p_input<'ast>(
             parser: &'ast rholang_parser::RholangParser<'ast>,
         ) -> Result<
             (
-                // Changed by decision 112: the query is a field of the bind. The text before:
-                // Vec<(Par, Option<CostSignature>)>,
                 Vec<(
                     Par,
                     Option<models::rhoapi::QuerySpec>,
@@ -380,17 +374,6 @@ pub fn normalize_p_input<'ast>(
                 )?;
 
                 current_known_free = updated_known_free;
-                // Changed by decision 112: the query is a field of the bind. The text before:
-                // ```
-                // let (par, query_known_free) = normalize_bind_source(
-                //     par,
-                //     query,
-                //     &input.bound_map_chain,
-                //     current_known_free,
-                //     env,
-                //     parser,
-                // )?;
-                // ```
                 let (query_spec, query_known_free) = normalize_bind_query(
                     query,
                     &input.bound_map_chain,
@@ -427,8 +410,6 @@ pub fn normalize_p_input<'ast>(
                     }
                     None => None,
                 };
-                // Changed by decision 112: the query is a field of the bind. The text before:
-                // vector_par.push((par, signature));
                 vector_par.push((par, query_spec, signature));
             }
 
@@ -518,8 +499,6 @@ pub fn normalize_p_input<'ast>(
                 .into_iter()
                 .zip(sources_par)
                 .into_iter()
-                // Changed by decision 112: the query is a field of the bind. The text before:
-                // .map(|((a, b, c, _), (e, signature))| (a, b, e, c, signature))
                 .map(|((a, b, c, _), (e, query, signature))| (a, b, e, c, signature, query))
                 .collect(),
         )?;
@@ -528,17 +507,6 @@ pub fn normalize_p_input<'ast>(
             receive_binds_and_free_maps.into_iter().unzip();
 
         // Channel duplicate check
-        // Changed by decision 112: the check compares the channel with its query, as the QUERY
-        // tuple did. The text before:
-        // ```
-        // let channels: Vec<Par> = receive_binds
-        //     .clone()
-        //     .into_iter()
-        //     .map(|rb| rb.source.unwrap())
-        //     .collect();
-        //
-        // let channels_set: HashSet<Par> = channels.clone().into_iter().collect();
-        // ```
         let channels: Vec<(Par, Option<models::rhoapi::QuerySpec>)> = receive_binds
             .clone()
             .into_iter()

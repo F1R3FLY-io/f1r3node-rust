@@ -638,20 +638,12 @@ pub fn is_native_recorded_op(body_ref: BodyRef) -> bool {
         // Added by Reified RSpaces decision 89 (decision 68): `embed` and `ann`,
         // the recorded processes of Reified RSpaces in `non_deterministic_ops`,
         // are recorded and replayed by native funded execution too.
-        // Changed by Reified RSpaces decision 90: DR-114 names the native set
-        // explicitly, and dev adds processes to `non_deterministic_ops` (the fs
-        // calls of 11fffe0ad). So the native set adds `embed` and `ann` by name.
-        // || non_deterministic_ops().contains(&body_ref)
         || crate::rust::interpreter::reified::system_channels::is_recorded_process(body_ref)
 }
 
 /// Added by DR-114: the processes that take the native path: the recorded
 /// set and the four print processes.
 fn is_native_external_process(body_ref: BodyRef) -> bool {
-    // Changed by Reified RSpaces decision 89 (decision 68): `embed` and `ann`
-    // keep their own handlers, which record and replay their replies, because
-    // `ann` checks consensus state in replay too.
-    // is_native_recorded_op(body_ref)
     // Changed by Reified RSpaces decision 116: replay of `ann` makes no check now (decision
     // 104), but the exclusion stays. This driver takes the ack last, and `embed` and `ann` take
     // `ret` first. `ann` reads the Reified runtime in play, which `SystemProcesses` does not
@@ -668,10 +660,6 @@ fn is_native_external_process(body_ref: BodyRef) -> bool {
 // Added by DR-114: the codes of a native external-service failure reply. The
 // message is fixed text that names the process. It never carries the
 // provider's text, because provider errors can echo masked keys.
-// Changed by Reified RSpaces decision 105: the handlers of `embed` and `ann` reply these codes
-// too, so the crate sees them.
-// const EXT_BAD_ARG: super::io::errors::FserrCode = super::io::errors::FserrCode("EXT_BAD_ARG");
-// const EXT_FAILED: super::io::errors::FserrCode = super::io::errors::FserrCode("EXT_FAILED");
 pub(crate) const EXT_BAD_ARG: super::io::errors::FserrCode =
     super::io::errors::FserrCode("EXT_BAD_ARG");
 pub(crate) const EXT_FAILED: super::io::errors::FserrCode =
@@ -716,9 +704,6 @@ fn native_recorded_signature(
 }
 
 /// Added by DR-114: a `[false, code, message]` failure reply.
-// Changed by Reified RSpaces decision 105: the handlers of `embed` and `ann` build their
-// failure replies with it.
-// fn native_failure_reply(name: &str, code: super::io::errors::FserrCode, text: &str) -> Par {
 pub(crate) fn native_failure_reply(
     name: &str,
     code: super::io::errors::FserrCode,
@@ -1374,20 +1359,6 @@ impl SystemProcesses {
             (&args[..], None)
         };
         let reply = if is_replay {
-            // if previous_output.is_empty() {
-            //     return Err(InterpreterError::BugFoundError(format!(
-            //         "native replay of {name} has no recorded output"
-            //     )));
-            // }
-            // // Added by G3 (DR-135, S3b H8): play records only plain data, so
-            // // a recorded output of another shape is an invalid recording. The
-            // // check runs before the produce, and the block is rejected.
-            // if !previous_output.iter().all(plain_data) {
-            //     return Err(InterpreterError::BugFoundError(format!(
-            //         "native replay of {name} has a recorded output that is not plain data"
-            //     )));
-            // }
-            // previous_output
             // Changed by Reified RSpaces decision 116: the replay checks move into
             // `native_replayed_reply`, which the handlers of `embed` and `ann` call too.
             native_replayed_reply(name, previous_output)?

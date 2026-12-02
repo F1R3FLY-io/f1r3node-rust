@@ -16,11 +16,6 @@
 //! Each `ReifiedRuntime` method runs one `Intent::Space` job, and the job calls the agent.
 //!
 //! Every agent method follows the substrate rules (readiness review S2, S3, S5 and S10):
-// Changed by decisions 92 and 94: a collection operation takes its locks in two phases, and
-// every transaction of a space locks `S(sid)`.
-// //! * A method opens at most one transaction, with [`SpaceEnv::begin`]. It locks every channel
-// //!   that it touches: a collection operation `[C(sid), S(sid), S(sid,k), D(sid,k)]`, a creation
-// //!   `[C(sid), S(sid), H(sid)]`, and a read-only access `[C(sid)]`.
 //! * A method opens at most one transaction, with [`SpaceEnv::begin`] or with
 //!   [`SpaceEnv::begin_phase_a`]. It locks every channel that it touches: a collection operation
 //!   `[C(sid), S(sid), S(sid,k), D(sid,k)]` and the keys of its join scope, a creation
@@ -59,10 +54,6 @@ use models::rhoapi::{
 };
 use models::rust::space_factory_urn::SpaceFactoryUrn;
 use rspace_plus_plus::rspace::rspace_interface::RSpaceResult;
-// Changed by decision 90 (item 3.10): the hold of a commit.
-// use rspace_plus_plus::rspace::space_store_handle::{
-//     BoxedSpaceTxn, SpaceStoreHandle, SpaceTxnError, SpaceTxnReceipt,
-// };
 use rspace_plus_plus::rspace::space_store_handle::{
     BoxedSpaceTxn, SpaceStoreHandle, SpaceTxnError, SpaceTxnReceipt, TxnHold,
 };
@@ -70,8 +61,6 @@ use rspace_plus_plus::rspace::space_store_handle::{
 use super::ephemeral::VolatileRegistry;
 use super::errors::SpaceError;
 use super::mirror::MirrorWrites;
-// Changed by decision 92: the footprint key of a space transaction.
-// use super::namespace::{CollectionKey, NativeSpace};
 use super::namespace::{self, CollectionKey, NativeSpace, ReifiedId};
 use crate::rust::interpreter::accounting::RuntimeBudget;
 use crate::rust::interpreter::reified::costs::ReissueCause;
@@ -110,12 +99,6 @@ pub enum OpOrigin {
     /// An operation that the program started.
     #[default]
     Program,
-    // Changed by decision 124 (plan v4 C7.14, ruling OP2-25 option B): a re-issue says whether
-    // it stages its anchor first. The text before:
-    // ```
-    // /// An operation that the runtime re-issues.
-    // Internal,
-    // ```
     /// An operation that the runtime re-issues. `anchor_first` holds when the finish built the
     /// re-issue from a Stop for an owner refusal (CR-19 case 2). Only the Stop branch of CR-31
     /// and a Skipped row d build the cause `OwnerRefusal` (ruling D-4), so the cause marks that
@@ -133,10 +116,6 @@ impl SpaceEnv {
     ///
     /// Changed by decision 94: the transaction takes phase A ([`SpaceEnv::begin_phase_a`]) and
     /// then phase B over the same keys ([`SpaceEnv::lock_phase_b`]).
-    // pub async fn begin(&self, lock_keys: &[Par]) -> Result<ParSpaceTxn, SpaceTxnError> {
-    //     self.volatile.record_locked(lock_keys);
-    //     self.store.begin(lock_keys).await
-    // }
     pub async fn begin(&self, lock_keys: &[Par]) -> Result<ParSpaceTxn, SpaceTxnError> {
         let mut txn = self.begin_phase_a(lock_keys).await?;
         self.lock_phase_b(&mut txn, &[]).await?;
@@ -519,11 +498,6 @@ impl<T> Prepared<T> {
     /// commit (`commit_holding`), so the store of the seq claims is atomic with their check
     /// (`SeqGuardToctouUnsafe` of `SpaceCoordination.tla`). Racing evaluation runs other jobs
     /// of the space between a commit and its finish, which the scheduler did not.
-    // pub async fn commit(self) -> Result<T, SpaceError> {
-    //     let Prepared { mut txn, finish } = self;
-    //     let receipt = txn.commit().await?;
-    //     finish(receipt)
-    // }
     pub async fn commit(self) -> Result<T, SpaceError> {
         let (result, hold) = self.commit_holding().await?;
         drop(hold);
@@ -602,19 +576,6 @@ pub trait SpaceAgent: Send + Sync {
 /// Runs a collection operation with `agent`: one transaction and exactly one commit.
 ///
 /// Changed by decision 90 (item 3.10): `run_op_holding` without the hold.
-// pub async fn run_op(
-//     agent: &dyn SpaceAgent,
-//     env: &SpaceEnv,
-//     op: SpaceOp,
-// ) -> Result<SpaceOutcome, SpaceError> {
-//     let prepared = match op {
-//         SpaceOp::Produce(op) => agent.prepare_produce(env, op).await?,
-//         SpaceOp::Consume(op) => agent.prepare_consume(env, op).await?,
-//         SpaceOp::Settle(op) => agent.prepare_settle(env, op).await?,
-//         SpaceOp::Join(op) => agent.prepare_join(env, op).await?,
-//     };
-//     prepared.commit().await
-// }
 pub async fn run_op(
     agent: &dyn SpaceAgent,
     env: &SpaceEnv,

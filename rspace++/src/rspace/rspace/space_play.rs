@@ -48,29 +48,9 @@ use crate::rspace::r#match::Match;
 // Added by decision 124 (L15, L16, plan v4 C7.15): the item test and the tuple
 // test of the search of a row.
 use crate::rspace::operation_context::{ItemAdmission, MatchAdmission};
-// Changed by decision 123 (plan v4, V3-8, R6, R8): the base commit steps log
-// the COMMs with their labels.
-// use crate::rspace::metrics_constants::{CONSUME_COMM_LABEL, PRODUCE_COMM_LABEL};
-// Changed by decision 124 (L11, L16, plan v4 C7.15): the frame of `apply_row`
-// takes the completion of its row. The text before:
-// ```
-// use crate::rspace::rspace_interface::{RSpaceAccountingObserver, RSpaceOperationSource};
-// ```
 use crate::rspace::rspace_interface::{
     RSpaceAccountingObserver, RSpaceOperationCompletion, RSpaceOperationSource,
 };
-// Changed by decision 94: the transaction covers the exact keys of phase B,
-// so the host builds no stripe coverage.
-// use crate::rspace::space_store_handle::{
-//     BeforeObserve, BoxedSpaceTxn, HostTxn, LockCoverage, ReadyConsume, ReadyConsumeFire,
-// ReadyFire,     ReadyProduce, SharedStore, SpaceMode, SpaceOpReceipt, SpaceTxnError,
-// SpaceTxnHost,     StagedConsume, StagedConsumeFire, StagedFire, StagedOperation,
-// StagedProduce, SweepReport,     TxnBackend, TxnRegistration, completion, fired_receipt,
-// installed_channels, ready_consume,     ready_produce, remove_matched_datum_and_join,
-// root_leaf_records, run_before_observe,     store_data, store_persistent_data,
-// store_waiting_continuation, sweep_channels,     sweep_volatile_channels,
-// };
-// use crate::rspace::striped_locks;
 // Changed by decision 123 (plan v4, V3-8, R9): the store steps are the base
 // functions of ops_produce.rs and ops_consume.rs.
 // Added by decision 124 (L15, L16, plan v4 C7.15): the base consume search of a
@@ -113,33 +93,6 @@ where
             .unwrap_or(0)
     }
 
-    // Retired by decision 90 (C6, step D): the trait no longer asks for the
-    // rigged log. The text before:
-    // ```
-    // fn recorded(&self, _event: &IOEvent) -> Vec<(COMM, usize)> { Vec::new() }
-    //
-    // fn recorded_binding(&self, _event: &IOEvent, _comm: &COMM) -> Option<(COMM, usize)> { None }
-    // ```
-
-    // Changed by decision 92: each operation records the footprint key of its
-    // transaction.
-    // fn apply_op(
-    //     &self,
-    //     store: &Self::Store,
-    //     operation: StagedOperation<C, P, A, K>,
-    //     before_observe: Option<BeforeObserve>,
-    //     events: &mut Vec<Event>,
-    // ) -> Result<SpaceOpReceipt<C, P, A, K>, SpaceTxnError> {
-    //     let store: &dyn HotStore<C, P, A, K> = &**store;
-    //     match operation {
-    //         StagedOperation::Produce(produce) => {
-    //             self.apply_produce(store, produce, before_observe, events)
-    //         }
-    //         StagedOperation::Consume(consume) => {
-    //             self.apply_consume(store, consume, before_observe, events)
-    //         }
-    //     }
-    // }
     fn apply_op(
         &self,
         store: &Self::Store,
@@ -221,15 +174,6 @@ where
 {
     // ops_produce.rs `locked_produce`: start (with the channel's join groups),
     // the observed body, then finish with the completion.
-    // Changed by decision 92: the start also names the footprint key
-    // `footprint_key` as one more join group.
-    // fn apply_produce(
-    //     &self,
-    //     store: &dyn HotStore<C, P, A, K>,
-    //     produce: StagedProduce<C, P, A, K>,
-    //     before_observe: Option<BeforeObserve>,
-    //     events: &mut Vec<Event>,
-    // ) -> Result<SpaceOpReceipt<C, P, A, K>, SpaceTxnError> {
     fn apply_produce(
         &self,
         store: &dyn HotStore<C, P, A, K>,
@@ -246,19 +190,6 @@ where
         let produce_ref = produce.source.clone();
         let source = RSpaceOperationSource::Produce(&produce_ref);
         run_before_observe(before_observe, source)?;
-        // Changed by decision 90 (DR-132): the start names the recorded row, and the
-        // observed body and the finish run under that name, as `locked_produce`
-        // of the host does. Without the name, a native charge has no operation
-        // context. let observer = self.space.start_accounting_operation(
-        //     source,
-        //     std::slice::from_ref(&produce.channel),
-        //     &joins,
-        // )?;
-        // let result = self.produce_observed(store, produce, observer.as_deref(),
-        // events); if let Some(observer) = observer {
-        //     observer.observe_operation_finish(source, completion(&result));
-        // }
-        // result
         // Changed by decision 92: the footprint names the footprint key.
         let joins = footprint_joins(&joins, footprint_key);
         // Changed by decision 123 (plan v4, V3-8, R10): the frame is the
@@ -496,34 +427,6 @@ where
             continuation.persist,
             &candidates,
         )?;
-        // Changed by decision 123 (plan v4, V3-8, R8): the commit steps are
-        // the shared `commit_produce_match` of the host. It takes the store of
-        // the transaction, the located records `committed` and the event
-        // sink, and it keeps the order of the old steps:
-        // ```
-        // self.space.log_produce(&source, persist);
-        // events.push(Event::IoEvent(IOEvent::Produce(source.clone())));
-        // self.space.log_comm(comm.clone(), PRODUCE_COMM_LABEL);
-        // events.push(Event::Comm(comm.clone()));
-        //
-        // if let Some(index) = continuation_index {
-        //     store.remove_continuation(&channels, index);
-        // }
-        // // Disabled by decision 45 (Rule E, "Apply everywhere"): a retaining
-        // // (peek) fire only unjoined its candidates. Every fire now removes its
-        // // stored non-persistent records, as the host does.
-        // //
-        // // ```
-        // // match retain {
-        // //     false => remove_matched_datum_and_join(store, &channels, &committed),
-        // //     true => remove_joins(store, &channels, &committed),
-        // // }
-        // // ```
-        // remove_matched_datum_and_join(store, &channels, &committed);
-        // let wrapped = self
-        //     .space
-        //     .wrap_result(&channels, &continuation, &candidates);
-        // ```
         let wrapped = self.space.commit_produce_match(
             store,
             &source,
@@ -541,15 +444,6 @@ where
 
     // ops_consume.rs `locked_consume`: start with the consume channels and no
     // joins, the observed body, then finish with the completion.
-    // Changed by decision 92: the start names the footprint key
-    // `footprint_key` as its one join group.
-    // fn apply_consume(
-    //     &self,
-    //     store: &dyn HotStore<C, P, A, K>,
-    //     consume: StagedConsume<C, P, A, K>,
-    //     before_observe: Option<BeforeObserve>,
-    //     events: &mut Vec<Event>,
-    // ) -> Result<SpaceOpReceipt<C, P, A, K>, SpaceTxnError> {
     fn apply_consume(
         &self,
         store: &dyn HotStore<C, P, A, K>,
@@ -564,16 +458,6 @@ where
         let consume_ref = consume.source.clone();
         let source = RSpaceOperationSource::Consume(&consume_ref);
         run_before_observe(before_observe, source)?;
-        // Changed by decision 90 (DR-132): the start names the recorded row, and the
-        // observed body and the finish run under that name, as `locked_consume`
-        // of the host does. let observer = self
-        //     .space
-        //     .start_accounting_operation(source, &consume.channels, &[])?;
-        // let result = self.consume_observed(store, consume, observer.as_deref(),
-        // events); if let Some(observer) = observer {
-        //     observer.observe_operation_finish(source, completion(&result));
-        // }
-        // result
         // Changed by decision 92: the footprint names the footprint key.
         let joins = footprint_joins(&[], footprint_key);
         // Changed by decision 123 (plan v4, V3-8, R10): the frame is the
@@ -651,26 +535,6 @@ where
                     persist,
                     &candidates,
                 )?;
-                // Changed by decision 123 (plan v4, V3-8, R6): the commit steps
-                // are the shared `commit_consume_match` of the host. It takes the
-                // store of the transaction, the located records `committed` and
-                // the event sink, and it keeps the order of the old steps:
-                // ```
-                // self.space.log_consume(&source);
-                // events.push(Event::IoEvent(IOEvent::Consume(source.clone())));
-                // self.space.log_comm(comm.clone(), CONSUME_COMM_LABEL);
-                // events.push(Event::Comm(comm.clone()));
-                // // Disabled by decision 45 (Rule E, "Apply everywhere"): a
-                // // retaining (peek) fire kept its records. Every fire now removes
-                // // its stored non-persistent records, as the host does.
-                // //
-                // // ```
-                // // if !retain {
-                // //     store_persistent_data(store, &committed);
-                // // }
-                // // ```
-                // store_persistent_data(store, &committed);
-                // ```
                 self.space.commit_consume_match(
                     store,
                     &source,
@@ -909,37 +773,6 @@ where
 
     fn matcher(&self) -> Arc<Box<dyn Match<P, A, K>>> { Arc::clone(&self.matcher) }
 
-    // Changed by decision 94: the host takes phase A at the begin, and the
-    // transaction takes phase B ([`SpaceTxn::lock_phase_b`]). The default
-    // `begin` takes both phases over the lock keys, as `consume_lock` does.
-    // async fn begin(
-    //     &self,
-    //     lock_keys: &[C],
-    //     registration: TxnRegistration,
-    // ) -> Result<BoxedSpaceTxn<C, P, A, K>, SpaceTxnError> {
-    //     if lock_keys.is_empty() {
-    //         return Err(SpaceTxnError::InvalidOperation("lock keys must not be
-    // empty"));     }
-    //     let hashes: Vec<u64> =
-    // lock_keys.iter().map(striped_locks::channel_hash).collect();
-    //     let coverage =
-    //         LockCoverage::new(&hashes, self.phase_a_locks.len(),
-    // self.phase_b_locks.len());     let locks =
-    // self.consume_lock(&hashes).await;     let store = self.get_store();
-    //     let installed = installed_channels(&self.installs)?;
-    //     let backend = PlayBackend {
-    //         space: self.clone(),
-    //     };
-    //     Ok(Box::new(HostTxn::new(
-    //         SpaceMode::Play,
-    //         backend,
-    //         store,
-    //         installed,
-    //         coverage,
-    //         locks,
-    //         registration,
-    //     )))
-    // }
     async fn begin_phase_a(
         &self,
         lock_keys: &[C],

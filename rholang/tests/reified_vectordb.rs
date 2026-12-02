@@ -16,18 +16,8 @@
 //!
 //! | Property | Statement |
 //! |---|---|
-// Retired by decision 90 (C6, step D, ruling R-3): the property ran through the rigged replay
-// modes, which retire (decision 125). The text before:
-// ```
-// //! | `prop_vectordb_driver_and_engine_agree` | the driver and the engine fire the same continuations with the same values, and leave the same records and waiters |
-// ```
 //! | `prop_vectordb_no_pending_match` | after each operation of a program without guards, no parked waiter can fire on the records |
 //! | `prop_vectordb_list_is_ordered_and_complete` | a list holds `min(k, |E|)` values, and its delivered scores follow the selection order |
-// Retired by decision 90 (C6, step D, ruling R-3): the property ran through the rigged replay
-// modes, which retire (decision 125). The text before:
-// ```
-// //! | `prop_vectordb_replay_equal` | replay stages the transactions of play: equal outcomes, every COMM paired, the root of play |
-// ```
 //! | `prop_vectordb_transactions_are_bounded` | a transaction fires at most `FIRE_ROUND_CAP` times and re-issues at the round cap only after exactly that many fires, and a flood of `n` records or waiters drains in `n` fires and `n / FIRE_ROUND_CAP` round-cap re-issues |
 //! | `prop_vectordb_records_are_conserved` | every record that leaves the collection was delivered by a fire of a waiter that does not peek, so no record leaves when every receive peeks (Rule E) |
 
@@ -79,14 +69,6 @@ use rspace_plus_plus::rspace::checkpoint::Checkpoint;
 use rspace_plus_plus::rspace::hashing::blake2b256_hash::Blake2b256Hash;
 use rspace_plus_plus::rspace::rspace_interface::ISpace;
 use rspace_plus_plus::rspace::trace::event::{Event, Produce, COMM};
-// Changed by decision 90 (C6, step D): the rigged replay modes retire, so this file no longer uses
-// `play_and_replay`. The text before:
-// ```
-// use support::agent::{
-//     any, body_name, body_of, budget, create, creation, data_channel, env_over, exactly, fired, int,
-//     key_of, play, play_and_replay, receive_on, run, string, ParRSpace,
-// };
-// ```
 use support::agent::{
     any, body_name, body_of, budget, create, creation, data_channel, env_over, exactly, fired, int,
     key_of, play, receive_on, run, string, ParRSpace,
@@ -698,12 +680,6 @@ async fn space_vectordb_list_mode_delivers_one_list_in_selection_order() {
         vector(&[1.0, 1.0])
     ])])]);
     let comms = comms(&rig.log().await);
-    // Changed by decision 101 (rule CR-13): the fire binds the first member over `[D]`, and the
-    // retire of the second member follows in the same transaction.
-    // assert_eq!(comms.len(), 1, "one COMM");
-    // assert_eq!(comms[0].consume.channel_hashes.len(), 2, "over [D; 2]");
-    // assert_eq!(comms[0].produces.len(), 2);
-    // assert!(comms[0].peeks.is_empty());
     assert_eq!(comms.len(), 2, "the fire, then one retire");
     for comm in &comms {
         assert_eq!(comm.consume.channel_hashes.len(), 1, "over [D]");
@@ -752,8 +728,6 @@ async fn space_vectordb_list_mode_delivers_one_list_in_selection_order() {
 /// The text before: "Without a query vector, a receive reads the records in the canonical order
 /// of DR-75: a plain receive binds the first record whose payload binds, and `k` lists the
 /// first records."
-// Changed by decision 102 (Q-102-2): a plain read picks at random, so the name changes. The name
-// before: `space_vectordb_reads_without_a_vector_follow_the_canonical_order`.
 #[tokio::test]
 async fn space_vectordb_lists_without_a_vector_keep_the_canonical_order() {
     let rig = Rig::new(COSINE).await;
@@ -780,10 +754,6 @@ async fn space_vectordb_lists_without_a_vector_keep_the_canonical_order() {
         value(canonical[1])
     ])])]);
     let outcome = rig.receive(receive("plain", any(), None)).await;
-    // Changed by decision 102 (Q-102-2): play picks one of the three records.
-    // assert_eq!(fired(&outcome), vec![delivery("plain", vec![value(
-    //     canonical[0]
-    // )])]);
     let picked = fired(&outcome);
     assert!(
         canonical
@@ -1147,13 +1117,11 @@ async fn space_vectordb_list_peek_restores_carry_at_the_cap() {
     let before = rig.records().await;
     // Changed by decision 102 (rule CR-1): a plain receive picks at random, so each guarded peek
     // waiter is a single-mode receive whose best record is "b", without a tie. It meets "b"
-    // first and parks (decision 37). The text before: "Each guarded peek waiter meets "b" first
-    // in canonical order and parks (decision 37)."
+    // first and parks (decision 37).
     for index in 0..FIRE_ROUND_CAP - 1 {
         let outcome = rig
             .receive(resalted(
                 peeking(guarded(
-                    // receive(&format!("p{index}"), any(), None),
                     receive(
                         &format!("p{index}"),
                         any(),
@@ -1187,13 +1155,6 @@ async fn space_vectordb_list_peek_restores_carry_at_the_cap() {
         panic!("a settle job carries the restores: {:?}", reissue.op);
     };
     let carried = settle.cascade.as_ref().expect("a cascade state");
-    // Changed by decision 101 (rule CR-13): the list peek binds its first member "a" only, so
-    // only "a" is in flight at the cap.
-    // assert_eq!(
-    //     carried.pending.len(),
-    //     3,
-    //     "\"a\" in flight, then \"b\" and \"c\""
-    // );
     assert_eq!(carried.pending.len(), 1, "only \"a\" is in flight");
     assert!(carried.resume.is_none(), "the list receive is spent");
     let rest = rig.run(reissue.op).await.expect("the settle job commits");
@@ -1890,9 +1851,6 @@ async fn space_joins_vectordb_persistent_incoming_binds_two_positions() {
     };
     let x = send(vector(&[1.0, 0.1]), &[], "x", true);
     let id = record_id(&x);
-    // Changed by CD-2 (clippy -D warnings, the final verification of merge 2): the test only
-    // indexes the script, so an array holds it (`clippy::useless_vec`). The text before:
-    // let script = vec![SpaceOp::Join(join), SpaceOp::Produce(x)];
     let script = [SpaceOp::Join(join), SpaceOp::Produce(x)];
     let group = vec![data(), data()];
     let play = play().await;
@@ -1966,86 +1924,6 @@ async fn space_joins_vectordb_persistent_incoming_binds_two_positions() {
 }
 
 // ─── Replay ──────────────────────────────────────────────────────────────────────────────
-
-// Retired by decision 90 (C6, step D): `replay_script` and `space_vectordb_replay_equal` ran
-// through the rigged replay modes, which retire (decision 125). Native replay of VectorDB deploys:
-// `space_native_vectordb_replay_equal`, `space_native_vectordb_errors_reproduce`,
-// `space_native_vectordb_denial_replay`. The text before:
-// ```
-// /// A script with single mode, list mode, a peek, a guard and a cascade.
-// fn replay_script() -> Vec<SpaceOp> {
-//     vec![
-//         SpaceOp::Produce(doc_send("img", &[10.0, 1.0], "r1")),
-//         SpaceOp::Produce(doc_send("doc", &[10.0, 2.0], "r2")),
-//         SpaceOp::Produce(doc_send("doc", &[10.0, 3.0], "r3")),
-//         SpaceOp::Consume(receive(
-//             "docs",
-//             literal(list(vec![string("doc"), string("doc")])),
-//             Some(query(Some(vector(&[1.0, 0.0])), &[("k", int(2))])),
-//         )),
-//         SpaceOp::Consume(peeking(receive(
-//             "peek",
-//             any(),
-//             Some(query(Some(vector(&[1.0, 0.0])), &[("k", int(3))])),
-//         ))),
-//         SpaceOp::Consume(receive(
-//             "img",
-//             literal(string("img")),
-//             Some(query(Some(vector(&[1.0, 0.0])), &[])),
-//         )),
-//         SpaceOp::Produce(vector_send(&[1.0, 0.0], "x1")),
-//         SpaceOp::Consume(receive(
-//             "pair",
-//             pair(),
-//             Some(query(Some(vector(&[1.0, 0.0])), &[("k", int(2))])),
-//         )),
-//         SpaceOp::Produce(vector_send(&[1.0, 0.5], "x2")),
-//     ]
-// }
-//
-// /// Replay stages the transactions of play: equal outcomes, every recorded COMM paired, and the
-// /// root of play.
-// #[tokio::test]
-// async fn space_vectordb_replay_equal() {
-//     let (play, replay) = play_and_replay().await;
-//     let play_rig = Rig::over(play.clone(), COSINE).await;
-//     let start = play
-//         .create_checkpoint()
-//         .await
-//         .expect("a checkpoint after the creation")
-//         .root;
-//     let mut played = Vec::new();
-//     for op in replay_script() {
-//         played.push(play_rig.run(op).await.expect("the script plays"));
-//     }
-//     assert!(
-//         played.iter().any(|outcome| outcome.fires.len() == 2),
-//         "the cascade fires"
-//     );
-//     let Checkpoint { root, log } = play.create_checkpoint().await.expect("a checkpoint");
-//     replay
-//         .rig_and_reset(start, log)
-//         .await
-//         .expect("the replay rigs the play log");
-//     let replay_rig = Rig {
-//         host: play.clone(),
-//         env: env_over(replay.clone(), &budget()),
-//     };
-//     let mut replayed = Vec::new();
-//     for op in replay_script() {
-//         replayed.push(replay_rig.run(op).await.expect("the script replays"));
-//     }
-//     assert_eq!(replayed, played);
-//     replay
-//         .check_replay_data()
-//         .await
-//         .expect("every recorded COMM is paired");
-//     assert_eq!(
-//         replay.create_checkpoint().await.expect("a checkpoint").root,
-//         root
-//     );
-// }
-// ```
 
 /// Added by decision 102 (plan v4 C5.3): two records of one score for the query `[1, 0]` on the
 /// collection, a record on the second collection, and a join that binds the collection once in
@@ -2434,64 +2312,6 @@ fn failure(message: impl Into<String>) -> TestCaseError { TestCaseError::fail(me
 /// The fires of an operation: the body name and the bound values of each fire, in order.
 type Fires = Vec<(String, Vec<Par>)>;
 
-// Retired by decision 90 (C6, step D): the generated program that returned this type retires with
-// `run_program` (decision 125). The text before:
-// ```
-// /// The result of one generated operation: its fires and its causes, or its error code.
-// type Step = Result<(Fires, Vec<ReissueCause>), String>;
-// ```
-
-// Retired by decision 90 (C6, step D): `run_program` and `prop_vectordb_driver_and_engine_agree`
-// ran through the rigged replay modes, which retire (decision 125). Native replay of VectorDB
-// deploys: `space_native_vectordb_replay_equal`, `space_native_vectordb_errors_reproduce`,
-// `space_native_vectordb_denial_replay`. The text before:
-// ```
-// /// Runs the generated program `program` on `rig`, each operation to its end.
-// async fn run_program(rig: &Rig, program: &[VdbOp]) -> Vec<Step> {
-//     let mut steps = Vec::with_capacity(program.len());
-//     for (index, op) in program.iter().enumerate() {
-//         steps.push(
-//             rig.run_all(space_op(op, index))
-//                 .await
-//                 .map_err(|error| error.code().to_string()),
-//         );
-//     }
-//     steps
-// }
-//
-// /// The driver and the engine fire the same continuations with the same values, and leave the
-// /// same records and waiters (design v3 4.6).
-// #[test]
-// fn prop_vectordb_driver_and_engine_agree() {
-//     check(pure_config(), arb_program(), |program| {
-//         tokio_runtime().block_on(async {
-//             let driver = Rig::new(COSINE).await;
-//             let engine = Rig::joined(COSINE).await;
-//             let by_driver = run_program(&driver, &program).await;
-//             let by_engine = run_program(&engine, &program).await;
-//             let fires = |steps: &[Step]| -> Vec<Result<Fires, String>> {
-//                 steps
-//                     .iter()
-//                     .map(|step| step.clone().map(|(fires, _)| fires))
-//                     .collect()
-//             };
-//             if fires(&by_driver) != fires(&by_engine) {
-//                 return Err(failure(format!(
-//                     "fires differ:\n  driver {by_driver:?}\n  engine {by_engine:?}"
-//                 )));
-//             }
-//             if driver.records().await != engine.records().await {
-//                 return Err(failure("the records differ"));
-//             }
-//             if driver.waiters().await != engine.waiters().await {
-//                 return Err(failure("the waiters differ"));
-//             }
-//             Ok(())
-//         })
-//     });
-// }
-// ```
-
 /// The query of the policy `policy` of a parked waiter.
 fn query_of_policy(policy: &WaiterPolicy) -> Option<QueryParams> {
     policy.query().map(|map| {
@@ -2664,54 +2484,6 @@ fn prop_vectordb_list_is_ordered_and_complete() {
         })
     });
 }
-
-// Retired by decision 90 (C6, step D): `prop_vectordb_replay_equal` ran through the rigged replay
-// modes, which retire (decision 125). Native replay of VectorDB deploys:
-// `space_native_vectordb_replay_equal`, `space_native_vectordb_errors_reproduce`,
-// `space_native_vectordb_denial_replay`. The text before:
-// ```
-// /// Replay stages the transactions of play for every generated program: equal outcomes, every
-// /// recorded COMM paired, and the root of play.
-// #[test]
-// fn prop_vectordb_replay_equal() {
-//     check(pure_config(), arb_program(), |program| {
-//         tokio_runtime().block_on(async {
-//             let (play, replay) = play_and_replay().await;
-//             let play_rig = Rig::over(play.clone(), COSINE).await;
-//             let start = play
-//                 .create_checkpoint()
-//                 .await
-//                 .expect("a checkpoint after the creation")
-//                 .root;
-//             let played = run_program(&play_rig, &program).await;
-//             let Checkpoint { root, log } = play.create_checkpoint().await.expect("a checkpoint");
-//             replay
-//                 .rig_and_reset(start, log)
-//                 .await
-//                 .expect("the replay rigs the play log");
-//             let replay_rig = Rig {
-//                 host: play.clone(),
-//                 env: env_over(replay.clone(), &budget()),
-//             };
-//             let replayed = run_program(&replay_rig, &program).await;
-//             if replayed != played {
-//                 return Err(failure(format!(
-//                     "replay differs:\n  play {played:?}\n  replay {replayed:?}"
-//                 )));
-//             }
-//             replay
-//                 .check_replay_data()
-//                 .await
-//                 .map_err(|error| failure(format!("an unpaired COMM: {error:?}")))?;
-//             let replay_root = replay.create_checkpoint().await.expect("a checkpoint").root;
-//             match replay_root == root {
-//                 true => Ok(()),
-//                 false => Err(failure("the roots differ")),
-//             }
-//         })
-//     });
-// }
-// ```
 
 /// The cause of the re-issue of `outcome`, or `None`.
 fn cause_of(outcome: &SpaceOutcome) -> Option<ReissueCause> {
@@ -3600,52 +3372,6 @@ async fn space_hash_collision_tie_duplicates_are_interchangeable() {
         [other, duplicate, duplicate],
     ];
     let take = || receive("take", any(), Some(query(Some(ints(&[1, 0])), &[])));
-    // Changed by decision 102 (plan v2 pins): play picks among the tied records at random, so
-    // the two views and the three orders can select different values. The test maps each
-    // selected value to its fire, its COMM and its root, and it repeats the runs. The old lines
-    // follow.
-    // let mut results = Vec::new();
-    // for order in orders {
-    //     let hot = Rig::new(shape).await;
-    //     let cold = Rig::new(shape).await;
-    //     for op in order {
-    //         hot.send(op()).await;
-    //         cold.send(op()).await;
-    //     }
-    //     hot.log().await;
-    //     let first = fired(&hot.receive(take()).await);
-    //     let comm = comms(&hot.log().await);
-    //     let after = root_of(&hot).await;
-    //     let stored = root_of(&cold).await;
-    //     cold.host
-    //         .reset(&stored)
-    //         .await
-    //         .expect("the reset to the checkpoint");
-    //     cold.log().await;
-    //     let again = fired(&cold.receive(take()).await);
-    //     assert_eq!(
-    //         again, first,
-    //         "the view of the history selects as the hot store does"
-    //     );
-    //     assert_eq!(comms(&cold.log().await), comm);
-    //     assert_eq!(root_of(&cold).await, after);
-    //     results.push((stored, first, comm, after));
-    // }
-    // for result in &results[1..] {
-    //     assert_eq!(
-    //         result, &results[0],
-    //         "the order of the sends does not matter"
-    //     );
-    // }
-    // let winner = match record_id(&duplicate()) < record_id(&other()) {
-    //     true => ints(&[1, 5]),
-    //     false => ints(&[1, -5]),
-    // };
-    // assert_eq!(
-    //     results[0].1,
-    //     vec![delivery("take", vec![winner])],
-    //     "the tie goes to the lower source hash"
-    // );
     let tied = [vec![delivery("take", vec![ints(&[1, 5])])], vec![delivery(
         "take",
         vec![ints(&[1, -5])],
@@ -3701,55 +3427,6 @@ async fn space_hash_collision_tie_duplicates_are_interchangeable() {
         tied.len(),
         "over {PICK_RUNS} runs the take selects each tied value"
     );
-
-    // Retired by decision 90 (C6, step D): the replay half ran through the rigged replay modes,
-    // which retire (decision 125). Native replay of VectorDB deploys:
-    // `space_native_vectordb_replay_equal`, `space_native_vectordb_errors_reproduce`,
-    // `space_native_vectordb_denial_replay`. The text before:
-    // ```
-    // let (play, replay) = play_and_replay().await;
-    // let play_rig = Rig::over(play.clone(), shape).await;
-    // let start = play
-    //     .create_checkpoint()
-    //     .await
-    //     .expect("a checkpoint after the creation")
-    //     .root;
-    // let script = || {
-    //     vec![
-    //         SpaceOp::Produce(duplicate()),
-    //         SpaceOp::Produce(other()),
-    //         SpaceOp::Produce(duplicate()),
-    //         SpaceOp::Consume(take()),
-    //         SpaceOp::Consume(take()),
-    //     ]
-    // };
-    // let mut played = Vec::new();
-    // for op in script() {
-    //     played.push(play_rig.run(op).await.expect("the script plays"));
-    // }
-    // let Checkpoint { root, log } = play.create_checkpoint().await.expect("a checkpoint");
-    // replay
-    //     .rig_and_reset(start, log)
-    //     .await
-    //     .expect("the replay rigs the play log");
-    // let replay_rig = Rig {
-    //     host: play.clone(),
-    //     env: env_over(replay.clone(), &budget()),
-    // };
-    // let mut replayed = Vec::new();
-    // for op in script() {
-    //     replayed.push(replay_rig.run(op).await.expect("the script replays"));
-    // }
-    // assert_eq!(replayed, played);
-    // replay
-    //     .check_replay_data()
-    //     .await
-    //     .expect("every recorded COMM is paired");
-    // assert_eq!(
-    //     replay.create_checkpoint().await.expect("a checkpoint").root,
-    //     root
-    // );
-    // ```
 }
 
 // Retired by decision 90 (C6, step D): `in_debug_order` and `play_then_replay` ran through the
@@ -3925,77 +3602,3 @@ async fn rspace_list_random_state_zero_one_and_two_members() {
         merged(&[random_of(&near), random_of(&far)])
     );
 }
-
-// Retired by decision 90 (C6, step D):
-// `rspace_list_random_state_replay_reproduces_the_merged_states` ran through the rigged replay
-// modes, which retire (decision 125). Native replay of VectorDB deploys:
-// `space_native_vectordb_replay_equal`, `space_native_vectordb_errors_reproduce`,
-// `space_native_vectordb_denial_replay`. The text before:
-// ```
-// /// Replay reproduces the list deliveries of play with their random states (tracker leaf
-// /// `rrs-rspace-interface-list-random-state`, the replay case): a parked list waiter, a list of
-// /// one and a list of two, with equal outcomes, every COMM paired and the root of play.
-// #[tokio::test]
-// async fn rspace_list_random_state_replay_reproduces_the_merged_states() {
-//     let (play, replay) = play_and_replay().await;
-//     let play_rig = Rig::over(play.clone(), COSINE).await;
-//     let start = play
-//         .create_checkpoint()
-//         .await
-//         .expect("a checkpoint after the creation")
-//         .root;
-//     let list_of_two = |name: &str| {
-//         receive(
-//             name,
-//             any(),
-//             Some(query(Some(vector(&[1.0, 0.0])), &[("k", int(2))])),
-//         )
-//     };
-//     let script = || {
-//         vec![
-//             SpaceOp::Consume(list_of_two("zero")),
-//             SpaceOp::Produce(vector_send(&[1.0, 0.0], "one")),
-//             SpaceOp::Produce(vector_send(&[1.0, 1.0], "far")),
-//             SpaceOp::Produce(vector_send(&[1.0, 0.5], "near")),
-//             SpaceOp::Consume(list_of_two("two")),
-//         ]
-//     };
-//     let mut played = Vec::new();
-//     for op in script() {
-//         played.push(play_rig.run(op).await.expect("the script plays"));
-//     }
-//     assert_eq!(
-//         played
-//             .iter()
-//             .map(|outcome| outcome.fires.len())
-//             .collect::<Vec<_>>(),
-//         vec![0, 1, 0, 0, 1],
-//         "the first send fires the parked waiter with one member, the last receive takes two"
-//     );
-//     let Checkpoint { root, log } = play.create_checkpoint().await.expect("a checkpoint");
-//     replay
-//         .rig_and_reset(start, log)
-//         .await
-//         .expect("the replay rigs the play log");
-//     let replay_rig = Rig {
-//         host: play.clone(),
-//         env: env_over(replay.clone(), &budget()),
-//     };
-//     let mut replayed = Vec::new();
-//     for op in script() {
-//         replayed.push(replay_rig.run(op).await.expect("the script replays"));
-//     }
-//     assert_eq!(
-//         replayed, played,
-//         "the outcomes hold the random states of the deliveries"
-//     );
-//     replay
-//         .check_replay_data()
-//         .await
-//         .expect("every recorded COMM is paired");
-//     assert_eq!(
-//         replay.create_checkpoint().await.expect("a checkpoint").root,
-//         root
-//     );
-// }
-// ```

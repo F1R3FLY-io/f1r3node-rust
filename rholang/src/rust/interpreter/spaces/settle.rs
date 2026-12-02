@@ -139,8 +139,6 @@ use super::agent::{ConsumeOp, ProduceOp, SettleOp, SpaceOp, SpaceReissue};
 // Added by decision 124 (plan v2 C7.10): `machinery_shape` tests the retire pattern.
 use super::disciplines::scan::RETIRE_PATTERN;
 use super::errors::SpaceError;
-// Changed by decision 102 (plan v4 C7.22): the settle names the datum that a fire offers.
-// use super::generic::{Cx, OfferFire, OpView, ParCandidate, ParDatum, ParWaiter};
 // Changed by decision 124 (plan v4 C7.11, ruling RADD 1.4): the settle views read the store
 // through `StoreView` and name their discipline.
 use super::generic::{
@@ -152,17 +150,6 @@ use super::namespace::CollectionKey;
 use super::namespace::RandomPurpose;
 use super::record;
 use crate::rust::interpreter::reified::costs::{FireStep, ReissueCause, FIRE_ROUND_CAP};
-
-// Disabled by I-21 (one fire count for each transaction): the step of a lift is the fire count
-// of the transaction (`Cx::rounds`), which the settles before and after the plan share. So the
-// two settles of one round never share a step, and no offset is needed.
-// /// The first `K_lift` step of a settle before the plan of an operation, and of a settle job.
-// pub const FIRST_STEP_BEFORE: i64 = 0;
-//
-// /// The first `K_lift` step of a settle after the plan of an operation. A settle call lifts at
-// /// most once for each of its at most `FIRE_ROUND_CAP` fires, so the steps of the settle before
-// /// the plan stay below this value, and the two settles of one round never share a step.
-// pub const FIRST_STEP_AFTER: i64 = FIRE_ROUND_CAP as i64;
 
 /// The pattern of a `K_lift` continuation: a remainder that binds the whole record as one list,
 /// the shape of the handle pattern (`reified::factory::handle_pattern`). It matches every record
@@ -263,10 +250,6 @@ pub struct SettleOrigin<'a> {
     /// stamped cost authority of a consume or of a settle job, as the counter continuation of
     /// the operation takes it (`record::OperationAuthority`).
     pub authority: Option<&'a CostAuthority>,
-    // Disabled by I-21: the step of a lift is the fire count of the transaction (`Cx::rounds`).
-    // /// The step of the first lift of the settle ([`FIRST_STEP_BEFORE`] or
-    // /// [`FIRST_STEP_AFTER`]).
-    // pub first_step: i64,
 }
 
 impl<'a> SettleOrigin<'a> {
@@ -419,13 +402,8 @@ pub trait SettleView {
     /// The next fire that the collection owes, or `None` when no pair of heads matches. When a
     /// record is in flight (`in_flight`), the view treats it as an entry of its side, at its order.
     /// A plan that binds that record marks it [`BoundRecord::InFlight`]. The view stages nothing.
-    // Changed by decision 124 (plan v4 C7.11, ruling RADD 1.4): the reads of this fn go through
-    // the view `view` in place of `cx`: the staged view in the settle loop, and the store of the
-    // commit in a tail read. The comment above a changed line keeps its text before.
-    // fn next_fire(
     fn next_fire<V: StoreView>(
         &self,
-        // cx: &mut Cx<'_, '_>,
         view: &mut V,
         in_flight: &InFlight,
     ) -> Result<Option<FirePlan>, SpaceError>;
@@ -456,8 +434,6 @@ pub fn settle<V: SettleView>(
     origin: &SettleOrigin<'_>,
     mut in_flight: InFlight,
 ) -> Result<SettleEnd, SpaceError> {
-    // Disabled by I-21 (one fire count for each transaction, `Cx::rounds`):
-    // let mut rounds = FireRounds::new();
     let mut lift_random: Option<Blake2b512Random> = None;
     loop {
         let Some(plan) = view.next_fire(cx, &in_flight)? else {
@@ -500,9 +476,6 @@ pub fn settle<V: SettleView>(
                 let lifted = !datum.persist;
                 if lifted {
                     let step = lift_step(cx.rounds().fired())?;
-                    // Changed by decision 124 (plan v4 C7.11, ruling RADD2 1.6): the lift names
-                    // the discipline of the view. The text before:
-                    // lift(
                     lift::<V::Discipline>(
                         cx,
                         &channel,
@@ -527,10 +500,6 @@ pub fn settle<V: SettleView>(
         // fire, for the tail read of its head search.
         let fires_before = cx.rounds().fired();
         let step = cx.rounds().after_fire(spent, stays);
-        // Changed by decision 124 (plan v4 C7.9 and C7.11, rulings D-1 and RADD 1.4): the fire
-        // carries the head search of the discipline of the settle view, which the line after the
-        // literal sets. The text before:
-        // let fire = OfferFire {
         let mut fire = OfferFire {
             persistent: datum.persist,
             waiter,
@@ -595,9 +564,6 @@ fn land(cx: &mut Cx<'_, '_>, mut in_flight: InFlight) -> Result<(), SpaceError> 
 /// `channel`: a consume fire of `K_lift` with the step `step`, which removes the record and is
 /// never dispatched. The random state of `K_lift` is derived once for a settle and kept in
 /// `lift_random`.
-// Changed by decision 124 (plan v4 C7.11, ruling RADD2 1.6): the lift names the discipline `D` of
-// the collection, which its machinery search keeps. The text before:
-// fn lift(
 fn lift<D: Discipline>(
     cx: &mut Cx<'_, '_>,
     channel: &Par,
@@ -618,9 +584,6 @@ fn lift<D: Discipline>(
     let random = lift_random.get_or_insert_with(|| {
         RandomPurpose::Lift.derive(&Blake2b512Random::from_bytes(origin.random_state))
     });
-    // Changed by decision 124 (plan v2 C7.5, decision 99): `K_lift` takes the machinery seal.
-    // The text before:
-    // let cost_authority = origin.authority.cloned();
     let cost_authority = cx.introduction().seal_of(origin.authority)?;
     let continuation = lift_continuation(counter, step, random, cost_authority);
     let mut channels = Vec::<Par>::with_capacity(1);
@@ -638,9 +601,6 @@ fn lift<D: Discipline>(
         removed_datum: datum.a.clone(),
         datum_index: view_index,
     });
-    // Changed by decision 124 (plan v4 C7.11, ruling RADD2 1.6): the lift names `D`. The text
-    // before:
-    // cx.lift(channels, patterns, continuation, candidates)
     cx.lift::<D>(channels, patterns, continuation, candidates)
 }
 
@@ -654,10 +614,6 @@ pub fn settle_before_plan<V: SettleView>(
     op: OpView<'_>,
 ) -> Result<Option<SpaceReissue>, SpaceError> {
     let origin = SettleOrigin::of_operation(op);
-    // Changed by decision 124 (plan v4 C7.11, rule CR-31, ruling RADD 1.3): the rows of the
-    // settle before the plan take the class of B.6 row 1, also when a record end stops the
-    // settle. The text before:
-    // match settle(view, cx, &origin, InFlight::none())? {
     let start = cx.staged_rows();
     let end = settle(view, cx, &origin, InFlight::none());
     cx.settle_rows(start, true);
@@ -680,10 +636,6 @@ pub fn settle_after_plan<V: SettleView>(
     op: OpView<'_>,
 ) -> Result<Option<SpaceReissue>, SpaceError> {
     let origin = SettleOrigin::of_operation(op);
-    // Changed by decision 124 (plan v4 C7.11, rule CR-31, ruling RADD 1.3): the rows of the
-    // settle after the plan take the class of B.6 row 9, also when a record end stops the
-    // settle. The text before:
-    // match settle(view, cx, &origin, InFlight::none())? {
     let start = cx.staged_rows();
     let end = settle(view, cx, &origin, InFlight::none());
     cx.settle_rows(start, false);
@@ -704,11 +656,6 @@ pub fn settle_job<V: SettleView>(
     cx: &mut Cx<'_, '_>,
     op: SettleOp,
 ) -> Result<Option<SpaceReissue>, SpaceError> {
-    // Changed by decision 124 (plan v4 C7.11, rule CR-31, ruling RADD 1.3): the rows of the
-    // settle job take the class of B.6 row 9, also when a record end stops the settle. The text
-    // before:
-    // let end = settle(view, cx, &SettleOrigin::of_settle(&op), InFlight::none())?;
-    // match end {
     let start = cx.staged_rows();
     let end = settle(view, cx, &SettleOrigin::of_settle(&op), InFlight::none());
     cx.settle_rows(start, false);
@@ -995,8 +942,6 @@ mod tests {
         };
         let mut seen = std::collections::BTreeSet::new();
         for counter in 0..4 {
-            // Disabled by I-21: the steps of a round are the fire counts of its transaction.
-            // for step in [0, 1, FIRST_STEP_AFTER, FIRST_STEP_AFTER + 1] {
             for step in [0, 1, 2, 3] {
                 assert!(
                     seen.insert(identity(counter, step).bytes()),
@@ -1028,15 +973,10 @@ mod tests {
         let origin = SettleOrigin::of_operation(OpView::Produce(&produce));
         assert_eq!(origin.random_state, produce.data.random_state.as_slice());
         assert_eq!(origin.authority, Some(&region(2)));
-        // Disabled by I-21: a settle has no first step, its lifts take the fire count of the
-        // transaction.
-        // assert_eq!(origin.first_step, FIRST_STEP_AFTER);
         let consume = consume_op(true, None);
         let origin = SettleOrigin::of_operation(OpView::Consume(&consume));
         assert_eq!(origin.random_state, consume.body.random_state.as_slice());
         assert_eq!(origin.authority, Some(&region(4)));
-        // Disabled by I-21 (see above):
-        // assert_eq!(origin.first_step, FIRST_STEP_BEFORE);
         let unsigned = ConsumeOp {
             authority: CostAuthority::default(),
             ..consume_op(false, None)
@@ -1050,11 +990,6 @@ mod tests {
         let origin = SettleOrigin::of_settle(&settle_op);
         assert_eq!(origin.random_state, produce.data.random_state.as_slice());
         assert_eq!(origin.authority, Some(&region(2)));
-        // Disabled by I-21: the two settles of one round share the fire count of the
-        // transaction, so they never share a step without an offset.
-        // assert_eq!(origin.first_step, FIRST_STEP_BEFORE);
-        // // The two settles of one round never share a step.
-        // assert_eq!(FIRST_STEP_AFTER, i64::try_from(FIRE_ROUND_CAP).expect("a small cap"));
     }
 
     #[test]

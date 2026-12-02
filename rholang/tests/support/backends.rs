@@ -23,18 +23,11 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
-// Changed by decision 114: no reconciler reads a registry of channels.
-// use rholang::rust::interpreter::reified::vectordb_services::{
-//     self, EmbedFailure, Embedder, MirrorBackend, MirrorFailure, MirrorRegistry, MirrorWriter,
-//     Neighbour, VectorDbServices, COLLECTION_PREFIX,
-// };
 use rholang::rust::interpreter::reified::vectordb_services::{
     self, EmbedFailure, Embedder, MirrorBackend, MirrorFailure, MirrorWriter, Neighbour,
     VectorDbServices, COLLECTION_PREFIX,
 };
 use rholang::rust::interpreter::spaces::mirror::{MirrorMetric, MirrorRecord};
-// Retired by decision 114: a collection keeps no registered space.
-// use rholang::rust::interpreter::spaces::namespace::SpaceId;
 use tokio::sync::{Mutex as AsyncMutex, MutexGuard, Semaphore};
 
 /// The lock of the services of the process.
@@ -216,10 +209,6 @@ pub enum WriteMode {
 pub struct FakeCollection {
     pub metric: MirrorMetric,
     pub records: BTreeMap<[u8; 32], MirrorRecord>,
-    // Retired by decision 114: a collection keeps no registry.
-    // pub space: Option<SpaceId>,
-    // pub channels: BTreeMap<String, Vec<u8>>,
-    // pub watermark: u64,
 }
 
 impl FakeCollection {
@@ -228,10 +217,6 @@ impl FakeCollection {
         Self {
             metric,
             records: BTreeMap::new(),
-            // Retired by decision 114: a collection keeps no registry.
-            // space: None,
-            // channels: BTreeMap::new(),
-            // watermark: 0,
         }
     }
 }
@@ -242,8 +227,6 @@ impl FakeCollection {
 /// watermark.
 pub struct FakeMirror {
     neighbours: Vec<Neighbour>,
-    // Retired by decision 114: the mirror answers no watermark.
-    // watermark: u64,
     available: bool,
     queries: Mutex<Vec<MirrorQuery>>,
     writes: Mutex<WriteMode>,
@@ -253,17 +236,9 @@ pub struct FakeMirror {
 }
 
 impl FakeMirror {
-    // Changed by decision 114: the mirror answers no watermark, so no constructor takes one.
-    // fn with(
-    //     neighbours: Vec<Neighbour>,
-    //     watermark: u64,
-    //     available: bool,
-    //     writes: WriteMode,
-    // ) -> Arc<Self> {
     fn with(neighbours: Vec<Neighbour>, available: bool, writes: WriteMode) -> Arc<Self> {
         Arc::new(Self {
             neighbours,
-            // watermark,
             available,
             queries: Mutex::new(Vec::new()),
             writes: Mutex::new(writes),
@@ -277,19 +252,14 @@ impl FakeMirror {
     ///
     /// Changed by decision 114: the mirror answers no watermark. Before, `new` also took the
     /// watermark that the mirror answered.
-    // pub fn new(neighbours: Vec<Neighbour>, watermark: u64) -> Arc<Self> {
-    //     Self::with(neighbours, watermark, true, WriteMode::Apply)
-    // }
     pub fn new(neighbours: Vec<Neighbour>) -> Arc<Self> {
         Self::with(neighbours, true, WriteMode::Apply)
     }
 
     /// A mirror that does not answer and refuses each write.
-    // pub fn down() -> Arc<Self> { Self::with(Vec::new(), 0, false, WriteMode::Refuse) }
     pub fn down() -> Arc<Self> { Self::with(Vec::new(), false, WriteMode::Refuse) }
 
     /// A mirror that holds each write until [`FakeMirror::release`].
-    // pub fn stalled() -> Arc<Self> { Self::with(Vec::new(), 0, true, WriteMode::Stall) }
     pub fn stalled() -> Arc<Self> { Self::with(Vec::new(), true, WriteMode::Stall) }
 
     /// Changes the write mode of the mirror, for example to refuse the writes of one deploy.
@@ -392,14 +362,6 @@ impl MirrorBackend for FakeMirror {
         }
     }
 
-    // Retired by decision 114: nothing repairs the mirror, so it keeps no watermark.
-    // async fn watermark(&self, _collection: &str) -> Result<u64, MirrorFailure> {
-    //     match self.available {
-    //         true => Ok(self.watermark),
-    //         false => Err(MirrorFailure::Unavailable),
-    //     }
-    // }
-
     async fn ensure_collection(
         &self,
         collection: &str,
@@ -460,28 +422,6 @@ impl MirrorBackend for FakeMirror {
         Ok(())
     }
 
-    // Retired by decision 114: a batch registers no channels.
-    // async fn register(
-    //     &self,
-    //     collection: &str,
-    //     space: &SpaceId,
-    //     channels: &BTreeMap<String, Vec<u8>>,
-    // ) -> Result<(), MirrorFailure> {
-    //     self.gate().await?;
-    //     let mut collections = self
-    //         .collections
-    //         .lock()
-    //         .expect("the collections of the fake mirror");
-    //     let held = collections
-    //         .get_mut(collection)
-    //         .ok_or(MirrorFailure::Unavailable)?;
-    //     held.space.get_or_insert(*space);
-    //     for (digest, key) in channels {
-    //         held.channels.entry(digest.clone()).or_insert(key.clone());
-    //     }
-    //     Ok(())
-    // }
-
     async fn collections(&self) -> Result<Vec<String>, MirrorFailure> {
         match self.available {
             true => Ok(self
@@ -495,24 +435,6 @@ impl MirrorBackend for FakeMirror {
             false => Err(MirrorFailure::Unavailable),
         }
     }
-
-    // Retired by decision 114: no reconciler reads a registry of channels.
-    // async fn registry(&self, collection: &str) -> Result<MirrorRegistry, MirrorFailure> {
-    //     if !self.available {
-    //         return Err(MirrorFailure::Unavailable);
-    //     }
-    //     Ok(self
-    //         .collections
-    //         .lock()
-    //         .expect("the collections of the fake mirror")
-    //         .get(collection)
-    //         .map(|held| MirrorRegistry {
-    //             space: held.space,
-    //             channels: held.channels.clone(),
-    //             watermark: held.watermark,
-    //         })
-    //         .unwrap_or_default())
-    // }
 
     async fn ids(
         &self,
@@ -536,16 +458,4 @@ impl MirrorBackend for FakeMirror {
             })
             .unwrap_or_default())
     }
-
-    // Retired by decision 114: nothing repairs the mirror, so it keeps no watermark.
-    // async fn set_watermark(&self, collection: &str, watermark: u64) -> Result<(), MirrorFailure> {
-    //     self.gate().await?;
-    //     self.collections
-    //         .lock()
-    //         .expect("the collections of the fake mirror")
-    //         .get_mut(collection)
-    //         .ok_or(MirrorFailure::Unavailable)?
-    //         .watermark = watermark;
-    //     Ok(())
-    // }
 }

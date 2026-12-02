@@ -57,12 +57,6 @@ use models::rust::utils::new_gstring_par;
 use rholang::rust::interpreter::accounting::native_phlo_rules::{
     NativeBudgetTraceLimits, NativePhloRegionLimits,
 };
-// Changed by decision 92: the space-row check reads no recording.
-// use rholang::rust::interpreter::accounting::{
-//     decode_native_budget_recording, decode_native_operation_journal,
-//     encode_native_operation_journal, NativeBudgetRecording, NativeOperationRecord,
-//     NativeRecordingWireLimits,
-// };
 use rholang::rust::interpreter::accounting::{
     decode_native_budget_recording, decode_native_operation_journal,
     encode_native_operation_journal, NativeOperationRecord, NativeRecordingWireLimits,
@@ -72,21 +66,6 @@ use rholang::rust::interpreter::spaces::namespace::{
     decode_reified_id, sole_unforgeable, ReifiedId,
 };
 
-// Changed by decision 92: DR-132 names every journal row by its index, so no row has a sub-order
-// segment.
-// use rspace_plus_plus::rspace::space_store_handle::SUB_OPERATION_TAG;
-
-// Changed by decision 84 (the revert of the DR-119 backport): the payers need no bucket search.
-// use super::support::{
-//     accept, offered_v6_genesis, offered_v6_genesis_with_signers, owner_cursor_buckets, propose,
-//     rejection, searched_signer, signed_offer, submit,
-// };
-// Changed by decision 108: the concurrent row searches its payers by bucket again, and the merge
-// row keeps its labeled payers.
-// use super::support::{
-//     accept, labeled_signer, offered_v6_genesis, offered_v6_genesis_with_signers, propose,
-//     rejection, signed_offer, submit,
-// };
 use super::support::{
     accept, labeled_signer, offered_v6_genesis, offered_v6_genesis_with_signers,
     owner_cursor_buckets, propose, rejection, searched_signer, signed_offer, submit,
@@ -113,10 +92,6 @@ struct Family {
     touch: &'static str,
 }
 
-// Changed for the N4 contract (a merge across blocks with every collection kind): the bag on the
-// HashMap store, the stack and the cell join the families. The text before:
-// /// The five families of the space chain.
-// const FAMILIES: [Family; 5] = [
 /// The eight families of N4, one for each collection kind. The queue and the set stay first,
 /// because the concurrent row and the tampered row take them by position.
 const FAMILIES: [Family; 8] = [
@@ -297,11 +272,6 @@ fn disjoint_payers() -> [(PrivateKey, PublicKey); 2] {
     [first, second]
 }
 
-// Changed for the N4 contract (a merge across blocks with every collection kind): the space
-// branch of the merge row has eight blocks. The text before:
-// /// Two labeled payers, one for each space block of the merge row (decision 82, fact 3;
-// /// verification.md, section 34.6). On the merged base, a merge also keeps two sequential offers
-// /// of one payer in one branch (probe R10 of decision 108), and the row keeps its two payers.
 /// The two labeled payers of the merge row (decision 82, fact 3; verification.md, section 34.6).
 /// The space blocks of its branch alternate between them. On the merged base, a merge keeps the
 /// sequential offers of one payer in one branch (probe R10 of decision 108).
@@ -361,32 +331,11 @@ async fn n4_space_chain_propose_validate() {
 /// every collection kind.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn n4_space_merge_with_empty_sibling() {
-    // Changed by decision 84 (the revert of the DR-119 backport): two labeled payers.
-    // let payers = disjoint_payers();
     let payers = two_payers();
     let genesis = offered_v6_genesis_with_signers(3, &payers).await;
     let mut nodes = TestNode::create_network(genesis.clone(), 3, None, None, None, None)
         .await
         .expect("the network starts");
-    // Changed for the N4 contract (a merge across blocks with every collection kind): the space
-    // branch holds one creation block of each family, and the two payers alternate. A merge
-    // keeps the sequential offers of one payer in one branch (probe R10 of decision 108). The
-    // text before:
-    // let [queue, set, ..] = &FAMILIES;
-    // submit(
-    //     &nodes[0],
-    //     signed_offer(&payers[0], &queue.creation("merge"), 1, PHLO, EXPOSURE),
-    // )
-    // .await;
-    // let first = propose(&mut nodes, 0).await;
-    // submit(
-    //     &nodes[0],
-    //     signed_offer(&payers[1], &set.creation("merge"), 2, PHLO, EXPOSURE),
-    // )
-    // .await;
-    // let second = propose(&mut nodes, 0).await;
-    // assert_space_deploy(&first, "the queue block");
-    // assert_space_deploy(&second, "the set block");
     let payer = |index: usize| &payers[index % payers.len()];
     let mut branch = Vec::with_capacity(FAMILIES.len());
     for (index, (stamp, family)) in (1i64..).zip(FAMILIES.iter()).enumerate() {
@@ -409,8 +358,6 @@ async fn n4_space_merge_with_empty_sibling() {
     nodes[1].allow_empty_blocks = true;
     let empty = propose(&mut nodes, 1).await;
     assert!(empty.body.deploys.is_empty(), "the sibling is empty");
-    // Changed for the N4 contract: node 2 receives every block of the branch. The text before:
-    // for block in [&first, &second, &empty] {
     for block in branch.iter().chain([&empty]) {
         accept(&mut nodes[2], block).await;
     }
@@ -421,11 +368,6 @@ async fn n4_space_merge_with_empty_sibling() {
         Some(&empty.block_hash),
         "the empty sibling is the main parent of the merge block"
     );
-    // Changed for the N4 contract: the head of the branch is its last block. The text before:
-    // assert!(
-    //     merge.header.parents_hash_list.contains(&second.block_hash),
-    //     "the merge block has the space branch as a parent"
-    // );
     assert!(
         merge.header.parents_hash_list.contains(&last.block_hash),
         "the merge block has the space branch as a parent"
@@ -436,33 +378,10 @@ async fn n4_space_merge_with_empty_sibling() {
     );
     accept(&mut nodes[0], &empty).await;
     accept(&mut nodes[0], &merge).await;
-    // Changed for the N4 contract: node 1 validates every block of the branch. The text before:
-    // accept(&mut nodes[1], &first).await;
-    // accept(&mut nodes[1], &second).await;
     for block in &branch {
         accept(&mut nodes[1], block).await;
     }
     accept(&mut nodes[1], &merge).await;
-    // Changed for the N4 contract: the payer of each family touches its space on the merge, one
-    // block for each family, and every node reads the deliveries of each family. The text before:
-    // submit(
-    //     &nodes[0],
-    //     signed_offer(&payers[0], &queue.touching("merge"), 3, PHLO, EXPOSURE),
-    // )
-    // .await;
-    // let touch = propose(&mut nodes, 0).await;
-    // assert_space_deploy(&touch, "the touch on the merge");
-    // assert!(
-    //     touch.header.parents_hash_list.contains(&merge.block_hash),
-    //     "the touch block has the merge block as a parent"
-    // );
-    // accept(&mut nodes[1], &touch).await;
-    // accept(&mut nodes[2], &touch).await;
-    // assert_eq!(
-    //     tags_at(&nodes[2], &touch, &queue.deliveries("merge")).await,
-    //     BTreeSet::from(["config", "fired", "take"].map(String::from)),
-    //     "the touch reads the queue of the space branch through the merge"
-    // );
     let first_touch = FAMILIES.len() as i64 + 1;
     let mut touch = None;
     for (index, (stamp, family)) in (first_touch..).zip(FAMILIES.iter()).enumerate() {
@@ -587,17 +506,6 @@ fn recording_limits() -> NativeRecordingWireLimits {
     }
 }
 
-// Changed by decision 92: DR-132 of the merged base names every journal row by its index, as the
-// path `[(index, 0)]`, so no row has a sub-order segment. A row of a space transaction names the
-// space counter `S(sid)` of its space in its footprint instead.
-// /// True when `row` is a staged space operation: its path ends with a sub-order segment
-// /// (decision 19, D3).
-// fn is_space_row(recording: &NativeBudgetRecording, row: &NativeOperationRecord) -> bool {
-//     recording
-//         .paths
-//         .last_segment(row.occurrence.path)
-//         .is_some_and(|(_, tag)| tag == SUB_OPERATION_TAG)
-// }
 /// True when `row` is a row of a space transaction: a channel of its footprint is the space
 /// counter `S(sid)` of a space (decision 92). A footprint holds each channel in the bincode form
 /// of its `Par`, as the recorder writes it.
@@ -634,7 +542,7 @@ fn derive_predecessors(rows: &mut [NativeOperationRecord]) {
 }
 
 /// Added by CD-2 (the final verification of merge 2, decisions 47 and 93): the forgeries of
-/// `rows`, in the order of the text before of [`with_forged_space_row`], as the rholang sweep
+/// `rows`, by space row and then by later host row in journal order, as the rholang sweep
 /// `space_native_forged_footprints_never_hang` builds them. For each space row and each later
 /// host row, the forgery adds the first channel of the host row that the footprint of the space
 /// row lacks, and the predecessors follow the new footprints.
@@ -690,10 +598,6 @@ fn intervals_ordered(rows: &[NativeOperationRecord]) -> bool {
 /// `block` with its offered deploy's operation journal replaced by the first forgery of
 /// [`forgeries`] that passes the journal check ([`intervals_ordered`]): a space row gets a
 /// channel of a later host row, and the predecessors follow the new footprints.
-// Changed by CD-2 (the final verification of merge 2, decisions 47 and 93): the forgery passes
-// the journal check. The text before:
-// /// `block` with its offered deploy's operation journal replaced: the first space row gets a
-// /// channel of a later host row, and the predecessors follow the new footprints.
 fn with_forged_space_row(block: &BlockMessage) -> BlockMessage {
     let protocol = offered_funded_v6_limits();
     let offered = block.body.deploys[0]
@@ -707,45 +611,7 @@ fn with_forged_space_row(block: &BlockMessage) -> BlockMessage {
         .expect("the recording decodes");
     let journal = decode_native_operation_journal(evidence.operation_journal, &mut recording, wire)
         .expect("the journal decodes");
-    // Changed by CD-2 (the final verification of merge 2, decisions 47 and 93): the forgeries
-    // copy the journal rows. The text before:
-    // let mut rows: Vec<NativeOperationRecord> = journal.to_vec();
     let rows: Vec<NativeOperationRecord> = journal.to_vec();
-    // Changed by decision 92: the space-row check reads only the row.
-    // let (target, channel) = (0..rows.len())
-    //     .filter(|&target| is_space_row(&recording, &rows[target]))
-    //     .find_map(|target| {
-    //         rows[target + 1..]
-    //             .iter()
-    //             .filter(|row| !is_space_row(&recording, row))
-    //             .find_map(|row| {
-    // Changed by CD-2 (the final verification of merge 2, decisions 47 and 93, the forgery rule
-    // of the rholang sweep `space_native_forged_footprints_never_hang`): racing evaluation can
-    // run the two rows of a new predecessor edge at the same time, and then the journal check
-    // rejects the forgery before the replay (`check_dependencies`). The forgery is the first one,
-    // in the order of the text before, whose new predecessors each closed their budget interval
-    // before their row opened, so the replay must reject it. The text before:
-    // let (target, channel) = (0..rows.len())
-    //     .filter(|&target| is_space_row(&rows[target]))
-    //     .find_map(|target| {
-    //         rows[target + 1..]
-    //             .iter()
-    //             .filter(|row| !is_space_row(row))
-    //             .find_map(|row| {
-    //                 row.footprint
-    //                     .iter()
-    //                     .find(|channel| !rows[target].footprint.contains(channel))
-    //                     .map(Arc::clone)
-    //             })
-    //             .map(|channel| (target, channel))
-    //     })
-    //     .expect("a space row and a later host row with another channel exist");
-    // let mut footprint = rows[target].footprint.to_vec();
-    // footprint.push(channel);
-    // footprint.sort();
-    // footprint.dedup();
-    // rows[target].footprint = footprint.into();
-    // derive_predecessors(&mut rows);
     let rows = forgeries(&rows)
         .find(|forged| intervals_ordered(forged))
         .expect("a forgery of a space row passes the journal check");
@@ -846,22 +712,19 @@ async fn n4_tampered_space_block_rejected() {
     .await;
 
     let forged = resign_block(&with_forged_space_row(&block), key);
-    assert_rejected(&mut nodes[1], &forged, "a forged space row", |error| {
-        // Changed by decision 124 (L10): no failure closes the epoch, so the replay of the forged
-        // row ends with a base verdict. It has incomplete operations when no task reaches a row
-        // behind the forged row. A task that reaches one parks counted, and the stall rule ends
-        // the replay once every live task waits (DR-132). The text before:
-        // matches!(error, BlockError::BlockException(cause)
-        //     if cause.to_string().contains("native replay epoch is closed"))
-        match error {
+    assert_rejected(
+        &mut nodes[1],
+        &forged,
+        "a forged space row",
+        |error| match error {
             BlockError::BlockException(cause) => {
                 let cause = cause.to_string();
                 cause.contains("native replay has incomplete operations")
                     || cause.contains("native replay stalled")
             }
             _ => false,
-        }
-    })
+        },
+    )
     .await;
 
     accept(&mut nodes[0], &block).await;

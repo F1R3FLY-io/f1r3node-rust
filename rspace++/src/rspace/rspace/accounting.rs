@@ -15,11 +15,6 @@ use crate::rspace::operation_context::MatchAdmission;
 // use crate::rspace::rspace_interface::{
 //     AccountingStart, RSpaceAccountingObserver, RSpaceOperationSource,
 // };
-// Changed by decision 123 (plan v4, V3-8): the shared accounting frame
-// reports the completion of the operation.
-// use crate::rspace::rspace_interface::{
-//     AccountingStart, CommParticipant, RSpaceAccountingObserver, RSpaceOperationSource,
-// };
 use crate::rspace::rspace_interface::{
     AccountingStart, CommParticipant, RSpaceAccountingObserver, RSpaceOperationCompletion,
     RSpaceOperationSource,

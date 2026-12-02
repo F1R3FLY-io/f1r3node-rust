@@ -35,9 +35,6 @@ fn walk(
             estimator.pop(count)?;
         }
     }
-    // Changed by decision 112 (ruling 1): a walk of `par.news` skips a New with a space
-    // annotation, as a marker body was never walked (decision 90 R-2). The text before:
-    // for new in &par.news {
     for new in par.news.iter().filter(|new| new.space_types.is_empty()) {
         let count = estimator.push_new(new, resolving)?;
         if let Some(body) = new.p.as_ref() {
@@ -109,9 +106,6 @@ fn fold(estimator: &Estimator<'_>, tables: &Tables, par: &Par, next: &mut usize)
             acc = add(acc, child);
         }
     }
-    // Changed by decision 112 (ruling 1): a walk of `par.news` skips a New with a space
-    // annotation, as a marker body was never walked (decision 90 R-2). The text before:
-    // for new in &par.news {
     for new in par.news.iter().filter(|new| new.space_types.is_empty()) {
         if let Some(body) = new.p.as_ref() {
             let child = fold(estimator, tables, body, next);

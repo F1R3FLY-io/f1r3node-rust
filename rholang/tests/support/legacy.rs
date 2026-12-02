@@ -30,17 +30,8 @@ use std::sync::{Arc, Mutex};
 
 use models::rhoapi::expr::ExprInstance;
 use models::rhoapi::{BindPattern, Expr, ListParWithRandom, Par, TaggedContinuation};
-// Changed by decision 90 (decision 69): the legacy meter, its `ChargingRSpace` and the module
-// `reified::legacy_charges` of Option P are deleted (DR-134). A host records its observer calls.
-// use rholang::rust::interpreter::accounting::costs::Cost;
-// use rholang::rust::interpreter::accounting::RuntimeBudget;
 use rholang::rust::interpreter::matcher::r#match::Matcher;
-// use rholang::rust::interpreter::reified::legacy_charges::{
-//     LegacyCharges, ParSpaceConsume, ParSpaceProduce,
-// };
-// use rholang::rust::interpreter::rho_runtime::RhoISpace;
 use rholang::rust::interpreter::spaces::record;
-// use rholang::rust::interpreter::storage::charging_rspace::ChargingRSpace;
 use rspace_plus_plus::rspace::internal::{ConsumeCandidate, Datum, WaitingContinuation};
 use rspace_plus_plus::rspace::r#match::Match;
 use rspace_plus_plus::rspace::rspace::RSpace;
@@ -62,24 +53,6 @@ pub type ParCont = ContResult<Par, BindPattern, TaggedContinuation>;
 
 /// One bound record of a host fire.
 pub type ParResult = RSpaceResult<Par, ListParWithRandom>;
-
-// Changed by decision 90 (decision 69): the legacy meter and `ChargingRSpace` are deleted
-// (DR-134), so a host is an in-memory RSpace whose accounting observer records its calls
-// (`observed_host`).
-//
-// /// A `ChargingRSpace` over a fresh in-memory RSpace that charges `budget`.
-// pub async fn charging_host(
-//     budget: &RuntimeBudget,
-// ) -> impl ISpace<Par, BindPattern, ListParWithRandom, TaggedContinuation> {
-//     let mut stores = InMemoryStoreManager::new();
-//     let space = ParRSpace::create(
-//         stores.r_space_stores().await.expect("in-memory stores"),
-//         Arc::new(Box::new(Matcher)),
-//     )
-//     .expect("an in-memory space");
-//     let host: RhoISpace = Arc::new(Box::new(space));
-//     ChargingRSpace::charging_rspace(host, budget.clone())
-// }
 
 /// Added by decision 90 (decision 69): a fresh in-memory RSpace with the Rholang matcher, whose
 /// accounting observer is `recorder`.
@@ -136,19 +109,6 @@ pub fn waiter(cont: &ParCont) -> WaitingContinuation<BindPattern, TaggedContinua
     }
 }
 
-// Changed by decision 90 (decision 69): these helpers served only the legacy charges of Option P,
-// which DR-134 deleted. A host call returns its observer calls (`Recorder::since`).
-//
-// /// The new legacy log entries of one host call: the entries after the first `before`.
-// pub fn new_entries(budget: &RuntimeBudget, before: usize) -> Vec<Cost> {
-//     budget.get_log()[before..].to_vec()
-// }
-//
-// /// The legacy log entries of `charges`: the pre-charge, then the post-charges.
-// pub fn split(charges: LegacyCharges) -> Vec<Cost> {
-//     std::iter::once(charges.pre).chain(charges.post).collect()
-// }
-
 /// A sent value of a host result, or `None` when it is not one number.
 pub fn number(data: &ListParWithRandom) -> Option<i64> {
     match data.pars.as_slice() {
@@ -177,9 +137,6 @@ pub fn peek_reproduces(cont: &ParCont, results: &[ParResult]) -> Vec<(Par, ListP
 
 /// One host produce and its equivalent staged produce.
 pub struct HostProduce {
-    // Changed by decision 90 (decision 69): a host call returns its observer calls.
-    // /// The legacy log entries that the produce added.
-    // pub entries: Vec<Cost>,
     /// The observer calls that the produce made, in call order.
     pub calls: Vec<Call>,
     /// The fire of the produce, or `None` when it stored its datum.
@@ -192,9 +149,6 @@ pub struct HostProduce {
 
 /// One host consume and its equivalent staged consume.
 pub struct HostConsume {
-    // Changed by decision 90 (decision 69): a host call returns its observer calls.
-    // /// The legacy log entries that the consume added.
-    // pub entries: Vec<Cost>,
     /// The observer calls that the consume made, in call order.
     pub calls: Vec<Call>,
     /// The fire of the consume, or `None` when it parked its continuation.
@@ -204,22 +158,6 @@ pub struct HostConsume {
     /// The re-produces that the host reducer makes after the fire.
     pub reproduced: Vec<(Par, ListParWithRandom)>,
 }
-
-// Changed by decision 90 (decision 69): the host records its observer calls in `recorder`, so the
-// call returns them instead of the legacy log entries of a budget.
-//
-// /// Runs one produce on `host`, which charges `budget`, and returns its entries, its fire, its
-// /// equivalent staged produce and its re-produces.
-// pub async fn host_produce(
-//     host: &impl ISpace<Par, BindPattern, ListParWithRandom, TaggedContinuation>,
-//     budget: &RuntimeBudget,
-//     channel: Par,
-//     data: ListParWithRandom,
-//     persist: bool,
-// ) -> HostProduce {
-//     let before = budget.get_log().len();
-//     ...
-//     let entries = new_entries(budget, before);
 
 /// Runs one produce on `host`, whose accounting observer is `recorder`. It returns the observer
 /// calls of the produce, its fire, its equivalent staged produce and its re-produces.
@@ -264,25 +202,6 @@ pub async fn host_produce(
         reproduced,
     }
 }
-
-// Changed by decision 90 (decision 69): the host records its observer calls in `recorder`, so the
-// call returns them instead of the legacy log entries of a budget.
-//
-// /// Runs one consume on `host`, which charges `budget`, and returns its entries, its fire, its
-// /// equivalent staged consume and its re-produces.
-// pub async fn host_consume(
-//     host: &impl ISpace<Par, BindPattern, ListParWithRandom, TaggedContinuation>,
-//     budget: &RuntimeBudget,
-//     channels: Vec<Par>,
-//     patterns: Vec<BindPattern>,
-//     continuation: TaggedContinuation,
-//     persist: bool,
-//     peek: bool,
-// ) -> HostConsume {
-//     let peeks = peeks_of(peek, channels.len());
-//     let before = budget.get_log().len();
-//     ...
-//     let entries = new_entries(budget, before);
 
 /// Runs one consume on `host`, whose accounting observer is `recorder`. It returns the observer
 /// calls of the consume, its fire, its equivalent staged consume and its re-produces.
@@ -476,12 +395,6 @@ where
 
 // ─── Lone host calls (P5c) ───────────────────────────────────────────────────────────────────
 
-// Changed by decision 90 (decision 69): a lone host call has no legacy budget, because DR-134
-// deleted the legacy meter.
-//
-// /// The phlo of the budget of a lone host call: far above the charges of one operation.
-// const LONE_PHLO: i64 = 1_000_000_000_000;
-
 /// The records that a [`PinnedPayloadMatcher`] may bind: `None` for every record, and
 /// `Some(records)` for these records only.
 pub type Pin = Arc<Mutex<Option<Vec<ListParWithRandom>>>>;
@@ -518,8 +431,6 @@ impl Match<BindPattern, ListParWithRandom, TaggedContinuation> for PinnedPayload
         continuation: &TaggedContinuation,
         matched: &[ListParWithRandom],
     ) -> bool {
-        // Changed by decision 89 (DR-129): the waiter pin admits the fire first.
-        // Matcher.check_commit(continuation, matched)
         let allowed = self
             .waiter
             .lock()
@@ -528,47 +439,6 @@ impl Match<BindPattern, ListParWithRandom, TaggedContinuation> for PinnedPayload
         allowed && Matcher.check_commit(continuation, matched)
     }
 }
-
-// Changed by decision 89 (DR-129): the matcher of the host also holds a waiter pin.
-//
-// /// A `ChargingRSpace` over a fresh in-memory space with the [`PinnedPayloadMatcher`] of `pin`,
-// /// which charges `budget`.
-// pub async fn pinned_charging_host(
-//     budget: &RuntimeBudget,
-//     pin: &Pin,
-// ) -> impl ISpace<Par, BindPattern, ListParWithRandom, TaggedContinuation> {
-//     let mut stores = InMemoryStoreManager::new();
-//     let space = ParRSpace::create(
-//         stores.r_space_stores().await.expect("in-memory stores"),
-//         Arc::new(Box::new(PinnedPayloadMatcher { pin: pin.clone() })),
-//     )
-//     .expect("an in-memory space");
-//     let host: RhoISpace = Arc::new(Box::new(space));
-//     ChargingRSpace::charging_rspace(host, budget.clone())
-// }
-
-// Changed by decision 90 (decision 69): `ChargingRSpace` is deleted with the legacy meter
-// (DR-134), so the pinned host records its observer calls (`pinned_observed_host`).
-//
-// /// A `ChargingRSpace` over a fresh in-memory space with the [`PinnedPayloadMatcher`] of `pin`
-// /// and `waiter`, which charges `budget`.
-// pub async fn pinned_charging_host(
-//     budget: &RuntimeBudget,
-//     pin: &Pin,
-//     waiter: &WaiterSlot,
-// ) -> impl ISpace<Par, BindPattern, ListParWithRandom, TaggedContinuation> {
-//     let mut stores = InMemoryStoreManager::new();
-//     let space = ParRSpace::create(
-//         stores.r_space_stores().await.expect("in-memory stores"),
-//         Arc::new(Box::new(PinnedPayloadMatcher {
-//             pin: pin.clone(),
-//             waiter: waiter.clone(),
-//         })),
-//     )
-//     .expect("an in-memory space");
-//     let host: RhoISpace = Arc::new(Box::new(space));
-//     ChargingRSpace::charging_rspace(host, budget.clone())
-// }
 
 /// A fresh in-memory space with the [`PinnedPayloadMatcher`] of `pin` and `waiter`, whose
 /// accounting observer is `recorder`.
@@ -627,19 +497,9 @@ async fn store_candidate(
 /// calls of an agent only when the store of the agent holds no other join group on the channel,
 /// and has produced each bound record once since its last event log (the `times_repeated` of
 /// the COMM).
-// Changed by decision 90 (decision 69): a lone host call returns its observer calls.
-// pub async fn lone_host_produce(op: &ParSpaceProduce) -> Vec<Cost> {
 pub async fn lone_host_produce(op: &ParSpaceProduce) -> Vec<Call> {
-    // Changed by decision 90 (decision 69): the host records its observer calls.
-    // let budget = RuntimeBudget::new(Cost::create(LONE_PHLO, "rrs lone host produce"));
-    // let _scope = budget.enter_legacy_scope();
     let recorder = Recorder::new();
     let pin: Pin = Arc::new(Mutex::new(Some(Vec::new())));
-    // Changed by decision 89 (DR-129): a lone host holds at most one waiter, so its waiter pin
-    // is open.
-    // let host = pinned_charging_host(&budget, &pin).await;
-    // Changed by decision 90 (decision 69): the pinned host records its observer calls.
-    // let host = pinned_charging_host(&budget, &pin, &open_waiter()).await;
     let host = pinned_observed_host(&recorder, &pin, &open_waiter()).await;
     let mut pinned = vec![op.data.clone()];
     let fires = match &op.outcome {
@@ -668,9 +528,6 @@ pub async fn lone_host_produce(op: &ParSpaceProduce) -> Vec<Call> {
         }
     };
     set_pin(&pin, pinned);
-    // let run = host_produce(
-    //     &host,
-    //     &budget,
     let run = host_produce(
         &host,
         &recorder,
@@ -684,7 +541,6 @@ pub async fn lone_host_produce(op: &ParSpaceProduce) -> Vec<Call> {
         fires,
         "the lone host produce fires exactly when the staged produce fires"
     );
-    // run.entries
     run.calls
 }
 
@@ -695,19 +551,9 @@ pub async fn lone_host_produce(op: &ParSpaceProduce) -> Vec<Call> {
 /// host binds the payload of a datum record, so its calls equal the calls of an agent for a
 /// consume that binds payloads, and not for a machinery consume (`K_lift`, `K_retire`), which
 /// binds a whole record.
-// Changed by decision 90 (decision 69): a lone host call returns its observer calls.
-// pub async fn lone_host_consume(op: &ParSpaceConsume) -> Vec<Cost> {
 pub async fn lone_host_consume(op: &ParSpaceConsume) -> Vec<Call> {
-    // Changed by decision 90 (decision 69): the host records its observer calls.
-    // let budget = RuntimeBudget::new(Cost::create(LONE_PHLO, "rrs lone host consume"));
-    // let _scope = budget.enter_legacy_scope();
     let recorder = Recorder::new();
     let pin: Pin = Arc::new(Mutex::new(Some(Vec::new())));
-    // Changed by decision 89 (DR-129): a lone host holds at most one waiter, so its waiter pin
-    // is open.
-    // let host = pinned_charging_host(&budget, &pin).await;
-    // Changed by decision 90 (decision 69): the pinned host records its observer calls.
-    // let host = pinned_charging_host(&budget, &pin, &open_waiter()).await;
     let host = pinned_observed_host(&recorder, &pin, &open_waiter()).await;
     let mut pinned = Vec::new();
     let fires = match &op.outcome {
@@ -727,9 +573,6 @@ pub async fn lone_host_consume(op: &ParSpaceConsume) -> Vec<Call> {
         "the peeks of a staged consume are empty or every bind"
     );
     set_pin(&pin, pinned);
-    // let run = host_consume(
-    //     &host,
-    //     &budget,
     let run = host_consume(
         &host,
         &recorder,
@@ -745,6 +588,5 @@ pub async fn lone_host_consume(op: &ParSpaceConsume) -> Vec<Call> {
         fires,
         "the lone host consume fires exactly when the staged consume fires"
     );
-    // run.entries
     run.calls
 }

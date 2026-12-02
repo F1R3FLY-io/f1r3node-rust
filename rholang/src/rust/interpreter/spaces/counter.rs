@@ -46,8 +46,6 @@ use super::errors::SpaceError;
 use super::matching::SpaceMatcher;
 use super::namespace::RandomPurpose;
 use super::record::{self, OperationAuthority};
-// Disabled by decision 90 (decision 69): Option P is gone.
-// use crate::rust::interpreter::reified::legacy_charges::LegacyChain;
 
 /// The pattern that consumes a counter record: two free variables, one for each par.
 pub fn counter_pattern() -> BindPattern {
@@ -88,9 +86,6 @@ fn continuation_with(
 }
 
 /// The template of the counter pattern.
-// Changed by decision 124 (plan v4 C7.11, rule CR-33, ruling RADD2v2 6.6): the finish rows of a
-// cut row bind the token with it (P1). The text before:
-// static COUNTER_PATTERN: LazyLock<BindPattern> = LazyLock::new(counter_pattern);
 pub(crate) static COUNTER_PATTERN: LazyLock<BindPattern> = LazyLock::new(counter_pattern);
 
 /// An operation that a bump stages.
@@ -102,25 +97,12 @@ pub enum CounterOp {
     Put,
 }
 
-// Retired by plan v4 errata (V4-19): `bump` reports each staged operation to its sink right
-// after its stage call, so no code reads a list of the operations of a bump.
-// /// The operations of the first bump of a collection: the take and the put of the space
-// /// counter, and the put of the new collection counter.
-// const OPEN: [CounterOp; 3] = [CounterOp::Take, CounterOp::Put, CounterOp::Put];
-//
-// /// The operations of every later bump: the take and the put of the collection counter.
-// const STEP: [CounterOp; 2] = [CounterOp::Take, CounterOp::Put];
-
 /// The bump of one collection operation.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Bump {
     /// The order of the operation: the value of the collection counter before the bump, or 0 for
     /// the first operation on the collection.
     pub ord: i64,
-    // Retired by plan v4 errata (V4-19): the sink of `bump` lists each staged operation right
-    // after its stage call, so no code reads this list.
-    // /// The operations that the bump staged, in staging order.
-    // pub staged: &'static [CounterOp],
 }
 
 /// The counter channels of one collection.
@@ -169,8 +151,6 @@ pub fn bump(
     txn: &mut ParSpaceTxn,
     channels: CounterChannels<'_>,
     context: &BumpContext<'_>,
-    // Disabled by decision 90 (decision 69): Option P is gone.
-    // legacy: &mut LegacyChain,
     // Added by plan v4 errata (V4-19): the staged record of the caller.
     staged: &mut impl FnMut(CounterOp),
 ) -> Result<Bump, SpaceError> {
@@ -192,8 +172,6 @@ pub fn bump(
                 value,
                 RandomPurpose::SpaceCounter,
                 context,
-                // Disabled by decision 90 (decision 69): Option P is gone.
-                // legacy,
             )?;
             // Added by plan v4 errata (V4-19): the take of the space counter staged.
             staged(CounterOp::Take);
@@ -203,55 +181,15 @@ pub fn bump(
                 next,
                 RandomPurpose::SpaceCounter,
                 context,
-                // Disabled by decision 90 (decision 69): Option P is gone.
-                // legacy,
             )?;
             // Added by plan v4 errata (V4-19): the put of the space counter staged.
             staged(CounterOp::Put);
-            put(
-                txn,
-                channels.collection,
-                1,
-                RandomPurpose::Counter,
-                context,
-                // Disabled by decision 90 (decision 69): Option P is gone.
-                // legacy,
-            )?;
+            put(txn, channels.collection, 1, RandomPurpose::Counter, context)?;
             // Added by plan v4 errata (V4-19): the put of the collection counter staged.
             staged(CounterOp::Put);
-            // Changed by plan v4 errata (V4-19): the sink listed the staged operations.
-            // Ok(Bump {
-            //     ord: 0,
-            //     staged: &OPEN,
-            // })
             Ok(Bump { ord: 0 })
         }
         Some(stored) => {
-            // Changed by decision 124 (plan v4 C7.11, rule CR-33, ruling RADD2v2 6.6): the take
-            // and the put come from `collection_bump`, which a finish row shares (P1). The bump
-            // stages them in the order of the text before, and the sink gets each one right after
-            // its stage call (V4-19). The text before:
-            // ```
-            // let value = record::counter_value(&stored.a)?;
-            // let next = value.checked_add(1).ok_or(SpaceError::CounterOverflow)?;
-            // take(
-            //     txn,
-            //     channels.collection,
-            //     stored,
-            //     value,
-            //     RandomPurpose::Counter,
-            //     context,
-            //     legacy,
-            // )?;
-            // put(
-            //     txn,
-            //     channels.collection,
-            //     next,
-            //     RandomPurpose::Counter,
-            //     context,
-            //     legacy,
-            // )?;
-            // ```
             let value = record::counter_value(&stored.a)?;
             let matched = context.matcher.bind(&COUNTER_PATTERN, &stored.a);
             let (take_op, put_op) = collection_bump(
@@ -267,11 +205,6 @@ pub fn bump(
             txn.produce(put_op)?;
             // Added by plan v4 errata (V4-19): the put of the collection counter staged.
             staged(CounterOp::Put);
-            // Changed by plan v4 errata (V4-19): the sink listed the staged operations.
-            // Ok(Bump {
-            //     ord: value,
-            //     staged: &STEP,
-            // })
             Ok(Bump { ord: value })
         }
     }
@@ -288,56 +221,7 @@ pub(crate) fn take(
     value: i64,
     purpose: RandomPurpose,
     context: &BumpContext<'_>,
-    // Disabled by decision 90 (decision 69): Option P is gone.
-    // legacy: &mut LegacyChain,
 ) -> Result<(), SpaceError> {
-    // Changed by decision 124 (plan v4 C7.11, rule CR-33, ruling RADD2v2 6.6): the request comes
-    // from `take_request`, which a finish row shares (P1). The bind comes first and reads the
-    // record in place, and `take_request` checks the persistence before the bind, so the errors
-    // keep their order. The text before:
-    // ```
-    // if stored.persist {
-    //     return Err(SpaceError::Inconsistent("a counter record is persistent"));
-    // }
-    // let matched =
-    //     context
-    //         .matcher
-    //         .bind(&COUNTER_PATTERN, &stored.a)
-    //         .ok_or(SpaceError::Inconsistent(
-    //             "a counter record does not match the counter pattern",
-    //         ))?;
-    // let random = purpose.derive(context.random).split_byte(0);
-    // let cost_authority = context.authority.continuation.cloned();
-    // let continuation = counter_continuation(value, &random, cost_authority);
-    // let mut channels = Vec::<Par>::with_capacity(1);
-    // channels.push(channel.clone());
-    // let mut patterns = Vec::<BindPattern>::with_capacity(1);
-    // patterns.push((*COUNTER_PATTERN).clone());
-    // let mut data = Vec::<ConsumeCandidate<Par, ListParWithRandom>>::with_capacity(1);
-    // let Datum { a, persist, source } = stored;
-    // data.push(ConsumeCandidate {
-    //     channel: channel.clone(),
-    //     datum: Datum {
-    //         a: matched,
-    //         persist,
-    //         source,
-    //     },
-    //     removed_datum: a,
-    //     datum_index: 0,
-    // });
-    // let op = SpaceConsume {
-    //     channels,
-    //     patterns,
-    //     continuation,
-    //     persist: false,
-    //     peeks: BTreeSet::new(),
-    //     outcome: ConsumeOutcome::Fire { data },
-    //     before_observe: Some(record::register_introduction(
-    //         context.authority.introduction,
-    //     )),
-    // };
-    // legacy.consume(txn, op)
-    // ```
     let matched = context.matcher.bind(&COUNTER_PATTERN, &stored.a);
     let op = take_request(
         channel,
@@ -360,27 +244,7 @@ pub(crate) fn put(
     value: i64,
     purpose: RandomPurpose,
     context: &BumpContext<'_>,
-    // Disabled by decision 90 (decision 69): Option P is gone.
-    // legacy: &mut LegacyChain,
 ) -> Result<(), SpaceError> {
-    // Changed by decision 124 (plan v4 C7.11, rule CR-33, ruling RADD2v2 6.6): the request comes
-    // from `put_request`, which a finish row shares (P1). The text before:
-    // ```
-    // let introduction = context.authority.introduction;
-    // let cost_authority = record::cost_authority(introduction.authority());
-    // let op = SpaceProduce {
-    //     channel: channel.clone(),
-    //     data: record::counter_record(
-    //         value,
-    //         &purpose.derive(context.random).split_byte(1),
-    //         cost_authority,
-    //     ),
-    //     persist: false,
-    //     outcome: ProduceOutcome::Store,
-    //     before_observe: Some(record::register_introduction(introduction)),
-    // };
-    // legacy.produce(txn, op)
-    // ```
     let op = put_request(channel, value, purpose, context.random, context.authority)?;
     txn.produce(op)?;
     Ok(())
@@ -407,9 +271,6 @@ pub(crate) fn take_request(
         "a counter record does not match the counter pattern",
     ))?;
     let derived = purpose.derive(random).split_byte(0);
-    // Changed by decision 124 (plan v2 C7.2, decision 99): `K(v)` takes the machinery seal, and
-    // the payer introduction registers the take (CR-15). The text before:
-    // let cost_authority = context.authority.continuation.cloned();
     let introduction = authority.introduction;
     let cost_authority = introduction.seal_of(authority.continuation)?;
     let payer = introduction.payer();
@@ -437,12 +298,6 @@ pub(crate) fn take_request(
         persist: false,
         peeks: BTreeSet::new(),
         outcome: ConsumeOutcome::Fire { data },
-        // Changed by decision 124 (plan v2 C7.2): the payer introduction. The text before:
-        // ```
-        // before_observe: Some(record::register_introduction(
-        //     context.authority.introduction,
-        // )),
-        // ```
         before_observe: Some(record::register_introduction(&payer)),
         // Added by decision 92: the random state of `K` derives from `BumpContext::random`, the
         // random state of the operation, so the take is the job's own.
@@ -463,12 +318,6 @@ pub(crate) fn put_request(
     random: &Blake2b512Random,
     authority: OperationAuthority<'_>,
 ) -> Result<SpaceProduce<Par, BindPattern, ListParWithRandom, TaggedContinuation>, SpaceError> {
-    // Changed by decision 124 (plan v2 C7.2, decision 99): the record takes the machinery seal,
-    // and the payer introduction registers the put (CR-15). The text before:
-    // ```
-    // let introduction = context.authority.introduction;
-    // let cost_authority = record::cost_authority(introduction.authority());
-    // ```
     let operation = authority.introduction;
     let sealed = record::cost_authority(operation.authority());
     let cost_authority = operation.seal_of(sealed.as_ref())?;
@@ -478,9 +327,6 @@ pub(crate) fn put_request(
         data: record::counter_record(value, &purpose.derive(random).split_byte(1), cost_authority),
         persist: false,
         outcome: ProduceOutcome::Store,
-        // Changed by decision 124 (plan v2 C7.2): the payer introduction is owned here. The
-        // text before:
-        // before_observe: Some(record::register_introduction(introduction)),
         before_observe: Some(record::register_introduction(&introduction)),
         // Added by decision 92: the random state of the record derives from
         // `BumpContext::random`, the random state of the operation, so the put is the job's own.
@@ -535,8 +381,6 @@ mod tests {
     use rspace_plus_plus::rspace::rspace_interface::ISpace;
     use rspace_plus_plus::rspace::shared::in_mem_store_manager::InMemoryStoreManager;
     use rspace_plus_plus::rspace::shared::key_value_store_manager::KeyValueStoreManager;
-    // Changed by plan v4 errata (V4-19): UT-5 expects the record end of a scripted replay.
-    // use rspace_plus_plus::rspace::space_store_handle::{SpaceOpReceipt, SpaceStoreHandle};
     use rspace_plus_plus::rspace::space_store_handle::{
         SpaceOpReceipt, SpaceStoreHandle, SpaceTxnError,
     };
@@ -631,9 +475,6 @@ mod tests {
         record::counter_record(value, &Blake2b512Random::create_from_bytes(&[seed]), None)
     }
 
-    // Changed by plan v4 errata (V4-19): the result also names the operations that the sink of
-    // the bump collected, in staging order.
-    // async fn run_bump(env: &SpaceEnv) -> Result<(Bump, ParSpaceTxn), SpaceError> {
     async fn run_bump(env: &SpaceEnv) -> Result<(Bump, Vec<CounterOp>, ParSpaceTxn), SpaceError> {
         let mut txn = env
             .store
@@ -659,13 +500,9 @@ mod tests {
                     introduction: &introduction,
                 },
             },
-            // Disabled by decision 90 (decision 69): Option P is gone.
-            // &mut LegacyChain::new(&env.budget),
             // Added by plan v4 errata (V4-19): the sink collects each staged operation.
             &mut |kind| staged.push(kind),
         )?;
-        // Changed by plan v4 errata (V4-19): the result names the collected operations.
-        // Ok((bump, txn))
         Ok((bump, staged, txn))
     }
 
@@ -710,12 +547,6 @@ mod tests {
         let (space, env) = host().await;
         store(&env, &space_counter(), vec![(counter(5, 0), false)]).await;
         space.take_event_log().await;
-        // Changed by plan v4 errata (V4-19): the sink of the bump lists its staged operations.
-        // let (bump, mut txn) = run_bump(&env).await.expect("the bump stages");
-        // assert_eq!(bump, Bump {
-        //     ord: 0,
-        //     staged: &[CounterOp::Take, CounterOp::Put, CounterOp::Put],
-        // });
         let (bump, staged, mut txn) = run_bump(&env).await.expect("the bump stages");
         assert_eq!(bump, Bump { ord: 0 });
         assert_eq!(staged, vec![
@@ -744,9 +575,6 @@ mod tests {
             &counter_continuation(
                 5,
                 &RandomPurpose::SpaceCounter.derive(&random()).split_byte(0),
-                // Changed by decision 124 (plan v2 C7.2, decision 99): the machinery seal. The
-                // text before:
-                // Some(region(1)),
                 Some(
                     system_residue_authority_with_caller(&region(1), &env.budget.deploy_id(), None)
                         .expect("the machinery seal builds"),
@@ -759,9 +587,6 @@ mod tests {
             &record::counter_record(
                 6,
                 &RandomPurpose::SpaceCounter.derive(&random()).split_byte(1),
-                // Changed by decision 124 (plan v2 C7.2, decision 99): the machinery seal. The
-                // text before:
-                // Some(region(2)),
                 Some(
                     system_residue_authority_with_caller(&region(2), &env.budget.deploy_id(), None)
                         .expect("the machinery seal builds"),
@@ -774,9 +599,6 @@ mod tests {
             &record::counter_record(
                 1,
                 &RandomPurpose::Counter.derive(&random()).split_byte(1),
-                // Changed by decision 124 (plan v2 C7.2, decision 99): the machinery seal. The
-                // text before:
-                // Some(region(2)),
                 Some(
                     system_residue_authority_with_caller(&region(2), &env.budget.deploy_id(), None)
                         .expect("the machinery seal builds"),
@@ -859,12 +681,6 @@ mod tests {
         store(&env, &collection_counter(), vec![(counter(3, 1), false)]).await;
         let stored = space.get_data(&collection_counter()).await[0].clone();
         space.take_event_log().await;
-        // Changed by plan v4 errata (V4-19): the sink of the bump lists its staged operations.
-        // let (bump, mut txn) = run_bump(&env).await.expect("the bump stages");
-        // assert_eq!(bump, Bump {
-        //     ord: 3,
-        //     staged: &[CounterOp::Take, CounterOp::Put],
-        // });
         let (bump, staged, mut txn) = run_bump(&env).await.expect("the bump stages");
         assert_eq!(bump, Bump { ord: 3 });
         assert_eq!(staged, vec![CounterOp::Take, CounterOp::Put]);
@@ -887,9 +703,6 @@ mod tests {
             &counter_continuation(
                 3,
                 &RandomPurpose::Counter.derive(&random()).split_byte(0),
-                // Changed by decision 124 (plan v2 C7.2, decision 99): the machinery seal. The
-                // text before:
-                // Some(region(1)),
                 Some(
                     system_residue_authority_with_caller(&region(1), &env.budget.deploy_id(), None)
                         .expect("the machinery seal builds"),
@@ -1061,8 +874,6 @@ mod tests {
                 record_count(&space, &collection_counter()).await,
             );
             space.take_event_log().await;
-            // Changed by plan v4 errata (V4-19): `run_bump` also names the collected operations.
-            // let error = run_bump(&env).await.map(|(bump, _)| bump);
             let error = run_bump(&env).await.map(|(bump, _, _)| bump);
             assert_eq!(error, Err(expected.clone()));
             assert!(space.take_event_log().await.is_empty(), "{expected:?}");

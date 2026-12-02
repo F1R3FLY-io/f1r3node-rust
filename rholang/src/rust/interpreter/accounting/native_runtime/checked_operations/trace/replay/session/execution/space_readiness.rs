@@ -367,8 +367,6 @@ mod tests {
         session: Arc<Session>,
         receive: Consume,
         send: Produce,
-        // Disabled by decision 92: the check compares no COMM.
-        // comm: COMM,
         // Added by decision 102 (decision 119 S2): the lookup of the recorded rows returns the
         // recorded COMM.
         comm: COMM,
@@ -489,8 +487,6 @@ mod tests {
                 session,
                 receive,
                 send,
-                // Disabled by decision 92: the check compares no COMM.
-                // comm,
                 // Added by decision 102 (decision 119 S2).
                 comm,
             }
@@ -665,16 +661,6 @@ mod tests {
                         ))),
                     }
                 });
-                // Changed by CD-2 (the final verification of merge 2, decision 93): the wait has
-                // no count bound. Under CPU starvation 10,000 yields passed before the other
-                // worker ran the spawned job. The timeout `DEADLINE` around the evaluation bounds
-                // the wait, and a job that never parks fails there. The text before:
-                // let mut polls = 0;
-                // while played.session.progress_counts().1 == 0 {
-                //     polls += 1;
-                //     assert!(polls < 10_000, "the job never parked");
-                //     tokio::task::yield_now().await;
-                // }
                 while played.session.progress_counts().1 == 0 {
                     tokio::task::yield_now().await;
                 }
@@ -753,8 +739,6 @@ mod tests {
         let (checked, errors) = tokio::time::timeout(
             DEADLINE,
             with_counted_evaluation(session.evaluation_progress(), async move {
-                // Changed by decision 92: the check reads the first staged operation only.
-                // tokio::spawn(async move { outside.replay().check_space_rows(&[outside.park()]) })
                 tokio::spawn(
                     async move { outside.replay().check_space_transaction(outside.park()) },
                 )

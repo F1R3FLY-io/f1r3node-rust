@@ -256,10 +256,6 @@ impl RSpaceAccountingObserver<String, Pat, String, String> for Recorder {
         source: RSpaceOperationSource<'_>,
         channels: &[String],
         joins: &[Vec<String>],
-        // Changed by decision 90 (DR-132): the start hook returns the name of a recorded row,
-        // as the observer of `comm_observer_tests.rs` does. This observer records no row, so
-        // it returns `None`.
-        // ) -> Result<(), RSpaceError> {
     ) -> Result<Option<rspace_plus_plus::rspace::operation_context::OperationOrder>, RSpaceError>
     {
         self.push(Call::Start {
@@ -271,7 +267,6 @@ impl RSpaceAccountingObserver<String, Pat, String, String> for Recorder {
             .lock()
             .expect("orders lock")
             .push(rspace_plus_plus::rspace::operation_context::current());
-        // self.charge()
         self.charge().map(|()| None)
     }
 
@@ -775,61 +770,6 @@ pub fn plan_from_host(txn: &mut Txn, op: &Op, outcome: &HostOutcome) -> Planned 
 /// parked peek waiters, and one operation starts at most
 /// 1 + 3 * (1 + 32) = 100 host operations, below this bound.
 pub const REPRODUCE_ROUNDS: usize = 128;
-
-// Disabled by decision 45 (Rule E): the space keeps no peeked record, so the
-// oracle produces every non-persistent result again instead of putting the
-// stored records back into the host without events.
-//
-// ```
-// /// The most produces that one operation may start: itself and its
-// /// re-offers. Every re-offer follows a fire that removed a non-persistent
-// /// peek waiter, so the generated operations stay far below this bound.
-// pub const REOFFER_ROUNDS: usize = 64;
-//
-// /// HEAD's peek path after `op` ran on `host` with `outcome`
-// /// (reduce.rs:776-803 and 973-1008). The host removed every bound
-// /// non-persistent record of a peek fire, and the reducer produces each one
-// /// again (`produce_peeks`). The space keeps the stored records (retention),
-// /// so the oracle puts them back into the host store without events or
-// /// observer calls. It returns the re-produce of a non-persistent incoming
-// /// datum: the host runs it as the reducer does, and the space agent stages
-// /// it as the next produce of the transaction, with the same identity
-// /// (FR-10). A persistent incoming datum is produced again by the
-// /// persistent-send loop, as after every persistent fire, which no oracle
-// /// of these tests models.
-// pub fn head_peek_path(host: &Space, op: &Op, outcome: &HostOutcome) -> Option<Op> {
-//     let (results, incoming_at) = match (op, outcome) {
-//         (
-//             Op::Produce {
-//                 channel,
-//                 data,
-//                 persist,
-//             },
-//             HostOutcome::Produced(Some((cont, results, _))),
-//         ) if cont.peek => (results, incoming_position(results, channel, data, *persist)),
-//         (Op::Consume { .. }, HostOutcome::Consumed(Some((cont, results)))) if cont.peek => {
-//             (results, None)
-//         }
-//         _ => return None,
-//     };
-//     let store = host.get_store();
-//     let mut reproduce = None;
-//     for (index, result) in results.iter().enumerate() {
-//         match (incoming_at == Some(index), result.persistent) {
-//             (true, false) => {
-//                 reproduce = Some(Op::produce(&result.channel, &result.removed_datum, false));
-//             }
-//             (false, false) => store.put_datum(&result.channel, Datum {
-//                 a: result.removed_datum.clone(),
-//                 persist: false,
-//                 source: Produce::create(&result.channel, &result.removed_datum, false),
-//             }),
-//             (_, true) => {}
-//         }
-//     }
-//     reproduce
-// }
-// ```
 
 /// HEAD's peek path after `op` ran with `outcome` (reduce.rs
 /// `continue_produce_process` and `continue_consume_process`, which call

@@ -14,31 +14,13 @@ use models::rhoapi::connective::ConnectiveInstance;
 use models::rhoapi::expr::ExprInstance;
 use models::rhoapi::g_unforgeable::UnfInstance;
 use models::rhoapi::var::VarInstance;
-// Changed by decision 112: a query is a field of a bind, so a strategy builds a receive.
-// The text before:
-// ```
-// use models::rhoapi::{
-//     Connective, EList, ETuple, EVar, Expr, GPrivate, GUnforgeable, New, Par, Send, Var,
-// };
-// ```
 use models::rhoapi::{
     Connective, EList, ETuple, EVar, Expr, GPrivate, GUnforgeable, New, Par, Receive, ReceiveBind,
     Send, Var,
 };
 use models::rust::par_map::ParMap;
 use models::rust::par_map_type_mapper::ParMapTypeMapper;
-// Changed by decision 112: the use block and the annotated `new` are protobuf fields.
-// The text before:
-// use models::rust::reified::builders::push_process_expr;
 use models::rust::reified::builders::{new_space, push_use_block, use_block};
-// Changed by decision 112: `encode` and `encode_query` retire with the marker tuples.
-// The text before:
-// ```
-// use models::rust::reified::encoding::{
-//     encode, encode_free, encode_params, encode_query, FreeTheory, Marker, NewSpace, QuerySpec,
-//     ReifiedConstruct, SendParams, UseBlock,
-// };
-// ```
 use models::rust::reified::encoding::{
     encode_free, encode_params, FreeTheory, Marker, NewSpace, QuerySpec, ReifiedConstruct,
     SendParams, UseBlock,
@@ -323,20 +305,6 @@ pub fn arb_send_params(values: BoxedStrategy<Par>) -> BoxedStrategy<SendParams> 
 }
 
 pub fn arb_query_spec(values: BoxedStrategy<Par>) -> BoxedStrategy<QuerySpec> {
-    // Changed by decision 112: the channel of a query is the source of its bind, so a query
-    // holds only the payload and the named params. The text before:
-    // ```
-    // (values.clone(), vec(values.clone(), 0..3), arb_named(values))
-    //     .prop_filter("a query with a payload or params", |(_, payload, named)| {
-    //         !(payload.is_empty() && named.is_empty())
-    //     })
-    //     .prop_map(|(channel, payload, named)| QuerySpec {
-    //         channel,
-    //         payload,
-    //         named,
-    //     })
-    //     .boxed()
-    // ```
     (vec(values.clone(), 0..3), arb_named(values))
         .prop_filter("a query with a payload or params", |(payload, named)| {
             !(payload.is_empty() && named.is_empty())
@@ -369,30 +337,11 @@ pub fn arb_ground_construct() -> BoxedStrategy<ReifiedConstruct> {
     arb_construct_with(arb_ground_par())
 }
 
-// Changed by decision 112: each construct is a field of the term around it. The text before:
-// ```
-// /// The encoding of `construct` in its own position: the process `Par` of a USE or NEWSPACE
-// /// tuple, the trailing data element of PARAMS, the bind source of QUERY and the value of
-// /// FREE.
-// ```
 /// The encoding of `construct` in its own position: the process `Par` that holds the use block
 /// or the annotated `new`, the trailing data element of PARAMS, a process `Par` with one
 /// receive whose one bind holds the query, and the value of FREE.
 pub fn position_par(construct: &ReifiedConstruct) -> Par {
     match construct {
-        // Changed by decision 112: a use block is a field of its process, and an annotated
-        // `new` holds its annotations. The text before:
-        // ```
-        // ReifiedConstruct::Use(_) | ReifiedConstruct::NewSpace(_) => {
-        //     match encode(construct)
-        //         .expect("a generated construct is well formed")
-        //         .expr_instance
-        //     {
-        //         Some(ExprInstance::ETupleBody(tuple)) => push_process_expr(Par::default(), tuple),
-        //         other => panic!("encode returned {other:?} instead of a tuple"),
-        //     }
-        // }
-        // ```
         ReifiedConstruct::Use(UseBlock { space, body }) => {
             push_use_block(Par::default(), use_block(space.clone(), body.clone()))
         }
@@ -416,13 +365,6 @@ pub fn position_par(construct: &ReifiedConstruct) -> Par {
         ReifiedConstruct::Params(params) => encode_params(params)
             .expect("generated params are well formed")
             .expect("generated params are not empty"),
-        // Changed by decision 112: a query has no `Par` encoding, so its position is the one
-        // bind of a receive. The text before:
-        // ```
-        // ReifiedConstruct::Query(query) => {
-        //     encode_query(query).expect("a generated query is well formed")
-        // }
-        // ```
         ReifiedConstruct::Query(query) => {
             let values: Vec<Par> = query
                 .payload

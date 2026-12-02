@@ -3,11 +3,6 @@
 //! `ReducerCore` holds the immutable field `space_ctx`. `use s { P }` evaluates `P` with a
 //! context that names the space `s`: a native space, or a user agent (P8). `with_metering_child`
 //! clones the context into parallel branches. A body that the reducer stores for later
-// Changed by decision 112: the wrapper of a stored body is a use block field. The text before:
-// ```
-// //! evaluation under a context is wrapped in a USE tuple, so the context returns when the body
-// //! runs (a lexical closure).
-// ```
 //! evaluation under a context is wrapped in a use block (`Par.use_blocks`), so the context
 //! returns when the body runs (a lexical closure).
 //!
@@ -26,15 +21,6 @@ use models::rust::rholang::implicits::single_bundle;
 use super::errors::ReifiedReduceError;
 use crate::rust::interpreter::spaces::errors::SpaceReplyCode;
 use crate::rust::interpreter::spaces::namespace::{self, NativeSpace, ReifiedId};
-
-// Changed by P8 step 1 (design v2 AG-2): a `use` block names a native space or a user agent.
-// /// The target of a `use` block: the space reference as the program evaluated it, and the
-// /// native space that it names.
-// #[derive(Clone, Debug, PartialEq)]
-// pub struct UseTarget {
-//     pub space: Par,
-//     pub native: NativeSpace,
-// }
 
 /// What a `use` block names (P8, design v2 AG-2).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -186,25 +172,11 @@ pub fn call_channel(agent: &Par) -> Result<Par, SpaceRefError> {
     }
 }
 
-// Changed by decision 112: the wrapper of a stored body is a use block field. The text before:
-// ```
-// /// Wraps a body that the reducer stores for later evaluation in the USE tuple of the
-// /// context, `Par{exprs: [(USE, ctx.space, body)]}`. Without a context the body is unchanged.
-// /// The wrapper is one term, so the reducer evaluates it with the random state of the body.
-// ```
 /// Wraps a body that the reducer stores for later evaluation in a use block of the context,
 /// `Par{use_blocks: [UseBlock{ctx.space, body}]}`. Without a context the body is unchanged.
 /// The wrapper is one term, so the reducer evaluates it with the random state of the body.
 pub fn wrap_body(ctx: &SpaceCtx, body: Par) -> Par {
     match ctx {
-        // Changed by decision 112: the wrapper of a stored body is a use block field. The text
-        // before:
-        // ```
-        // Some(target) => builders::push_process_expr(
-        //     Par::default(),
-        //     builders::use_block(target.space.clone(), body),
-        // ),
-        // ```
         Some(target) => builders::push_use_block(
             Par::default(),
             builders::use_block(target.space.clone(), body),
@@ -215,10 +187,6 @@ pub fn wrap_body(ctx: &SpaceCtx, body: Par) -> Par {
 
 #[cfg(test)]
 mod tests {
-    // Retired by decision 112: the tests read the use block field.
-    // use models::rhoapi::expr::ExprInstance;
-    // Changed by decision 112: the wrapper is a use block field. The text before:
-    // use models::rust::reified::encoding::{decode_process_tuple, ProcessConstruct, UseBlock};
     use models::rust::reified::encoding::{decode_use_block, UseBlock};
     use models::rust::utils::{new_boundvar_par, new_bundle_par, new_gint_par, new_gstring_par};
 
@@ -337,21 +305,6 @@ mod tests {
             kind: UseKind::Native(native(Durability::Durable)),
         };
         let wrapped = wrap_body(&Some(Arc::new(target.clone())), body.clone());
-        // Changed by decision 112: the wrapper is a use block field. The text before:
-        // ```
-        // assert_eq!(wrapped.exprs.len(), 1);
-        // assert_eq!(wrapped.locally_free, body.locally_free);
-        // let Some(ExprInstance::ETupleBody(tuple)) = &wrapped.exprs[0].expr_instance else {
-        //     panic!("the wrapper is not a tuple: {wrapped:?}");
-        // };
-        // assert_eq!(
-        //     decode_process_tuple(tuple),
-        //     Ok(ProcessConstruct::Use(UseBlock {
-        //         space: target.space.clone(),
-        //         body,
-        //     }))
-        // );
-        // ```
         assert_eq!(wrapped.use_blocks.len(), 1);
         assert_eq!(wrapped.locally_free, body.locally_free);
         assert_eq!(

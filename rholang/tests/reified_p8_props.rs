@@ -514,9 +514,6 @@ fn prop_guard_placement() {
                 _ => Err("AgentGuardSpansJoin".to_string()),
             };
             let placed = place_guard(&found, &counts).map_err(|error| match error {
-                // Changed by Reified RSpaces (user decision of 2026-10-25, as DR-128): the code
-                // `AgentGuardSpansJoin` is a user failure, so it is a `SpaceUserError`.
-                // InterpreterError::ReduceError(message) => message
                 InterpreterError::ReduceError(message)
                 | InterpreterError::SpaceUserError(message) => message
                     .strip_prefix("reified:")

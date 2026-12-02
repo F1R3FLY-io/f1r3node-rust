@@ -45,9 +45,6 @@ use serde_json::{json, Map, Value};
 const CAPTURE_DIRECTORY: &str = "RRS_CAPTURE_ORDINARY_OUT";
 const CORPUS: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
-    // Changed by decision 112: the fields change the vector of this tree, and decision 120 keeps
-    // v1 frozen as evidence for the masked comparison (ruling 6). The text before:
-    // "/../test-vectors/ordinary-execution-v1.json"
     "/../test-vectors/ordinary-execution-v2.json"
 );
 const DEPLOY_SIGNATURE: &[u8] = b"rrs-ordinary-execution-v1-deploy";
@@ -89,9 +86,6 @@ const R3_SAME_CHANNEL_JOIN: &str =
 // At 702496775 the source hashes of the two produces changed, as section R1
 // shows. Only `[1, 8]` and `[1, 9]` are witnesses there, and `[1, 0]` to
 // `[1, 5]` and `[1, 7]` are not (measured in a clean export of 702496775).
-// Changed by the merge of feature/cost-accounted-rho at 702496775: the datum
-// `[1, 1]` no longer makes the greedy matcher fail.
-// const R3_GREEDY_DATA: &str = r#"@"rrs-r3-greedy"!([1, 1]) | @"rrs-r3-greedy"!([1, 6])"#;
 const R3_GREEDY_DATA: &str = r#"@"rrs-r3-greedy"!([1, 8]) | @"rrs-r3-greedy"!([1, 6])"#;
 const R3_GREEDY_RECEIVE: &str = r#"for (@left, @right <- @"rrs-r3-greedy-names") { for (@[y, 6] <- @left & @[1, x] <- @right) { @"rrs-r3-greedy-out"!(x, y) } } | @"rrs-r3-greedy-names"!("rrs-r3-greedy", "rrs-r3-greedy")"#;
 const R3_CONTROL_DATA: &str = r#"@"rrs-r3-control"!([1, 9]) | @"rrs-r3-control"!([7, 6])"#;
@@ -1008,14 +1002,6 @@ fn r1_section(
     let comm_order = produce_channel_order(&comm.produces);
     let evaluation_order = produce_channel_order(evaluated);
     let bind_order: Vec<String> = bind_channels.iter().map(channel_hash_hex).collect();
-    // Changed by decision 93: racing evaluation decides the order of parallel produces, so that
-    // order can equal the canonical COMM order. Each run then checks that the parallel produces
-    // are the produces of the COMM, and the corpus keeps the evaluation order of sequential steps
-    // only.
-    // assert_ne!(
-    //     evaluation_order, comm_order,
-    //     "the evaluation order must differ from the canonical COMM order"
-    // );
     match evaluation_races {
         true => {
             let mut arrived = evaluation_order.clone();
@@ -1036,15 +1022,6 @@ fn r1_section(
         bind_order, comm_order,
         "the bind order must differ from the canonical COMM order"
     );
-    // json!({
-    //     "channels": channel_labels(channel_names),
-    //     "evaluation_order": evaluation_order,
-    //     "bind_order": bind_order,
-    //     "comm_produce_order": comm_order,
-    //     "comm_equals_comm_new_canonical_sort": true,
-    //     "comm": comm_json(comm),
-    //     "logs": logs,
-    // })
     let mut section = json!({
         "channels": channel_labels(channel_names),
         "bind_order": bind_order,
@@ -1074,13 +1051,6 @@ async fn r1_consume_triggered() -> Value {
         &bind_channels,
         &evaluated,
         comm,
-        // Changed by decision 93: the three sends of the data step run in parallel, so its log
-        // follows their arrival, and the corpus keeps it as a multiset.
-        // json!({
-        //     "data": {
-        //         "kinds": kinds_json(&data_log),
-        //         "events": events_json(&data_log),
-        //     },
         json!({
             "data": {
                 "kinds": arrival_kinds_json(&data_log),
@@ -1236,9 +1206,6 @@ async fn r2_data_first() -> Value {
     json!({
         "channels": channel_labels(&["rrs-r2-data-first", "rrs-r2-data-first-seen"]),
         "send": { "kinds": kinds_json(&send_log), "events": events_json(&send_log) },
-        // Changed by decision 93 (DR-132): the peek COMM runs its body and its re-produce in
-        // parallel, so this log is a multiset. The text before:
-        // "peek": { "kinds": kinds_json(&peek_log), "events": events_json(&peek_log) },
         "peek": {
             "kinds": arrival_kinds_json(&peek_log),
             "events": arrival_events_json(&peek_log),
@@ -1296,9 +1263,6 @@ async fn r2_continuation_first() -> Value {
         "peek": { "kinds": kinds_json(&peek_log), "events": events_json(&peek_log) },
         "waiting_peeks": waiting.peeks.iter().copied().collect::<Vec<_>>(),
         "waiting_persist": waiting.persist,
-        // Changed by decision 93 (DR-132): the peek COMM runs its body and its re-produce in
-        // parallel, so this log is a multiset. The text before:
-        // "send": { "kinds": kinds_json(&send_log), "events": events_json(&send_log) },
         "send": {
             "kinds": arrival_kinds_json(&send_log),
             "events": arrival_events_json(&send_log),
@@ -1358,19 +1322,6 @@ fn canonical_rank<T: serde::Serialize + CandidateSourceHash>(
         .map(|(_, digest, index)| (digest, index))
         .collect()
 }
-
-// Disabled by the merge of feature/cost-accounted-rho at 4d67b5ccc: the host
-// no longer ranks candidates by their digest alone (DR-75), so canonical_rank
-// replaces this oracle.
-// fn bincode_rank<T: serde::Serialize>(records: &[T]) -> Vec<(Blake2b256Hash, usize)> {
-//     let mut keyed: Vec<(Blake2b256Hash, usize)> = records
-//         .iter()
-//         .enumerate()
-//         .map(|(index, record)| (bincode_hash(record), index))
-//         .collect();
-//     keyed.sort();
-//     keyed
-// }
 
 fn deterministic_order(data: &[Datum<ListParWithRandom>]) -> Vec<usize> {
     canonical_rank(data)
@@ -1482,10 +1433,6 @@ async fn r3_join(
                 output_name,
                 &format!("{channel_name}-names"),
             ]),
-            // Changed by decision 93: the two sends of the data step and the two processes of the
-            // receive step run in parallel, so both logs follow their arrival (DR-132), and the
-            // corpus keeps them as multisets.
-            // "data": { "kinds": kinds_json(&data_log), "events": events_json(&data_log) },
             "data": {
                 "kinds": arrival_kinds_json(&data_log),
                 "events": arrival_events_json(&data_log),
@@ -1501,7 +1448,6 @@ async fn r3_join(
             "match_matrix": matches,
             "greedy_assignment": greedy,
             "backtracking_assignment_exists": backtracking,
-            // "receive": { "kinds": kinds_json(&receive_log), "events": events_json(&receive_log) },
             "receive": {
                 "kinds": arrival_kinds_json(&receive_log),
                 "events": arrival_events_json(&receive_log),
@@ -1643,9 +1589,6 @@ async fn reified_ordinary_regression_r4_leaf_bytes() {
         "program": R4_PROGRAM,
         "empty_root": hex::encode(&empty_root.0),
         "checkpoint_root": hex::encode(&checkpoint.root.0),
-        // Changed by decision 93: the processes of the program run in parallel, so its log
-        // follows their arrival (DR-132), and the corpus keeps its kinds as a multiset.
-        // "kinds": kinds_json(&log),
         "kinds": arrival_kinds_json(&log),
         "data": {
             "channel": pretty_channel(&data_channel),
@@ -1916,30 +1859,6 @@ fn native_config(limit: u64) -> NativeRuntimeConfig {
     })
 }
 
-// Changed by decision 93: the corpus keeps the journal rows of a program only when they do not
-// follow the arrival order of its processes (`CostProgram::rows_follow_arrival`). Journal order is
-// start order (DR-132), so it keeps the COMM rows as a multiset.
-// fn native_json(result: &EvaluateResult) -> Value {
-//     let comm_identity_counts: Vec<usize> = result
-//         .native_operation_recording
-//         .as_ref()
-//         .map(|rows| {
-//             rows.iter()
-//                 .filter_map(|row| row.comm.as_ref())
-//                 .map(|comm| comm.source.produces.len() + comm.source.repetitions.len())
-//                 .collect()
-//         })
-//         .unwrap_or_default();
-//     json!({
-//         "native_phlo_usage": result.native_phlo_usage,
-//         "errors": errors_json(&result.errors),
-//         "operation_count": result
-//             .native_operation_recording
-//             .as_ref()
-//             .map(|rows| rows.len()),
-//         "comm_identity_counts": comm_identity_counts,
-//     })
-// }
 fn native_json(result: &EvaluateResult, rows_follow_arrival: bool) -> Value {
     let mut comm_identity_counts: Vec<usize> = result
         .native_operation_recording
@@ -1997,9 +1916,6 @@ async fn r6_program(program: &CostProgram) -> Value {
             )
             .await
             .unwrap_or_else(|error| panic!("{label} native evaluation failed: {error:?}"));
-        // Changed by decision 93: the journal rows of an arrival-ordered program follow racing
-        // evaluation (`CostProgram::rows_follow_arrival`).
-        // native_json(&result)
         native_json(&result, program.rows_follow_arrival)
     };
     json!({
@@ -2184,9 +2100,6 @@ async fn reified_ordinary_regression_r8_state_dump() {
         "r8_state_dump",
         json!({
             "program": R8_PROGRAM,
-            // Changed by decision 93: the processes of the program run in parallel, so its log
-            // follows their arrival (DR-132), and the corpus keeps its kinds as a multiset.
-            // "kinds": kinds_json(&log),
             "kinds": arrival_kinds_json(&log),
             "data": data,
             "continuations": continuations,
@@ -2263,12 +2176,6 @@ async fn reified_ordinary_regression_r9_play_replay_equality() {
             "play_root": hex::encode(&play_checkpoint.root.0),
             "replay_root_equals_play_root": true,
             "play_cost": played.cost.value,
-            // Changed by decision 93: racing evaluation decides which processes meet first, so
-            // the length and the kinds of the play log differ between runs of the clean base
-            // (DR-132). Each run rigs its own log and checks the root, the cost and the complete
-            // use of the log above.
-            // "event_log_length": play_checkpoint.log.len(),
-            // "event_kinds": kinds_json(&play_checkpoint.log),
         }),
     );
 }
@@ -2337,13 +2244,6 @@ async fn deterministic_data_candidates() -> Value {
         remaining = after;
     }
     let ranked_hashes: Vec<Blake2b256Hash> = ranked.iter().map(|(hash, _)| hash.clone()).collect();
-    // Changed by decision 89 (DR-129): play picks at random among candidates again, as on dev,
-    // so the consumes take the data in some order. Each datum departs exactly once, and the
-    // observation records the taken data sorted.
-    // assert_eq!(
-    //     taken, ranked_hashes,
-    //     "consumes take data in the canonical candidate order"
-    // );
     let taken = sorted_hashes(taken);
     assert_eq!(
         taken,
@@ -2358,7 +2258,6 @@ async fn deterministic_data_candidates() -> Value {
             .iter()
             .map(|(_, index)| stored[*index].a.pars.iter().map(pretty).collect::<Vec<_>>())
             .collect::<Vec<_>>(),
-        // "taken": hash_hex_list(&taken),
         "taken_sorted": hash_hex_list(&taken),
     })
 }
@@ -2399,13 +2298,6 @@ async fn deterministic_continuation_candidates() -> Value {
         remaining = after;
     }
     let ranked_hashes: Vec<Blake2b256Hash> = ranked.iter().map(|(hash, _)| hash.clone()).collect();
-    // Changed by decision 89 (DR-129): play picks at random among candidates again, as on dev,
-    // so the produces fire the continuations in some order. Each continuation fires exactly
-    // once, and the observation records the fired continuations sorted.
-    // assert_eq!(
-    //     fired, ranked_hashes,
-    //     "produces fire continuations in the canonical candidate order"
-    // );
     let fired = sorted_hashes(fired);
     assert_eq!(
         fired,
@@ -2420,7 +2312,6 @@ async fn deterministic_continuation_candidates() -> Value {
             .iter()
             .map(|(_, index)| continuation_state_json(&waiting[*index].continuation))
             .collect::<Vec<_>>(),
-        // "fired": hash_hex_list(&fired),
         "fired_sorted": hash_hex_list(&fired),
     })
 }

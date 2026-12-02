@@ -1014,47 +1014,6 @@ pub async fn setup_node_program<T: TransportLayer + Send + Sync + Clone + 'stati
         });
     }
 
-    // Retired by decision 114: the mirror is an oracle store, and nothing repairs it.
-    // // The mirror reconciler of the Reified VectorDB spaces (P6 step 7c, decision 61). It reads the
-    // // finalized state through read-only calls and writes only the ChromaDB mirror of the node.
-    // {
-    //     use models::rust::block_hash::BlockHash;
-    //     use rholang::rust::interpreter::reified::mirror_reconciler::{spawn, ClosureState};
-    //     use rholang::rust::interpreter::rho_runtime::RhoRuntime;
-    //     use rspace_plus_plus::rspace::hashing::blake2b256_hash::Blake2b256Hash;
-    //
-    //     let blocks = block_store.clone();
-    //     let runtimes = runtime_manager.clone();
-    //     spawn(
-    //         &event_publisher,
-    //         Arc::new(ClosureState::new(
-    //             move |hash: Vec<u8>| {
-    //                 let block = blocks.get(&BlockHash::from(hash));
-    //                 async move {
-    //                     block.map_err(|error| error.to_string()).map(|block| {
-    //                         block.map(|block| {
-    //                             Blake2b256Hash::from_bytes_prost(&block.body.state.post_state_hash)
-    //                         })
-    //                     })
-    //                 }
-    //             },
-    //             move |root: Blake2b256Hash| {
-    //                 let runtimes = runtimes.clone();
-    //                 async move {
-    //                     let mut runtime = runtimes
-    //                         .spawn_runtime()
-    //                         .await
-    //                         .map_err(|error| error.to_string())?;
-    //                     runtime
-    //                         .reset(&root)
-    //                         .await
-    //                         .map_err(|error| error.to_string())?;
-    //                     Ok(runtime)
-    //                 }
-    //             },
-    //         )),
-    //     );
-    // }
     // Added by decisions 109 and 127: each registered space kind installs its external services.
     // A validator installs the services of the build, and an observer installs the unavailable
     // services, as `ExternalServices::for_node_type` does.

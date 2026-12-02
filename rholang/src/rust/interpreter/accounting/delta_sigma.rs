@@ -386,9 +386,6 @@ fn signed_demand_par(par: &Par, deploy_key: SigKey, execution_position: bool) ->
                 for receive in &par.receives {
                     ordered.push(DemandTask::Receive(receive, scope));
                 }
-                // Changed by decision 112 (ruling 1): a walk of `par.news` skips a New with a space
-                // annotation, as a marker body was never walked (decision 90 R-2). The text before:
-                // for new in &par.news {
                 for new in par.news.iter().filter(|new| new.space_types.is_empty()) {
                     ordered.push(DemandTask::New(new, scope, execution));
                 }
@@ -684,10 +681,6 @@ pub fn static_authority_signatures(
                             ordered.push(CollectTask::Par(body));
                         }
                     }
-                    // Changed by decision 112 (ruling 1): a walk of `par.news` skips a New with a
-                    // space annotation, as a marker body was never walked (decision 90 R-2). The
-                    // text before:
-                    // for new in &par.news {
                     for new in par.news.iter().filter(|new| new.space_types.is_empty()) {
                         if let Some(body) = &new.p {
                             ordered.push(CollectTask::Par(body));
@@ -933,9 +926,6 @@ fn demand_by_sig_into(
                         ordered.push(LaneTask::Child(body));
                     }
                 }
-                // Changed by decision 112 (ruling 1): a walk of `par.news` skips a New with a space
-                // annotation, as a marker body was never walked (decision 90 R-2). The text before:
-                // for new in &par.news {
                 for new in par.news.iter().filter(|new| new.space_types.is_empty()) {
                     if let Some(body) = &new.p {
                         ordered.push(LaneTask::Child(body));
@@ -2347,9 +2337,6 @@ mod recursive_oracle {
             }
         }
 
-        // Changed by decision 112 (ruling 1): a walk of `par.news` skips a New with a space
-        // annotation, as a marker body was never walked (decision 90 R-2). The text before:
-        // for new in &par.news {
         for new in par.news.iter().filter(|new| new.space_types.is_empty()) {
             if let Some(body) = new.p.as_ref() {
                 result = result.combine(signed_demand_par(
@@ -2508,9 +2495,6 @@ mod recursive_oracle {
                     collect(body, signatures)?;
                 }
             }
-            // Changed by decision 112 (ruling 1): a walk of `par.news` skips a New with a space
-            // annotation, as a marker body was never walked (decision 90 R-2). The text before:
-            // for new in &par.news {
             for new in par.news.iter().filter(|new| new.space_types.is_empty()) {
                 if let Some(body) = &new.p {
                     collect(body, signatures)?;
@@ -2601,9 +2585,6 @@ mod recursive_oracle {
             }
         }
         // new / match / if / bundle: process positions recursed, no COMM node (D3).
-        // Changed by decision 112 (ruling 1): a walk of `par.news` skips a New with a space
-        // annotation, as a marker body was never walked (decision 90 R-2). The text before:
-        // for new in &par.news {
         for new in par.news.iter().filter(|new| new.space_types.is_empty()) {
             if let Some(body) = &new.p {
                 demand_by_sig_into(body, envelope_key, region_sig, acc);

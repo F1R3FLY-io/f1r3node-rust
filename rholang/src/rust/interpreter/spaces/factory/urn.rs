@@ -31,12 +31,7 @@ use crate::rust::interpreter::reified::system_channels::{
     VECTOR_CELL_FACTORY, VECTOR_PRIORITY_QUEUE_FACTORY, VECTOR_QUEUE_FACTORY, VECTOR_SET_FACTORY,
     VECTOR_STACK_FACTORY, VECTOR_VECTORDB_FACTORY,
 };
-// Changed by decision 127 (kind registry): the rows of the registered kinds. The text before:
-// use crate::rust::interpreter::spaces::families::Family;
 use crate::rust::interpreter::spaces::families::{kind_families, Family};
-// Changed by decision 127 (kind registry): the factory channel comes from the registry. The text
-// before:
-// use crate::rust::interpreter::spaces::namespace;
 
 /// The families that P4 registers, with their factory system channels.
 pub const REGISTERED_FAMILIES: [(SpaceFactoryUrn, SystemChannel); 1] =
@@ -269,13 +264,6 @@ pub fn registered_channel(family: SpaceFactoryUrn) -> Option<SystemChannel> {
 
 /// The factory channel `[0xE0, i]` of a family with the index `i`.
 pub fn factory_channel(family: SpaceFactoryUrn) -> Option<Par> {
-    // Changed by decision 127 (kind registry): the channel of the registered family. A built-in
-    // family has its index as its op. The text before:
-    // ```
-    // family
-    //     .family_index()
-    //     .map(|index| namespace::gprivate(namespace::op_channel(index)))
-    // ```
     Family::of_urn(family).map(|family| family.factory().channel())
 }
 

@@ -7,19 +7,10 @@
 //! operation to the `GenericSpace` of the family that the config names (P5 design v3, A.3.4).
 //!
 //! A collection operation runs in one transaction:
-// Changed by decision 94: the operation takes its locks in two phases.
-// //! 1. `begin` with the lock keys `[C(sid), S(sid), S(sid,k), D(sid,k)]`: every channel that the
-// //!    operation can touch (readiness review S2).
 //! 1. `begin_phase_a` with the lock keys `[C(sid), S(sid), S(sid,k), D(sid,k)]`: every channel
 //!    of its collection that the operation can touch (readiness review S2).
 //! 2. Read the config record on `C(sid)`. Without it the operation fails with `DanglingName` for
 //!    a space name and with `DanglingHandle` for every other channel.
-// Changed by decision 94: the classification runs under phase A, and phase B covers the scope.
-// //! 3. Check the family of the config (`FamilyUnavailable`). Then classify the operation
-// //!    ([`FamilySpace::classify`]): a collection whose data channel holds no join group other
-// //!    than `[D(sid,k)]` runs the steps below. Every other operation, a join and a settle with a
-// //!    cascade run in the join engine of P5c (`spaces::join`), which escalates the locks to the
-// //!    join closure first ([`prepare_collection_op`]).
 //! 3. Check the family of the config (`FamilyUnavailable`). Then classify the operation under
 //!    phase A ([`FamilySpace::classify`]): a collection whose data channel holds no join group
 //!    other than `[D(sid,k)]` takes phase B over its own keys and runs the steps below. Every
@@ -106,12 +97,6 @@ use rspace_plus_plus::rspace::internal::{ConsumeCandidate, Datum, WaitingContinu
 // Added by decision 124 (plan v4 C7.9): a row search matches in the store of the commit.
 use rspace_plus_plus::rspace::r#match::Match;
 use rspace_plus_plus::rspace::rspace_interface::RSpaceOperationSource;
-// Changed by decision 102 (plan v4 C4.1): the pick helpers read the mode and shuffle with the
-// play order of the base.
-// use rspace_plus_plus::rspace::space_store_handle::{
-//     canonical_continuation_order, canonical_data_order, incoming_candidate, ConsumeOutcome,
-//     ProduceOutcome, SpaceConsume, SpaceOpReceipt, SpaceProduce,
-// };
 // Changed by decision 124 (plan v4 C7.9): the list gains the row search types.
 use rspace_plus_plus::rspace::space_store_handle::{
     canonical_continuation_order, canonical_data_order, canonical_data_order_with,
@@ -119,8 +104,6 @@ use rspace_plus_plus::rspace::space_store_handle::{
     RowItemRule, RowItemTest, RowLists, RowReissue, RowRun, RowSearch, RowTupleRequest,
     SpaceConsume, SpaceMode, SpaceOpReceipt, SpaceProduce, SpaceTxnError, TailRead,
 };
-// Changed by decision 102 (plan v4 C4.1): the replay order reads the recorded COMM.
-// use rspace_plus_plus::rspace::trace::event::Produce;
 // Changed by decision 102 (plan v4 C5.1, C5.6): a receive names the consume that it stages.
 use rspace_plus_plus::rspace::trace::event::{Consume, Produce, COMM};
 use serde::Serialize;
@@ -137,8 +120,6 @@ use super::disciplines::lanes::{Lane, Level};
 use super::disciplines::similarity::{
     Eligible, EligibleOrder, Flight, ListFire, SimilarityConfig, SimilarityQuery,
 };
-// Changed by decision 102 (plan v4 C4.3): R-A rewinds the claims of a job.
-// use super::ephemeral::{ClaimRole, SeqClaims};
 // Changed by decision 124 (L14, plan v4 C7.8): the plan holds a snapshot of the book.
 use super::ephemeral::{BookPairs, ClaimRole, SeqClaims, SeqReads, SeqSnapshot};
 use super::errors::SpaceError;
@@ -148,10 +129,6 @@ use super::matching::SpaceMatcher;
 use super::mirror::MirrorCapture;
 use super::namespace::{self, CollectionKey, NativeSpace, RandomPurpose, ReifiedId};
 use super::record::{self, Introduction, OperationAuthority};
-// Changed by decision 124 (plan v2 C7.10, plan v4 C7.11, rulings RADD 1.3, RADD2 1.3 and
-// RADD2v2 6.1): gen reads `machinery_shape` too, and `settle_operation`, `restored_send` and
-// `reissued_without_order` for the re-issue of Tail. The text before:
-// use super::settle::reissued_operation;
 use super::settle::{
     machinery_shape, reissued_operation, reissued_without_order, restored_send, settle_operation,
 };
@@ -163,8 +140,6 @@ use crate::rust::interpreter::reified::costs::{
 // Added by decision 128 (kind routing).
 use crate::rust::interpreter::tensor::exact::Score;
 use crate::rust::interpreter::tensor::num::ExactVector;
-// Disabled by decision 90 (decision 69): Option P is gone.
-// use crate::rust::interpreter::reified::legacy_charges::LegacyChain;
 
 /// A record of a collection in the staged view.
 pub type ParDatum = Datum<ListParWithRandom>;
@@ -722,14 +697,6 @@ pub trait OuterStore: Default + Send + Sync + 'static {
     /// The `outer` name of the family in the config record.
     const NAME: &'static str;
 
-    // Disabled by decision 94: every operation takes phase B over its own lock keys and the keys
-    // of its scope in one call, so no store runs a join operation in a new transaction.
-    // /// True when a `Join` operation of the store always runs in a new transaction over the lock
-    // /// keys of its scope. The first transaction of an operation locks the channels of its routed
-    // /// key. A store whose scope never holds these channels (the PathMap store) escalates every
-    // /// join operation (joins plan section 9).
-    // const ALWAYS_ESCALATES: bool = false;
-
     /// CLASSIFY of a collection operation of the store (joins plan section 4.1). The keyed stores
     /// use the keyed classification. A store with a join source of its own routes its operations
     /// to the join engine over its own scope (joins plan section 9).
@@ -769,9 +736,6 @@ pub trait OuterStore: Default + Send + Sync + 'static {
     fn param_rule(_key: &str) -> Option<super::factory::defaults::ParamCheck> { None }
 
     /// The key of the collection that `channel` names. Routing computes the same key.
-    // Changed by decision 128 (kind routing): the routed key of A5 is the default. The text
-    // before:
-    // fn key(&self, channel: &Par) -> Result<CollectionKey, SpaceError>;
     fn key(&self, channel: &Par) -> Result<CollectionKey, SpaceError> {
         CollectionKey::of_channel(channel)
     }
@@ -801,17 +765,11 @@ pub trait OuterStore: Default + Send + Sync + 'static {
     fn check_patterns(&self, _pattern: &BindPattern) -> Result<(), SpaceError> { Ok(()) }
 
     /// The channel of the records and waiting continuations of the collection `key`.
-    // Changed by decision 128 (kind routing): `D(sid,key)` of A5 is the default. The text
-    // before:
-    // fn data_channel(&self, space: NativeSpace, key: &CollectionKey) -> Par;
     fn data_channel(&self, space: NativeSpace, key: &CollectionKey) -> Par {
         namespace::gprivate(namespace::data_channel(space, key))
     }
 
     /// The counter channel of the collection `key`.
-    // Changed by decision 128 (kind routing): `S(sid,key)` of A5 is the default. The text
-    // before:
-    // fn counter_channel(&self, space: NativeSpace, key: &CollectionKey) -> Par;
     fn counter_channel(&self, space: NativeSpace, key: &CollectionKey) -> Par {
         namespace::gprivate(namespace::collection_counter(space, key))
     }
@@ -844,10 +802,6 @@ pub trait OuterStore: Default + Send + Sync + 'static {
 
     /// A fresh name of `space` for the handle method `gensym`. `random` is the random state of
     /// the call.
-    // Changed by decision 128 (kind routing): the random-tail name of P4 is the default:
-    // `N(sid ‖ tail)` with the 32-byte tail of `RandomPurpose::Gensym` (P4 design C.8). It
-    // touches no storage. The text before:
-    // fn gensym(&self, space: NativeSpace, random: &Blake2b512Random) -> Result<Par, SpaceError>;
     fn gensym(&self, space: NativeSpace, random: &Blake2b512Random) -> Result<Par, SpaceError> {
         let mut tail = [0u8; 32];
         for (byte, value) in tail
@@ -882,8 +836,6 @@ pub struct Ordered<'a, T> {
 }
 
 /// The entries of a collection that a bind of a join can bind (P5c, joins plan section 3.2). A
-// Changed by decision 118: a persistent entry can bind several positions. The text before:
-// /// join with `m` binds on one collection binds `m` distinct entries of its window (decision 28).
 /// join with `m` binds on one collection binds `m` entries of its window. A non-persistent entry
 /// binds one position, and a persistent entry can bind several (decision 118).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -894,27 +846,13 @@ pub enum JoinWindow {
     /// For each level, the first `m` records of the level that the lane of the bind sees: the
     /// priority queue (decision 38).
     Lanes,
-    // Changed by decision 102: the window of a discipline that picks at random follows the pick
-    // order of the operation. The text before:
-    // /// Every stored record, in the canonical order of DR-75: the bag (decision 41).
     /// Every stored record, in the pick order of the operation when the group names the collection
     /// once and the discipline picks at random, and in the canonical order of DR-75 otherwise.
     Scan,
-    // Changed by decision 102: the class window takes every record, in the order of `Scan`. The
-    // text before:
-    // ```
-    // /// One representative for each class, the first member of the class in the canonical order:
-    // /// the set (F5). A bind claims its whole class.
-    // ```
     /// Every stored record, in the order of `Scan`. A bind claims the whole class of the record
     /// that it binds.
     Classes,
     /// For each bind, the records that its query makes eligible, in its selection order: the
-    // Changed by decision 102: a bind without a query reads the order of `Scan`. The text before:
-    // ```
-    // /// VectorDB (P6, design v3 4.6). A bind without a query sees every record in the canonical
-    // /// order of DR-75, as a bag bind does.
-    // ```
     /// similarity window (P6, design v3 4.6). A bind without a query sees every record in the
     /// order of `Scan`.
     Similarity,
@@ -968,12 +906,6 @@ pub trait Discipline: Default + Send + Sync + 'static {
 
     /// True when every operation bumps the collection counter (M-1, decision 31).
     const USES_COUNTER: bool;
-
-    // Disabled by decision 29: same-space joins into every collection run in the join engine of
-    // P5c (`spaces::join`), so no family is gated on this flag. `Discipline::JOIN_WINDOW` gives
-    // the entries that a join bind sees instead.
-    // /// True when a receive may join this collection with other channels (P5).
-    // const JOINS: bool;
 
     /// The named send params of the discipline.
     const SEND_PARAMS: &'static [&'static str];
@@ -1333,12 +1265,6 @@ pub trait FamilySpace: SpaceAgent {
         opened: AllocationTxn,
         op: &AllocOp,
     ) -> Result<Allocation, SpaceError>;
-
-    // Disabled by decision 94: phase B covers the scope of every operation, so no family runs a
-    // join operation in a new transaction.
-    // /// True when a `Join` operation of the family always runs in a new transaction over the
-    // /// lock keys of its scope (`OuterStore::ALWAYS_ESCALATES`).
-    // fn always_escalates(&self) -> bool;
 }
 
 /// The native space agent of the family `S:D`.
@@ -1529,10 +1455,6 @@ struct Plan<'a> {
     /// The value of the collection counter before the bump of this round, or `None` for a
     /// discipline without a counter.
     bumped: Option<i64>,
-    // Disabled by decision 90 (decision 69): Option P is gone. The field held the legacy
-    // charges of the staged operations (decision 45, Option P), and every staged operation of
-    // the plan went through it.
-    // legacy: LegacyChain,
     /// The fires of this transaction, its settles included (I-21). Every fire loop of the
     /// transaction counts on it, so one transaction makes at most `FIRE_ROUND_CAP` fires.
     rounds: FireRounds,
@@ -2097,37 +2019,6 @@ impl<'p> Cx<'_, 'p> {
         self.plan.matcher.bind(pattern, data)
     }
 
-    // Changed by P7 step 4 (design v3 TH-6): every user match names its stored data, and the
-    // theory of the space checks them after the guard.
-    // /// The `where` guard of `continuation` over `matched`, metered (decision 37).
-    // pub fn admits(
-    //     &self,
-    //     continuation: &TaggedContinuation,
-    //     matched: &ListParWithRandom,
-    // ) -> Result<bool, SpaceError> {
-    //     self.plan.matcher.admits(continuation, matched)
-    // }
-    //
-    // /// The `where` guard of `continuation` over the values `matched` of every bind, in bind
-    // /// order, metered (decision 37: once, after every bind matched).
-    // pub fn admits_all(
-    //     &self,
-    //     continuation: &TaggedContinuation,
-    //     matched: &[ListParWithRandom],
-    // ) -> Result<bool, SpaceError> {
-    //     self.plan.matcher.admits_all(continuation, matched)
-    // }
-    //
-    // /// The spatial match and then the guard: `None` when either refuses.
-    // pub fn matches(
-    //     &self,
-    //     pattern: &BindPattern,
-    //     data: &ListParWithRandom,
-    //     continuation: &TaggedContinuation,
-    // ) -> Result<Option<ListParWithRandom>, SpaceError> {
-    //     self.plan.matcher.matches(pattern, data, continuation)
-    // }
-
     /// True when the space has a theory (P7, TH-6). A site that must read a stored payload for
     /// the theory reads it only then, so a space without a theory does no work for it.
     pub fn has_theory(&self) -> bool { self.plan.theory.is_some() }
@@ -2208,30 +2099,6 @@ impl<'p> Cx<'_, 'p> {
         stored: impl Fn(&T) -> Option<&ListParWithRandom>,
         payload_of: fn(&ListParWithRandom) -> Result<ListParWithRandom, SpaceError>,
     ) -> Result<bool, SpaceError> {
-        // Changed by decision 124 (plan v4 C7.9, ruling OP-J): the theory part is shared with the
-        // commit view (`members_theory_admits`). The text before (HEAD):
-        // ```
-        // if !self.plan.matcher.admits(continuation, matched) {
-        //     return Ok(false);
-        // }
-        // if self.plan.theory.is_none() {
-        //     return Ok(true);
-        // }
-        // let count = members
-        //     .iter()
-        //     .filter(|member| stored(member).is_some())
-        //     .count();
-        // let mut payloads = Vec::<ListParWithRandom>::with_capacity(count);
-        // for record in members.iter().filter_map(&stored) {
-        //     payloads.push(payload_of(record)?);
-        // }
-        // let mut checks = Vec::<StoredMatch<'_>>::with_capacity(payloads.len());
-        // checks.extend(payloads.iter().map(|payload| StoredMatch {
-        //     payload,
-        //     captures: matched,
-        // }));
-        // self.theory_admits(&checks)
-        // ```
         match self.plan.matcher.admits(continuation, matched) {
             false => Ok(false),
             true => {
@@ -2267,28 +2134,7 @@ impl<'p> Cx<'_, 'p> {
     /// that is not `Proven` refuses the match. Changed by decision 124 (L6): the check reserves
     /// nothing (`Cx::lease_stored`). The text before: "and a `Proven` verdict adds its lease to
     /// the transaction (TH-9)". A space without a theory admits every match and does no work.
-    // Changed by decision 124 (L6, base B:operation_context.rs:238-263): the check reads the
-    // plan and reserves nothing, as `MatchAdmission` takes `&self`. The text before:
-    // pub(crate) fn theory_admits(&mut self, stored: &[StoredMatch<'_>])
-    // -> Result<bool, SpaceError> {
     pub(crate) fn theory_admits(&self, stored: &[StoredMatch<'_>]) -> Result<bool, SpaceError> {
-        // Changed by decision 124 (plan v4 C7.9, ruling OP-J): the check is shared with the
-        // commit view (`theory_admits_with`). The text before (HEAD):
-        // ```
-        // let Some(theory) = self.plan.theory.clone() else {
-        //     return Ok(true);
-        // };
-        // for datum in stored {
-        //     if !theory
-        //         .check_match(datum.payload, datum.captures)?
-        //         .is_proven()
-        //     {
-        //         return Ok(false);
-        //     }
-        //     self.plan.leases.extend(theory.commit_lease());
-        // }
-        // Ok(true)
-        // ```
         theory_admits_with(self.plan.theory.as_deref(), stored)
     }
 
@@ -2333,16 +2179,6 @@ impl<'p> Cx<'_, 'p> {
         let waiters = self
             .txn
             .continuations(std::slice::from_ref(self.plan.data))?;
-        // Changed by decision 124 (plan v2 C7.10, decision 100, plan v4 C7.11, ruling RADD 1.4):
-        // the head skips each inert machinery waiter, in `head_waiter_of`, which the settle views
-        // share. The text before:
-        // ```
-        // let head = Self::scan_head(discipline, Side::Waiters, waiters, waiter_ord)?;
-        // match head.and_then(|(index, _)| waiters.get(index)) {
-        //     Some(waiter) => Ok(Some(waiter.clone())),
-        //     None => Ok(None),
-        // }
-        // ```
         head_waiter_of(discipline, waiters)
     }
 
@@ -2422,12 +2258,6 @@ impl<'p> Cx<'_, 'p> {
     /// the size of the side and stages nothing, so the dropped transaction of a failed store or
     /// park applies nothing (decision 19, D6). A side without a bound does no work.
     pub fn check_capacity<D: Discipline>(&mut self, side: Side) -> Result<(), SpaceError> {
-        // Replaced by P6 (design v3 4.0): the bound of a side may depend on the config of the
-        // space, so the discipline gives it. The default bound is `D::CAPACITY` on both sides
-        // with `CellOccupied`, so the check of every family of P5 does the same work.
-        // let Some(capacity) = D::CAPACITY else {
-        //     return Ok(());
-        // };
         let Some(bound) = D::default().bound(self.plan.config, side)? else {
             return Ok(());
         };
@@ -2453,10 +2283,6 @@ impl<'p> Cx<'_, 'p> {
     }
 
     /// Appends `kind` to the staged list.
-    // Changed by decision 124 (plan v4 C7.19 and C7.11, rules CR-24 and CR-31, ruling RADD 1.3):
-    // a staged row that is not an anchor takes the claims since the last row, and each staged
-    // row takes its B.6 class. The text before:
-    // fn push_staged(&mut self, kind: Staged) { self.plan.staged.push(kind); }
     fn push_staged(&mut self, kind: Staged) {
         let anchor = matches!(kind, Staged::Anchor);
         self.plan.push_row(kind);
@@ -2534,23 +2360,10 @@ impl<'p> Cx<'_, 'p> {
             let index = self.plan.staged.len();
             self.plan.mirror.store(index, channel, &record, persist);
         }
-        // Changed by decision 124 (plan v4 C7.11, rule CR-33, ruling RADD2v2 6.6): the request
-        // comes from `store_request`, which a finish row shares (P1). The text before:
-        // ```
-        // let op = SpaceProduce {
-        //     channel: channel.clone(),
-        //     data: record,
-        //     persist,
-        //     outcome: ProduceOutcome::Store,
-        //     before_observe: Some(record::register_introduction(introduction)),
-        // };
-        // ```
         let op = SpaceProduce {
             search,
             ..store_request(channel, record, persist, introduction, own)
         };
-        // Changed by decision 90 (decision 69): Option P is gone, so the operation stages directly.
-        // self.plan.legacy.produce(self.txn, op)?;
         self.txn.produce(op)?;
         self.push_staged(Staged::Store);
         Ok(())
@@ -2566,9 +2379,6 @@ impl<'p> Cx<'_, 'p> {
     ) -> Result<(), SpaceError> {
         let channels = self.channel_list(self.plan.data);
         let patterns = self.pattern_list(&op.pattern);
-        // Changed by decision 124 (plan v4 C7.9, ruling B-1): a plain park carries no search.
-        // The text before:
-        // self.park_on(channels, patterns, continuation, op.persistent, peeks)
         self.park_on(channels, patterns, continuation, op.persistent, peeks, None)
     }
 
@@ -2657,18 +2467,6 @@ impl<'p> Cx<'_, 'p> {
     /// the introduction of the operation: a waiter on a prefix (P5e) or on a join (P5c). Added
     /// by decision 124 (plan v4 C7.9, errata V4-17, ruling B-1): `search` is the row search of
     /// an E3-a park, which the kind code builds, or None.
-    // Changed by decision 124 (plan v4 C7.9, ruling B-1): the park takes its search. The text
-    // before:
-    // ```
-    // pub fn park_on(
-    //     &mut self,
-    //     channels: Vec<Par>,
-    //     patterns: Vec<BindPattern>,
-    //     continuation: TaggedContinuation,
-    //     persist: bool,
-    //     peeks: BTreeSet<i32>,
-    // ) -> Result<(), SpaceError> {
-    // ```
     pub fn park_on(
         &mut self,
         channels: Vec<Par>,
@@ -2696,8 +2494,6 @@ impl<'p> Cx<'_, 'p> {
             // Added by decision 124 (plan v4 C7.9, errata V4-17): the search of an E3-a park.
             search,
         };
-        // Changed by decision 90 (decision 69): Option P is gone, so the operation stages directly.
-        // self.plan.legacy.consume(self.txn, staged)?;
         self.txn.consume(staged)?;
         self.push_staged(Staged::Park);
         Ok(())
@@ -2799,8 +2595,6 @@ impl<'p> Cx<'_, 'p> {
             // that its kind code built.
             search: fire.search,
         };
-        // Changed by decision 90 (decision 69): Option P is gone, so the operation stages directly.
-        // self.plan.legacy.produce(self.txn, op)?;
         self.txn.produce(op)?;
         self.push_staged(Staged::Fire);
         Ok(())
@@ -2822,19 +2616,6 @@ impl<'p> Cx<'_, 'p> {
         let patterns = self.pattern_list(&op.pattern);
         let mut candidates = Vec::<ParCandidate>::with_capacity(1);
         candidates.push(receive_candidate(self.plan.data.clone(), fire));
-        // Changed by decision 124 (plan v4 C7.9, ruling D-1): the group step takes the staged
-        // consume with its search. The text before:
-        // ```
-        // self.fire_receive_group(
-        //     channels,
-        //     patterns,
-        //     continuation,
-        //     op.persistent,
-        //     peeks,
-        //     candidates,
-        //     1,
-        // )
-        // ```
         let own = self.plan.job.owns_continuation(&continuation);
         let staged = SpaceConsume {
             channels,
@@ -2872,44 +2653,6 @@ impl<'p> Cx<'_, 'p> {
         // which the kind code built, or None without owner funding (RC2 D-10).
         search: Option<ParRowSearch>,
     ) -> Result<(), SpaceError> {
-        // Changed by decision 124 (plan v4 C7.9, rulings D-1 and RADD 1.6): the checks, the
-        // claims, the anchor and the stage moved to `stage_receive_group`. The fire carries the
-        // row search `search` of its kind code. The text before:
-        // ```
-        // let width = candidates.len();
-        // if channels.len() != width || patterns.len() != width || binds == 0 || binds > width {
-        //     return Err(SpaceError::Inconsistent(
-        //         "a fire group does not line up its channels, patterns, candidates and binds",
-        //     ));
-        // }
-        // for channel in &channels {
-        //     self.claim(channel, ClaimRole::Waiter)?;
-        // }
-        // for candidate in &candidates {
-        //     self.claim(&candidate.channel, ClaimRole::Data)?;
-        // }
-        // let staged = SpaceConsume {
-        //     channels,
-        //     patterns,
-        //     continuation,
-        //     persist,
-        //     peeks,
-        //     outcome: ConsumeOutcome::Fire { data: candidates },
-        //     before_observe: Some(record::register_introduction(self.plan.introduction)),
-        // };
-        // self.plan.legacy.consume(self.txn, staged)?;
-        // match binds == width {
-        //     true => {
-        //         self.push_staged(Staged::Fire);
-        //         Ok(())
-        //     }
-        //     false => {
-        //         self.plan.prefixes.push(binds);
-        //         self.push_staged(Staged::FirePrefix);
-        //         Ok(())
-        //     }
-        // }
-        // ```
         let own = self.plan.job.owns_continuation(&continuation);
         let staged = SpaceConsume {
             channels,
@@ -2972,9 +2715,6 @@ impl<'p> Cx<'_, 'p> {
     /// `continuation` over the channel group `channels` with the stored candidates `candidates`,
     /// one for each channel. The SET discipline builds the `K_retire` shape. The fire is never
     /// dispatched and is not a fire round.
-    // Changed by decision 124 (plan v4 C7.11, ruling RADD2 1.6): the retire names the discipline
-    // `D` of its collection, which its machinery search keeps. The text before:
-    // pub fn retire(
     pub fn retire<D: Discipline>(
         &mut self,
         channels: Vec<Par>,
@@ -2982,18 +2722,12 @@ impl<'p> Cx<'_, 'p> {
         continuation: TaggedContinuation,
         candidates: Vec<ParCandidate>,
     ) -> Result<(), SpaceError> {
-        // Changed by decision 124 (plan v4 C7.11, ruling RADD2 1.6): the fire names `D`. The
-        // text before:
-        // self.fire_internal(Staged::Retire, channels, patterns, continuation, candidates)
         self.fire_internal::<D>(Staged::Retire, channels, patterns, continuation, candidates)
     }
 
     /// Stages the lift of a stored record out of its collection during a settle (P5b, F2): a
     /// consume fire of `continuation` over `channels` with the stored candidates `candidates`.
     /// The STACK discipline builds the `K_lift` shape. The fire is never dispatched.
-    // Changed by decision 124 (plan v4 C7.11, ruling RADD2 1.6): the lift names the discipline
-    // `D` of its collection, which its machinery search keeps. The text before:
-    // pub fn lift(
     pub fn lift<D: Discipline>(
         &mut self,
         channels: Vec<Par>,
@@ -3001,9 +2735,6 @@ impl<'p> Cx<'_, 'p> {
         continuation: TaggedContinuation,
         candidates: Vec<ParCandidate>,
     ) -> Result<(), SpaceError> {
-        // Changed by decision 124 (plan v4 C7.11, ruling RADD2 1.6): the fire names `D`. The
-        // text before:
-        // self.fire_internal(Staged::Lift, channels, patterns, continuation, candidates)
         self.fire_internal::<D>(Staged::Lift, channels, patterns, continuation, candidates)
     }
 
@@ -3043,9 +2774,6 @@ impl<'p> Cx<'_, 'p> {
 
     /// Stages a non-persistent consume fire that removes stored records and is never
     /// dispatched, with the introduction of the operation.
-    // Changed by decision 124 (plan v4 C7.11, ruling RADD2 1.6): the fire names the discipline
-    // `D` of its collection, which its machinery search keeps. The text before:
-    // fn fire_internal(
     fn fire_internal<D: Discipline>(
         &mut self,
         kind: Staged,
@@ -3054,34 +2782,6 @@ impl<'p> Cx<'_, 'p> {
         continuation: TaggedContinuation,
         candidates: Vec<ParCandidate>,
     ) -> Result<(), SpaceError> {
-        // Changed by decision 124 (plan v4 C7.11, ruling RADD2v2 6.4): the body moved to
-        // `fire_internal_with`, which the lift of the join engine calls with the search of its
-        // kind (`Cx::lift_with`). This fire gives it the machinery search. The text before:
-        // ```
-        // let width = candidates.len();
-        // if width == 0 || channels.len() != width || patterns.len() != width {
-        //     return Err(SpaceError::Inconsistent(
-        //         "an internal fire does not line up its channels, patterns and candidates",
-        //     ));
-        // }
-        // // SQ-3: a retirement or a lift removes stored records, so it claims their data
-        // // channels. A removed PathMap marker claims nothing.
-        // for candidate in &candidates {
-        //     self.claim(&candidate.channel, ClaimRole::Data)?;
-        // }
-        // let staged = SpaceConsume {
-        //     channels,
-        //     patterns,
-        //     continuation,
-        //     persist: false,
-        //     peeks: BTreeSet::new(),
-        //     outcome: ConsumeOutcome::Fire { data: candidates },
-        //     before_observe: Some(record::register_introduction(self.plan.introduction)),
-        // };
-        // self.plan.legacy.consume(self.txn, staged)?;
-        // self.push_staged(kind);
-        // Ok(())
-        // ```
         // Added by decision 124 (plan v4 C7.9 and C7.11, V4-5, ruling RADD2 1.6): an
         // owner-funded machinery row carries the machinery search of the discipline `D`, so the
         // commit can park a refused row inert (CR-16). It is built only under owner funding
@@ -3142,8 +2842,6 @@ impl<'p> Cx<'_, 'p> {
             patterns,
             continuation,
             persist: false,
-            // Changed by decision 124 (plan v2 C7.5, rule CR-21): the peeks of the row.
-            // peeks: BTreeSet::new(),
             peeks,
             outcome: ConsumeOutcome::Fire { data: candidates },
             before_observe: Some(record::register_introduction(self.plan.introduction)),
@@ -3152,8 +2850,6 @@ impl<'p> Cx<'_, 'p> {
             // search of the row.
             search,
         };
-        // Changed by decision 90 (decision 69): Option P is gone, so the operation stages directly.
-        // self.plan.legacy.consume(self.txn, staged)?;
         self.txn.consume(staged)?;
         self.push_staged(kind);
         Ok(())
@@ -3340,8 +3036,6 @@ impl<'p> Cx<'_, 'p> {
             // Added by decision 124 (plan v4 C7.9, ruling RADD 1.6): the row search of the fire.
             search,
         };
-        // Changed by decision 90 (decision 69): Option P is gone, so the operation stages directly.
-        // self.plan.legacy.produce(self.txn, op)?;
         self.txn.produce(op)?;
         self.push_staged(kind);
         Ok(())
@@ -3394,8 +3088,6 @@ impl<'p> Cx<'_, 'p> {
             // Added by decision 124 (plan v4 C7.9, ruling RADD 1.6): the row search of the fire.
             search,
         };
-        // Changed by decision 90 (decision 69): Option P is gone, so the operation stages directly.
-        // self.plan.legacy.consume(self.txn, staged)?;
         self.txn.consume(staged)?;
         self.push_staged(Staged::JoinFire);
         Ok(())
@@ -3729,17 +3421,10 @@ fn stage_bump(
             random,
             authority,
         },
-        // Disabled by decision 90 (decision 69): Option P is gone.
-        // &mut plan.legacy,
         // Added by plan v4 errata (V4-19): the staged record of the plan is the sink of the bump.
         // Each operation takes the class of a counter row (decision 124, ruling RADD 1.3).
         &mut |kind| plan.push_row(Staged::Counter(kind)),
     )?;
-    // Changed by plan v4 errata (V4-19): the sink lists each operation of the bump right after
-    // its stage call.
-    // for kind in bump.staged.iter().copied() {
-    //     plan.staged.push(Staged::Counter(kind));
-    // }
     Ok(bump.ord)
 }
 
@@ -3830,8 +3515,6 @@ pub fn offer_head<D: Discipline>(
         return discipline.settle_after(cx, OpView::Produce(&op));
     }
     let source = Produce::create(cx.data_channel(), &record, op.persistent);
-    // Disabled by I-21 (one fire count for each transaction, `Cx::rounds`):
-    // let mut rounds = FireRounds::new();
     loop {
         let Some(waiter) = cx.head_waiter(discipline)? else {
             cx.check_capacity::<D>(Side::Data)?;
@@ -3862,10 +3545,6 @@ pub fn offer_head<D: Discipline>(
         };
         let spent = !op.persistent && waiter.peeks.is_empty();
         let stays = waiter.persist;
-        // Changed by decision 124 (plan v4 C7.9 and C7.11, rulings D-1 and RADD 1.4): the fire
-        // carries the head search of the discipline `D`, which the lines after the literal set
-        // with the fire count before this fire. The text before:
-        // let fire = OfferFire {
         let mut fire = OfferFire {
             persistent: op.persistent,
             waiter,
@@ -3934,8 +3613,6 @@ pub fn receive_head<D: Discipline>(
     // Added by decision 124 (plan v4 C7.8, rule CR-20): the identity of the consume, for the
     // pairs of the book.
     let source = cx.receive_source(&op, &continuation);
-    // Disabled by I-21 (one fire count for each transaction, `Cx::rounds`):
-    // let mut rounds = FireRounds::new();
     loop {
         let Some((index, head)) = cx.head_datum(discipline)? else {
             cx.check_capacity::<D>(Side::Waiters)?;
@@ -3986,18 +3663,12 @@ pub fn receive_head<D: Discipline>(
         match step {
             FireStep::Continue => {
                 let fired = continuation.clone();
-                // Changed by decision 124 (plan v4 C7.9, ruling D-1): the fire takes its search.
-                // The text before:
-                // cx.fire_receive(&op, fire, fired, peeks.clone())?;
                 cx.fire_receive(&op, fire, fired, peeks.clone(), search)?;
                 if let Some(reissue) = restore_peeked(discipline, cx, restored)? {
                     return Ok(Some(reissue));
                 }
             }
             FireStep::Done => {
-                // Changed by decision 124 (plan v4 C7.9, ruling D-1): the fire takes its search.
-                // The text before:
-                // cx.fire_receive(&op, fire, continuation, peeks)?;
                 cx.fire_receive(&op, fire, continuation, peeks, search)?;
                 if let Some(reissue) = restore_peeked(discipline, cx, restored)? {
                     return Ok(Some(reissue));
@@ -4005,9 +3676,6 @@ pub fn receive_head<D: Discipline>(
                 return discipline.settle_after(cx, OpView::Consume(&op));
             }
             FireStep::Reissue(cause) => {
-                // Changed by decision 124 (plan v4 C7.9, ruling D-1): the fire takes its search.
-                // The text before:
-                // cx.fire_receive(&op, fire, continuation, peeks)?;
                 cx.fire_receive(&op, fire, continuation, peeks, search)?;
                 if let Some(reissue) = restore_peeked(discipline, cx, restored)? {
                     return Ok(Some(reissue));
@@ -4140,16 +3808,6 @@ fn outcome(
     prefixes: Vec<usize>,
     reissue: Option<SpaceReissue>,
 ) -> Result<SpaceOutcome, SpaceError> {
-    // Changed by decision 124 (decision 122, plan v4 V3-10): a receipt with a deviation holds its
-    // rows up to row d and the group after d, so only a receipt without a deviation lists every
-    // staged operation. The text before:
-    // ```
-    // if receipt.ops.len() != staged.len() {
-    //     return Err(SpaceError::Inconsistent(
-    //         "the receipt does not list the staged operations",
-    //     ));
-    // }
-    // ```
     let cut = receipt
         .deviation
         .map(|deviation| (deviation.index, deviation.dispatched));
@@ -4166,16 +3824,8 @@ fn outcome(
     let mut prefixes = prefixes.into_iter();
     let mut ops = receipt.ops.into_iter();
     let mut staged = staged.into_iter();
-    // Changed by decision 124 (L12, plan v4 C7.11): the rows before row d decode as staged.
-    // The text before:
-    // for (receipt, kind) in receipt.ops.into_iter().zip(staged) {
     for (receipt, kind) in ops.by_ref().zip(staged.by_ref()).take(rows) {
         match (kind, receipt) {
-            // Changed by decision 92: an anchor dispatches nothing.
-            // (
-            //     Staged::Counter(CounterOp::Take) | Staged::Retire | Staged::Lift,
-            //     SpaceOpReceipt::Fired { .. },
-            // )
             (
                 Staged::Counter(CounterOp::Take) | Staged::Retire | Staged::Lift | Staged::Anchor,
                 SpaceOpReceipt::Fired { .. },
@@ -4240,19 +3890,6 @@ fn outcome(
             }
         }
     }
-    // Changed by decision 124 (L12, plan v4 C7.11). The text before:
-    // ```
-    // match prefixes.next() {
-    //     None => Ok(SpaceOutcome {
-    //         fires,
-    //         reissue,
-    //         mirror: None,
-    //     }),
-    //     Some(_) => Err(SpaceError::Inconsistent(
-    //         "a dispatched count has no prefix fire",
-    //     )),
-    // }
-    // ```
     match (cut, prefixes.next()) {
         (None, None) => Ok(SpaceOutcome {
             fires,
@@ -4359,7 +3996,6 @@ pub async fn begin_collection<S: OuterStore>(
     channel: &Par,
 ) -> Result<CollectionTxn, SpaceError> {
     let channels = CollectionChannels::new(outer, space, key);
-    // let mut txn = env.begin(channels.lock_keys()).await?;
     let mut txn = env.begin_phase_a(channels.lock_keys()).await?;
     let (config, _) = read_space_config(&mut txn, channels.config(), space, || {
         missing_config(channel, space)
@@ -4370,50 +4006,6 @@ pub async fn begin_collection<S: OuterStore>(
         config,
     })
 }
-
-// Changed by decision 94: the scheduler footprint `[2]‖sid` is gone, so the state can change
-// between two transactions. The operation keeps its transaction, classifies under phase A, and
-// takes phase B over its own keys and the keys of its scope, as the host takes its locks.
-// /// Runs the collection operation `op` with the family agent `agent` in the open transaction
-// /// `opened` ("scope, then lock, then plan", joins plan section 4.1). The agent classifies the
-// /// operation. A `Single` operation runs `run_with` in `opened`. A `Join` operation runs the join
-// /// engine. When the lock keys of `opened` do not cover the closure of the join, the agent drops
-// /// `opened`, which stages nothing, and begins one new transaction over the lock keys of the
-// /// closure: the scheduler footprint `[2]‖sid` serializes every job of the space, so the state
-// /// does not change between the two transactions, and the closure is complete, so one escalation
-// /// is enough. The config of `opened` is read once.
-// pub async fn prepare_collection_op(
-//     agent: &dyn FamilySpace,
-//     env: &SpaceEnv,
-//     mut opened: CollectionTxn,
-//     op: SpaceOp,
-// ) -> Result<Prepared<SpaceOutcome>, SpaceError> {
-//     match agent.classify(&mut opened, &op)? {
-//         JoinRoute::Single => agent.run_with(env, opened, op),
-//         JoinRoute::Join(scope) => match agent.always_escalates() {
-//             false if scope.covers(&scope.own) => agent.run_join(env, opened, scope, op),
-//             _ => {
-//                 let CollectionTxn {
-//                     txn,
-//                     channels,
-//                     config,
-//                 } = opened;
-//                 drop(txn);
-//                 let txn = env.begin(scope.lock_keys()).await?;
-//                 agent.run_join(
-//                     env,
-//                     CollectionTxn {
-//                         txn,
-//                         channels,
-//                         config,
-//                     },
-//                     scope,
-//                     op,
-//                 )
-//             }
-//         },
-//     }
-// }
 
 /// Runs the collection operation `op` with the family agent `agent` in the open transaction
 /// `opened` ("scope, then lock, then plan", joins plan section 4.1). The transaction holds
@@ -5077,8 +4669,6 @@ pub(crate) fn run_plan(
     job: &SpaceJob,
     // Added by decision 102 (plan v4 C4.3).
     may_restage: bool,
-    // Changed by decision 102 (plan v4 C4.3): R-A calls `stage` again.
-    // stage: impl FnOnce(&mut Cx<'_, '_>) -> Result<Option<SpaceReissue>, SpaceError>,
     mut stage: impl FnMut(&mut Cx<'_, '_>) -> Result<Option<SpaceReissue>, SpaceError>,
 ) -> Result<Prepared<SpaceOutcome>, SpaceError> {
     // Added by decision 124 (plan v4 C7.19, rule CR-24): the claims before the staging, the own
@@ -5101,8 +4691,6 @@ pub(crate) fn run_plan(
         staged,
         prefixes: Vec::new(),
         bumped: None,
-        // Disabled by decision 90 (decision 69): Option P is gone.
-        // legacy: LegacyChain::new(&env.budget),
         rounds: FireRounds::new(),
         mirror: MirrorCapture::of(config),
         seq,
@@ -5120,22 +4708,6 @@ pub(crate) fn run_plan(
         tail_rows: Vec::<TailRow>::with_capacity(MAX_STAGED),
         operation: None,
     };
-    // Changed by decision 92: a failure of the staging or of the lease check ends in
-    // `prepare_failure`, and an empty transaction commits an anchor.
-    // let reissue = stage(&mut Cx {
-    //     txn: &mut txn,
-    //     plan: &mut plan,
-    // })?;
-    // let Plan {
-    //     staged,
-    //     prefixes,
-    //     legacy,
-    //     mirror,
-    //     seq,
-    //     leases,
-    //     ..
-    // } = plan;
-    // check_leases(&leases)?;
     // Changed by decision 124 (plan v4 C7.14, rule CR-19 case 2): the staging starts with the
     // anchor when `anchor_first` holds.
     let anchor_first = matches!(env.origin, OpOrigin::Internal { anchor_first: true });
@@ -5173,12 +4745,7 @@ pub(crate) fn run_plan(
     // Added by decision 124 (L14, plan v4 C7.8, rule CR-20): the finish books the pairs of the
     // receipt.
     let volatile = Arc::clone(&env.volatile);
-    // Changed by decision 124 (L14, plan v4 C7.8, rule CR-20): the finish takes the pairs out
-    // of the receipt. The text before:
-    // Ok(Prepared::new(txn, move |receipt| {
     Ok(Prepared::new(txn, move |mut receipt| {
-        // Disabled by decision 90 (decision 69): Option P is gone.
-        // legacy.finish()?;
         let writes = mirror.writes(&receipt);
         // Added by decision 124 (plan v4 C7.19, rule CR-24, ruling RADD 1.8): the count of the
         // committed staged rows, and the claims of the actual unit of row d. A deviating receipt
@@ -5203,9 +4770,6 @@ pub(crate) fn run_plan(
         volatile.book_pairs(pairs);
         // SQ-4: the claims of the job hold from its successful commit on.
         if let Some(seq) = seq {
-            // Changed by decision 124 (plan v4 C7.19, rule CR-24): the claims of the committed
-            // rows. The text before:
-            // seq.store();
             seq.store(rows, actual);
         }
         Ok(outcome)
@@ -5236,8 +4800,6 @@ pub async fn begin_join<S: OuterStore>(
         lock_keys.push(collection.counter);
         lock_keys.push(collection.data);
     }
-    // Changed by decision 94: phase A only, as `begin_collection`.
-    // let mut txn = env.begin(&lock_keys).await?;
     let mut txn = env.begin_phase_a(&lock_keys).await?;
     let (config, _) = read_space_config(&mut txn, channels.config(), op.space, || {
         missing_config(&first.channel, op.space)
@@ -5267,8 +4829,6 @@ pub fn family_unavailable(config: SpaceConfig) -> SpaceError {
 /// space counter and the allocator channel `A(sid)` of a space, the allocator channel, and the
 /// config.
 pub struct AllocationTxn {
-    // Changed by decision 92 (D1): the transaction also locks `S(sid)`.
-    // /// The transaction over `[C(sid), A(sid)]`.
     /// The transaction over `[C(sid), S(sid), A(sid)]`.
     pub txn: ParSpaceTxn,
     /// The allocator channel `A(sid)`.
@@ -5285,14 +4845,6 @@ pub async fn begin_allocation(
     env: &SpaceEnv,
     space: NativeSpace,
 ) -> Result<AllocationTxn, SpaceError> {
-    // Disabled by decision 92: the loop has an empty body, so it does no work.
-    // for _ in 0..2 {}
-    // let keys = [
-    //     namespace::gprivate(namespace::config_channel(space)),
-    //     namespace::gprivate(namespace::allocator_channel(space)),
-    // ];
-    // let mut txn = env.begin(&keys).await?;
-    // let [config_channel, allocator] = keys;
     let keys = [
         namespace::gprivate(namespace::config_channel(space)),
         namespace::gprivate(namespace::space_counter(space)),
@@ -5314,8 +4866,6 @@ pub async fn begin_allocation(
 /// record fails with `DanglingHandle`. Changed by decision 92 (D1): the read also locks
 /// `S(sid)`, the footprint key of every transaction of the space ([`SpaceEnv::begin_phase_a`]).
 pub async fn read_config_map(env: &SpaceEnv, space: NativeSpace) -> Result<Par, SpaceError> {
-    // let channel = namespace::gprivate(namespace::config_channel(space));
-    // let mut txn = env.begin(std::slice::from_ref(&channel)).await?;
     let keys = [
         namespace::gprivate(namespace::config_channel(space)),
         namespace::gprivate(namespace::space_counter(space)),
@@ -5356,52 +4906,11 @@ impl<S: OuterStore, D: Discipline> GenericSpace<S, D> {
     /// Fails with `FamilyUnavailable` unless the config names the family of this agent, and
     /// otherwise returns the config. The error takes the names of the config without a copy.
     fn check_family(&self, config: SpaceConfig) -> Result<SpaceConfig, SpaceError> {
-        // Disabled by decision 29: joins into ordered collections arrive in P5c, so the agent no
-        // longer gates a family on `(USES_COUNTER, ¬JOINS)`. The family match stays.
-        // match (config.is_family(S::NAME, D::NAME), D::USES_COUNTER, D::JOINS) {
-        //     (true, true, false) => Ok(()),
-        //     _ => Err(SpaceError::FamilyUnavailable {
-        //         outer: config.outer,
-        //         inner: config.inner,
-        //     }),
-        // }
         match family_matches::<S, D>(&config) {
             true => Ok(config),
             false => Err(family_unavailable(config)),
         }
     }
-
-    // Disabled by decision 29 (P5c): `FamilySpace::classify` makes the same reads and
-    // reservations, and it sends an operation on a collection with a join group to the join
-    // engine (`spaces::join`) instead of failing with `Inconsistent`.
-    // /// Step 3: the data channel holds no join other than its own group. The check reads the
-    // /// stored group and the data channel, so it reserves both reads and one comparison, as the
-    // /// branch's channel position check does.
-    // fn check_joins(
-    //     &self,
-    //     txn: &mut ParSpaceTxn,
-    //     channels: &CollectionChannels,
-    //
-    // ) -> Result<(), SpaceError> {
-    //     let data = channels.data();
-    //     match txn.joins(data)? {
-    //         [] => Ok(()),
-    //         [group] => {
-    //
-    //
-    //
-    //             match group.as_slice() == std::slice::from_ref(data) {
-    //                 true => Ok(()),
-    //                 false => Err(SpaceError::Inconsistent(
-    //                     "a collection channel is part of a join",
-    //                 )),
-    //             }
-    //         }
-    //         _ => Err(SpaceError::Inconsistent(
-    //             "a collection channel is part of a join",
-    //         )),
-    //     }
-    // }
 
     /// Step 4: the named params `params` of a send and the query `query` of a receive against
     /// the schema of `D`, before any staging. Each key is compared with the schema, and an
@@ -5498,9 +5007,6 @@ impl<S: OuterStore, D: Discipline> GenericSpace<S, D> {
 }
 
 impl<S: OuterStore, D: Discipline> FamilySpace for GenericSpace<S, D> {
-    // Disabled by decision 94: phase B covers the scope of every operation.
-    // fn always_escalates(&self) -> bool { S::ALWAYS_ESCALATES }
-
     fn classify(&self, opened: &mut CollectionTxn, op: &SpaceOp) -> Result<JoinRoute, SpaceError> {
         S::classify(self, opened, op)
     }
@@ -5519,8 +5025,6 @@ impl<S: OuterStore, D: Discipline> FamilySpace for GenericSpace<S, D> {
             channels,
             config,
         } = opened;
-        // Disabled by decision 29 (P5c): `classify` reads the join groups before this step.
-        // self.check_joins(&mut txn, &channels)?;
         let no_params = BTreeMap::new();
         let (channel, key, params, query, introduction_authority) = match &op {
             SpaceOp::Produce(op) => (&op.channel, &op.key, &op.params, None, &op.authority),
@@ -5572,9 +5076,6 @@ impl<S: OuterStore, D: Discipline> FamilySpace for GenericSpace<S, D> {
             &env.volatile,
             op.space(),
             config.qualifier,
-            // Changed by decision 124 (plan v4 C7.14, ruling OP2-25 option B): a re-issue is
-            // internal with or without its anchor first. The text before:
-            // matches!(op, SpaceOp::Settle(_)) || env.origin == OpOrigin::Internal,
             matches!(op, SpaceOp::Settle(_)) || matches!(env.origin, OpOrigin::Internal { .. }),
             item,
         )?;
@@ -5611,8 +5112,6 @@ impl<S: OuterStore, D: Discipline> FamilySpace for GenericSpace<S, D> {
             staged,
             prefixes: Vec::new(),
             bumped: None,
-            // Disabled by decision 90 (decision 69): Option P is gone.
-            // legacy: LegacyChain::new(&env.budget),
             rounds: FireRounds::new(),
             mirror: MirrorCapture::of(&config),
             seq,
@@ -5634,73 +5133,6 @@ impl<S: OuterStore, D: Discipline> FamilySpace for GenericSpace<S, D> {
         // copy of the operation of an owner-funded run before the staging, as R-A keeps its
         // spare, for the re-issue of Tail(actual).
         plan.keep_operation(&op);
-        // Changed by decision 92: the bump and the plan moved unchanged to `stage_op`. A failure
-        // of the staging or of the lease check ends in `prepare_failure`, and an empty
-        // transaction commits an anchor.
-        // let reissue = match op {
-        //     SpaceOp::Produce(op) => {
-        //         let bumped = self.bump(
-        //             &mut txn,
-        //             &mut plan,
-        //             &channels,
-        //             &op.data.random_state,
-        //             OperationAuthority::of_produce(&op, &introduction),
-        //         )?;
-        //         plan.bumped = bumped;
-        //         let ord = operation_ord(op.reissued_ord, bumped)?;
-        //         let mut cx = Cx {
-        //             txn: &mut txn,
-        //             plan: &mut plan,
-        //         };
-        //         self.discipline.offer(&mut cx, op, ord)?
-        //     }
-        //     SpaceOp::Consume(op) => {
-        //         let bumped = self.bump(
-        //             &mut txn,
-        //             &mut plan,
-        //             &channels,
-        //             &op.body.random_state,
-        //             OperationAuthority::of_consume(&op, &introduction),
-        //         )?;
-        //         plan.bumped = bumped;
-        //         let ord = operation_ord(op.reissued_ord, bumped)?;
-        //         let mut cx = Cx {
-        //             txn: &mut txn,
-        //             plan: &mut plan,
-        //         };
-        //         self.discipline.receive(&mut cx, op, ord)?
-        //     }
-        //     SpaceOp::Settle(op) => {
-        //         plan.bumped = self.bump(
-        //             &mut txn,
-        //             &mut plan,
-        //             &channels,
-        //             &op.random_state,
-        //             OperationAuthority {
-        //                 continuation: record::stamped(&op.authority),
-        //                 introduction: &introduction,
-        //             },
-        //         )?;
-        //         let mut cx = Cx {
-        //             txn: &mut txn,
-        //             plan: &mut plan,
-        //         };
-        //         self.discipline.settle_job(&mut cx, op)?
-        //     }
-        //     SpaceOp::Join(_) => {
-        //         return Err(SpaceError::Inconsistent("a join runs in the join engine"))
-        //     }
-        // };
-        // let Plan {
-        //     staged,
-        //     prefixes,
-        //     legacy,
-        //     mirror,
-        //     seq,
-        //     leases,
-        //     ..
-        // } = plan;
-        // check_leases(&leases)?;
         // Changed by decision 124 (plan v4 C7.14, rule CR-19 case 2): the staging starts with the
         // anchor when `anchor_first` holds.
         let anchor_first = matches!(env.origin, OpOrigin::Internal { anchor_first: true });
@@ -5745,12 +5177,7 @@ impl<S: OuterStore, D: Discipline> FamilySpace for GenericSpace<S, D> {
         // Added by decision 124 (L14, plan v4 C7.8, rule CR-20): the finish books the pairs of
         // the receipt.
         let volatile = Arc::clone(&env.volatile);
-        // Changed by decision 124 (L14, plan v4 C7.8, rule CR-20): the finish takes the pairs
-        // out of the receipt. The text before:
-        // Ok(Prepared::new(txn, move |receipt| {
         Ok(Prepared::new(txn, move |mut receipt| {
-            // Disabled by decision 90 (decision 69): Option P is gone.
-            // legacy.finish()?;
             let writes = mirror.writes(&receipt);
             // Added by decision 124 (plan v4 C7.19, rule CR-24, ruling RADD 1.8): the count of the
             // committed staged rows, and the claims of the actual unit of row d. A deviating
@@ -5784,9 +5211,6 @@ impl<S: OuterStore, D: Discipline> FamilySpace for GenericSpace<S, D> {
             volatile.book_pairs(pairs);
             // SQ-4: the claims of the job hold from its successful commit on.
             if let Some(seq) = seq {
-                // Changed by decision 124 (plan v4 C7.19, rule CR-24): the claims of the
-                // committed rows. The text before:
-                // seq.store();
                 seq.store(rows, actual);
             }
             Ok(outcome)
@@ -5830,11 +5254,6 @@ impl<S: OuterStore, D: Discipline> FamilySpace for GenericSpace<S, D> {
         let matcher = SpaceMatcher::new(env);
         let introduction = Introduction::new(&env.budget, &op.authority);
         let random = Blake2b512Random::from_bytes(&op.random_state);
-        // Disabled by decision 90 (decision 69): Option P is gone.
-        // let mut legacy = LegacyChain::new(&env.budget);
-        // Changed by plan v4 errata (V4-19): the allocation keeps the result of the outer store
-        // with the count of its staged operations.
-        // let (indices, staged) = {
         let (allocation, staged) = {
             let mut cx = AllocCx {
                 txn: &mut txn,
@@ -5847,14 +5266,8 @@ impl<S: OuterStore, D: Discipline> FamilySpace for GenericSpace<S, D> {
                     },
                 },
                 allocator: &allocator,
-                // Disabled by decision 90 (decision 69): Option P is gone.
-                // legacy: &mut legacy,
                 staged: 0,
             };
-            // Changed by plan v4 errata (V4-19): an error of the outer store no longer returns
-            // before the count of `cx` is read.
-            // let indices = self.outer.allocate(&mut cx, &config, op)?;
-            // (indices, cx.staged)
             let allocation = self.outer.allocate(&mut cx, &config, op);
             (allocation, cx.staged)
         };
@@ -5870,19 +5283,15 @@ impl<S: OuterStore, D: Discipline> FamilySpace for GenericSpace<S, D> {
                 false => return Err(error),
             },
         };
-        Ok(Allocation::Indices(Prepared::new(txn, move |receipt| {
-            // Disabled by decision 90 (decision 69): Option P is gone.
-            // legacy.finish()?;
-            match receipt.ops.len() == staged {
-                // Changed by plan v4 errata (V4-19): the finish returns the carried result of
-                // the allocation.
-                // true => Ok(indices),
+        Ok(Allocation::Indices(Prepared::new(
+            txn,
+            move |receipt| match receipt.ops.len() == staged {
                 true => allocation,
                 false => Err(SpaceError::Inconsistent(
                     "the receipt of an allocation does not list its staged operations",
                 )),
-            }
-        })))
+            },
+        )))
     }
 }
 
@@ -5893,8 +5302,6 @@ pub struct AllocCx<'c> {
     txn: &'c mut ParSpaceTxn,
     context: BumpContext<'c>,
     allocator: &'c Par,
-    // Disabled by decision 90 (decision 69): Option P is gone.
-    // legacy: &'c mut LegacyChain,
     staged: usize,
 }
 
@@ -5923,8 +5330,6 @@ impl AllocCx<'_> {
             value,
             RandomPurpose::Allocator,
             &self.context,
-            // Disabled by decision 90 (decision 69): Option P is gone.
-            // self.legacy,
         )?;
         self.staged += 1;
         Ok(())
@@ -5938,8 +5343,6 @@ impl AllocCx<'_> {
             value,
             RandomPurpose::Allocator,
             &self.context,
-            // Disabled by decision 90 (decision 69): Option P is gone.
-            // self.legacy,
         )?;
         self.staged += 1;
         Ok(())
@@ -6048,12 +5451,6 @@ impl<S: OuterStore, D: Discipline> SpaceAgent for GenericSpace<S, D> {
         let sealed = record::cost_authority(&creation.authority);
         let seal = introduction.seal_of(sealed.as_ref())?.unwrap_or_default();
         let payer = introduction.payer();
-        // Changed by decision 124 (plan v2 C7.3): the records take the seal. The text before:
-        // ```
-        // let records = self
-        //     .outer
-        //     .creation_records(space, &creation.random, &creation.authority)?;
-        // ```
         let records = self
             .outer
             .creation_records(space, &creation.random, &seal)?;
@@ -6083,10 +5480,6 @@ impl<S: OuterStore, D: Discipline> SpaceAgent for GenericSpace<S, D> {
         let qualifier = config.qualifier;
         let volatile = Arc::clone(&env.volatile);
         self.check_family(config)?;
-        // Changed by decision 124 (plan v2 C7.3): built before the records. The text before:
-        // let introduction = Introduction::new(&env.budget, &creation.authority);
-        // Disabled by decision 90 (decision 69): Option P is gone.
-        // let mut legacy = LegacyChain::new(&env.budget);
         // Added by decision 92: every operation of a creation is the job's own, because its random
         // state derives from the random state of the creation (`Config`, `SpaceCounter`,
         // `Allocator` and `Handle`). The first operation is the config, so no anchor is needed.
@@ -6103,12 +5496,7 @@ impl<S: OuterStore, D: Discipline> SpaceAgent for GenericSpace<S, D> {
             // Added by decision 123 (plan v4, V3-9): no row search.
             search: None,
         };
-        // Changed by decision 90 (decision 69): Option P is gone, so the operation stages directly.
-        // legacy.produce(&mut txn, config)?;
         txn.produce(config)?;
-        // Changed by decision 124 (plan v2 C7.3): the space counter takes the seal. The text
-        // before:
-        // let cost_authority = record::cost_authority(&creation.authority);
         let cost_authority = record::cost_authority(&seal);
         let counter = SpaceProduce {
             channel: space_counter,
@@ -6121,18 +5509,11 @@ impl<S: OuterStore, D: Discipline> SpaceAgent for GenericSpace<S, D> {
             ),
             persist: false,
             outcome: ProduceOutcome::Store,
-            // Changed by decision 124 (plan v2 C7.3): the payer introduction. The text before:
-            // before_observe: Some(record::register_introduction(&introduction)),
             before_observe: Some(record::register_introduction(&payer)),
             own: true,
             // Added by decision 123 (plan v4, V3-9): no row search.
             search: None,
         };
-        // Changed by decision 90 (decision 69): Option P is gone, so the operation stages directly.
-        // legacy.produce(&mut txn, counter)?;
-        // Changed by plan v4 errata (V4-19): the stage calls after the config give one staging
-        // result, so a record end of native replay ends the staging.
-        // txn.produce(counter)?;
         let mut staging = txn.produce(counter).map(drop);
         let extra = records.len();
         for (channel, data) in records {
@@ -6141,19 +5522,11 @@ impl<S: OuterStore, D: Discipline> SpaceAgent for GenericSpace<S, D> {
                 data,
                 persist: false,
                 outcome: ProduceOutcome::Store,
-                // Changed by decision 124 (plan v2 C7.3): the payer introduction. The text
-                // before:
-                // before_observe: Some(record::register_introduction(&introduction)),
                 before_observe: Some(record::register_introduction(&payer)),
                 own: true,
                 // Added by decision 123 (plan v4, V3-9): no row search.
                 search: None,
             };
-            // Changed by decision 90 (decision 69): Option P is gone, so the operation stages
-            // directly.
-            // legacy.produce(&mut txn, staged)?;
-            // Changed by plan v4 errata (V4-19): the record stages only while the staging holds.
-            // txn.produce(staged)?;
             staging = staging.and_then(|()| txn.produce(staged).map(drop));
         }
         let mut channels = Vec::<Par>::with_capacity(1);
@@ -6167,17 +5540,11 @@ impl<S: OuterStore, D: Discipline> SpaceAgent for GenericSpace<S, D> {
             persist: true,
             peeks: BTreeSet::new(),
             outcome: ConsumeOutcome::Park,
-            // Changed by decision 124 (plan v2 C7.3): the payer introduction. The text before:
-            // before_observe: Some(record::register_introduction(&introduction)),
             before_observe: Some(record::register_introduction(&payer)),
             own: true,
             // Added by decision 123 (plan v4, V3-9): no row search.
             search: None,
         };
-        // Changed by decision 90 (decision 69): Option P is gone, so the operation stages directly.
-        // legacy.consume(&mut txn, handle)?;
-        // Changed by plan v4 errata (V4-19): the handle stages only while the staging holds.
-        // txn.consume(handle)?;
         let staging = staging.and_then(|()| txn.consume(handle).map(drop));
         // Added by plan v4 errata (V4-19, rules CR-6 and CR-32) and decision 124 (L11): a record
         // end of native replay ends the staging, and the transaction commits the followed prefix.
@@ -6191,8 +5558,6 @@ impl<S: OuterStore, D: Discipline> SpaceAgent for GenericSpace<S, D> {
             },
         }
         Ok(Prepared::new(txn, move |receipt| {
-            // Disabled by decision 90 (decision 69): Option P is gone.
-            // legacy.finish()?;
             // Added by decision 124 (plan v4 C7.3, errata V4-19): a creation whose first row the
             // owner skipped (R8) commits that row alone and creates no space.
             if let [SpaceOpReceipt::Skipped { .. }] = receipt.ops.as_slice() {
@@ -6242,20 +5607,11 @@ mod tests {
     use models::rust::utils::{
         new_freevar_par, new_freevar_var, new_gbool_par, new_gint_par, new_gstring_par,
     };
-    // Retired by decision 90 (C6, step D): the replay tests of the queue were its only users, and
-    // they retire (decision 125). The text before:
-    // use rspace_plus_plus::rspace::checkpoint::Checkpoint;
     use rspace_plus_plus::rspace::hashing::blake2b256_hash::Blake2b256Hash;
     use rspace_plus_plus::rspace::hashing::stable_hash_provider;
     use rspace_plus_plus::rspace::merger::event_log_index::EventLogIndex;
     use rspace_plus_plus::rspace::merger::merging_logic::{self, NumberChannelsDiff};
     use rspace_plus_plus::rspace::operation_context::{self, CausalPath, OperationOrder};
-    // Retired by decision 90 (C6, step D): the replay tests of the queue ran through the rigged
-    // replay modes, which retire (decision 125). Native replay of re-entries and of the queue:
-    // `space_native_persistent_retry_rows`, `space_native_replay_equal_hashmap`. The text before:
-    // ```
-    // use rspace_plus_plus::rspace::replay_rspace::ReplayRSpace;
-    // ```
     use rspace_plus_plus::rspace::rspace::RSpace;
     use rspace_plus_plus::rspace::rspace_interface::{ContResult, ISpace, RSpaceResult};
     use rspace_plus_plus::rspace::shared::in_mem_store_manager::InMemoryStoreManager;
@@ -6292,12 +5648,6 @@ mod tests {
 
     type Queue = GenericSpace<HashMapOuter, QueueDiscipline>;
     type ParRSpace = RSpace<Par, BindPattern, ListParWithRandom, TaggedContinuation>;
-    // Retired by decision 90 (C6, step D): the replay tests of the queue ran through the rigged
-    // replay modes, which retire (decision 125). Native replay of re-entries and of the queue:
-    // `space_native_persistent_retry_rows`, `space_native_replay_equal_hashmap`. The text before:
-    // ```
-    // type ParReplay = ReplayRSpace<Par, BindPattern, ListParWithRandom, TaggedContinuation>;
-    // ```
 
     const SPACE: NativeSpace = NativeSpace {
         sid: [7; SID_LEN],
@@ -6324,20 +5674,6 @@ mod tests {
         )
         .expect("an in-memory space")
     }
-
-    // Retired by decision 90 (C6, step D): the replay tests of the queue ran through the rigged
-    // replay modes, which retire (decision 125). Native replay of re-entries and of the queue:
-    // `space_native_persistent_retry_rows`, `space_native_replay_equal_hashmap`. The text before:
-    // ```
-    // async fn play_and_replay() -> (ParRSpace, ParReplay) {
-    //     let mut stores = InMemoryStoreManager::new();
-    //     RSpace::create_with_replay(
-    //         stores.r_space_stores().await.expect("in-memory stores"),
-    //         Arc::new(Box::new(Matcher)),
-    //     )
-    //     .expect("an in-memory play and replay space")
-    // }
-    // ```
 
     fn int(value: i64) -> Par { new_gint_par(value, Vec::new(), false) }
 
@@ -7677,136 +7013,6 @@ mod tests {
         assert_eq!(counter(&space, channels().counter()).await, vec![1]);
     }
 
-    // Retired by decision 90 (C6, step D): the replay tests of the queue ran through the rigged
-    // replay modes, which retire (decision 125). Native replay of re-entries and of the queue:
-    // `space_native_persistent_retry_rows`, `space_native_replay_equal_hashmap`. The text before:
-    // ```
-    // /// Runs `op`, then runs its re-issues while `rounds` allows, and returns every outcome.
-    // async fn run_rounds(
-    //     env: &SpaceEnv,
-    //     op: SpaceOp,
-    //     rounds: usize,
-    // ) -> Result<Vec<SpaceOutcome>, SpaceError> {
-    //     let mut outcomes = Vec::with_capacity(rounds);
-    //     let mut next = Some(op);
-    //     for _ in 0..rounds {
-    //         let Some(op) = next.take() else {
-    //             break;
-    //         };
-    //         let outcome = run(env, op).await?;
-    //         next = outcome.reissue.as_ref().map(|reissue| reissue.op.clone());
-    //         outcomes.push(outcome);
-    //     }
-    //     Ok(outcomes)
-    // }
-    //
-    // /// A script of re-entries: a divergent pair for three rounds, and a capped send that
-    // /// re-enters ahead of a younger record.
-    // async fn run_reentry_script(env: &SpaceEnv) -> Result<Vec<SpaceOutcome>, SpaceError> {
-    //     let divergent = string("divergent");
-    //     let capped = string("capped");
-    //     let mut outcomes = Vec::new();
-    //     outcomes.push(
-    //         run(
-    //             env,
-    //             SpaceOp::Consume(ConsumeOp {
-    //                 persistent: true,
-    //                 ..receive_on(&divergent, "s", any())
-    //             }),
-    //         )
-    //         .await?,
-    //     );
-    //     outcomes.extend(run_rounds(env, SpaceOp::Produce(send_on(&divergent, 8, true)), 3).await?);
-    //     for index in 0..FIRE_ROUND_CAP {
-    //         outcomes.push(
-    //             run(
-    //                 env,
-    //                 SpaceOp::Consume(receive_on(&capped, &format!("w{index}"), any())),
-    //             )
-    //             .await?,
-    //         );
-    //     }
-    //     outcomes.push(
-    //         run(
-    //             env,
-    //             SpaceOp::Consume(receive_on(&capped, "one", exactly(1))),
-    //         )
-    //         .await?,
-    //     );
-    //     let first = run(env, SpaceOp::Produce(send_on(&capped, 1, true))).await?;
-    //     let reissue = first.reissue.clone().ok_or(SpaceError::Inconsistent(
-    //         "the capped send does not re-issue",
-    //     ))?;
-    //     outcomes.push(first);
-    //     outcomes.push(run(env, SpaceOp::Produce(send_on(&capped, 7, false))).await?);
-    //     outcomes.push(run(env, reissue.op).await?);
-    //     Ok(outcomes)
-    // }
-    //
-    // #[tokio::test]
-    // async fn space_queue_replay_reproduces_the_reentries() {
-    //     let (play, replay) = play_and_replay().await;
-    //     let play_env = env_over(play.clone(), &budget());
-    //     create(&play_env, creation(config())).await;
-    //     let start = play
-    //         .create_checkpoint()
-    //         .await
-    //         .expect("a checkpoint after the creation")
-    //         .root;
-    //     let played = run_reentry_script(&play_env)
-    //         .await
-    //         .expect("the script plays");
-    //     let divergent: Vec<_> = played[1..4]
-    //         .iter()
-    //         .map(|outcome| outcome.reissue.as_ref().map(|reissue| reissue.cause))
-    //         .collect();
-    //     assert_eq!(divergent, vec![Some(ReissueCause::DivergentPair); 3]);
-    //     assert_eq!(fired(played.last().expect("the re-entry")), vec![
-    //         literal_delivery("one")
-    //     ]);
-    //     let Checkpoint { root, log } = play.create_checkpoint().await.expect("a checkpoint");
-    //     let divergent_comms: Vec<&COMM> = log
-    //         .iter()
-    //         .filter_map(|event| match event {
-    //             Event::Comm(comm)
-    //                 if comm.consume.channel_hashes
-    //                     == vec![stable_hash_provider::hash(
-    //                         channels_of(&string("divergent")).data(),
-    //                     )] =>
-    //             {
-    //                 Some(comm)
-    //             }
-    //             _ => None,
-    //         })
-    //         .collect();
-    //     assert_eq!(divergent_comms.len(), 3);
-    //     assert!(
-    //         divergent_comms
-    //             .iter()
-    //             .all(|comm| *comm == divergent_comms[0]),
-    //         "the rounds of a divergent pair repeat one COMM"
-    //     );
-    //
-    //     replay
-    //         .rig_and_reset(start, log)
-    //         .await
-    //         .expect("the replay rigs the play log");
-    //     let replay_env = env_over(replay.clone(), &budget());
-    //     let replayed = run_reentry_script(&replay_env)
-    //         .await
-    //         .expect("the script replays");
-    //     assert_eq!(replayed, played);
-    //     replay
-    //         .check_replay_data()
-    //         .await
-    //         .expect("every recorded COMM is paired, the repeated ones included");
-    //     assert_eq!(
-    //         replay.create_checkpoint().await.expect("a checkpoint").root,
-    //         root
-    //     );
-    // }
-    // ```
-
     #[tokio::test]
     async fn space_queue_every_operation_bumps_the_counter() {
         let Fixture { space, env } = fixture().await;
@@ -8094,26 +7300,6 @@ mod tests {
         }
     }
 
-    // Changed by decision 124 (plan v2 C7.2 and C7.3, decision 99): the re-pins of 2.13 check
-    // each registration by its channel with `assert_registered_on`, so this helper has no
-    // caller. The text before:
-    // ```
-    // fn assert_registered(budget: &RuntimeBudget, log: &[Event], authority: &CostAuthority) {
-    //     let mut checked = 0;
-    //     for event in log {
-    //         if let Event::IoEvent(_) = event {
-    //             assert_eq!(
-    //                 registered(budget, event).as_ref(),
-    //                 Some(authority),
-    //                 "{event:?}"
-    //             );
-    //             checked += 1;
-    //         }
-    //     }
-    //     assert!(checked > 0);
-    // }
-    // ```
-
     /// Added by decision 124 (plan v2 C7.1, decision 99): the machinery seal of the authority
     /// `authority` of a payer on `budget`, built as `Introduction::seal_of` builds it: the
     /// system residue of each region for the deployment of `budget` (2.13).
@@ -8170,10 +7356,6 @@ mod tests {
             ..creation(config())
         })
         .await;
-        // Changed by decision 124 (plan v2 C7.3, decision 99): row 0 keeps the introduction of
-        // the creation, and each row after it registers the payer introduction. The text
-        // before:
-        // assert_registered(&budget, &space.take_event_log().await, &region(1));
         assert_registered_on(
             &budget,
             &space.take_event_log().await,
@@ -8183,9 +7365,6 @@ mod tests {
         assert_eq!(space.get_data(ch.config()).await[0].a.cost_authority, None);
         assert_eq!(
             space.get_data(ch.space_counter()).await[0].a.cost_authority,
-            // Changed by decision 124 (plan v2 C7.3, decision 99): the machinery seal. The text
-            // before:
-            // Some(region(1))
             Some(machinery_seal(&budget, &region(1)))
         );
         let handles = space.get_waiting_continuations(vec![handle()]).await;
@@ -8196,17 +7375,11 @@ mod tests {
         sending.data.cost_authority = Some(region(2));
         produce(&env, sending.clone()).await;
         let log = space.take_event_log().await;
-        // Changed by decision 124 (plan v2 C7.2, decision 99): the counter take and the counter
-        // puts register the payer introduction. The text before:
-        // assert_registered(&budget, &log, &region(2));
         assert_registered_on(&budget, &log, ch.data(), &region(2));
         let records = space.get_data(ch.data()).await;
         assert_eq!(records[0].a.cost_authority, Some(region(2)));
         assert_eq!(
             space.get_data(ch.counter()).await[0].a.cost_authority,
-            // Changed by decision 124 (plan v2 C7.2, decision 99): the machinery seal. The text
-            // before:
-            // Some(region(2))
             Some(machinery_seal(&budget, &region(2)))
         );
         let opening = Consume::create(
@@ -8217,9 +7390,6 @@ mod tests {
                 &RandomPurpose::SpaceCounter
                     .derive(&Blake2b512Random::from_bytes(&sending.data.random_state))
                     .split_byte(0),
-                // Changed by decision 124 (plan v2 C7.2, decision 99): the machinery seal. The
-                // text before:
-                // Some(region(2)),
                 Some(machinery_seal(&budget, &region(2))),
             ),
             false,
@@ -8233,9 +7403,6 @@ mod tests {
         };
         consume(&env, parking.clone()).await;
         let log = space.take_event_log().await;
-        // Changed by decision 124 (plan v2 C7.2, decision 99): the counter take and the counter
-        // put register the payer introduction. The text before:
-        // assert_registered(&budget, &log, &region(4));
         assert_registered_on(&budget, &log, ch.data(), &region(4));
         let parked = space
             .get_waiting_continuations(vec![ch.data().clone()])
@@ -8243,9 +7410,6 @@ mod tests {
         assert_eq!(parked[0].continuation.cost_authority, Some(region(3)));
         assert_eq!(
             space.get_data(ch.counter()).await[0].a.cost_authority,
-            // Changed by decision 124 (plan v2 C7.2, decision 99): the machinery seal. The text
-            // before:
-            // Some(region(4))
             Some(machinery_seal(&budget, &region(4)))
         );
         let bump = Consume::create(
@@ -8256,9 +7420,6 @@ mod tests {
                 &RandomPurpose::Counter
                     .derive(&Blake2b512Random::from_bytes(&parking.body.random_state))
                     .split_byte(0),
-                // Changed by decision 124 (plan v2 C7.2, decision 99): the machinery seal. The
-                // text before:
-                // Some(region(3)),
                 Some(machinery_seal(&budget, &region(3))),
             ),
             false,
@@ -8347,68 +7508,6 @@ mod tests {
             SpaceOp::Produce(send_on(&divergent, 8, true)),
         ]
     }
-
-    // Retired by decision 90 (C6, step D): the replay tests of the queue ran through the rigged
-    // replay modes, which retire (decision 125). Native replay of re-entries and of the queue:
-    // `space_native_persistent_retry_rows`, `space_native_replay_equal_hashmap`. The text before:
-    // ```
-    // async fn run_script(env: &SpaceEnv) -> Result<Vec<SpaceOutcome>, SpaceError> {
-    //     let mut outcomes = Vec::new();
-    //     for op in script() {
-    //         outcomes.push(run(env, op).await?);
-    //     }
-    //     Ok(outcomes)
-    // }
-    //
-    // #[tokio::test]
-    // async fn space_queue_replay_stages_the_play_transactions() {
-    //     let (play, replay) = play_and_replay().await;
-    //     let play_env = env_over(play.clone(), &budget());
-    //     create(&play_env, creation(config())).await;
-    //     let start = play
-    //         .create_checkpoint()
-    //         .await
-    //         .expect("a checkpoint after the creation")
-    //         .root;
-    //     let played = run_script(&play_env).await.expect("the script plays");
-    //     assert_eq!(
-    //         played
-    //             .iter()
-    //             .map(|outcome| outcome.fires.len())
-    //             .sum::<usize>(),
-    //         10
-    //     );
-    //     assert!(played[16].reissue.is_some());
-    //     let Checkpoint { root, log } = play.create_checkpoint().await.expect("a checkpoint");
-    //
-    //     replay
-    //         .rig_and_reset(start.clone(), log)
-    //         .await
-    //         .expect("the replay rigs the play log");
-    //     let replay_env = env_over(replay.clone(), &budget());
-    //     let replayed = run_script(&replay_env).await.expect("the script replays");
-    //     assert_eq!(replayed, played);
-    //     replay
-    //         .check_replay_data()
-    //         .await
-    //         .expect("every recorded COMM is paired");
-    //     assert_eq!(
-    //         replay.create_checkpoint().await.expect("a checkpoint").root,
-    //         root
-    //     );
-    //
-    //     replay
-    //         .rig_and_reset(start, Vec::new())
-    //         .await
-    //         .expect("the replay rigs an empty log");
-    //     match run(&replay_env, script().remove(0)).await {
-    //         Err(error @ SpaceError::ReplayDivergence(_)) => {
-    //             assert_eq!(error.code(), "ReplayDivergence")
-    //         }
-    //         other => panic!("negative control: a log without the COMMs diverges: {other:?}"),
-    //     }
-    // }
-    // ```
 
     /// Added by decision 93 (decision 111): the operation `op` of [`script`] on the space
     /// `space`, with the authorities of the B7 test, so the budget registers each introduction.
@@ -8643,9 +7742,6 @@ mod tests {
             produce: None,
         };
         let wrapped = record::wrap_continuation(3, &named("k", None)).expect("a record");
-        // Changed by decision 123 (plan v4 C3d, V3-9, errata V4-17): the receipt has no deviation
-        // and no refused pair. The text before:
-        // let receipt = |ops| ParSpaceReceipt { ops };
         let receipt = |ops| ParSpaceReceipt {
             ops,
             deviation: None,
@@ -9162,8 +8258,6 @@ mod tests {
             staged: Vec::with_capacity(MAX_STAGED),
             prefixes: Vec::new(),
             bumped: None,
-            // Disabled by decision 90 (decision 69): Option P is gone.
-            // legacy: LegacyChain::new(&env.budget),
             rounds: FireRounds::new(),
             mirror: MirrorCapture::inactive(),
             seq: None,
@@ -9186,19 +8280,11 @@ mod tests {
             plan: &mut plan,
         })?;
         let Plan {
-            staged,
-            prefixes,
-            // Disabled by decision 90 (decision 69): Option P is gone.
-            // legacy,
-            ..
+            staged, prefixes, ..
         } = plan;
-        Prepared::new(txn, move |receipt| {
-            // Disabled by decision 90 (decision 69): Option P is gone.
-            // legacy.finish()?;
-            outcome(receipt, staged, prefixes, None)
-        })
-        .commit()
-        .await
+        Prepared::new(txn, move |receipt| outcome(receipt, staged, prefixes, None))
+            .commit()
+            .await
     }
 
     /// The candidates of a consume fire over the records of the collection in `cx`, bound by
@@ -9367,44 +8453,6 @@ mod tests {
         .expect("an empty plan commits nothing");
     }
 
-    // Disabled by decision 92: a failure at a position of the state commits the anchor of its
-    // job, so the transaction is no longer empty.
-    // `space_engine_positional_failure_commits_the_anchor_only` checks the new rule.
-    // #[tokio::test]
-    // async fn space_engine_capacity_abort_stages_nothing() {
-    //     let Fixture { space, env } = slot_fixture().await;
-    //     let ch = channels();
-    //     run_slot(&env, SpaceOp::Produce(send(1)))
-    //         .await
-    //         .expect("the first record stores");
-    //     space.take_event_log().await;
-    //     assert_eq!(
-    //         run_slot(&env, SpaceOp::Produce(send(2))).await,
-    //         Err(SpaceError::CellOccupied)
-    //     );
-    //     assert!(space.take_event_log().await.is_empty());
-    //     assert_eq!(records(&space).await, vec![(0, vec![int(1)], false)]);
-    //     assert_eq!(counter(&space, ch.counter()).await, vec![1]);
-    //     // The waiter side of another collection holds one waiter too.
-    //     let other = string("other");
-    //     let waiting = |name: &str| receive_on(&other, name, exactly(9));
-    //     run_slot(&env, SpaceOp::Consume(waiting("w1")))
-    //         .await
-    //         .expect("the first waiter parks");
-    //     space.take_event_log().await;
-    //     assert_eq!(
-    //         run_slot(&env, SpaceOp::Consume(waiting("w2"))).await,
-    //         Err(SpaceError::CellOccupied)
-    //     );
-    //     assert!(space.take_event_log().await.is_empty());
-    //     assert_eq!(waiters_on(&space, &other).await, vec![waiter(
-    //         0, "w1", false, false
-    //     )]);
-    //     assert_eq!(counter(&space, channels_of(&other).counter()).await, vec![
-    //         1
-    //     ]);
-    // }
-
     /// Added by decision 92: a store or a park on a full side fails with `CellOccupied`, a
     /// failure at a position of the state. The transaction discards its staged operations, the
     /// bump included, commits the anchor of its job only, and then fails. So the records, the
@@ -9475,12 +8523,6 @@ mod tests {
         .expect("the group fire commits");
         assert_eq!(fired(&outcome), vec![delivery("k", 1)]);
         assert!(records(&space).await.is_empty());
-        // Changed by decision 92: another job can also stage this fire, so the transaction
-        // records its anchor first.
-        // assert_eq!(labels(&space.take_event_log().await), vec![
-        //     "consume D,D,D",
-        //     "comm D,D,D"
-        // ]);
         assert_eq!(
             labels(&space.take_event_log().await),
             [&ANCHOR[..], &["consume D,D,D", "comm D,D,D"]].concat()
@@ -9653,10 +8695,6 @@ mod tests {
                 let candidates = candidates_by_ord(cx)?;
                 let first = candidates.into_iter().take(1).collect();
                 match round {
-                    // Changed by decision 124 (plan v4 C7.11, ruling RADD2 1.6): the internal
-                    // fires name the discipline of the space. The text before:
-                    // 0 => cx.retire(vec![data.clone()], vec![any()], wrapped("retire"), first),
-                    // _ => cx.lift(vec![data.clone()], vec![any()], wrapped("lift"), first),
                     0 => cx.retire::<QueueDiscipline>(
                         vec![data.clone()],
                         vec![any()],
@@ -9680,12 +8718,6 @@ mod tests {
                 0 => "comm D",
                 _ => "comm D peek",
             };
-            // Changed by decision 92: another job can also stage this internal fire, so the
-            // transaction records its anchor first.
-            // assert_eq!(labels(&space.take_event_log().await), vec![
-            //     "consume D",
-            //     "comm D"
-            // ]);
             assert_eq!(
                 labels(&space.take_event_log().await),
                 [&ANCHOR[..], &["consume D", comm]].concat()
@@ -9697,9 +8729,6 @@ mod tests {
             "an internal fire does not line up its channels, patterns and candidates",
         ));
         assert_eq!(
-            // Changed by decision 124 (plan v4 C7.11, ruling RADD2 1.6): the retire names the
-            // discipline of the space. The text before:
-            // staged_plan(&env, |cx| cx.retire(
             staged_plan(&env, |cx| cx.retire::<QueueDiscipline>(
                 Vec::new(),
                 Vec::new(),
@@ -9714,9 +8743,6 @@ mod tests {
         assert_eq!(
             staged_plan(&env, |cx| {
                 let candidates = candidates_by_ord(cx)?;
-                // Changed by decision 124 (plan v4 C7.11, ruling RADD2 1.6): the lift names the
-                // discipline of the space. The text before:
-                // cx.lift(Vec::new(), vec![any()], wrapped("l"), candidates)
                 cx.lift::<QueueDiscipline>(Vec::new(), vec![any()], wrapped("l"), candidates)
             })
             .await,
@@ -9821,9 +8847,6 @@ mod tests {
                 produce: None,
             };
         let three = || vec![result(1), result(2), result(3)];
-        // Changed by decision 123 (plan v4 C3d, V3-9, errata V4-17): the receipt has no deviation
-        // and no refused pair. The text before:
-        // let receipt = |ops| ParSpaceReceipt { ops };
         let receipt = |ops| ParSpaceReceipt {
             ops,
             deviation: None,
@@ -9931,9 +8954,6 @@ mod tests {
                     produce: None,
                 }
             };
-        // Changed by decision 123 (plan v4 C3d, V3-9, errata V4-17): the receipt has no deviation
-        // and no refused pair. The text before:
-        // let receipt = |ops| ParSpaceReceipt { ops };
         let receipt = |ops| ParSpaceReceipt {
             ops,
             deviation: None,
@@ -10249,7 +9269,6 @@ mod tests {
         keys: &[Par],
         stage: impl FnOnce(&mut Cx<'_, '_>) -> Result<(), SpaceError>,
     ) -> Result<SpaceOutcome, SpaceError> {
-        // let mut txn = env.store.begin(keys).await?;
         let ch = channels();
         let mut lock_keys = Vec::with_capacity(keys.len() + 2);
         for key in [ch.config(), ch.space_counter()] {
@@ -10273,8 +9292,6 @@ mod tests {
             staged: Vec::with_capacity(MAX_STAGED),
             prefixes: Vec::new(),
             bumped: None,
-            // Disabled by decision 90 (decision 69): Option P is gone.
-            // legacy: LegacyChain::new(&env.budget),
             rounds: FireRounds::new(),
             mirror: MirrorCapture::inactive(),
             seq: None,
@@ -10297,19 +9314,11 @@ mod tests {
             plan: &mut plan,
         })?;
         let Plan {
-            staged,
-            prefixes,
-            // Disabled by decision 90 (decision 69): Option P is gone.
-            // legacy,
-            ..
+            staged, prefixes, ..
         } = plan;
-        Prepared::new(txn, move |receipt| {
-            // Disabled by decision 90 (decision 69): Option P is gone.
-            // legacy.finish()?;
-            outcome(receipt, staged, prefixes, None)
-        })
-        .commit()
-        .await
+        Prepared::new(txn, move |receipt| outcome(receipt, staged, prefixes, None))
+            .commit()
+            .await
     }
 
     /// The datum record of the payload `value` with the order 0, and its stored copy on `channel`.
@@ -10840,26 +9849,6 @@ mod tests {
         // A creation goes to the agent of the family of its factory, which checks the config.
         let fresh = play().await;
         let env = env_over(fresh.clone(), &budget());
-        // Changed by P7 step 3 (design v3 HS-7): HashSet is wired, so every family has an
-        // agent. A creation whose family pair is no family, which no factory can send, has none.
-        // // HashSet is wired in P7, so its factory has no agent yet.
-        // let unwired_factory = SpaceCreation {
-        //     family: SpaceFactoryUrn {
-        //         outer: SpaceOuter::HashSet,
-        //         inner: SpaceInner::Set,
-        //     },
-        //     ..creation(config())
-        // };
-        // assert_eq!(
-        //     FamilyAgent
-        //         .prepare_create(&env, unwired_factory)
-        //         .await
-        //         .err(),
-        //     Some(SpaceError::FamilyUnavailable {
-        //         outer: "hashset".to_string(),
-        //         inner: "set".to_string(),
-        //     })
-        // );
         let unwired_factory = SpaceCreation {
             family: SpaceFactoryUrn {
                 outer: SpaceOuter::HashSet,
@@ -11259,9 +10248,6 @@ mod tests {
                 &RandomPurpose::Anchor
                     .derive(&Blake2b512Random::from_bytes(&job.random_state))
                     .split_byte(0),
-                // Changed by decision 124 (plan v2 C7.4, decision 99): the machinery seal. The
-                // text before:
-                // Some(region(3)),
                 Some(machinery_seal(&budget, &region(3))),
             ),
             false,

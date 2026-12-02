@@ -112,8 +112,6 @@ struct SubPars {
     cost_signed_terms: Vec<(Vec<CostSignedTerm>, Vec<CostSignedTerm>)>,
     cost_stacks: Vec<(Vec<CostStack>, Vec<CostStack>)>,
     use_blocks: Vec<(Vec<UseBlock>, Vec<UseBlock>)>,
-    // Changed by decision 112: a Par has eleven list fields. The text before:
-    // positions: [usize; 10],
     positions: [usize; 11],
     exhausted: bool,
 }
@@ -137,8 +135,6 @@ impl SubPars {
     }
 
     fn advance(&mut self) {
-        // Changed by decision 112: a Par has eleven list fields. The text before:
-        // for field in (0..10).rev() {
         for field in (0..11).rev() {
             self.positions[field] += 1;
             if self.positions[field] < self.length(field) {
@@ -293,8 +289,6 @@ pub(super) fn sub_pars(
             max_prune.use_blocks,
         ),
     ];
-    // Changed by decision 112: a Par has eleven list fields. The text before:
-    // let mut sizes = [(0isize, 0isize); 10];
     let mut sizes = [(0isize, 0isize); 11];
     for (size, (len, minimum, maximum, min_remaining, max_remaining)) in
         sizes.iter_mut().zip(bounds)
@@ -348,8 +342,6 @@ pub(super) fn sub_pars(
         cost_signed_terms,
         cost_stacks,
         use_blocks,
-        // Changed by decision 112: a Par has eleven list fields. The text before:
-        // positions: [0; 10],
         positions: [0; 11],
         exhausted,
     })

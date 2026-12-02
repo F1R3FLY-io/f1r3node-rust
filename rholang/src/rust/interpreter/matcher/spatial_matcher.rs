@@ -187,8 +187,6 @@ impl SpatialMatcherContext {
     pub(super) fn free_variable_fast_path(&self) -> bool { free_variable_fast_path() }
 
     /// D-D3 (DR-105): binds an owned target to a free-variable pattern. It
-    // Changed by decision 112: the Par has one more list, the use blocks. The text before:
-    // /// makes the ten `list_match_single_` calls of the Par/Par matcher, in the
     /// makes the eleven `list_match_single_` calls of the Par/Par matcher, in the
     /// same order and with the same empty pattern lists, so the result and the
     /// free map equal those of the general path, also on failure
@@ -725,8 +723,6 @@ impl SpatialMatcher<Send, Send> for SpatialMatcherContext {
         // once per enclosing block.
         // self.reserve_inspect(&target)?;
         // self.reserve_inspect(&pattern)?;
-        // Changed by decision 112: the guard compares the new field. The text before:
-        // let result = guard(target.persistent == pattern.persistent)
         let result =
             guard(target.persistent == pattern.persistent && target.params == pattern.params)
                 .and_then(|_| self.spatial_match(target.chan.unwrap(), pattern.chan.unwrap()))
@@ -756,8 +752,6 @@ impl SpatialMatcher<New, New> for SpatialMatcherContext {
         // once per enclosing block.
         // self.reserve_inspect(&target)?;
         // self.reserve_inspect(&pattern)?;
-        // Changed by decision 112: the guard compares the new field. The text before:
-        // guard(target.bind_count == pattern.bind_count)
         guard(target.bind_count == pattern.bind_count && target.space_types == pattern.space_types)
             .and_then(|_| self.spatial_match(target.p.unwrap(), pattern.p.unwrap()))
     }
@@ -1048,8 +1042,6 @@ impl SpatialMatcher<ReceiveBind, ReceiveBind> for SpatialMatcherContext {
         // once per enclosing block.
         // self.reserve_inspect(&target)?;
         // self.reserve_inspect(&pattern)?;
-        // Changed by decision 112: the guard compares the new field. The text before:
-        // guard(target.patterns == pattern.patterns)
         guard(target.patterns == pattern.patterns && target.query_spec == pattern.query_spec)
             .and_then(|_| self.spatial_match(target.source.unwrap(), pattern.source.unwrap()))
     }

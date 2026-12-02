@@ -18,19 +18,12 @@
 //!
 //! - Shape 3 is the plain `EPathMap` of this branch: four derived fields, the
 //!   first a sequence of `Par`. There is no trie snapshot.
-// Changed by decision 112: `use_blocks` is the fourteenth field. The text before:
-// ```
-// //! - `Par` has 13 fields here: the hand-built encodings end with
-// //!   `cost_signed_terms` and `cost_stacks`.
-// ```
 //! - `Par` has 14 fields here: the hand-built encodings end with
 //!   `cost_signed_terms`, `cost_stacks` and `use_blocks`.
 //! - The type partition is checked against the names in the generated schema
 //!   (`$OUT_DIR/rhoapi.rs`), so a new type fails the test until it is
 //!   classified.
 //! - New pins: the indices of `ConnectiveInstance`, `CostSignature.Value`,
-// Changed by decision 112: `Par` has 14 fields. The text before:
-// //!   `VarInstance` and `UnfInstance`, the 13 fields of `Par`, and the numeric
 //!   `VarInstance` and `UnfInstance`, the 14 fields of `Par`, and the numeric
 //!   arms whose values the derived decoder does not range-check.
 
@@ -87,11 +80,6 @@ fn hand_built_par(
     connective_used: bool,
 ) -> Vec<u8> {
     let empty = EMPTY_SEQUENCE;
-    // Changed by decision 112: `use_blocks` adds one empty sequence. The text before:
-    // ```
-    // let mut out =
-    //     Vec::with_capacity(10 * 8 + news.len() + exprs.len() + 8 + locally_free.len() + 1);
-    // ```
     let mut out =
         Vec::with_capacity(11 * 8 + news.len() + exprs.len() + 8 + locally_free.len() + 1);
     out.extend_from_slice(&empty); // sends
@@ -112,16 +100,10 @@ fn hand_built_par(
     out
 }
 
-// Changed by decision 112: `use_blocks` is the fourteenth field. The text before:
-// /// `Par` has 13 serde fields, in the order of [`hand_built_par`].
 /// `Par` has 14 serde fields, in the order of [`hand_built_par`].
 #[test]
-// Changed by decision 112: `use_blocks` is the fourteenth field. The text before:
-// fn par_is_thirteen_fields_in_declaration_order() {
 fn par_is_fourteen_fields_in_declaration_order() {
     let empty = bincode::serialize(&Par::default()).expect("serialize the empty Par");
-    // Changed by decision 112: `use_blocks` adds one empty sequence. The text before:
-    // assert_eq!(empty.len(), 12 * 8 + 1, "twelve sequences and one bool");
     assert_eq!(empty.len(), 13 * 8 + 1, "thirteen sequences and one bool");
     assert_eq!(
         empty,
@@ -142,9 +124,6 @@ fn par_is_fourteen_fields_in_declaration_order() {
 // SHAPE 1: `New.injections` is a `BTreeMap<String, Par>`
 // ===========================================================================
 
-// Changed by decision 112: `SendParams.named` and `QuerySpec.named` are map fields too.
-// The text before:
-// /// The only map field of the schema. serde writes a map, not a sequence:
 /// A map field of the schema. serde writes a map, not a sequence:
 /// bincode's `deserialize_map` reads a `u64` count and then that many key and
 /// value pairs. A decoder that read a sequence would try to read a `Par`
@@ -702,8 +681,6 @@ fn record_decoder_type_partition() {
     // Changed by G3 (DR-135): one more machine type, `CostCaller`.
     // const MACHINE_TYPES: [&str; 54] = [
     const MACHINE_TYPES: [&str; 60] = [
-        // Changed by decision 112: the five new messages are in the cycle. The text before:
-        // // the cycle through `Par` (46), the cost family included
         // the cycle through `Par` (51), the cost family included
         "Par",
         "Send",
@@ -915,8 +892,6 @@ fn machine_rejects_a_truncated_deep_term_without_overflowing() {
         .stack_size(256 * 1024)
         .spawn(move || {
             // Without the final byte, everything parses until the outer
-            // Changed by decision 112: `use_blocks` is the last field of `Par`. The text before:
-            // // `cost_stacks` count. At that point about 4,096 levels are live on
             // `use_blocks` count. At that point about 4,096 levels are live on
             // the machine's value stacks and must be released without
             // recursion.

@@ -10,8 +10,6 @@
 //! The machine is adapted from `feature/f1r3lang-mettail-only`
 //! (`e5102e945:models/src/rust/rholang/bincode_decoder.rs`). The adaptations
 //! for this branch:
-// Changed by decision 112: the oneof has two more arms. The text before:
-// //! 1. The variant indices are this branch's: 42 `ExprInstance` arms, with the
 //!
 //! 1. The variant indices are this branch's: 44 `ExprInstance` arms, with the
 //!    five numeric arms `GUint64`, `GInt32`, `GUint32`, `GUint16` and `GUint8`.
@@ -63,11 +61,6 @@
 //! one input byte, so the live values are bounded by the input length.
 //!
 //! ## Wire shapes that a hand-written decoder can get wrong
-// Changed by decision 112: two more maps take this wire shape. The text before:
-// ```
-// //! 1. `New.injections` is a `BTreeMap<String, Par>`: a count, then key and
-// //!    value pairs. A duplicate key overwrites, as `BTreeMap::insert` does.
-// ```
 //!
 //! 1. `New.injections`, `SendParams.named` and `QuerySpec.named` are each a
 //!    `BTreeMap<String, Par>`: a count, then key and value pairs. A duplicate
@@ -178,8 +171,6 @@ pub const EX_G_UINT8: u32 = 41;
 pub const EX_E_FREE_BODY: u32 = 42;
 /// The serde variant index of the arm `EParamsBody`, which decision 112 adds.
 pub const EX_E_PARAMS_BODY: u32 = 43;
-// Changed by decision 112: the oneof has two more arms. The text before:
-// pub const EXPR_INSTANCE_VARIANT_COUNT: u32 = 42;
 pub const EXPR_INSTANCE_VARIANT_COUNT: u32 = 44;
 
 /// The `ConnectiveInstance` arms in declaration order.
@@ -615,8 +606,6 @@ enum Op {
 
     // ---- Par: sends, receives, news, exprs, matches, unforgeables, bundles,
     //           connectives, conditionals, locally_free, connective_used,
-    // Changed by decision 112: the Par record ends with `use_blocks`. The text before:
-    // //           cost_signed_terms, cost_stacks
     //           cost_signed_terms, cost_stacks, use_blocks
     ParStart,
     /// `field` indexes the eight repeated `Par`-bearing fields in declaration
@@ -640,8 +629,6 @@ enum Op {
         has_body: bool,
     },
 
-    // Changed by decision 112: the Send record ends with `params`. The text before:
-    // // ---- Send: chan, data, persistent, locally_free, connective_used
     // ---- Send: chan, data, persistent, locally_free, connective_used, params
     SendStart,
     SendData {
@@ -691,9 +678,6 @@ enum Op {
         has_condition: bool,
     },
 
-    // Changed by decision 112: the ReceiveBind record ends with `query_spec`. The text before:
-    // // ---- ReceiveBind: patterns, source, remainder, free_count, cost_signature
-    // ---- ReceiveBind: patterns, source, remainder, free_count, cost_signature, query_spec
     BindStart,
     BindSource {
         n_patterns: usize,
@@ -757,9 +741,6 @@ enum Op {
         count: usize,
     },
 
-    // Changed by decision 112: the New record ends with `space_types`. The text before:
-    // // ---- New: bind_count, p, uri, injections, locally_free
-    // ---- New: bind_count, p, uri, injections, locally_free, space_types
     NewStart,
     NewAfterP {
         has_p: bool,
@@ -1339,9 +1320,6 @@ impl<'a> Machine<'a> {
             Op::ParCostStacks => {
                 let count = self.r.len()?;
                 self.par_frame()?.n_cost_stacks = count;
-                // Changed by decision 112: the use blocks follow the cost stacks in the
-                // stream. The text before:
-                // self.ops.push(Op::ParBuild);
                 self.ops.push(Op::ParUseBlocks);
                 self.repeat(Kind::CostStack, count);
             }
@@ -1434,26 +1412,6 @@ impl<'a> Machine<'a> {
                 self.ops.push(Op::SendBuild { has_chan, n_data });
                 self.repeat(Kind::Par, n_data);
             }
-            // Changed by decision 112: `params` follows the scalars in the stream, so the
-            // scalars wait on a side stack while the params decode. The text before:
-            // ```
-            // Op::SendBuild { has_chan, n_data } => {
-            //     let persistent = self.r.bool()?;
-            //     let locally_free = self.r.byte_seq()?;
-            //     let connective_used = self.r.bool()?;
-            //     // `chan` was pushed before the `data` elements, so it comes off
-            //     // after them.
-            //     let data = take_n(&mut self.pars, n_data, "Send.data")?;
-            //     let chan = take_opt_par(&mut self.pars, has_chan, "Send.chan")?;
-            //     self.sends.push(Send {
-            //         chan,
-            //         data,
-            //         persistent,
-            //         locally_free,
-            //         connective_used,
-            //     });
-            // }
-            // ```
             Op::SendBuild { has_chan, n_data } => {
                 let persistent = self.r.bool()?;
                 let locally_free = self.r.byte_seq()?;
@@ -1643,36 +1601,6 @@ impl<'a> Machine<'a> {
                     self.ops.push(Op::CostSignatureStart);
                 }
             }
-            // Changed by decision 112: `query_spec` follows the cost signature in the stream.
-            // This op reads its tag and schedules the query, and the body moves to
-            // `Op::BindQueryBuild`. The text before:
-            // ```
-            // Op::BindCostBuild {
-            //     n_patterns,
-            //     has_source,
-            //     has_signature,
-            // } => {
-            //     let cost_signature = if has_signature {
-            //         Some(take_one(
-            //             &mut self.cost_signatures,
-            //             "ReceiveBind.cost_signature",
-            //         )?)
-            //     } else {
-            //         None
-            //     };
-            //     let tail = take_one(&mut self.bind_tails, "ReceiveBind tail")?;
-            //     // `source` was pushed after the patterns, so it comes off first.
-            //     let source = take_opt_par(&mut self.pars, has_source, "ReceiveBind.source")?;
-            //     let patterns = take_n(&mut self.pars, n_patterns, "ReceiveBind.patterns")?;
-            //     self.binds.push(ReceiveBind {
-            //         patterns,
-            //         source,
-            //         remainder: tail.remainder,
-            //         free_count: tail.free_count,
-            //         cost_signature,
-            //     });
-            // }
-            // ```
             Op::BindCostBuild {
                 n_patterns,
                 has_source,
@@ -1960,34 +1888,6 @@ impl<'a> Machine<'a> {
                     self.ops.push(Op::ParStart);
                 }
             }
-            // Changed by decision 112: `space_types` follows `locally_free` in the stream, so
-            // the build reads the count, schedules the annotations, and the body moves to
-            // `Op::NewFinish`. The text before:
-            // ```
-            // Op::NewBuild { has_p, n_entries } => {
-            //     let locally_free = self.r.byte_seq()?;
-            //     let frame = self
-            //         .new_frames
-            //         .pop()
-            //         .ok_or(ColdStoreDecodeError::MachineInvariant("New frame"))?;
-            //     let values = take_n(&mut self.pars, n_entries, "New.injections")?;
-            //     let p = take_opt_par(&mut self.pars, has_p, "New.p")?;
-            //     // `BTreeMap::insert` in stream order: a duplicate key
-            //     // overwrites, as serde's map visitor does, and the stream need
-            //     // not be sorted.
-            //     let mut injections = BTreeMap::new();
-            //     for (key, value) in frame.keys.into_iter().zip(values) {
-            //         injections.insert(key, value);
-            //     }
-            //     self.news.push(New {
-            //         bind_count: frame.bind_count,
-            //         p,
-            //         uri: frame.uri,
-            //         injections,
-            //         locally_free,
-            //     });
-            // }
-            // ```
             Op::NewBuild { has_p, n_entries } => {
                 let locally_free = self.r.byte_seq()?;
                 let n_types = self.r.len()?;

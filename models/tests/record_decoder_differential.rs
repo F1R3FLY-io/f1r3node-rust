@@ -750,14 +750,6 @@ const SMALL_STACK_BYTES: usize = 256 * 1024;
 /// because the derived encoder recurses once for each level.
 fn encoded_par_with_compound_depth(depth: usize) -> Vec<u8> {
     let mut bytes = bincode::serialize(&Par::default()).expect("empty Par");
-    // Changed by decision 112: `use_blocks` is the last field of `Par`, so the stack payload
-    // goes between the two counts. The text before:
-    // ```
-    // // The last field of `Par` is `cost_stacks`: its count is the last 8 bytes.
-    // let stack_count = bytes.len() - 8;
-    // bytes[stack_count..].copy_from_slice(&1u64.to_le_bytes());
-    // bytes.reserve(8 + depth * 13 + 6);
-    // ```
     // The last two fields of `Par` are `cost_stacks` and `use_blocks`: their counts are the
     // last 16 bytes. The payload of the one stack goes between the two counts.
     bytes.truncate(bytes.len() - 8);

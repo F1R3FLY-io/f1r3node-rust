@@ -92,12 +92,6 @@ impl FactoryProcess {
         let [ret, ctor] = args.as_slice() else {
             return Err(illegal());
         };
-        // Changed by P7 step 2 (design v3 QT-5): gate 3 needs the execution model of the deploy.
-        // let constructor = FactoryConstructor::validate(self.family, ctor)?;
-        // Changed by decision 90 (C6, step D): gate 3 reads no execution model. The runtime check
-        // still runs before every gate of the constructor, as `execution` ran it.
-        // let constructor =
-        //     FactoryConstructor::validate_in(self.family, ctor, self.runtime.execution()?)?;
         self.runtime.ensure_available()?;
         let constructor = FactoryConstructor::validate(self.family, ctor)?;
         let space = NativeSpace {
@@ -117,12 +111,6 @@ impl FactoryProcess {
         self.runtime
             .create_space(Arc::clone(&self.agent), creation)
             .await?;
-        // Changed by P9 step 3 (decision 83): the creation job records an ephemeral space after
-        // its commit (`GenericSpace::prepare_create`), so no participant writes the book, and the
-        // sends of one scheduling window read one book.
-        // // P7 (VR-2): an ephemeral space enters the book of the evaluation after its creation
-        // // committed and before the reply, so every holder of its handle follows the record.
-        // self.runtime.record_ephemeral_space(space, config.qualifier);
         let reply = vec![handle_capability(space)];
         produce(&reply, ret).await?;
         Ok(reply)
@@ -307,24 +295,7 @@ mod tests {
     #[tokio::test]
     async fn reified_factory_rejects_bad_constructor_before_any_effect() {
         let fixture = Fixture::new().await;
-        // Changed by the user decision of 2026-10-25 (as DR-128): each case also names whether
-        // its code is a user failure, which aborts with `SpaceUserError`.
-        // let cases = [
-        //     // Changed by P7 step 1 (design v3 QT-1): `temp` creates a space for one deploy.
-        //     // (list(vec![string("temp")]), "QualifierUnavailable"),
-        //     (list(vec![string("seq")]), "QualifierUnavailable"),
-        //     (string("default"), "BadConstructorArgument"),
-        //     (list(vec![int(1)]), "BadConstructorArgument"),
-        //     (
-        //         list(vec![string("default"), string("default")]),
-        //         "BadConstructorArgument",
-        //     ),
-        // ];
         let cases = [
-            // Changed by decision 90 (C6, step D): gate 3 reads no execution model, so it takes
-            // `seq` for this family. The loop after the cases checks a runtime outside native
-            // execution. The legacy case follows.
-            // (list(vec![string("seq")]), "QualifierUnavailable", false),
             (string("default"), "BadConstructorArgument", true),
             (list(vec![int(1)]), "BadConstructorArgument", true),
             (
@@ -343,7 +314,6 @@ mod tests {
                     .call(&fixture.contract, call(vec![ret.clone(), ctor], &seed))
                     .await,
             ) {
-                // Err(InterpreterError::ReduceError(message)) => {
                 (false, Err(InterpreterError::ReduceError(message)))
                 | (true, Err(InterpreterError::SpaceUserError(message))) => {
                     assert!(

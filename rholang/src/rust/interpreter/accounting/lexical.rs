@@ -97,19 +97,6 @@ fn term_count(par: &Par) -> usize {
     // a USE or NEWSPACE marker tuple as a term. The schedule check of `visit`
     // keeps the filter below, so it fails closed on a Par with such a tuple
     // (finding H-1).
-    // Changed by Reified RSpaces decision 90 (R-1): the schedule of `visit` and
-    // the test oracle use the same predicate now, so a Par with a marker tuple
-    // resolves instead of failing closed.
-    // let dequotations = par
-    //     .exprs
-    //     .iter()
-    //     .filter(|expr| {
-    //         matches!(
-    //             expr.expr_instance,
-    //             Some(ExprInstance::EVarBody(_)) | Some(ExprInstance::EMethodBody(_))
-    //         )
-    //     })
-    //     .count();
     let dequotations = par
         .exprs
         .iter()
@@ -143,9 +130,6 @@ fn rebuilt_parts(par: &Par) -> (usize, usize) {
             .count();
         children += usize::from(receive.body.is_some());
     }
-    // Changed by decision 112 (ruling 1): the rebuild takes no child for a New with a space
-    // annotation, which it keeps whole. The text before:
-    // for new in &par.news {
     for new in par.news.iter().filter(|new| new.space_types.is_empty()) {
         children += usize::from(new.p.is_some());
     }
@@ -182,9 +166,6 @@ fn scheduled_tasks(par: &Par) -> usize {
     for receive in &par.receives {
         tasks += 3 + usize::from(receive.body.is_some());
     }
-    // Changed by decision 112 (ruling 1): the visit schedules no task for a New with a space
-    // annotation, which it keeps whole. The text before:
-    // tasks += par.news.len();
     tasks += par
         .news
         .iter()
@@ -470,14 +451,7 @@ impl<'u> FundingResolver<'u> {
             index += 1;
         }
         for new in &par.news {
-            // Changed by decision 112 (ruling 1): the visit enters only a New without a space
-            // annotation, and the index of the schedule still advances. The text before:
-            // ordered.push(Task::Enter(new, split(index)?));
             match new.space_types.as_slice() {
-                // Changed by CD-2 (clippy -D warnings, the final verification of merge 2): the
-                // empty arm comes first (`clippy::single_match`). The text before:
-                // [] => ordered.push(Task::Enter(new, split(index)?)),
-                // [..] => {}
                 [_, ..] => {}
                 [] => ordered.push(Task::Enter(new, split(index)?)),
             }
@@ -515,20 +489,6 @@ impl<'u> FundingResolver<'u> {
             }
             index += 1;
         }
-        // Changed by Reified RSpaces decision 90 (R-1): the schedule counts a USE or
-        // NEWSPACE marker tuple with the predicate of the reducer, as `term_count`
-        // does, so the split index of every later term agrees with the reducer. A
-        // marker body is never walked (R-2), so the scope stack stays unchanged.
-        // index += par
-        //     .exprs
-        //     .iter()
-        //     .filter(|expr| {
-        //         matches!(
-        //             expr.expr_instance,
-        //             Some(ExprInstance::EVarBody(_)) | Some(ExprInstance::EMethodBody(_))
-        //         )
-        //     })
-        //     .count();
         index += par
             .exprs
             .iter()
@@ -1166,19 +1126,6 @@ fn resolve_par(
         index += 1;
     }
 
-    // Changed by Reified RSpaces decision 90 (R-1): the oracle skips a USE or
-    // NEWSPACE marker tuple with the predicate of the reducer, as `term_count`
-    // and the schedule of `visit` do.
-    // index += par
-    //     .exprs
-    //     .iter()
-    //     .filter(|expr| {
-    //         matches!(
-    //             expr.expr_instance,
-    //             Some(ExprInstance::EVarBody(_)) | Some(ExprInstance::EMethodBody(_))
-    //         )
-    //     })
-    //     .count();
     index += par
         .exprs
         .iter()
@@ -1313,9 +1260,6 @@ fn keep_unresolvable_quotes(program: &Par, resolved: &mut Par, resolving: bool) 
             keep_unresolvable_quotes(body, body_target, false);
         }
     }
-    // Changed by decision 112 (ruling 1): a walk of `par.news` skips a New with a space
-    // annotation, as a marker body was never walked (decision 90 R-2). The text before:
-    // for (new, target) in program.news.iter().zip(resolved.news.iter_mut()) {
     for (new, target) in program
         .news
         .iter()

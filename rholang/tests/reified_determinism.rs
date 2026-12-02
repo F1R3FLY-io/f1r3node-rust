@@ -26,11 +26,6 @@
 //! in one order. Each test then runs one Rholang program in fresh runtimes, three runs on each
 //! racing runtime. Each run certifies its deploys, pays phlo and reaches an outcome that the
 //! program allows (N9, decisions 93 and 111).
-// Changed by decision 93 (decision 111): each run certifies itself and reaches an allowed outcome.
-// The old text follows.
-// //! in one order. Each test then runs one Rholang program twice, in two fresh runtimes, and
-// //! compares the canonical state (the root), the event log and the cost (N9,
-// //! `run_twice_assert_canonical_equal`).
 //!
 //! Changed by decision 102 (plan v2 pins): play picks a record and a waiter of a bag or a set at
 //! random (rule CR-1). The bag and set tests checked the claim on replay, over the rigged replay
@@ -520,11 +515,6 @@ fn entry_set(rows: &[Rows]) -> Vec<[Vec<Vec<u8>>; 3]> {
 ///
 /// Changed by decision 102 (plan v2 pins): `target` can be a replay space with no rigged log. A
 /// raw operation on such a space stores its entry too, so a replay space can hold a list order.
-// Changed by decision 102 (plan v2 pins): the target is any space, so that a replay space holds
-// a list order. The old lines follow.
-// async fn store_raw(
-//     target: &ParRSpace,
-//     channels: &[Par],
 async fn store_raw(
     target: &impl ISpace<Par, BindPattern, ListParWithRandom, TaggedContinuation>,
     channels: &[Par],
@@ -570,10 +560,6 @@ struct Observed {
     result: Result<SpaceOutcome, SpaceError>,
     /// The events of the operation, in log order.
     events: Vec<Event>,
-    // Changed by decision 90 (decision 69): a step shows its observer calls, because DR-134
-    // deleted the legacy meter.
-    // /// The legacy charges of the operation (decision 45, Option P).
-    // charges: Vec<Cost>,
     /// The calls of the accounting observer of the host in the operation, in call order, with
     /// the join groups of each start in canonical order (`canonical_join_order`). The list order of
     /// the join groups is the list order of the store, which the runs change on purpose, and the
@@ -593,24 +579,6 @@ struct Run {
 /// Runs `script` over `host` with a recorder as the accounting observer of `host`, and
 /// checkpoints at the end. Each step shows the observer calls of its operation (decision 90,
 /// decision 69). The run removes the observer before the checkpoint.
-// Changed by decision 90 (decision 69): a step records the observer calls of the host instead of
-// the legacy charges of a legacy scope (decision 45, Option P), because DR-134 deleted the legacy
-// meter.
-// async fn observe(host: &ParRSpace, script: &[SpaceOp]) -> Run {
-//     let budget = RuntimeBudget::new(Cost::create(LEGACY_PHLO, "rrs determinism probe"));
-//     let _scope = budget.enter_legacy_scope();
-//     host.take_event_log().await;
-//     let mut steps = Vec::with_capacity(script.len());
-//     for op in script {
-//         let env = env_over(host.clone(), &budget);
-//         let before = budget.get_log().len();
-//         let result = run(&FamilyAgent, &env, op.clone()).await;
-//         steps.push(Observed {
-//             result,
-//             events: host.take_event_log().await,
-//             charges: budget.get_log()[before..].to_vec(),
-//         });
-//     }
 async fn observe(host: &ParRSpace, script: &[SpaceOp]) -> Run {
     let budget = RuntimeBudget::new(Cost::create(PROBE_PHLO, "rrs determinism probe"));
     let recorder = observed(host);
@@ -1047,28 +1015,6 @@ for (@2 <- b ~ (; priority=0)) { @"rrs-det-out"!(["two", 2]) } | b!(1) | b!(2; p
     }
 }
 
-// Changed by decision 93 (decision 111): two fresh runtimes give other runs under racing
-// evaluation, and native execution has no legacy cost. `check_racing_runs` replaces them. The old
-// helpers follow.
-//
-// /// Runs the program of `kind` twice, in two fresh runtimes, and compares the root, the event
-// /// logs and the costs (N9, `run_twice_assert_canonical_equal`).
-// async fn check_runs_twice(kind: Kind) { check_runs_twice_in(Store::HashMap, kind).await }
-//
-// /// [`check_runs_twice`] on the space of `store` and `kind`.
-// async fn check_runs_twice_in(store: Store, kind: Kind) {
-//     let program = program_of(kind);
-//     let first = fresh_run_in(store, kind, program).await;
-//     let second = fresh_run_in(store, kind, program).await;
-//     assert!(!first.events.is_empty(), "{kind:?}: the program has events");
-//     assert!(!first.outputs.is_empty(), "{kind:?}: the program fires");
-//     assert!(first.cost.value > 0, "{kind:?}: the program costs phlo");
-//     assert_eq!(
-//         second, first,
-//         "{kind:?}: two fresh runtimes give the same run"
-//     );
-// }
-
 // ─── One program on each racing runtime (decisions 93 and 111) ──────────────────────────────
 
 /// Added by decision 93 (decision 111): what one run of the program of a kind delivers and
@@ -1343,38 +1289,6 @@ fn check_store_runs(store: Store) {
     }
 }
 
-// Changed by decision 102 (plan v2 pins): play picks a record and a waiter of a bag at random
-// (rule CR-1), so the list-order checks of play compare two random plays. The test now replays
-// the log of each play over each list order. The old doc and test follow.
-// /// Bag views are a function of the entry set (`rrs-spaces-determinism-canonical-iteration`). The
-// /// agent visits the records and the waiters of a bag in the canonical order of DR-75. So the list
-// /// order of the store changes no choice, no event, no legacy charge and no root. The test uses
-// /// the order of the agent, the reverse order, the order of the history, and a permuted order of
-// /// the build operations.
-// #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-// async fn space_canonical_iteration_bag_views() {
-//     let (build, probe) = script_of(Kind::Bag);
-//     let orders = list_orders(Kind::Bag, &build, &probe).await;
-//     assert_same_runs(Kind::Bag, &orders);
-//
-//     // A bag record has the `ord` 0 and no counter, so the build operations commute: the agent
-//     // builds the same entry set in any order.
-//     let channels = space_channels(&[left(), right()]);
-//     let mut permuted = build.clone();
-//     permuted.reverse();
-//     permuted.rotate_left(3);
-//     let permuted_host = built(Kind::Bag, &permuted).await;
-//     let agent_host = built(Kind::Bag, &build).await;
-//     let permuted_rows = rows_of(&permuted_host, &channels).await;
-//     let agent_rows = rows_of(&agent_host, &channels).await;
-//     assert_eq!(entry_set(&permuted_rows), entry_set(&agent_rows));
-//     assert_ne!(list_order(&permuted_rows), list_order(&agent_rows));
-//     let permuted_run = observe(&permuted_host, &probe).await;
-//     assert_eq!(permuted_run.steps, orders.agent.steps);
-//     assert_eq!(permuted_run.root, orders.agent.root);
-//
-//     check_runs_twice(Kind::Bag).await;
-// }
 /// Bag views are a function of the entry set (`rrs-spaces-determinism-canonical-iteration`).
 ///
 /// Changed by decision 102 (plan v2 pins): play picks a record and a waiter of a bag at random
@@ -1401,13 +1315,6 @@ fn space_canonical_iteration_bag_views() {
 
 /// The queue keeps its event order whatever the list order of the store: the head on each side is
 /// the entry with the least `ord`.
-// Changed by decision 93 (decision 111): the test runs the list orders on one runtime and the
-// program on each racing runtime. The old test follows.
-// #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-// async fn space_canonical_iteration_queue_order() {
-//     check_ordered_list_orders(Kind::Queue).await;
-//     check_runs_twice(Kind::Queue).await;
-// }
 #[test]
 fn space_canonical_iteration_queue_order() {
     tokio_runtime().block_on(check_ordered_list_orders(Kind::Queue));
@@ -1416,13 +1323,6 @@ fn space_canonical_iteration_queue_order() {
 
 /// The stack keeps its LIFO order whatever the list order of the store: the head on each side is
 /// the entry with the greatest `ord`, and the settle fires the same pairs.
-// Changed by decision 93 (decision 111): the test runs the list orders on one runtime and the
-// program on each racing runtime. The old test follows.
-// #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-// async fn space_canonical_iteration_stack_order() {
-//     check_ordered_list_orders(Kind::Stack).await;
-//     check_runs_twice(Kind::Stack).await;
-// }
 #[test]
 fn space_canonical_iteration_stack_order() {
     tokio_runtime().block_on(check_ordered_list_orders(Kind::Stack));
@@ -1432,13 +1332,6 @@ fn space_canonical_iteration_stack_order() {
 /// A cell holds at most one record and one waiter (F15), so each of its lists has one order only.
 /// The agent build, the raw store and the history give the same steps, the same `CellOccupied`
 /// and the same root.
-// Changed by decision 93 (decision 111): the test runs the list orders on one runtime and the
-// program on each racing runtime. The old test follows.
-// #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-// async fn space_canonical_iteration_cell_views() {
-//     check_ordered_list_orders(Kind::Cell).await;
-//     check_runs_twice(Kind::Cell).await;
-// }
 #[test]
 fn space_canonical_iteration_cell_views() {
     tokio_runtime().block_on(check_ordered_list_orders(Kind::Cell));
@@ -1456,15 +1349,6 @@ fn space_canonical_iteration_cell_views() {
 /// The text before: "The agent visits the records and the waiters of a set in the canonical order
 /// of DR-75. A class sits at the place of its first member. So the list order of the store
 /// changes no choice, no event, no legacy charge and no root."
-// Changed by decision 93 (decision 111): the test runs the list orders on one runtime and the
-// program on each racing runtime. The old test follows.
-// #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-// async fn space_canonical_iteration_set_views() {
-//     let (build, probe) = script_of(Kind::Set);
-//     let orders = list_orders(Kind::Set, &build, &probe).await;
-//     assert_same_runs(Kind::Set, &orders);
-//     check_runs_twice(Kind::Set).await;
-// }
 #[test]
 fn space_canonical_iteration_set_views() {
     // Retired by decision 90 (C6, step D): the replay half ran through the rigged replay modes,
@@ -1476,13 +1360,6 @@ fn space_canonical_iteration_set_views() {
 /// The priority queue keeps its order whatever the list order of the store (wave W3). In each
 /// level, the record with the least `ord` is the head. In each lane, the waiter with the least
 /// `ord` is the head. The oldest lane head meets a send first.
-// Changed by decision 93 (decision 111): the test runs the list orders on one runtime and the
-// program on each racing runtime. The old test follows.
-// #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-// async fn space_canonical_iteration_pq_order() {
-//     check_ordered_list_orders(Kind::Pq).await;
-//     check_runs_twice(Kind::Pq).await;
-// }
 #[test]
 fn space_canonical_iteration_pq_order() {
     tokio_runtime().block_on(check_ordered_list_orders(Kind::Pq));
@@ -1492,35 +1369,21 @@ fn space_canonical_iteration_pq_order() {
 /// The canonical-iteration rows of the bag, the stack and the cell on the store `store` (wave W3).
 /// Three list orders give the same steps and roots. [`check_store_runs`] runs the program of each
 /// row on each racing runtime (decisions 93 and 111).
-// Changed by decision 93 (decision 111): the racing runs of the rows are `check_store_runs`. The
-// old text follows.
-// /// Three list orders give the same steps and roots. One program gives the same run in two fresh
-// /// runtimes.
 ///
 /// Changed by decision 90 (C6, step D): the bag row replayed the log of each play over each list
 /// order through the rigged replay modes, which retire. The stack and the cell pick their heads,
 /// so their rows keep the checks of play.
 async fn check_store_rows(store: Store) {
     let [a, b] = store.collections();
-    // Changed by decision 90 (C6, step D): the bag row retires with the rigged replay modes. The
-    // text before:
-    // for kind in [Kind::Bag, Kind::Stack, Kind::Cell] {
     for kind in [Kind::Stack, Kind::Cell] {
         let (build, probe) = script_on(kind, &a, &b);
         let orders = list_orders_in(store, kind, &build, &probe).await;
         assert_same_runs(kind, &orders);
-        // Changed by decision 93 (decision 111): `check_store_runs` runs the program of each
-        // row on each racing runtime. The old call follows.
-        // check_runs_twice_in(store, kind).await;
     }
 }
 
 /// `array:bag`, `array:stack` and `array:cell`: the collections are the index names 0 and 1 of a
 /// fixed Array space. The list order of the store changes no step and no root.
-// Changed by decision 93 (decision 111): the program of each row runs on each racing runtime. The
-// old test follows.
-// #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-// async fn space_canonical_iteration_array_rows() { check_store_rows(Store::Array).await; }
 #[test]
 fn space_canonical_iteration_array_rows() {
     tokio_runtime().block_on(check_store_rows(Store::Array));
@@ -1529,10 +1392,6 @@ fn space_canonical_iteration_array_rows() {
 
 /// `vector:bag`, `vector:stack` and `vector:cell`: the collections are the index names 0 and 1
 /// of a Vector space. The list order of the store changes no step and no root.
-// Changed by decision 93 (decision 111): the program of each row runs on each racing runtime. The
-// old test follows.
-// #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-// async fn space_canonical_iteration_vector_rows() { check_store_rows(Store::Vector).await; }
 #[test]
 fn space_canonical_iteration_vector_rows() {
     tokio_runtime().block_on(check_store_rows(Store::Vector));
@@ -1557,10 +1416,6 @@ async fn group_rows(
 ///
 /// Changed by decision 102 (plan v4 C5.3, rule CR-1): `target` can be a replay space with no
 /// rigged log, as for [`store_raw`]. So a replay space can hold the list order of a join group.
-// Changed by decision 102 (plan v4 C5.3, rule CR-1): the target is any space, so that a replay
-// space holds the list order of a join group. The old lines follow.
-// async fn store_raw_groups(
-//     target: &ParRSpace,
 async fn store_raw_groups(
     target: &impl ISpace<Par, BindPattern, ListParWithRandom, TaggedContinuation>,
     groups: &[Vec<Par>],
@@ -1586,26 +1441,8 @@ async fn store_raw_groups(
     target.take_event_log().await;
 }
 
-// Changed by decision 102 (plan v4 C5.3, rule CR-1) and decision 124 (LP-1, L5): on the bag,
-// play picks the record of a collection that a group names once and the order of the waiters of
-// a group at random, so the doc below replaces this one.
-// /// The join groups of P5c and the list order of the store (wave W3). The choices of the join
-// /// engine are a function of the entry set. They never depend on the order in which the store
-// /// lists the join groups of a channel or the waiters of a group. The test uses a bag and a queue.
-// ///
-// /// * Three join waiters wait on the group of the left and the right collection.
-// /// * One join waiter waits on the group of the left and the context collection.
-// /// * One waiter waits on the right collection.
-// ///
-// /// They wait in the order of the agent, in the reverse order of raw host consumes, and in the
-// /// order of the history. A probe of sends fires joins. The three runs give the same steps and
-// /// roots.
 /// The join groups of P5c and the list order of the store (wave W3). The choices of the join
 /// engine are a function of the entry set. They never depend on the order in which the store
-// Changed by decision 90 (C6, step D): the bag part retires. The text before:
-// ```
-// /// lists the join groups of a channel or the waiters of a group. The test uses a bag and a queue.
-// ```
 /// lists the join groups of a channel or the waiters of a group. The test uses a queue.
 ///
 /// * Three join waiters wait on the group of the left and the right collection.
@@ -1645,9 +1482,6 @@ async fn space_canonical_iteration_join_groups() {
         support::agent::join_group(SPACE, &[&a, &b]),
         support::agent::join_group(SPACE, &[&a, &c]),
     ];
-    // Changed by decision 90 (C6, step D): the bag part retires with the rigged replay modes. The
-    // text before:
-    // for kind in [Kind::Bag, Kind::Queue] {
     for kind in [Kind::Queue] {
         let agent_host = built(kind, &build).await;
         let agent_rows = rows_of(&agent_host, &channels).await;
@@ -2078,39 +1912,6 @@ fn arb_generated() -> BoxedStrategy<Generated> {
     .boxed()
 }
 
-// Retired by decision 90 (C6, step D): the replay-order property that this strategy feeds ran
-// through the rigged replay modes, which retire (decision 125).
-// `space_native_replay_equal_hashmap`, the pick helpers tests of `spaces/generic.rs`, the racing
-// runs of this file. The text before:
-// ```
-// /// A build of a bag whose operations commute: sends of values in `0..6`, and receives that no
-// /// stored value fires, with literal patterns for values in `10..13`.
-// fn arb_commuting_bag_build() -> BoxedStrategy<Vec<Generated>> {
-//     let store = (arbitrary::<bool>(), 0i64..6, 0u64..3).prop_map(|(on_left, value, salt)| {
-//         Generated::Send {
-//             on_left,
-//             value,
-//             salt,
-//             persistent: false,
-//         }
-//     });
-//     let park = (
-//         arbitrary::<bool>(),
-//         0u64..1_000,
-//         10i64..13,
-//         arbitrary::<bool>(),
-//     )
-//         .prop_map(|(on_left, name, value, peek)| Generated::Receive {
-//             on_left,
-//             name,
-//             pattern: Some(value),
-//             peek,
-//             persistent: false,
-//         });
-//     vec(prop_oneof![3 => store, 2 => park], 2..10).boxed()
-// }
-// ```
-
 /// The insertion order of a list of `length` entries for the shuffle `seed`: the indices sorted by
 /// a hash of the seed and the index.
 fn shuffled(seed: u64, length: usize) -> Vec<usize> {
@@ -2215,61 +2016,8 @@ impl Coverage {
     }
 }
 
-// Retired by decision 90 (C6, step D): the property that read this coverage retires (decision
-// 125). The text before:
-// ```
-// /// The coverage of `prop_canonical_iteration_bag_any_insertion_order`.
-// static BAG_COVERAGE: Coverage = Coverage::new();
-// ```
-
 /// The coverage of `prop_canonical_iteration_ordered_any_list_order`.
 static ORDERED_COVERAGE: Coverage = Coverage::new();
-
-// Retired by decision 90 (C6, step D): this property ran through the rigged replay modes, which
-// retire (decision 125). `space_native_replay_equal_hashmap`, the pick helpers tests of
-// `spaces/generic.rs`, the racing runs of this file. The text before:
-// ```
-// /// `bag_visit_order_canonical`, `waiter_visit_order_canonical` and
-// /// `hashmap_iteration_permutation_invariant`, over generated bags: a build whose operations
-// /// commute gives one entry set in every order of its operations, and a generated probe gives the
-// /// same results, events, legacy charges and root for the order of the agent, for a permuted order
-// /// of the build, for a shuffled raw store and for the order of the history.
-// #[test]
-// fn prop_canonical_iteration_bag_any_insertion_order() {
-//     let strategy = (
-//         arb_commuting_bag_build().prop_flat_map(|build| {
-//             let shuffled = Just(build.clone()).prop_shuffle();
-//             (Just(build), shuffled)
-//         }),
-//         arbitrary::<u64>(),
-//         vec(arb_generated(), 1..8),
-//     );
-//     check(
-//         pure_config(),
-//         strategy,
-//         |((build, permuted), seed, probe)| {
-//             let build: Vec<SpaceOp> = build.into_iter().map(Generated::op).collect();
-//             let permuted: Vec<SpaceOp> = permuted.into_iter().map(Generated::op).collect();
-//             let probe: Vec<SpaceOp> = probe.into_iter().map(Generated::op).collect();
-//             tokio_runtime().block_on(async {
-//                 let channels = space_channels(&[left(), right()]);
-//                 let ordered = built(Kind::Bag, &build).await;
-//                 let reordered = built(Kind::Bag, &permuted).await;
-//                 prop_assert_eq!(
-//                     entry_set(&rows_of(&reordered, &channels).await),
-//                     entry_set(&rows_of(&ordered, &channels).await)
-//                 );
-//                 let first = observe(&ordered, &probe).await;
-//                 let second = observe(&reordered, &probe).await;
-//                 prop_assert_eq!(&second.steps, &first.steps);
-//                 prop_assert_eq!(&second.root, &first.root);
-//                 generated_list_orders(Kind::Bag, &build, seed, &probe, &BAG_COVERAGE).await
-//             })
-//         },
-//     );
-//     BAG_COVERAGE.assert_not_vacuous();
-// }
-// ```
 
 /// `stack_head_is_max_ord`, `stack_plan_permutation_invariant`, the head rules of the queue and
 /// of the cell, and `hashmap_iteration_permutation_invariant`, over generated queues, stacks and

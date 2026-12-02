@@ -129,8 +129,6 @@ mod tests {
         );
         assert_eq!(HashSetOuter::NAME, "hashset");
         assert!(!HashSetOuter::ALLOCATOR);
-        // Disabled by decision 94: the constant is gone, because phase B covers every scope.
-        // assert!(!HashSetOuter::ALWAYS_ESCALATES);
     }
 
     #[test]

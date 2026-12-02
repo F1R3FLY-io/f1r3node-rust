@@ -14,8 +14,6 @@
 //! the collection, not on the list order of the store."
 //!
 //! The driver has four plans. Each plan stages only through [`Cx`]. So every staged operation
-// Changed by decision 90 (decision 69): the legacy chain is removed. The text before:
-// //! goes through the legacy chain of decision 45 (Option P) and registers an introduction.
 //! registers an introduction.
 //!
 //! ```text
@@ -88,25 +86,6 @@
 //! order and continues at the position of the removed partner. This gives the same choices as
 //! a scan from the first candidate, with fewer matcher calls."
 
-// Retired by decision 102 (decision 119 G1 and S4, decision 101): the text before of
-// RECEIVE-SCAN in the header above.
-// ```text
-// RECEIVE-SCAN(K)
-//   loop
-//     r, m ← the first record in canonical order whose payload the pattern of K binds
-//     if there is no r, or the guard of K refuses m: park K, stop      ▷ one guard check (37)
-//     C ← [r] for a peek or for a record without a class, else r and the other stored
-//         members of its class in canonical order                                    ▷ F3
-//     after_fire(K spent, C stays)                                  ▷ the fire counts first
-//     stage Fire(K, C) over [D; |C|], and dispatch the result of r only
-//     if K peeks and r is not persistent: RESTORE-SCAN(r)              ▷ decision 45, Rule E
-//     Done: stop. Continue: the next record. Reissue(cause): re-issue K.
-// ```
-
-// Changed by decision 124 (plan v4 C7.9 and C7.11, rulings B-1 and RADD2 1.3): the commit finds
-// a waiter by its source, and `restored_send`, the one map of the plans, moved to SETTLE. The
-// text before:
-// use std::collections::{BTreeMap, BTreeSet};
 use std::collections::{BTreeSet, HashMap};
 use std::sync::{Arc, LazyLock};
 
@@ -131,24 +110,13 @@ use rspace_plus_plus::rspace::space_store_handle::{
     canonical_continuation_order, canonical_data_order, incoming_candidate, ActualFire,
     ConsumeOutcome, RowItemRule, RowReissue, RowRun, RowSearch, SpaceConsume, SpaceTxnError,
 };
-// Changed by decision 102 (plan v4 C5.1): a receive names its consume.
-// use rspace_plus_plus::rspace::trace::event::Produce;
 use rspace_plus_plus::rspace::trace::event::{Consume, Produce};
 
-// Changed by decision 124 (plan v4 C7.11, rule CR-31, rulings RADD2 1.1, RADD2v2 7.1 and 7.2):
-// the searches of a scan offer and a scan receive rebuild the step of a fire that the commit
-// binds in place of c0. The text before:
-// use crate::rust::interpreter::reified::costs::{FireStep, ReissueCause, FIRE_ROUND_CAP};
 use crate::rust::interpreter::reified::costs::{
     FireRounds, FireStep, ReissueCause, FIRE_ROUND_CAP,
 };
 use crate::rust::interpreter::spaces::agent::{ConsumeOp, ProduceOp, SpaceOp, SpaceReissue};
 use crate::rust::interpreter::spaces::errors::SpaceError;
-// Changed by decision 102 (plan v4 C7.22): OFFER-SCAN names the datum that a fire offers.
-// use crate::rust::interpreter::spaces::generic::{
-//     open_plan, peek_set, Cx, Discipline, OfferFire, OpView, ParCandidate, ParDatum, ParWaiter,
-//     Side, StoredMatch,
-// };
 use crate::rust::interpreter::spaces::generic::{
     open_plan, peek_set, Cx, Discipline, OfferFire, Offered, OpView, ParCandidate, ParDatum,
     ParWaiter, Side, StoredMatch,
@@ -159,9 +127,6 @@ use crate::rust::interpreter::spaces::generic::{
     ParRowLists, ParRowRequest, ParRowSearch, ReceiveFire, StagedRowSearch, TailEnd,
 };
 use crate::rust::interpreter::spaces::matching::may_veto;
-// Changed by decision 124 (plan v4 C7.11, ruling RADD2 1.3): `restored_send` moved to SETTLE,
-// so the plans name no collection key. The text before:
-// use crate::rust::interpreter::spaces::namespace::{CollectionKey, RandomPurpose};
 use crate::rust::interpreter::spaces::namespace::RandomPurpose;
 use crate::rust::interpreter::spaces::record::{self, bincode_digest, Introduction};
 // Added by decision 124 (plan v2 C7.10, plan v4 C7.11, rule CR-31, rulings RADD2 1.1 and 1.3,
@@ -267,22 +232,8 @@ pub fn offer<D: ScanDiscipline>(
         persist: op.persistent,
         introduction: cx.introduction(),
     };
-    // Disabled by I-21 (one fire count for each transaction, `Cx::rounds`):
-    // let mut rounds = FireRounds::new();
     match offer_scan(discipline, cx, element, &op.data)? {
         OfferEnd::Settled => discipline.settle_after(cx, OpView::Produce(&op)),
-        // Changed by decision 124 (plan v4 C7.11, rule CR-31, rulings RADD2 1.1,
-        // RADD2v2 7.2 and 7.3): the search of a fire that the commit binds in place of c0 builds
-        // the same re-issue, so both call one fn (decision 123). The text before:
-        // ```
-        // OfferEnd::Reissue(cause) => Ok(Some(cx.reissue(
-        //     SpaceOp::Produce(ProduceOp {
-        //         reissued_ord: None,
-        //         ..op
-        //     }),
-        //     cause,
-        // ))),
-        // ```
         OfferEnd::Reissue(cause) => Ok(Some(offer_reissue(op, cause))),
     }
 }
@@ -338,10 +289,6 @@ pub fn receive<D: ScanDiscipline>(
     // park and its one-bind fire alike. Its recorded row orders the picks of replay (CR-4) and
     // decides E3-a (CR-7).
     let source = cx.receive_source(&op, &continuation);
-    // Disabled by I-21 (one fire count for each transaction, `Cx::rounds`):
-    // let mut rounds = FireRounds::new();
-    // Retired by decision 102 (decision 119 S4): each search scans its pick order from the head.
-    // let mut tested = 0;
     loop {
         // Added by decision 102 (plan v4 C5.6, rule CR-7, base E3-a): replay parks the receive
         // without a search when its recorded row is Stored and its commit may veto. Play reads
@@ -349,10 +296,6 @@ pub fn receive<D: ScanDiscipline>(
         if cx.recorded_stored(RSpaceOperationSource::Consume(&source)) && cx.may_veto(&continuation)
         {
             cx.check_capacity::<D>(Side::Waiters)?;
-            // Changed by decision 124 (plan v4 C7.9, errata V4-17, ruling B-1): the E3-a park
-            // carries the receive search for `verify_row_refusals`, CanStop and the enumeration.
-            // The text before:
-            // cx.park(&op, continuation, peeks)?;
             let data = cx.data_channel();
             let receive = (&op, &continuation, &source);
             let search = receive_search(discipline, cx, receive, None, None)?;
@@ -370,28 +313,11 @@ pub fn receive<D: ScanDiscipline>(
             )?;
             return discipline.settle_after(cx, OpView::Consume(&op));
         }
-        // Changed by decision 102 (plan v4 C5.1): the search takes the pick order of the receive.
-        // let Some(found) = first_bound_record(cx, &op.pattern, tested)? else {
         let Some((found, order)) = first_bound_record(cx, &op.pattern, &source)? else {
             cx.check_capacity::<D>(Side::Waiters)?;
             cx.park(&op, continuation, peeks)?;
             return discipline.settle_after(cx, OpView::Consume(&op));
         };
-        // Changed by decision 102 (decision 119 G1): the fire binds the first member of the
-        // class in DR-75 order, so the guard and the theory check that member.
-        // // The theory of the space checks the stored record after the guard (P7, TH-6). A set
-        // // class is one value (F5), so the check of its first member decides the class.
-        // let stored = StoredMatch {
-        //     payload: &found.payload,
-        //     captures: &found.matched,
-        // };
-        // if !cx.admits(&continuation, &found.matched, &[stored])? {
-        //     cx.check_capacity::<D>(Side::Waiters)?;
-        //     cx.park(&op, continuation, peeks)?;
-        //     return discipline.settle_after(cx, OpView::Consume(&op));
-        // }
-        // let position = found.position;
-        // let class = class_of(discipline, cx, &op, found)?;
         let class = class_of(discipline, cx, &op, found)?;
         // Added by decision 124 (plan v4 C7.8, rule CR-20, ruling OP-F13): the fire binds the
         // first member of the class, so a first member whose pair with the consume the book
@@ -424,20 +350,9 @@ pub fn receive<D: ScanDiscipline>(
         let receive = (&op, &continuation, &source);
         let search = receive_search(discipline, cx, receive, Some(order.as_slice()), staged)?;
         let spent = !op.persistent;
-        // Changed by decision 102 (decision 119 G1): the class stays when a member of it is
-        // persistent (CR-9).
-        // let stays = op.peek || class.iter().any(|member| member.record.persist);
         let stays = op.peek || class.persistent;
         // Rule E (decision 45): the peek fire removes a non-persistent record, as the host COMM
         // does, and RESTORE-SCAN sends the record again right after the fire.
-        // Changed by decision 102 (decision 119 G1): a peek binds the found record alone, so it
-        // is the first member.
-        // let restored = match class.as_slice() {
-        //     [representative] if op.peek && !representative.record.persist => {
-        //         Some(representative.record.a.clone())
-        //     }
-        //     _ => None,
-        // };
         let restored = match (op.peek, class.first.record.persist) {
             (true, false) => Some(class.first.record.a.clone()),
             (true, true) | (false, _) => None,
@@ -446,20 +361,13 @@ pub fn receive<D: ScanDiscipline>(
         match step {
             FireStep::Continue => {
                 let fired = continuation.clone();
-                // Changed by decision 102 (decision 119 G1, decision 101): one bind, and then
-                // the retire of the class.
-                // fire_class(cx, &op, fired, peeks.clone(), class)?;
                 // Changed by decision 124 (plan v4 C7.9, ruling B-1): the fire takes its search.
                 fire_class(discipline, cx, &op, fired, peeks.clone(), class, search)?;
                 if let Some(reissue) = restore_in(discipline, cx, restored, &op)? {
                     return Ok(Some(reissue));
                 }
-                // Retired by decision 102 (decision 119 S4): the next search scans from the head.
-                // tested = position;
             }
             FireStep::Done => {
-                // Changed by decision 102 (decision 119 G1, decision 101).
-                // fire_class(cx, &op, continuation, peeks, class)?;
                 // Changed by decision 124 (plan v4 C7.9, ruling B-1): the fire takes its search.
                 fire_class(discipline, cx, &op, continuation, peeks, class, search)?;
                 if let Some(reissue) = restore_in(discipline, cx, restored, &op)? {
@@ -468,26 +376,11 @@ pub fn receive<D: ScanDiscipline>(
                 return discipline.settle_after(cx, OpView::Consume(&op));
             }
             FireStep::Reissue(cause) => {
-                // Changed by decision 102 (decision 119 G1, decision 101).
-                // fire_class(cx, &op, continuation, peeks, class)?;
                 // Changed by decision 124 (plan v4 C7.9, ruling B-1): the fire takes its search.
                 fire_class(discipline, cx, &op, continuation, peeks, class, search)?;
                 if let Some(reissue) = restore_in(discipline, cx, restored, &op)? {
                     return Ok(Some(reissue));
                 }
-                // Changed by decision 124 (plan v4 C7.11, rule CR-31, rulings RADD2 1.1,
-                // RADD2v2 7.1 and 7.3): the search of a fire that the commit binds in place of
-                // c0 builds the same re-issue, so both call one fn (decision 123). The text
-                // before:
-                // ```
-                // return Ok(Some(cx.reissue(
-                //     SpaceOp::Consume(ConsumeOp {
-                //         reissued_ord: None,
-                //         ..op
-                //     }),
-                //     cause,
-                // )));
-                // ```
                 return Ok(Some(receive_reissue(op, cause)));
             }
         }
@@ -528,8 +421,6 @@ pub fn restore<D: ScanDiscipline>(
             "a scan discipline uses no counter",
         ));
     }
-    // Disabled by I-21 (one fire count for each transaction, `Cx::rounds`):
-    // let mut rounds = FireRounds::new();
     restore_scan(discipline, cx, record, None)
 }
 
@@ -559,8 +450,6 @@ enum OfferEnd {
 /// (decision 119 S4): the text before: "its position in the canonical order, its copy, and the
 /// values that it binds."
 struct FoundWaiter {
-    // Retired by decision 102 (decision 119 S4): no search resumes at a position.
-    // position: usize,
     waiter: ParWaiter,
     matched: ListParWithRandom,
 }
@@ -570,8 +459,6 @@ struct FoundWaiter {
 /// position in the canonical order, its index in the staged view, its payload, and the values
 /// that it binds."
 struct FoundRecord {
-    // Retired by decision 102 (decision 119 S4): no search resumes at a position.
-    // position: usize,
     index: usize,
     payload: ListParWithRandom,
     matched: ListParWithRandom,
@@ -623,24 +510,12 @@ fn offer_scan<D: ScanDiscipline>(
 ) -> Result<OfferEnd, SpaceError> {
     let data = cx.data_channel();
     let mut class: Option<Option<Retiring>> = None;
-    // Retired by decision 102 (decision 119 S4): each search scans its pick order from the head.
-    // let mut tested = 0;
     loop {
-        // Changed by decision 102 (plan v4 C5.1): the search takes the pick order of the
-        // element, whose produce is `element.source`. A Rule E restore sends its record through
-        // here too (G5).
-        // let Some(found) = first_admitting_waiter(cx, payload, tested)? else {
         let Some((found, order)) = first_admitting_waiter(cx, payload, &element.source)? else {
             cx.check_capacity::<D>(Side::Data)?;
             cx.store_on(data, element.record, element.persist, element.introduction)?;
             return Ok(OfferEnd::Settled);
         };
-        // Changed by decision 102 (decision 119 S4): a found waiter has no resume position.
-        // let FoundWaiter {
-        //     position,
-        //     waiter,
-        //     matched,
-        // } = found;
         let FoundWaiter { waiter, matched } = found;
         let peeks = !waiter.peeks.is_empty();
         let spent = !element.persist && !peeks;
@@ -656,9 +531,6 @@ fn offer_scan<D: ScanDiscipline>(
                 class.insert(cached).as_ref()
             }
         };
-        // Changed by decision 124 (plan v4 C7.9, ruling B-1): the fire carries the row search of
-        // the scan offer, which the line after the literal sets. The text before:
-        // let fire = OfferFire {
         let mut fire = OfferFire {
             persistent: element.persist,
             waiter,
@@ -679,8 +551,6 @@ fn offer_scan<D: ScanDiscipline>(
                 if let Some(retiring) = retiring {
                     retire_class(discipline, cx, retiring)?;
                 }
-                // Retired by decision 102 (decision 119 S4): the next search scans from the head.
-                // tested = position;
             }
             FireStep::Done => {
                 let removed = element.record.clone();
@@ -834,17 +704,9 @@ fn offer_search<D: ScanDiscipline>(
 fn first_admitting_waiter(
     cx: &mut Cx<'_, '_>,
     payload: &ListParWithRandom,
-    // Changed by decision 102 (decision 119 S4): the search takes the source of its pick.
-    // tested: usize,
     source: &Produce,
-    // Changed by decision 124 (plan v4 C7.9, ruling B-1): the pick hands out its pick order,
-    // which the row search of the fire lists. The text before:
-    // ) -> Result<Option<FoundWaiter>, SpaceError> {
 ) -> Result<Option<(FoundWaiter, Vec<usize>)>, SpaceError> {
     let data = cx.data_channel();
-    // Changed by decision 102 (plan v4 C5.1): the pick order, scanned from its head.
-    // let order = cx.canonical_waiter_order(data)?;
-    // for (position, &index) in order.iter().enumerate().skip(tested) {
     let order = cx.pick_waiter_order(data, RSpaceOperationSource::Produce(source))?;
     for &index in &order {
         let pattern = {
@@ -875,12 +737,6 @@ fn first_admitting_waiter(
         }
         // The element is in flight, so the theory checks no stored data here (P7, TH-6).
         if cx.admits(&waiter.continuation, &matched, &[])? {
-            // Changed by decision 102 (decision 119 S4): no resume position.
-            // return Ok(Some(FoundWaiter {
-            //     position,
-            //     waiter,
-            //     matched,
-            // }));
             return Ok(Some((FoundWaiter { waiter, matched }, order)));
         }
     }
@@ -895,28 +751,13 @@ fn first_admitting_waiter(
 fn first_bound_record(
     cx: &mut Cx<'_, '_>,
     pattern: &BindPattern,
-    // Changed by decision 102 (decision 119 S4): the search takes the source of its pick.
-    // tested: usize,
     source: &Consume,
-    // Changed by decision 124 (plan v4 C7.9, ruling B-1): the pick hands out its pick order,
-    // which the row search of the fire lists. The text before:
-    // ) -> Result<Option<FoundRecord>, SpaceError> {
 ) -> Result<Option<(FoundRecord, Vec<usize>)>, SpaceError> {
     let data = cx.data_channel();
-    // Changed by decision 102 (plan v4 C5.1): the pick order, scanned from its head.
-    // let order = cx.canonical_data_order(data)?;
-    // for (position, &index) in order.iter().enumerate().skip(tested) {
     let order = cx.pick_data_order(data, RSpaceOperationSource::Consume(source))?;
     for &index in &order {
         let payload = record::unwrap_datum(&record_at(cx, index)?.a)?.datum;
         if let Some(matched) = cx.bind(pattern, &payload) {
-            // Changed by decision 102 (decision 119 S4): no resume position.
-            // return Ok(Some(FoundRecord {
-            //     position,
-            //     index,
-            //     payload,
-            //     matched,
-            // }));
             return Ok(Some((
                 FoundRecord {
                     index,
@@ -1139,65 +980,6 @@ fn staged_retires_of(
     Ok(count)
 }
 
-// Retired by decision 102 (decision 119 G1, rule CR-12, decision 101): the class of a receive
-// with every member bound for the fire over `[D; |class|]`.
-// fn class_of<D: ScanDiscipline>(
-//     discipline: &D,
-//     cx: &mut Cx<'_, '_>,
-//     op: &ConsumeOp,
-//     found: FoundRecord,
-// ) -> Result<Vec<Member>, SpaceError> {
-//     let FoundRecord {
-//         position,
-//         index,
-//         payload,
-//         matched,
-//     } = found;
-//     let representative = Member {
-//         record: record_at(cx, index)?.clone(),
-//         matched,
-//         view_index: view_index(index)?,
-//     };
-//     let key = match op.peek {
-//         true => None,
-//         false => discipline.class_key(&payload.pars)?,
-//     };
-//     let Some(key) = key else {
-//         let mut class = Vec::<Member>::with_capacity(1);
-//         class.push(representative);
-//         return Ok(class);
-//     };
-//     let key_hash = bincode_digest(&key)?;
-//     let data = cx.data_channel();
-//     let order = cx.canonical_data_order(data)?;
-//     let mut class = Vec::<Member>::with_capacity(1);
-//     class.push(representative);
-//     let next = position.checked_add(1).ok_or(SpaceError::Inconsistent(
-//         "a candidate position overflows usize",
-//     ))?;
-//     for &other in order.iter().skip(next) {
-//         let payload = record::unwrap_datum(&record_at(cx, other)?.a)?.datum;
-//         let Some(other_key) = discipline.class_key(&payload.pars)? else {
-//             continue;
-//         };
-//         if !same_class(&key, &key_hash, &other_key)? {
-//             continue;
-//         }
-//         let matched = cx
-//             .bind(&op.pattern, &payload)
-//             .ok_or(SpaceError::Inconsistent(
-//                 "a member of a class does not bind the pattern of its representative",
-//             ))?;
-//         let member = Member {
-//             record: record_at(cx, other)?.clone(),
-//             matched,
-//             view_index: view_index(other)?,
-//         };
-//         class.push(member);
-//     }
-//     Ok(class)
-// }
-
 /// Added by decision 102 (decision 119 G1): the member at `index` of the staged view, which
 /// binds the values `matched`.
 fn member_at(
@@ -1264,36 +1046,6 @@ fn fire_class<D: ScanDiscipline>(
     }
 }
 
-// Retired by decision 102 (decision 119 G1, decision 101): the fire of a whole class over
-// `[D; |class|]`.
-// fn fire_class(
-//     cx: &mut Cx<'_, '_>,
-//     op: &ConsumeOp,
-//     continuation: TaggedContinuation,
-//     peeks: BTreeSet<i32>,
-//     class: Vec<Member>,
-// ) -> Result<(), SpaceError> {
-//     let data = cx.data_channel();
-//     let width = class.len();
-//     let mut channels = Vec::<Par>::with_capacity(width);
-//     let mut patterns = Vec::<BindPattern>::with_capacity(width);
-//     let mut candidates = Vec::<ParCandidate>::with_capacity(width);
-//     for member in class {
-//         channels.push(data.clone());
-//         patterns.push(op.pattern.clone());
-//         candidates.push(stored_candidate(data.clone(), member));
-//     }
-//     cx.fire_receive_group(
-//         channels,
-//         patterns,
-//         continuation,
-//         op.persistent,
-//         peeks,
-//         candidates,
-//         1,
-//     )
-// }
-
 /// The candidate of a stored member on `channel`: the record moves into the candidate, with the
 /// values that it binds and its index in the staged view.
 pub(crate) fn stored_candidate(channel: Par, member: Member) -> ParCandidate {
@@ -1352,13 +1104,6 @@ fn restore_scan<D: ScanDiscipline>(
         persist: false,
         introduction: &introduction,
     };
-    // Changed by decision 124 (plan v4 C7.11, rule CR-31, ruling RADD2 1.3): the rows of the
-    // second send take a class of their own, also when a record end stops the send. The text
-    // before:
-    // let end = match cx.rounds().fired() < FIRE_ROUND_CAP {
-    //     true => offer_scan(discipline, cx, element, &payload)?,
-    //     false => OfferEnd::Reissue(ReissueCause::RoundCap),
-    // };
     let start = cx.staged_rows();
     let offered = match cx.rounds().fired() < FIRE_ROUND_CAP {
         true => offer_scan(discipline, cx, element, &payload),
@@ -1380,31 +1125,6 @@ fn restore_scan<D: ScanDiscipline>(
     }
 }
 
-// Moved by decision 124 (plan v4 C7.11, rule CR-31, ruling RADD2 1.3) to SETTLE, beside
-// `settle_operation`, so the finish of a deviating commit re-issues the second send of Rule E in
-// the form of RESTORE-SCAN (`settle::restored_send`). The text before:
-// /// The produce that re-issues a restored record whose payload is `payload`: the collection and
-// /// the channel of the receive `op`, not persistent, no params, the authority of the record, and
-// /// no carried order. Its record is the restored record, because the `ord` is 0.
-// fn restored_send(op: &ConsumeOp, payload: ListParWithRandom) -> Result<ProduceOp, SpaceError> {
-//     let key = CollectionKey::from_bytes(op.key.as_bytes().to_vec())
-//         .ok_or(SpaceError::Inconsistent("a collection key is empty"))?;
-//     let authority = match &payload.cost_authority {
-//         Some(authority) => authority.clone(),
-//         None => CostAuthority::default(),
-//     };
-//     Ok(ProduceOp {
-//         space: op.space,
-//         key,
-//         channel: op.channel.clone(),
-//         data: payload,
-//         persistent: false,
-//         params: BTreeMap::new(),
-//         authority,
-//         reissued_ord: None,
-//     })
-// }
-
 /// RETIRE-CLASS: stages the retire of each stored member of the class of `retiring` that is not
 /// persistent, in canonical order (decision 37, decision 41), on the collection of the operation
 /// ([`retire_class_on`]).
@@ -1414,9 +1134,6 @@ fn retire_class<D: ScanDiscipline>(
     retiring: &Retiring,
 ) -> Result<(), SpaceError> {
     let data = cx.data_channel();
-    // Changed by decision 124 (plan v4 C7.11, ruling RADD2 1.6): the retire names the discipline
-    // `D` of the collection, which its machinery search keeps. The text before:
-    // retire_class_on(
     retire_class_on::<D>(
         cx,
         data,
@@ -1436,9 +1153,6 @@ fn retire_class<D: ScanDiscipline>(
 /// persistent member stays, because a COMM never removes a persistent record. A retire locates
 /// its member again before it stages, because each retire removes a record. The join engine
 /// retires the classes of the binds of a join fire with it (P5c).
-// Changed by decision 124 (plan v4 C7.11, ruling RADD2 1.6): the retire names the discipline
-// `D` of the collection, which its machinery search keeps. The text before:
-// pub(crate) fn retire_class_on(
 pub(crate) fn retire_class_on<D: Discipline>(
     cx: &mut Cx<'_, '_>,
     channel: &Par,
@@ -1483,9 +1197,6 @@ pub(crate) fn retire_class_on<D: Discipline>(
             .ok_or(SpaceError::Inconsistent(
                 "a retired member does not bind the retire pattern",
             ))?;
-        // Changed by decision 124 (plan v2 C7.6, decision 99): the machinery seal. The join
-        // engine retires through here too. The text before:
-        // let authority = authority.cloned();
         let authority = seal.clone();
         let continuation = retire_continuation(&member.source.hash, random, authority);
         let mut channels = Vec::<Par>::with_capacity(1);
@@ -1498,9 +1209,6 @@ pub(crate) fn retire_class_on<D: Discipline>(
             matched,
             view_index: view_index(index)?,
         }));
-        // Changed by decision 124 (plan v4 C7.11, ruling RADD2 1.6): the retire names `D`. The
-        // text before:
-        // cx.retire(channels, patterns, continuation, candidates)?;
         cx.retire::<D>(channels, patterns, continuation, candidates)?;
     }
     Ok(())
@@ -1966,11 +1674,6 @@ impl<D: ScanDiscipline> RowSearch<Par, BindPattern, ListParWithRandom, TaggedCon
     /// offers the second send of RESTORE-SCAN, gives no end either: the finish re-issues that
     /// send as `restore_scan` does (`restore_reissue`).
     fn tail_reissue(&mut self) -> Option<RowReissue> {
-        // Changed by CD-2 (clippy -D warnings, the final verification of merge 2): the `?`
-        // operator returns the `None` (`clippy::question_mark`). The text before:
-        // let Some((peeks, persistent)) = self.fired_waiter.take() else {
-        //     return None;
-        // };
         let (peeks, persistent) = self.fired_waiter.take()?;
         let Some(tail) = &self.tail else {
             return None;
@@ -2332,11 +2035,6 @@ impl<D: ScanDiscipline> RowSearch<Par, BindPattern, ListParWithRandom, TaggedCon
     /// that re-issues returns the re-issue of the fire loop (`receive_reissue`). Otherwise the
     /// finish builds the end from the receipt.
     fn tail_reissue(&mut self) -> Option<RowReissue> {
-        // Changed by CD-2 (clippy -D warnings, the final verification of merge 2): the `?`
-        // operator returns the `None` (`clippy::question_mark`). The text before:
-        // let Some(class_persistent) = self.fired_class.take() else {
-        //     return None;
-        // };
         let class_persistent = self.fired_class.take()?;
         let Some(tail) = &self.tail else {
             return None;
@@ -2371,8 +2069,6 @@ mod tests {
     use rspace_plus_plus::rspace::shared::in_mem_store_manager::InMemoryStoreManager;
     use rspace_plus_plus::rspace::shared::key_value_store_manager::KeyValueStoreManager;
     use rspace_plus_plus::rspace::space_store_handle::SpaceStoreHandle;
-    // Changed by decision 102 (plan v4 C5): the replay tests name a recorded COMM.
-    // use rspace_plus_plus::rspace::trace::event::{Consume, Event, IOEvent};
     use rspace_plus_plus::rspace::trace::event::{Consume, Event, IOEvent, COMM};
     use serde::Serialize;
 
@@ -2385,9 +2081,6 @@ mod tests {
         run_op, SpaceAgent, SpaceCreation, SpaceEnv, SpaceOutcome,
     };
     use crate::rust::interpreter::spaces::disciplines::queue::QueueDiscipline;
-    // Changed by decision 102 (plan v4 C5): the replay tests open the collection in a scripted
-    // replay.
-    // use crate::rust::interpreter::spaces::generic::{GenericSpace, Ordered, OuterStore};
     use crate::rust::interpreter::spaces::generic::{
         begin_collection, prepare_collection_op, CollectionTxn, GenericSpace, Ordered, OuterStore,
     };
@@ -2919,41 +2612,6 @@ mod tests {
         assert_eq!(same_class(&key, &key_hash, &[9, 9, 9]), Ok(false));
     }
 
-    // Retired by decision 102 (decision 119 G1, decision 101, rules CR-12 and CR-13): the class
-    // fire is one bind of the first member over `[D]`, then the retire rows of the other members,
-    // and play picks at random. `scan_class_fire_binds_the_first_member_and_retires_the_others`
-    // checks the new rule.
-    // #[tokio::test]
-    // async fn scan_class_fire_binds_every_member_and_dispatches_the_first() {
-    //     let (space, env) = fixture::<Classed>().await;
-    //     let members = ordered_sends(&[(1, false), (1, false)]);
-    //     store_all::<Classed>(&env, &members).await;
-    //     store_all::<Classed>(&env, &[send(2, 99, false)]).await;
-    //     space.take_event_log().await;
-    //     let outcome = run::<Classed>(
-    //         &env,
-    //         SpaceOp::Consume(receive_op("k", exactly(1), None, false)),
-    //     )
-    //     .await
-    //     .expect("the receive commits");
-    //     let [fire] = outcome.fires.as_slice() else {
-    //         panic!("one fire: {outcome:?}");
-    //     };
-    //     let [result] = fire.results.as_slice() else {
-    //         panic!("the fire dispatches the result of the first member only: {fire:?}");
-    //     };
-    //     assert_eq!(
-    //         result.removed_datum,
-    //         record::wrap_datum(0, &members[0].data),
-    //         "the first member in canonical order is the representative"
-    //     );
-    //     assert_eq!(labels(&space.take_event_log().await), vec![
-    //         "consume 2",
-    //         "comm 2"
-    //     ]);
-    //     assert_eq!(values(&space).await, vec![(2, false)]);
-    // }
-
     /// Added by decision 102 (decision 119 G1, decision 101, rules CR-12 and CR-13): a receive
     /// that does not peek binds the first member of the class in DR-75 order under every pick.
     /// The fire is one bind over `[D]`. The retire rows of the other members follow in DR-75
@@ -3060,34 +2718,6 @@ mod tests {
             }
         }
     }
-
-    // Retired by decision 102 (rules CR-1 and CR-13): play picks at random, so a peek binds a
-    // random member. `scan_class_peek_binds_and_restores_the_pick_only` checks the new rule.
-    // #[tokio::test]
-    // async fn scan_class_peek_binds_and_restores_the_representative_only() {
-    //     let (space, env) = fixture::<Classed>().await;
-    //     let members = ordered_sends(&[(1, false), (1, false)]);
-    //     store_all::<Classed>(&env, &members).await;
-    //     space.take_event_log().await;
-    //     let outcome = run::<Classed>(
-    //         &env,
-    //         SpaceOp::Consume(receive_op("p", exactly(1), None, true)),
-    //     )
-    //     .await
-    //     .expect("the peek commits");
-    //     assert_eq!(outcome.fires.len(), 1);
-    //     let log = space.take_event_log().await;
-    //     assert_eq!(labels(&log), vec!["consume 1", "comm 1 peek", "produce"]);
-    //     let restored = log
-    //         .iter()
-    //         .find_map(|event| match event {
-    //             Event::IoEvent(IOEvent::Produce(produce)) => Some(produce.hash.clone()),
-    //             _ => None,
-    //         })
-    //         .expect("the restore sends the record again");
-    //     assert_eq!(restored, record_hash(&members[0]));
-    //     assert_eq!(values(&space).await, vec![(1, false), (1, false)]);
-    // }
 
     /// Added by decision 102 (rules CR-1 and CR-13, decision 45 Rule E): a peek binds its pick
     /// alone and retires nothing, and RESTORE-SCAN sends that record again. Play picks at
@@ -3257,23 +2887,6 @@ mod tests {
 
     #[tokio::test]
     async fn scan_produce_fire_retires_the_stored_members_of_its_class() {
-        // Changed by decision 102 (rule CR-1): play picks the record of the receive at random,
-        // so the waiter parks when its pick meets the 1 (decision 37: the guard is checked
-        // once). The text before:
-        // let (space, env) = fixture::<Classed>().await;
-        // // The stored 1 precedes the stored 2, so the guarded waiter meets 1 first and parks
-        // // (decision 37: the guard is checked once).
-        // let stored = ordered_sends(&[(1, false), (2, false)]);
-        // store_all::<Classed>(&env, &stored).await;
-        // let parked = run::<Classed>(
-        //     &env,
-        //     SpaceOp::Consume(receive_op("w", any(), Some(equals(2)), false)),
-        // )
-        // .await
-        // .expect("the receive commits");
-        // assert!(parked.fires.is_empty());
-        // assert_eq!(waiting(&space).await, 1);
-        // space.take_event_log().await;
         let stored = ordered_sends(&[(1, false), (2, false)]);
         let (space, env) = parked_by_a_refused_pick::<Classed>(
             &stored,
@@ -3311,18 +2924,6 @@ mod tests {
 
     #[tokio::test]
     async fn scan_retire_keeps_persistent_members_and_other_classes() {
-        // Changed by decision 102 (rule CR-1): the waiter parks when its random pick meets the
-        // 1. The text before:
-        // let (space, env) = fixture::<Classed>().await;
-        // let stored = ordered_sends(&[(1, false), (2, false), (2, true)]);
-        // store_all::<Classed>(&env, &stored).await;
-        // run::<Classed>(
-        //     &env,
-        //     SpaceOp::Consume(receive_op("w", any(), Some(equals(2)), false)),
-        // )
-        // .await
-        // .expect("the waiter parks");
-        // space.take_event_log().await;
         let stored = ordered_sends(&[(1, false), (2, false), (2, true)]);
         let (space, env) = parked_by_a_refused_pick::<Classed>(
             &stored,
@@ -3348,18 +2949,6 @@ mod tests {
 
     #[tokio::test]
     async fn scan_peek_waiter_fire_retires_nothing() {
-        // Changed by decision 102 (rule CR-1): the peek waiter parks when its random pick meets
-        // the 1. The text before:
-        // let (space, env) = fixture::<Classed>().await;
-        // let stored = ordered_sends(&[(1, false), (2, false)]);
-        // store_all::<Classed>(&env, &stored).await;
-        // run::<Classed>(
-        //     &env,
-        //     SpaceOp::Consume(receive_op("p", any(), Some(equals(2)), true)),
-        // )
-        // .await
-        // .expect("the peek waiter parks");
-        // space.take_event_log().await;
         let stored = ordered_sends(&[(1, false), (2, false)]);
         let (space, env) = parked_by_a_refused_pick::<Classed>(
             &stored,

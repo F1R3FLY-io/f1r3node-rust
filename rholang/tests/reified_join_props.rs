@@ -30,14 +30,8 @@
 //! |---|---|
 //! | `prop_join_search_is_head_greedy` | `join_search_is_head_greedy` (headline 1) |
 //! | `prop_join_produce_search_agrees_with_head` | `join_produce_search_agrees_with_head` (headline 2) |
-// Changed by decision 103 (decision 118, rule CR-9, decision-c6 §6 item 4): a persistent element
-// in flight can bind two or more positions. The row before:
-// //! | `prop_join_incoming_binds_once` | `join_incoming_binds_once` (headline 3), TLA `IncomingBoundOnce` |
 //! | `prop_join_incoming_held` | `join_incoming_held` (headline 18), TLA `IncomingHeld` |
 //! | `prop_join_fires_heads_only` | `join_fires_heads_only` (headline 4), TLA `JoinFiresHeadsOnly` |
-// Changed by decision 103 (decision 118, rule CR-9, decision-c6 §6 item 4): a persistent record
-// can bind two or more positions. The row before:
-// //! | `prop_join_repeated_channel_distinct_records` | `join_repeated_channel_distinct_records` (headline 5), TLA `DistinctRecordsPerBind` |
 //! | `prop_join_nonpersistent_record_binds_once` | `join_nonpersistent_bound_once` (headline 19), TLA `NonPersistentBoundOnce` |
 //! | `prop_join_set_bind_retires_class` | `join_set_bind_retires_class` (headline 6) |
 //! | `prop_cascade_terminates_any_schedule` | `cascade_terminates` (headline 7) |
@@ -58,25 +52,11 @@
 //! | `prop_cascade_measure_decreases` | TLA `CascadeMeasureDecreases` |
 //! | `prop_racing_jobs_equal_a_serial_order` | TLA `NoStaleScope`, `NoFalseRefusal`, `NoDeadlock` (`JoinScopeLock.tla`, decision 94) |
 //! | `prop_join_engine_agrees_with_drivers_without_joins` | the engine anchor (joins plan 7.3) |
-// Retired by decision 125 (the step D restatement at the failing step): the golden and the stored
-// logs of `join_seams_keyed_differential` predate decision 118, its replay half needs the legacy
-// replay mode that step D retires, and the oracle properties of this file now serve its purpose,
-// the guard of the store seams of joins plan 9. The row and the paragraph before:
-// //! | `join_seams_keyed_differential` | the keyed engine is unchanged by the store seams (joins plan 9) |
-// //!
-// //! The keyed differential is not a property. It runs a fixed corpus of generated programs over a
-// //! recording host and compares the digest of each run with the golden
-// //! `test-vectors/reified-join-seams-v1.json`. To capture the golden, set
-// //! `RRS_CAPTURE_JOIN_SEAMS_OUT` to an absolute directory under `target/` and copy the file that
-// //! the run writes there.
 
 #[path = "support/mod.rs"]
 mod support;
 
 use std::collections::{BTreeMap, BTreeSet};
-// Retired by decision 125 (the step D restatement at the failing step): only the retired seams
-// differential used these imports.
-// use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
@@ -86,10 +66,6 @@ use models::rhoapi::{BindPattern, EEq, EGt, Expr, ListParWithRandom, Par};
 use models::rust::space_factory_urn::{SpaceFactoryUrn, SpaceInner, SpaceOuter};
 use models::rust::utils::new_boundvar_par;
 use proptest::prelude::*;
-// Changed by decision 125 (the step D restatement at the failing step): only the retired seams
-// differential drew programs with a `TestRunner` and a `ValueTree`. The text before:
-// use proptest::strategy::ValueTree;
-// use proptest::test_runner::{TestCaseError, TestRunner};
 use proptest::test_runner::TestCaseError;
 use rholang::rust::interpreter::accounting::costs::Cost;
 use rholang::rust::interpreter::accounting::RuntimeBudget;
@@ -924,10 +900,6 @@ type Levels = BTreeMap<(bool, i64), (Option<i64>, Vec<(i64, At)>)>;
 fn window(view: &View, coll: usize, need: usize, incoming: Option<&In>) -> Vec<(At, Option<i64>)> {
     let recs = &view.recs[coll];
     let incoming = incoming.filter(|x| x.coll == coll);
-    // Changed by decision 103 (decision 118 E1, rule CR-8): the match gives the window, and E1
-    // orders it after the match. The match ended with `}` before, and now with `};`. The line
-    // before:
-    // match view.kind.win() {
     let window = match view.kind.win() {
         Win::Head => {
             let mut entries: Vec<(i64, At)> = recs
@@ -1060,9 +1032,6 @@ fn positions_of(wait: &Wait) -> Vec<Position> {
 /// ([`class_free`]). A persistent `fixed.1` is never claimed, so it also binds the later
 /// positions of the collection of the fixed position through its `Incoming` entry, which comes
 /// first in each E1 list. Every other `Incoming` entry is skipped.
-// Changed by decision 102 (plan v4 C5.3, rule CR-1): the search takes the pins of [`choices`].
-// The signature before:
-// fn search(view: &View, positions: &[Position], fixed: Option<(usize, &In)>) -> Option<Vec<At>> {
 fn search(
     view: &View,
     positions: &[Position],
@@ -1078,9 +1047,6 @@ fn search(
     let mut claimed: Vec<Claim> = Vec::new();
     if let Some((position, x)) = fixed {
         chosen[position] = Some(At::Incoming);
-        // Changed by decision 103 (decision 118, rule CR-9): a persistent x is never claimed. The
-        // line before:
-        // claimed.push(claim_of(kind, x.coll, At::Incoming, x.value));
         match x.persist {
             true => {}
             false => claimed.push(claim_of(kind, x.coll, At::Incoming, x.value)),
@@ -1094,9 +1060,6 @@ fn search(
             .iter()
             .filter(|other| other.coll == position.coll)
             .count();
-        // Changed by decision 103 (decision 118, rule CR-9): the entry and the claims that it
-        // makes. The line before:
-        // let mut found = None;
         let mut found: Option<(At, Vec<Claim>)> = None;
         // Added by decision 102 (plan v4 C5.3, rule CR-1): the pinned entry of the position.
         let pin = pins.get(index).copied().flatten();
@@ -1107,12 +1070,6 @@ fn search(
                 Some(pinned) if pinned != at => continue,
                 Some(_) | None => {}
             }
-            // Changed by decision 103 (decision 118, rules CR-9 and CR-11): a persistent x binds a
-            // later position of the collection of the fixed position, and it claims nothing.
-            // Every other `Incoming` entry is skipped. The lines before:
-            // let At::Stored(stored) = at else {
-            //     continue;
-            // };
             let stored = match (at, incoming) {
                 (At::Stored(stored), _) => stored,
                 (At::Incoming, Some(x)) if x.persist && fired == Some(position.coll) => {
@@ -1132,12 +1089,6 @@ fn search(
             }
             let rec = &view.recs[position.coll][stored];
             let claim = claim_of(kind, position.coll, at, rec.value);
-            // Changed by decision 103 (decision 118, rule CR-9): rule (a). An entry whose record
-            // is claimed is skipped. A non-persistent entry whose class is claimed is skipped
-            // too, unless the class has a persistent member. The lines before:
-            // if claimed.contains(&claim) {
-            //     continue;
-            // }
             let record = Claim::Record(position.coll, at);
             if claimed.contains(&record) {
                 continue;
@@ -1149,10 +1100,6 @@ fn search(
                 continue;
             }
             if position.pat.binds(rec.value) {
-                // Changed by decision 103 (decision 118, rule CR-9): a persistent entry claims
-                // nothing. A non-persistent entry claims its record, and on a set also its class.
-                // The line before:
-                // found = Some((at, claim));
                 let claims = match (rec.persist, claim == record) {
                     (true, _) => Vec::new(),
                     (false, true) => vec![record],
@@ -1162,10 +1109,6 @@ fn search(
                 break;
             }
         }
-        // Changed by decision 103 (decision 118, rule CR-9): the entry adds each of its claims.
-        // The lines before:
-        // let (at, claim) = found?;
-        // claimed.push(claim);
         let (at, claims) = found?;
         claimed.extend(claims);
         chosen[index] = Some(at);
@@ -1359,10 +1302,6 @@ fn at_head_incoming(view: &View, coll: usize, lanes: &[Option<i64>]) -> bool {
     }
 }
 
-// Changed by decision 102 (plan v4 C5.3, rule CR-1): on the bag and the set, play binds a random
-// choice, so the doc below replaces this one.
-// /// `FIREABLE(W)` of joins plan 3.4 for the stored waiter `wait`. The waiter is at the head of each
-// /// collection, it has a greedy choice, and its guard admits the values in bind order.
 /// `FIREABLE(W)` of joins plan 3.4 for the stored waiter `wait`. The waiter is at the head of each
 /// collection, it has a choice of [`choices`], and its guard admits the values of every choice in
 /// bind order. On a head shape and a priority queue, the one choice is the choice of `GREEDY`. On
@@ -1374,15 +1313,6 @@ fn fireable(view: &View, wait: &Wait) -> bool {
         return false;
     }
     let positions = positions_of(wait);
-    // Changed by decision 102 (plan v4 C5.3, rule CR-1): the guard must admit every choice that
-    // play can reach. The body before:
-    // match search(view, &positions, None) {
-    //     Some(chosen) => {
-    //         wait.guard
-    //             .admits(&bind_values(view, &positions, &wait.slots, &chosen, None))
-    //     }
-    //     None => false,
-    // }
     match choices(view, &positions, None).as_slice() {
         [] => false,
         options => options.iter().all(|chosen| {
@@ -1400,9 +1330,6 @@ fn check_inv(view: &View) -> Result<(), TestCaseError> {
     for wait in &view.waits {
         let pending = match view.kind.strong() {
             true => fireable(view, wait),
-            // Changed by decision 102 (plan v4 C5.3, rule CR-1): `search` takes pins. A check of
-            // existence takes none, because existence does not depend on a pick. The arm before:
-            // false => wait.guard == Guard::Open && search(view, &positions_of(wait), None).is_some(),
             false => {
                 wait.guard == Guard::Open && search(view, &positions_of(wait), None, &[]).is_some()
             }
@@ -1419,11 +1346,6 @@ fn check_inv(view: &View) -> Result<(), TestCaseError> {
 
 // ─── Running programs ────────────────────────────────────────────────────────────────────────
 
-// Changed by decision 92: a failure at a position of the state commits the anchor of its job, so
-// a refused job logs the events of its anchor.
-// /// Runs the step `step` with the index `index` as one chain. A cell may refuse the first job of
-// /// the chain with `CellOccupied`, and then the job logs no event. Every other failure fails the
-// /// case. It returns the jobs.
 /// Runs the step `step` with the index `index` as one chain. A cell may refuse the first job of
 /// the chain with `CellOccupied`, and then the job logs the events of its anchor only
 /// ([`logs_anchor_only`]). Every other failure fails the case. It returns the jobs.
@@ -1436,10 +1358,6 @@ async fn run_step(rig: &Rig, step: &Step, index: usize) -> Result<Vec<Job>, Test
             if position != 0 {
                 return Err(failure(format!("a re-issued job fails: {error:?}")));
             }
-            // Changed by decision 92: the refused job logs its anchor.
-            // if !rig.log().await.is_empty() {
-            //     return Err(failure("a refused operation logs events"));
-            // }
             let log = rig.log().await;
             if !logs_anchor_only(&log) {
                 return Err(failure(format!(
@@ -2104,8 +2022,6 @@ fn arb_sends_first_program() -> impl Strategy<Value = Program> {
 /// Added by decision 102 (plan v4 C5.3, rule CR-1): non-vacuity. One prefix in four starts with
 /// sends on each collection of a bag or a set ([`arb_sends_first_program`]).
 fn arb_prefix_and_join() -> impl Strategy<Value = (Program, Step)> {
-    // Changed by decision 102 (plan v4 C5.3, rule CR-1): non-vacuity. The line before:
-    // arb_program(&Kind::ALL, 0..10, COLLS, 4, false).prop_flat_map(|program| {
     prop_oneof![
         3 => arb_program(&Kind::ALL, 0..10, COLLS, 4, false),
         1 => arb_sends_first_program(),
@@ -2143,13 +2059,6 @@ fn arb_prefix_and_join() -> impl Strategy<Value = (Program, Step)> {
 /// deterministic.
 static GREEDY_RANDOM_CASES: KindCounts = KindCounts::new();
 
-// Changed by decision 102 (plan v4 C5.3, rule CR-1): on the bag and the set, play binds a random
-// choice, so the doc below replaces this one.
-// /// `join_search_is_head_greedy` (`JoinCascade.v`, headline 1). A new join fires from the windows
-// /// exactly when three conditions hold. It reaches the head of each head-only collection
-// /// (`AT-HEAD-INCOMING`). `GREEDY` over the windows in group order finds a choice. The guard
-// /// admits the values in bind order. The guard runs once, after every bind matched (decision 37).
-// /// The fire binds the records of `GREEDY`, so each bound record matches its bind.
 /// `join_search_is_head_greedy` (`JoinCascade.v`, headline 1). The model gives the choices that
 /// play can reach ([`choices`]). On a head shape and a priority queue, the one choice is the
 /// choice of `GREEDY` over the windows in group order. On the bag and the set, a bind on a
@@ -2206,16 +2115,6 @@ async fn greedy_case(program: Program, join: Step) -> Result<(), TestCaseError> 
             .collect();
         at_head_incoming(&view, *coll, &lanes)
     });
-    // Changed by decision 102 (plan v4 C5.3, rule CR-1): on the bag and the set, play binds a
-    // random choice. So the model takes every choice that play can reach ([`choices`]). The lines
-    // before:
-    // let chosen = match heads {
-    //     true => search(&view, &positions, None),
-    //     false => None,
-    // };
-    // let admitted = chosen
-    //     .as_ref()
-    //     .map(|chosen| guard.admits(&bind_values(&view, &positions, &slots, chosen, None)));
     let options: Vec<Vec<At>> = match heads {
         true => choices(&view, &positions, None),
         false => Vec::new(),
@@ -2238,63 +2137,12 @@ async fn greedy_case(program: Program, join: Step) -> Result<(), TestCaseError> 
         _ => GREEDY_RANDOM_CASES.add(program.kind),
     }
     let checks = matcher.count() - before;
-    // Changed by decision 102 (plan v4 C5.3, rule CR-1): each choice exists or none does, so the
-    // count stays deterministic. The line before:
-    // let expected_checks = usize::from(admitted.is_some() && *guard != Guard::Open);
     let expected_checks = usize::from(!options.is_empty() && *guard != Guard::Open);
     prop_assert_eq!(
         checks,
         expected_checks,
         "the guard runs once after every bind matched"
     );
-    // Changed by decision 102 (plan v4 C5.3, rule CR-1): a fire must bind one choice that the
-    // guard admits, and a park needs no choice or a choice that the guard refuses. The match
-    // before:
-    // match (chosen, admitted) {
-    //     (Some(chosen), Some(true)) => {
-    //         let fire = outcome
-    //             .fires
-    //             .first()
-    //             .ok_or_else(|| failure("the model fires the join, and the engine parks it"))?;
-    //         prop_assert_eq!(body_name(&fire.continuation), name(index));
-    //         prop_assert_eq!(
-    //             result_values(fire),
-    //             bind_values(&view, &positions, &slots, &chosen, None)
-    //         );
-    //         let mut expected: Vec<(usize, Blake2b256Hash)> = slots
-    //             .iter()
-    //             .zip(&positions)
-    //             .zip(&chosen)
-    //             .map(|((slot, position), at)| match at {
-    //                 At::Stored(stored) => {
-    //                     (slot.bind, view.recs[position.coll][*stored].hash.clone())
-    //                 }
-    //                 At::Incoming => {
-    //                     unreachable!("a consume-side choice holds no element in flight")
-    //                 }
-    //             })
-    //             .collect();
-    //         expected.sort();
-    //         let expected: Vec<Blake2b256Hash> =
-    //             expected.into_iter().map(|(_, hash)| hash).collect();
-    //         prop_assert_eq!(
-    //             result_hashes(fire),
-    //             expected,
-    //             "the fire binds the records of GREEDY"
-    //         );
-    //     }
-    //     _ => {
-    //         prop_assert!(
-    //             outcome.fires.is_empty(),
-    //             "the model parks the join, and the engine fires"
-    //         );
-    //         let parked = read_view(&rig.host, program.kind).await;
-    //         prop_assert!(
-    //             parked.waits.iter().any(|wait| wait.name == name(index)),
-    //             "the join parks"
-    //         );
-    //     }
-    // }
     match outcome.fires.first() {
         Some(fire) => {
             prop_assert_eq!(body_name(&fire.continuation), name(index));
@@ -2397,9 +2245,6 @@ fn search_produce(view: &View, wait: &Wait, x: &In) -> Option<(usize, Vec<At>)> 
         {
             continue;
         }
-        // Changed by decision 102 (plan v4 C5.3, rule CR-1): `search` takes pins, and this search
-        // takes none. The line before:
-        // if let Some(chosen) = search(view, &positions, Some((index, x))) {
         if let Some(chosen) = search(view, &positions, Some((index, x)), &[]) {
             return Some((index, chosen));
         }
@@ -2542,21 +2387,11 @@ fn offer_has_choices(view: &View, x: &In) -> bool {
 /// Added by decision 102 (plan v4 C5.3, rule CR-1): non-vacuity. One case in four registers a
 /// join on two collections of a bag or a set first ([`arb_join_then_sends`]).
 fn arb_prefix_and_send() -> impl Strategy<Value = (Program, Step)> {
-    // Changed by decision 102 (plan v4 C5.3, rule CR-1): non-vacuity. The line before:
-    // arb_program(&Kind::ALL, 1..12, COLLS, 4, true).prop_flat_map(|program| {
     prop_oneof![
         3 => arb_program(&Kind::ALL, 1..12, COLLS, 4, true).prop_flat_map(|program| {
             let kind = program.kind;
             (
                 Just(program),
-                // Changed by decision 103 (decision 118, rule CR-9): the send `x` draws its
-                // persistence ([`arb_x_persistent`]). The text before:
-                // (0..COLLS, 0i64..4, arb_level(kind)).prop_map(|(coll, value, level)| Step::Send {
-                //     coll,
-                //     value,
-                //     persistent: false,
-                //     level,
-                // }),
                 (0..COLLS, 0i64..4, arb_level(kind), arb_x_persistent()).prop_map(
                     |(coll, value, level, persistent)| Step::Send {
                         coll,
@@ -2670,14 +2505,6 @@ static PRODUCE_CHOICE_CASES: KindCounts = KindCounts::new();
 /// is fixed, so the counts are deterministic.
 static PRODUCE_PERSISTENT_X_CASES: KindCounts = KindCounts::new();
 
-// Changed by decision 102 (plan v4 C5.3, rule CR-1) and decision 124 (LP-1, L5): on the bag and
-// the set, OFFER meets the waiters in a random order and play binds a random choice, so the doc
-// below replaces this one.
-// /// `join_produce_search_agrees_with_head` (`JoinCascade.v`, headline 2). A send fires the first
-// /// waiter in the order of OFFER whose `SEARCH-PRODUCE` completes and whose guard admits. The fire
-// /// has the choice of the search. `GREEDY` over the state with the sent record stored can bind
-// /// that record at a position. Then the completion at that position is the choice of `GREEDY`, and
-// /// the fire completes at that position or before it.
 /// `join_produce_search_agrees_with_head` (`JoinCascade.v`, headline 2). The model gives the
 /// outcomes of the send that play can reach ([`offer_outcomes`]). On a head shape and a priority
 /// queue, the send fires the first waiter in the order of OFFER whose `SEARCH-PRODUCE` completes
@@ -2749,9 +2576,6 @@ async fn produce_case(program: Program, send_step: Step) -> Result<(), TestCaseE
         // flight.
         persist: op.persistent,
     };
-    // Changed by decision 103 (decision 118, rule CR-9): the identity of `x` carries its
-    // persistence. The line before:
-    // let own = Produce::create(&data(coll), &own_record(program.kind, &op, ord), false).hash;
     let own = Produce::create(
         &data(coll),
         &own_record(program.kind, &op, ord),
@@ -2768,9 +2592,6 @@ async fn produce_case(program: Program, send_step: Step) -> Result<(), TestCaseE
         .iter()
         .map(|group| group.iter().map(coll_of).collect())
         .collect();
-    // Changed by decision 102 (plan v4 C5.3, rule CR-1) and decision 124 (LP-1, L5): the model
-    // gives every outcome that play can reach. The line before:
-    // let expected = offer_fire(&view, &x);
     let allowed = offer_outcomes(&view, &x, &groups);
     let outcome = match rig.run(SpaceOp::Produce(op.clone())).await {
         Ok(outcome) => outcome,
@@ -2786,46 +2607,6 @@ async fn produce_case(program: Program, send_step: Step) -> Result<(), TestCaseE
     if offer_has_choices(&view, &x) {
         PRODUCE_CHOICE_CASES.add(program.kind);
     }
-    // Changed by decision 102 (plan v4 C5.3, rule CR-1) and decision 124 (LP-1, L5): a store of
-    // the engine must be an allowed store, and a fire of the engine must be an allowed fire: the
-    // same waiter, the same values in bind order and the same source hashes. The text before:
-    // let Some((wait, chosen)) = expected else {
-    //     prop_assert!(
-    //         outcome.fires.is_empty(),
-    //         "the model stores the send, and the engine fires"
-    //     );
-    //     return Ok(());
-    // };
-    // let fire = outcome.fires.first().ok_or_else(|| {
-    //     failure(format!(
-    //         "the model fires {}, and the engine stores the send",
-    //         wait.name
-    //     ))
-    // })?;
-    // prop_assert_eq!(body_name(&fire.continuation), wait.name.clone());
-    // let positions = positions_of(wait);
-    // prop_assert_eq!(
-    //     result_values(fire),
-    //     bind_values(&view, &positions, &wait.slots, &chosen, Some(&x))
-    // );
-    // let hash_at = |position: &Position, at: &At, extended: &View| match at {
-    //     At::Stored(stored) => extended.recs[position.coll][*stored].hash.clone(),
-    //     At::Incoming => own.clone(),
-    // };
-    // let mut by_bind: Vec<(usize, Blake2b256Hash)> = wait
-    //     .slots
-    //     .iter()
-    //     .zip(&positions)
-    //     .zip(&chosen)
-    //     .map(|((slot, position), at)| (slot.bind, hash_at(position, at, &view)))
-    //     .collect();
-    // by_bind.sort();
-    // let hashes: Vec<Blake2b256Hash> = by_bind.into_iter().map(|(_, hash)| hash).collect();
-    // prop_assert_eq!(
-    //     result_hashes(fire),
-    //     hashes.clone(),
-    //     "the fire binds the choice of SEARCH-PRODUCE"
-    // );
     let Some(fire) = outcome.fires.first() else {
         prop_assert!(
             allowed.stores,
@@ -2885,9 +2666,6 @@ async fn produce_case(program: Program, send_step: Step) -> Result<(), TestCaseE
     if x.persist {
         return Ok(());
     }
-    // Changed by decision 102 (plan v4 C5.3, rule CR-1): `search` takes pins. `GREEDY` of the
-    // model takes none, here for the waiter that the engine fired. The line before:
-    // if let Some(greedy) = search(&stored, &positions, None) {
     if let Some(greedy) = search(&stored, &positions, None, &[]) {
         if let Some(p_star) = greedy
             .iter()
@@ -2900,18 +2678,6 @@ async fn produce_case(program: Program, send_step: Step) -> Result<(), TestCaseE
                 fired_at,
                 p_star
             );
-            // Changed by decision 102 (plan v4 C5.3, rule CR-1): `search` takes pins, and the
-            // completion of the model takes none. The text before:
-            // let completion: Option<Vec<At>> =
-            //     search(&view, &positions, Some((p_star, &x))).map(|chosen| {
-            //         chosen
-            //             .into_iter()
-            //             .map(|at| match at {
-            //                 At::Incoming => At::Stored(x_index),
-            //                 stored_at => stored_at,
-            //             })
-            //             .collect()
-            //     });
             let completion: Option<Vec<At>> = search(&view, &positions, Some((p_star, &x)), &[])
                 .map(|chosen| {
                     chosen
@@ -3505,9 +3271,6 @@ async fn staged_case(
                 Ok(outcome) => outcome,
                 Err(error) => {
                     expected_refusal(program.kind, &error)?;
-                    // Changed by decision 92: a failure at a position of the state commits the
-                    // anchor of its job.
-                    // prop_assert!(seen.commits.is_empty(), "a refused job commits");
                     prop_assert!(
                         support::agent::commits_anchor_only(&seen, SPACE),
                         "a refused job commits more than its anchor"
@@ -3547,39 +3310,6 @@ fn prop_join_fires_heads_only() {
         }))
     });
 }
-
-// Changed by decision 103 (decision 118, rule CR-9, decision-c6 §6 item 4): a persistent element
-// in flight claims nothing, so it can bind two or more positions of its collection.
-// `prop_join_incoming_held` below replaces this property. The property before:
-// /// `join_incoming_binds_once` (`JoinCascade.v`, headline 3) and `IncomingBoundOnce`
-// /// (`JoinCascade.tla`). Every produce-side fire binds its element in flight at exactly one
-// /// position of the group, on the collection of the produce (decision 28).
-// #[test]
-// fn prop_join_incoming_binds_once() {
-//     check(pure_config(), arb_maybe_heavy_program(), |program| {
-//         tokio_runtime().block_on(staged_case(program, |_, staged, _| {
-//             for (_, op) in staged {
-//                 let StagedCopy::Produce(op) = op else {
-//                     continue;
-//                 };
-//                 let ProduceOutcome::Fire { channels, data, .. } = &op.outcome else {
-//                     continue;
-//                 };
-//                 let incoming: Vec<usize> = data
-//                     .iter()
-//                     .enumerate()
-//                     .filter(|(_, candidate)| candidate.datum_index == -1)
-//                     .map(|(index, _)| index)
-//                     .collect();
-//                 prop_assert_eq!(incoming.len(), 1, "the element in flight binds once");
-//                 let at = incoming[0];
-//                 prop_assert_eq!(&channels[at], &op.channel);
-//                 prop_assert_eq!(&data[at].removed_datum, &op.data);
-//             }
-//             Ok(())
-//         }))
-//     });
-// }
 
 /// Added by decision 103 (decision 118, rule CR-9, decision-c6 §6 item 4): `join_incoming_held`
 /// (`JoinCascade.v`, headline 18) and `IncomingHeld` (`JoinCascade.tla`). Every produce-side fire
@@ -3622,79 +3352,6 @@ fn prop_join_incoming_held() {
         }))
     });
 }
-
-// Changed by decision 103 (decision 118, rule CR-9, decision-c6 §6 item 4): a persistent record
-// claims nothing, so it can bind two or more positions, and on a set two members of a class with
-// a persistent member can bind one fire. `prop_join_nonpersistent_record_binds_once` below
-// replaces this property. The property before:
-// /// `join_repeated_channel_distinct_records` (`JoinCascade.v`, headline 5) and
-// /// `DistinctRecordsPerBind` (`JoinCascade.tla`). The binds of one join fire bind pairwise distinct
-// /// records, persistent records included (decision 28). On a set, they bind pairwise distinct
-// /// classes of each collection. The single-bind class fire `[D; n]` of a set binds one class, so
-// /// it is outside the statement.
-// #[test]
-// fn prop_join_repeated_channel_distinct_records() {
-//     let strategy = arb_program(&Kind::ALL, 1..12, 2, 3, true);
-//     check(pure_config(), strategy, |program| {
-//         tokio_runtime().block_on(staged_case(program, |_, staged, kind| {
-//             for (_, op) in staged {
-//                 let (channels, continuation, data) = match op {
-//                     StagedCopy::Produce(op) => match &op.outcome {
-//                         ProduceOutcome::Fire {
-//                             channels,
-//                             continuation,
-//                             data,
-//                         } => (channels, &continuation.continuation, data),
-//                         ProduceOutcome::Store => continue,
-//                     },
-//                     StagedCopy::Consume(op) => match &op.outcome {
-//                         ConsumeOutcome::Fire { data } => (&op.channels, &op.continuation, data),
-//                         ConsumeOutcome::Park => continue,
-//                     },
-//                 };
-//                 if channels.len() < 2 || record::unwrap_join_continuation(continuation).is_err() {
-//                     continue;
-//                 }
-//                 let identities: BTreeSet<(usize, Blake2b256Hash)> = data
-//                     .iter()
-//                     .map(|candidate| {
-//                         (
-//                             data_coll(&candidate.channel).expect("a data channel"),
-//                             candidate.datum.source.hash.clone(),
-//                         )
-//                     })
-//                     .collect();
-//                 prop_assert_eq!(
-//                     identities.len(),
-//                     data.len(),
-//                     "a join binds one record twice"
-//                 );
-//                 if kind == Kind::Set {
-//                     let classes: BTreeSet<(usize, i64)> = data
-//                         .iter()
-//                         .map(|candidate| {
-//                             let rec = rec_of(
-//                                 &candidate.channel,
-//                                 &candidate.removed_datum,
-//                                 candidate.datum.persist,
-//                             );
-//                             (
-//                                 data_coll(&candidate.channel).expect("a data channel"),
-//                                 rec.value,
-//                             )
-//                         })
-//                         .collect();
-//                     prop_assert_eq!(
-//                         classes.len(),
-//                         data.len(),
-//                         "a set join binds one class twice"
-//                     );
-//                 }
-//             }
-//             Ok(())
-//         }))
-//     });
-// }
 
 /// Added by decision 103 (decision 118, rule CR-9, decision-c6 §6 item 4): checks
 /// `join_nonpersistent_bound_once` for the candidates `data` of one join fire over the view `view`
@@ -4315,22 +3972,6 @@ fn prop_join_set_bind_retires_class() {
                     };
                     let bound_hashes: BTreeSet<Blake2b256Hash> =
                         bound.iter().map(|rec| rec.hash.clone()).collect();
-                    // Changed by decision 101 (rule CR-13) and decision 102 (decision 119 G1,
-                    // rule CR-12): the fire binds the first member of its class over `[D]`, and
-                    // the checks below expect the `K_retire` COMMs of the other members.
-                    // if single && consume_side && !peek {
-                    //     let (coll, value) = (bound[0].coll, bound[0].value);
-                    //     let class: BTreeSet<Blake2b256Hash> = shadow.view.recs[coll]
-                    //         .iter()
-                    //         .filter(|rec| rec.value == value)
-                    //         .map(|rec| rec.hash.clone())
-                    //         .collect();
-                    //     prop_assert_eq!(
-                    //         &bound_hashes,
-                    //         &class,
-                    //         "a single-bind fire binds the whole class (A2)"
-                    //     );
-                    // }
                     if single && consume_side && !peek {
                         let [first] = bound.as_slice() else {
                             return Err(failure("a single-bind fire binds one record (CR-13)"));
@@ -4679,10 +4320,6 @@ fn prop_lift_reoffer_equals_direct_comm() {
                     pat: Pat::Any,
                     lane: None,
                 }];
-                // Changed by decision 102 (plan v4 C5.3, rule CR-1): `search` takes pins. The
-                // fixed pattern takes the first record of the collection in the canonical order
-                // of DR-75, as before, so the search takes none. The line before:
-                // let chosen = search(&view, &positions, None).expect("a collection holds a record");
                 let chosen =
                     search(&view, &positions, None, &[]).expect("a collection holds a record");
                 value_at(&view, coll, chosen[0], None)
@@ -4716,10 +4353,6 @@ fn prop_lift_reoffer_equals_direct_comm() {
                 .clone();
             prop_assert!(fireable(&view, &wait), "the stored pair is owed");
             let positions = positions_of(&wait);
-            // Changed by decision 102 (plan v4 C5.3, rule CR-1): `search` takes pins. The settle
-            // cascade searches in the canonical order of DR-75 (rule F3), so the search takes
-            // none. The line before:
-            // let chosen = search(&view, &positions, None).expect("a fireable waiter has a choice");
             let chosen =
                 search(&view, &positions, None, &[]).expect("a fireable waiter has a choice");
             let group_hashes: Vec<Blake2b256Hash> = positions
@@ -5619,12 +5252,6 @@ fn prop_join_ops_race_on_every_counter() {
 
 // ─── The engine anchor ───────────────────────────────────────────────────────────────────────
 
-// Changed by decision 94: the transaction of `begin_collection` holds phase A only, so the
-// helper takes phase B over the keys of the scope before `run_join`, as `prepare_collection_op`
-// does.
-// /// Runs the operation `op` on the collection `coll` with the join engine of `hashmap:<D>`, forced
-// /// on a collection without joins. The classification of a settle job with a cascade gives the
-// /// scope of the collection, and `run_join` runs `op` in it.
 /// Runs the operation `op` on the collection `coll` with the join engine of `hashmap:<D>`, forced
 /// on a collection without joins. The classification of a settle job with a cascade gives the
 /// scope of the collection under phase A. The transaction takes phase B over the keys of the
@@ -5823,48 +5450,6 @@ fn prop_join_engine_agrees_with_drivers_without_joins() {
                     return Err(failure("the last step is a send or a receive"))
                 }
             };
-            // Changed by decision 102 (plan v2 pins): play picks at random (rule CR-1), so two rigs
-            // that run one program can reach two states. The program runs once, and both sides
-            // of the last job start from one checkpoint. The old lines follow.
-            // let mut results = Vec::with_capacity(2);
-            // for engine in [false, true] {
-            //     let rig = Rig::new(program.kind).await;
-            //     for (step_index, step) in program.steps.iter().enumerate() {
-            //         run_step(&rig, step, step_index).await?;
-            //     }
-            //     rig.log().await;
-            //     let budget = rholang::rust::interpreter::accounting::RuntimeBudget::new(
-            //         rholang::rust::interpreter::accounting::costs::Cost::create(
-            //             1_000_000_000_000,
-            //             "rrs join anchor",
-            //         ),
-            //     );
-            //     let _scope = budget.enter_legacy_scope();
-            //     let env = SpaceEnv {
-            //         budget: budget.clone(),
-            //         ..rig.env.clone()
-            //     };
-            //     let result = match (engine, program.kind) {
-            //         (false, _) => run(&FamilyAgent, &env, op.clone()).await,
-            //         (true, Kind::Queue) => forced::<QueueDiscipline>(&env, op.clone(), coll).await,
-            //         (true, Kind::Stack) => forced::<StackDiscipline>(&env, op.clone(), coll).await,
-            //         (true, Kind::Cell) => forced::<CellDiscipline>(&env, op.clone(), coll).await,
-            //         (true, Kind::Bag) => forced::<BagDiscipline>(&env, op.clone(), coll).await,
-            //         (true, Kind::Set) => forced::<SetDiscipline>(&env, op.clone(), coll).await,
-            //         (true, Kind::Pq) => {
-            //             forced::<PriorityQueueDiscipline>(&env, op.clone(), coll).await
-            //         }
-            //     };
-            //     let log = rig.log().await;
-            //     let charges = budget.get_log();
-            //     let root = rig.root().await;
-            //     results.push((result, log, charges, root));
-            // }
-            // let (driver, engine) = (&results[0], &results[1]);
-            // prop_assert_eq!(&engine.0, &driver.0, "the outcome");
-            // prop_assert_eq!(&engine.1, &driver.1, "the events");
-            // prop_assert_eq!(&engine.2, &driver.2, "the legacy charges");
-            // prop_assert_eq!(&engine.3, &driver.3, "the root");
             // Changed by decision 90 (C6, step D): the driver no longer replays the log of the
             // engine.
             let play_space = support::agent::play().await;
@@ -5942,248 +5527,3 @@ async fn reference_model_reports_owed_pairs() {
 }
 
 // ─── The keyed differential of the store seams (joins plan section 9) ────────────────────────
-
-// Retired by decision 125 (the step D restatement at the failing step): the golden and the stored
-// logs predate decision 118, and no play of the new rule reaches programs 44 and 78, so a capture
-// cannot give a new baseline. The replay half needs the legacy replay mode (`play_and_replay`,
-// `rig_and_reset`, `check_replay_data`), which step D retires, and the native harness plays
-// Rholang terms, not generated space operations. The purpose of the test, the guard of the store
-// seams of joins plan 9, is served: the seams landed, the differential passed with them before
-// decision 118, and the oracle properties of this file check the engine rules now. The vector
-// files stay on disk. The items below served only this test.
-// /// The golden of the keyed differential, relative to the workspace root.
-// const SEAMS_GOLDEN: &str = "test-vectors/reified-join-seams-v1.json";
-//
-// /// The environment variable that switches the differential to capture mode. Its value is an
-// /// absolute directory under `target/`.
-// const SEAMS_CAPTURE: &str = "RRS_CAPTURE_JOIN_SEAMS_OUT";
-//
-// /// The general programs of the corpus.
-// const SEAMS_PROGRAMS: usize = 64;
-//
-// /// The programs of the corpus that may be heavy: a send past the fire cap.
-// const SEAMS_HEAVY: usize = 16;
-//
-// /// The phlo of the legacy budget of one job of the differential.
-// const SEAMS_PHLO: i64 = 100_000_000;
-//
-// /// The corpus of the differential, drawn with the fixed seed of the P5 properties: 64 general
-// /// programs of every discipline, then 16 programs that may be heavy.
-// fn seams_corpus() -> Vec<Program> {
-//     let mut runner = TestRunner::new(pure_config());
-//     let general = arb_program(&Kind::ALL, 1..9, COLLS, 3, true);
-//     let heavy = arb_maybe_heavy_program();
-//     let mut programs = Vec::with_capacity(SEAMS_PROGRAMS + SEAMS_HEAVY);
-//     for _ in 0..SEAMS_PROGRAMS {
-//         let tree = general
-//             .new_tree(&mut runner)
-//             .expect("draw a general program");
-//         programs.push(tree.current());
-//     }
-//     for _ in 0..SEAMS_HEAVY {
-//         let tree = heavy
-//             .new_tree(&mut runner)
-//             .expect("draw a program that may be heavy");
-//         programs.push(tree.current());
-//     }
-//     programs
-// }
-//
-// /// The text of the staged operation `staged`: its channels, its data or its continuation, and its
-// /// outcome.
-// fn staged_text(staged: &StagedCopy) -> String {
-//     match staged {
-//         StagedCopy::Produce(op) => format!(
-//             "produce on {:?} data {:?} persist {} outcome {:?}",
-//             op.channel, op.data, op.persist, op.outcome
-//         ),
-//         StagedCopy::Consume(op) => format!(
-//             "consume on {:?} patterns {:?} continuation {:?} persist {} peeks {:?} outcome {:?}",
-//             op.channels, op.patterns, op.continuation, op.persist, op.peeks, op.outcome
-//         ),
-//     }
-// }
-//
-// /// Runs `program` over a recording host, each step with every re-issue that follows it, and
-// /// returns the text of the run. For each job, the text holds its result, its legacy log, its phlo
-// /// and its events. Then it holds each begin, each staged operation and each commit, and the root
-// /// at the end.
-// async fn seams_text(program: &Program) -> String {
-//     let (rig, record) = Rig::recording(program.kind).await;
-//     let mut text = format!("{program:?}\n");
-//     for (index, step) in program.steps.iter().enumerate() {
-//         let mut next = Some(space_op(step, index));
-//         let mut jobs = 0;
-//         while let Some(op) = next.take() {
-//             assert!(
-//                 jobs < MAX_CHAIN,
-//                 "a chain of the differential runs past {MAX_CHAIN} jobs"
-//             );
-//             jobs += 1;
-//             let legacy = RuntimeBudget::new(Cost::create(SEAMS_PHLO, "rrs join seams job"));
-//             let _scope = legacy.enter_legacy_scope();
-//             let env = SpaceEnv {
-//                 budget: legacy.clone(),
-//                 ..rig.env.clone()
-//             };
-//             let before = legacy.get().value;
-//             let result = run(&FamilyAgent, &env, op).await;
-//             next = result
-//                 .as_ref()
-//                 .ok()
-//                 .and_then(|outcome| outcome.reissue.as_ref())
-//                 .map(|reissue| reissue.op.clone());
-//             text.push_str(&format!(
-//                 "step {index} job {jobs}: {}\n",
-//                 seams_result_text(&result)
-//             ));
-//             text.push_str(&format!(
-//                 "  legacy {:?} phlo {}\n",
-//                 legacy.get_log(),
-//                 before - legacy.get().value
-//             ));
-//             for event in rig.log().await {
-//                 text.push_str(&format!("  event {event:?}\n"));
-//             }
-//         }
-//     }
-//     {
-//         let seen = record.lock().expect("the record lock");
-//         for (txn, keys) in seen.begins.iter().enumerate() {
-//             text.push_str(&format!("begin {txn} {keys:?}\n"));
-//         }
-//         for (position, (txn, staged)) in seen.staged.iter().enumerate() {
-//             text.push_str(&format!(
-//                 "staged {position} txn {txn}: {}\n",
-//                 staged_text(staged)
-//             ));
-//         }
-//         text.push_str(&format!("commits {:?}\n", seen.commits));
-//     }
-//     text.push_str(&format!("root {:?}\n", rig.root().await));
-//     text
-// }
-//
-// /// The text of the result of one job, as the golden holds it: the fires and the re-issue of an
-// /// outcome, or the error. The golden predates the mirror writes of an outcome (P6 step 7b), and
-// /// no space of the corpus has a mirror, so the text leaves them out and the run checks that they
-// /// are absent.
-// fn seams_result_text(result: &Result<SpaceOutcome, SpaceError>) -> String {
-//     match result {
-//         Ok(outcome) => {
-//             assert!(
-//                 outcome.mirror.is_none(),
-//                 "no space of the seams corpus has a mirror"
-//             );
-//             format!(
-//                 "Ok(SpaceOutcome {{ fires: {:?}, reissue: {:?} }})",
-//                 outcome.fires, outcome.reissue
-//             )
-//         }
-//         Err(error) => format!("Err({error:?})"),
-//     }
-// }
-//
-// /// The root of the workspace.
-// fn workspace_root() -> PathBuf {
-//     Path::new(env!("CARGO_MANIFEST_DIR"))
-//         .parent()
-//         .expect("the rholang crate lives inside the workspace")
-//         .to_path_buf()
-// }
-//
-// /// The capture directory of the differential, when the run captures the golden. It must be an
-// /// absolute directory under `target/`, so a capture never writes to the source tree.
-// fn seams_capture_directory() -> Option<PathBuf> {
-//     let directory = PathBuf::from(std::env::var_os(SEAMS_CAPTURE)?);
-//     let target = workspace_root().join("target");
-//     let canonical_target = target.canonicalize().unwrap_or_else(|_| target.clone());
-//     let inside_target = directory.is_absolute()
-//         && directory
-//             .components()
-//             .all(|component| !matches!(component, Component::ParentDir))
-//         && (directory.starts_with(&target) || directory.starts_with(&canonical_target));
-//     assert!(
-//         inside_target,
-//         "{SEAMS_CAPTURE} must be an absolute path under {}, got {}",
-//         target.display(),
-//         directory.display()
-//     );
-//     Some(directory)
-// }
-//
-// /// The keyed differential of the store seams (joins plan section 9). The store seams of the
-// /// PathMap source must leave the join engine of the keyed stores unchanged. For every program of
-// /// a fixed corpus, the engine must stage the same operations in the same order, with the same
-// /// results, legacy charges, phlo, events, lock keys and root. The golden holds the digest of the
-// /// text of each run (`seams_text`), captured at the commit `930b1d64c`, before the seams. The
-// /// capture also held the host-work usage of the agent at each begin, staged operation and commit.
-// /// DR-131 removed host work, so the golden holds the digests of the captured texts without their
-// /// `usage` lines.
-// #[test]
-// fn join_seams_keyed_differential() {
-//     let runtime = tokio_runtime();
-//     let capture = seams_capture_directory();
-//     if let Some(directory) = &capture {
-//         std::fs::create_dir_all(directory.join("programs")).expect("create the capture directory");
-//     }
-//     let programs = seams_corpus();
-//     let mut actual = Vec::with_capacity(programs.len());
-//     for (index, program) in programs.iter().enumerate() {
-//         let text = runtime.block_on(seams_text(program));
-//         let digest = hex::encode(Blake2b256Hash::new(text.as_bytes()).bytes());
-//         if let Some(directory) = &capture {
-//             std::fs::write(directory.join(format!("programs/{index:03}.txt")), &text)
-//                 .expect("write the text of a program");
-//         }
-//         actual.push(serde_json::json!({
-//             "index": index,
-//             "kind": format!("{:?}", program.kind),
-//             "steps": program.steps.len(),
-//             "digest": digest,
-//         }));
-//     }
-//     let document = serde_json::json!({
-//         "schema": "reified-join-seams-v1",
-//         "captured_at": "930b1d64c",
-//         "seed": format!("{:#018x}", support::props::PROPERTY_SEED),
-//         "programs": actual,
-//     });
-//     if let Some(directory) = &capture {
-//         let mut text =
-//             serde_json::to_string_pretty(&document).expect("serialize the golden of the seams");
-//         text.push('\n');
-//         std::fs::write(directory.join("reified-join-seams-v1.json"), text)
-//             .expect("write the golden of the seams");
-//         return;
-//     }
-//     let path = workspace_root().join(SEAMS_GOLDEN);
-//     let golden: serde_json::Value =
-//         serde_json::from_str(&std::fs::read_to_string(&path).unwrap_or_else(|error| {
-//             panic!(
-//                 "read {}: {error}; capture the golden with {SEAMS_CAPTURE}",
-//                 path.display()
-//             )
-//         }))
-//         .expect("parse the golden of the seams");
-//     let expected = golden["programs"]
-//         .as_array()
-//         .expect("the golden lists its programs");
-//     assert_eq!(
-//         expected.len(),
-//         actual.len(),
-//         "the corpus has the size of the golden"
-//     );
-//     let differing: Vec<String> = expected
-//         .iter()
-//         .zip(&actual)
-//         .filter(|(left, right)| left != right)
-//         .map(|(left, right)| format!("golden {left}, run {right}"))
-//         .collect();
-//     assert!(
-//         differing.is_empty(),
-//         "the keyed engine differs from {SEAMS_GOLDEN} on {} programs:\n{}",
-//         differing.len(),
-//         differing.join("\n")
-//     );
-// }

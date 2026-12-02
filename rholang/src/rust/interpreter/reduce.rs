@@ -398,9 +398,6 @@ fn record_evaluator_failures(errors: &[InterpreterError]) {
 /// `inj_with_observation` does, and then drains the tasks of the scope. It
 /// returns the result of `future`, the failure classes of the scope and the
 /// errors of the drained tasks.
-// Changed by Reified RSpaces (decision 90): the Reified test harnesses run
-// their futures in this scope, so the helper is visible in the crate.
-// async fn with_dispatch_scope<T>(
 #[cfg(test)]
 pub(crate) async fn with_dispatch_scope<T>(
     future: impl Future<Output = T>,
@@ -979,11 +976,6 @@ impl ReducerCore {
         let reified_root = self.begin_root_evaluation();
 
         let mut errors: Vec<InterpreterError> = Vec::new();
-        // Changed by Reified RSpaces (decision 91): the root starts with the
-        // empty causal history of the seq claims.
-        // if let Err(err) = DEFERRED_DISPATCHES
-        //     .scope(scope.clone(), self.eval(par, &env, rand))
-        //     .await
         if let Err(err) = DEFERRED_DISPATCHES
             .scope(
                 scope.clone(),
@@ -1002,9 +994,6 @@ impl ReducerCore {
 
         drain_dispatch_scope(&scope, &mut errors).await;
         let summary = scope.failures.snapshot();
-        // Changed by Reified RSpaces (decision 90): the sweep of the root
-        // evaluation runs after the drain.
-        // (self.aggregate_evaluator_errors(errors).map(|_| ()), summary)
         let result = self.aggregate_evaluator_errors(errors).map(|_| ());
         self.end_root_evaluation_observed(reified_root, result, summary)
             .await
@@ -1980,10 +1969,6 @@ impl ReducerCore {
                             }
                         }
                     }
-                    // Retired by decision 112: no marker tuple is a process. The text before:
-                    // ```
-                    // ExprInstance::ETupleBody(t) => self.eval_marker(t, env, rand, authority).await,
-                    // ```
                     other => Err(InterpreterError::BugFoundError(format!(
                         "Undefined term: {:?}",
                         other
@@ -2137,10 +2122,6 @@ impl ReducerCore {
             }
         };
 
-        // Changed by Reified RSpaces (decision 22, decision 32 item A7): the send hook takes the
-        // parameters of the base produce. It routes the send by the routing rules, and the
-        // default space keeps the base produce.
-        // self.produce(
         self.reified_produce(
             unbundled,
             ListParWithRandom {
@@ -2258,32 +2239,6 @@ impl ReducerCore {
             _ => (None, None),
         };
 
-        // Changed by decision 112: a bind reads its query from its field, in a parallel vector
-        // (ruling 2). The text before:
-        // ```
-        // let binds = receive
-        //     .binds
-        //     .clone()
-        //     .into_iter()
-        //     .map(|rb| {
-        //         let q = self.unbundle_receive(&rb, env)?;
-        //         let subst_patterns = rb
-        //             .patterns
-        //             .into_iter()
-        //             .map(|pattern| self.substitute.substitute_and_charge(&pattern, 1, env))
-        //             .collect::<Result<Vec<_>, InterpreterError>>()?;
-        //
-        //         Ok((
-        //             BindPattern {
-        //                 patterns: subst_patterns,
-        //                 remainder: rb.remainder,
-        //                 free_count: rb.free_count,
-        //             },
-        //             q,
-        //         ))
-        //     })
-        //     .collect::<Result<Vec<_>, InterpreterError>>()?;
-        // ```
         let (binds, queries): (Vec<_>, Vec<_>) = receive
             .binds
             .clone()
@@ -2369,10 +2324,6 @@ impl ReducerCore {
                 guard: guard_bytes,
             });
 
-        // Changed by Reified RSpaces (P4, the `eval_receive` call site of the plan section "Hooks
-        // only in hot files"): the receive hook takes the parameters of the base consume. It
-        // routes the binds by the routing rules, and the default space keeps the base consume.
-        // self.consume(
         self.reified_consume(
             binds,
             body,
@@ -2597,9 +2548,6 @@ impl ReducerCore {
         &self,
         new: &New,
         env: Env<Par>,
-        // Changed by Reified RSpaces (decision 77, P8 step 4): `eval_new` passes the random
-        // state to `reified_new`, which makes the draws. So `eval_new` does not change it.
-        // mut rand: Blake2b512Random,
         rand: Blake2b512Random,
         authority: &CostAuthority,
     ) -> Result<(), InterpreterError> {
@@ -2637,29 +2585,12 @@ impl ReducerCore {
         // `new` no longer counts toward the per-COMM consensus cost.
         self.metering
             .reserve_reduction(new_bindings_cost(new.bind_count as i64))?;
-        // Changed by Reified RSpaces (decision 77, P8 step 4): `eval_new` is one hook call. In
-        // the use context of a user agent, the hook translates the `new` into gensym calls
-        // (T_new). Every other `new` draws its names as the base did and evaluates its body.
-        // match allocate_new_bindings(new, &env, &mut rand, &self.urn_map) {
-        //     Ok(env) => {
-        //         self.eval_with_authority(
-        //             unwrap_option_safe(new.p.clone())?,
-        //             &env,
-        //             rand,
-        //             authority.clone(),
-        //         )
-        //         .await
-        //     }
-        //     Err(e) => Err(e),
-        // }
         self.reified_new(new, env, rand, authority).await
     }
 
     fn unbundle_receive(&self, rb: &ReceiveBind, env: &Env<Par>) -> Result<Par, InterpreterError> {
         let eval_src = self.eval_expr(&unwrap_option_safe(rb.source.clone())?, env)?;
         let subst = self.substitute.substitute_and_charge(&eval_src, 0, env)?;
-        // Changed by decision 112: H4 checks the query field. The text before:
-        // reified_hooks::reject_query_source(&subst)?;
         reified_hooks::reject_query_source(rb.query_spec.as_ref())?;
         // Check if we try to read from bundled channel
         let unbndl = match single_bundle(&subst) {

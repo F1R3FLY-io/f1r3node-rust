@@ -69,13 +69,6 @@ where
                 .increment(t_data.elapsed().as_nanos() as u64);
 
             let t_match = Instant::now();
-            // Changed by G3 (DR-135, S5): with the owner checks.
-            // let first_match = self.extract_first_match(
-            //     &self.matcher,
-            //     channels.to_vec(),
-            //     match_candidates,
-            //     channel_to_indexed_data,
-            // );
             let first_match = self.base_extract_first_match(
                 &self.matcher,
                 channels.to_vec(),
@@ -140,13 +133,6 @@ where
                     }
                 }
             }
-            // Changed by G3 (DR-135, S5): the extraction runs the item test.
-            // let data_candidates = self.extract_data_candidates_rollback(
-            //     matcher,
-            //     &channel_pattern_pairs,
-            //     &mut channel_to_index_data,
-            //     &mut rollback,
-            // );
             let data_candidates = self.extract_data_candidates_rollback(
                 matcher,
                 &channel_pattern_pairs,
@@ -162,9 +148,6 @@ where
                     .flatten()
                     .any(|candidate| candidate.datum_index == -1);
 
-            // Changed by G3 (DR-135, S5): the tuple must hold the incoming
-            // datum under owner funding (R6).
-            // if data_candidates.iter().all(|x| x.is_some()) {
             if data_candidates.iter().all(|x| x.is_some()) && holds_own_datum {
                 // Cross-channel commit hook: gives the matcher a chance
                 // to veto a commit even after every spatial bind has
@@ -177,11 +160,6 @@ where
                 if !matcher.check_commit(&cont.continuation, &matched_data) {
                     // Guard rejected: roll back and try the next
                     // waiting continuation, just like a spatial miss.
-                    // Changed by DR-129 (R3): a channel that the join names
-                    // more than once is saved once for each match. The
-                    // restore runs in reverse, so the first saved list, the
-                    // whole one, is the last one written back.
-                    // for (ch, original) in rollback {
                     for (ch, original) in rollback.into_iter().rev() {
                         channel_to_index_data.insert(ch, original);
                     }
@@ -202,9 +180,6 @@ where
                 }
                 metrics::counter!(RSPACE_MATCHER_EXTRACT_FIRST_MATCH_SUCCESS_METRIC, "source" => RSPACE_METRICS_SOURCE)
                     .increment(1);
-                // Changed by G3 (DR-135, S5): the candidates moved out for the
-                // tuple test.
-                // data_candidates: data_candidates.into_iter().flatten().collect(),
                 return Some(ProduceCandidate {
                     channels,
                     // Deref-clone the inner continuation only on a successful
@@ -216,8 +191,6 @@ where
             }
 
             // Restore only the channels that were actually mutated
-            // Changed by DR-129 (R3): in reverse, as above.
-            // for (ch, original) in rollback {
             for (ch, original) in rollback.into_iter().rev() {
                 channel_to_index_data.insert(ch, original);
             }

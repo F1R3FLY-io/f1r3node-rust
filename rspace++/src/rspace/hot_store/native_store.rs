@@ -976,11 +976,6 @@ where
         };
         let regular_count = continuation_update.as_ref().unwrap_or(existing).len();
         let join_update = if !installed && regular_count == 0 {
-            // Changed by Reified RSpaces (decision 89, the native volatile
-            // sweep): the length check of the data moved here from
-            // `prepare_retire_joins`, which `retire_continuation` calls
-            // without data. The check and its error are unchanged.
-            // self.prepare_retire_joins(data, channels, &keys.channels)?
             if keys.channels.len() != data.len() || keys.channels.len() != channels.len() {
                 return Err(mismatched_keys("join keys, data and join"));
             }
@@ -1079,15 +1074,6 @@ where
         Ok(count)
     }
 
-    // Changed by Reified RSpaces (decision 89, the native volatile sweep): the
-    // retirement takes no data. `retire_produce_match` checks its data, and
-    // `retire_continuation` retires a join without a match.
-    // fn prepare_retire_joins(
-    //     &self,
-    //     data: &[RSpaceResult<C, A>],
-    //     join: &[C],
-    //     keys: &[StoreKey],
-    // ) -> Result<JoinRetirement<'_, C>, RSpaceError> {
     fn prepare_retire_joins(
         &self,
         join: &[C],
@@ -1097,11 +1083,6 @@ where
         // channel that the collision check compares.
         // if keys.len() != data.len() {
         //     return Err(RSpaceError::HostWorkRejected);
-        // }
-        // Changed by Reified RSpaces (decision 89): the data check moved to
-        // `retire_produce_match`.
-        // if keys.len() != data.len() || keys.len() != join.len() {
-        //     return Err(mismatched_keys("join keys, data and join"));
         // }
         if keys.len() != join.len() {
             return Err(mismatched_keys("join keys and join"));

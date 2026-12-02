@@ -47,12 +47,6 @@ mod native_directive;
 mod native_candidate;
 pub mod native_epoch;
 pub mod native_session;
-// Retired by decision 90 (C6, step D): the rigged replay modes of the reified
-// spaces retire, so `ReplayRSpace` and `ReportingRspace` no longer implement
-// `SpaceTxnHost`. The module stays on disk so that nothing committed is
-// deleted. Its unit test of the sweep retires with it: the sweep of a root
-// evaluation is tested in the reducer hooks, and native replay in its session.
-// mod space_replay;
 
 #[repr(C)]
 #[derive(Clone)]

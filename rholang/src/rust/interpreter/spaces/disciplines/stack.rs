@@ -54,9 +54,6 @@ use serde::Serialize;
 
 use crate::rust::interpreter::spaces::agent::{SettleOp, SpaceReissue};
 use crate::rust::interpreter::spaces::errors::SpaceError;
-// Changed by decision 124 (plan v4 C7.11, ruling RADD 1.4): the view of the stack reads the
-// store through `StoreView` and composes its head reads. The text before:
-// use crate::rust::interpreter::spaces::generic::{Cx, Discipline, Held, OpView, Ordered, Side};
 use crate::rust::interpreter::spaces::generic::{
     datum_ord, head_waiter_of, Cx, Discipline, Held, OpView, Ordered, Side, StoreView, StoredMatch,
 };
@@ -164,24 +161,17 @@ impl SettleView for StackView<'_> {
     /// top). A record in flight was the top record when the settle lifted it, and a settle stores
     /// no record while one is in flight, so the record in flight is still the top record. An
     /// empty side plans nothing and reads nothing.
-    // Changed by decision 124 (plan v4 C7.11, ruling RADD 1.4): the reads of this fn go through
-    // the view `view` in place of `cx`. The comment above a changed line keeps its text before.
-    // fn next_fire(
     fn next_fire<V: StoreView>(
         &self,
-        // cx: &mut Cx<'_, '_>,
         view: &mut V,
         in_flight: &InFlight,
     ) -> Result<Option<FirePlan>, SpaceError> {
-        // if cx.side_len(Side::Waiters)? == 0 {
         if view.waiters()?.is_empty() {
             return Ok(None);
         }
-        // if !in_flight.is_some() && cx.side_len(Side::Data)? == 0 {
         if !in_flight.is_some() && view.data()?.is_empty() {
             return Ok(None);
         }
-        // let Some(waiter) = cx.head_waiter(self.discipline)? else {
         let Some(waiter) = head_waiter_of(self.discipline, view.waiters()?)? else {
             return Ok(None);
         };
@@ -196,7 +186,6 @@ impl SettleView for StackView<'_> {
                 record::unwrap_datum(&lifted.datum.a)?.datum,
             ),
             None => {
-                // let Some((index, top)) = cx.head_datum(self.discipline)? else {
                 let records = view.data()?;
                 let head = Cx::scan_head(self.discipline, Side::Data, records, datum_ord)?;
                 let Some((index, top)) = head
@@ -237,7 +226,6 @@ impl SettleView for StackView<'_> {
             BoundRecord::Stored { .. } => Held::Stored,
             BoundRecord::InFlight => Held::InFlight,
         };
-        // let Some(matched) = cx.matches(pattern, &payload, &waiter.continuation, held)? else {
         let Some(matched) = view.bind(pattern, &payload) else {
             return Ok(None);
         };
@@ -259,7 +247,6 @@ impl SettleView for StackView<'_> {
             false => return Ok(None),
         }
         let mut group = Vec::<Par>::with_capacity(1);
-        // group.push(cx.data_channel().clone());
         group.push(view.data_channel()?.clone());
         let mut bound = Vec::<Bound>::with_capacity(1);
         bound.push(Bound { record, matched });

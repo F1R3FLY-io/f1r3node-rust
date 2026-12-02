@@ -30,11 +30,6 @@ use support::family_programs::STORED_FAMILIES;
 use support::native::{
     committed_evidence, footprint_channels, is_space_channel, NativeChain, AMPLE_LIMIT,
 };
-// Changed by decision 93 (decision 111): native replay certifies the records of both stores. The
-// old import follows.
-// use support::process::{
-//     assert_same_record, certify_record, play_recorded, run_directory, DeployRecord,
-// };
 use support::process::{certify_record, play_recorded, run_directory, DeployRecord};
 use support::props::{racing_runtime, RACING_WORKERS};
 
@@ -158,13 +153,7 @@ fn space_lfs_export_import() {
 
 /// Added by decisions 93 and 111: one run of [`space_lfs_export_import`] on the racing runtime
 /// with `workers` workers.
-// Changed by decisions 93 and 111: the test runs on each racing runtime. The old header follows.
-// #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-// async fn space_lfs_export_import() {
 async fn lfs_run(workers: usize) {
-    // Changed by decision 111: each racing runtime has its own run directory. The old line
-    // follows.
-    // let directory = run_directory("lfs");
     let directory = run_directory(&format!("lfs-{workers}"));
     let mut source = NativeChain::open(&directory.join("source"), None).await;
     let (first, channels) = play_block(&mut source, &first_block()).await;
@@ -245,12 +234,6 @@ async fn lfs_run(workers: usize) {
     let block = second_block();
     let (on_source, _) = play_block(&mut source, &block).await;
     let (on_target, _) = play_block(&mut target, &block).await;
-    // Changed by decision 93 (decision 111): racing evaluation gives the two stores other records,
-    // so native replay certifies the records of both stores on the imported store. The old
-    // comparison follows.
-    // for (own, imported) in on_source.iter().zip(&on_target) {
-    //     assert_same_record(own, imported);
-    // }
     for (record, deploy) in on_target.iter().zip(&block) {
         certify_record(&mut target, record, deploy.limit).await;
     }

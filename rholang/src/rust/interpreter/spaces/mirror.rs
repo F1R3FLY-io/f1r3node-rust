@@ -30,8 +30,6 @@
 
 use std::collections::BTreeMap;
 
-// Retired by decision 98: only the mirror journal took a lock.
-// use std::sync::Mutex;
 use models::rhoapi::expr::ExprInstance;
 use models::rhoapi::{ListParWithRandom, Par};
 use models::rust::space_factory_urn::SpaceInner;
@@ -123,11 +121,6 @@ pub struct MirrorWrites {
     pub metric: MirrorMetric,
     /// The writes, in record-id order.
     pub writes: Vec<MirrorWrite>,
-    // Retired by decision 114: only the channel registration and the reconciler read the
-    // channels.
-    // /// The channels of the writes: the channel digest and the key bytes of each (P6 step 7c).
-    // /// The writer registers them in the collection, and the reconciler repairs them.
-    // pub channels: BTreeMap<String, Vec<u8>>,
 }
 
 /// The writes of one collection, ready to publish.
@@ -143,10 +136,6 @@ pub struct MirrorBatch {
     pub upserts: Vec<MirrorRecord>,
     /// The record ids to delete, in order.
     pub deletes: Vec<[u8; ID_LEN]>,
-    // Retired by decision 114: only the channel registration and the reconciler read the
-    // channels.
-    // /// The channels of the writes, by channel digest: the key bytes of each.
-    // pub channels: BTreeMap<String, Vec<u8>>,
 }
 
 /// Added by decision 98: the batch of the net writes of one commit, with the upserts and the
@@ -176,7 +165,6 @@ impl From<MirrorWrites> for MirrorBatch {
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct DataChannel {
     digest: String,
-    // key: Vec<u8>,
 }
 
 /// One store that a plan stages on a data channel of a space with a mirror.
@@ -318,10 +306,7 @@ impl MirrorCapture {
             first.entry(id).or_insert(kind);
             last.insert(id, (kind, store, channel));
         }
-        // Retired by decision 114: no channel registry reads the channels of the writes.
-        // let mut channels = BTreeMap::new();
         let mut writes = Vec::with_capacity(last.len());
-        // for (id, (kind, store, channel)) in last {
         for (id, (kind, store, _channel)) in last {
             let write = match (first.get(&id), kind) {
                 (Some(EventKind::Store), EventKind::Store) => store
@@ -331,7 +316,6 @@ impl MirrorCapture {
                 _ => None,
             };
             if let Some(write) = write {
-                // channels.insert(channel.digest, channel.key);
                 writes.push(write);
             }
         }
@@ -342,7 +326,6 @@ impl MirrorCapture {
                 collection: active.collection.clone(),
                 metric: active.metric,
                 writes,
-                // channels,
             }),
         }
     }
@@ -360,7 +343,6 @@ fn data_channel_of(channel: &Par, space: &SpaceId) -> Option<DataChannel> {
         Some(ReifiedId::Data(native, key)) if native.sid == *space => {
             CollectionKey::from_bytes(key.to_vec()).map(|collection| DataChannel {
                 digest: channel_digest(&collection),
-                // key: key.to_vec(),
             })
         }
         _ => None,
@@ -418,93 +400,6 @@ fn f32_embedding(par: &Par) -> Option<Vec<f32>> {
     }
     Some(embedding)
 }
-
-// Retired by decision 98 (DR-114 oracle mode): a play publishes each commit at the commit, so no
-// journal collects the writes of an evaluation. `MirrorBatch::from` builds the batch of one
-// commit.
-// /// The writes of one collection in the journal.
-// #[derive(Debug)]
-// struct CollectionJournal {
-//     space: SpaceId,
-//     metric: MirrorMetric,
-//     writes: BTreeMap<[u8; ID_LEN], MirrorWrite>,
-//     channels: BTreeMap<String, Vec<u8>>,
-// }
-//
-// /// The mirror journal of one evaluation. It keeps the last write of each record id of each
-// /// collection.
-// #[derive(Debug, Default)]
-// pub struct MirrorJournal {
-//     collections: Mutex<BTreeMap<String, CollectionJournal>>,
-// }
-//
-// impl MirrorJournal {
-//     /// An empty journal.
-//     pub fn new() -> Self { Self::default() }
-//
-//     /// Appends the net writes of one transaction: the last write of each record id wins.
-//     pub fn record(&self, writes: MirrorWrites) {
-//         let mut collections = self
-//             .collections
-//             .lock()
-//             .unwrap_or_else(|poisoned| poisoned.into_inner());
-//         let collection =
-//             collections
-//                 .entry(writes.collection)
-//                 .or_insert_with(|| CollectionJournal {
-//                     space: writes.space,
-//                     metric: writes.metric,
-//                     writes: BTreeMap::new(),
-//                     channels: BTreeMap::new(),
-//                 });
-//         for write in writes.writes {
-//             collection.writes.insert(*write.id(), write);
-//         }
-//         collection.channels.extend(writes.channels);
-//     }
-//
-//     /// Removes and returns the writes of the journal, one batch for each collection.
-//     pub fn take(&self) -> Vec<MirrorBatch> {
-//         let collections = std::mem::take(
-//             &mut *self
-//                 .collections
-//                 .lock()
-//                 .unwrap_or_else(|poisoned| poisoned.into_inner()),
-//         );
-//         collections
-//             .into_iter()
-//             .map(|(collection, journal)| {
-//                 let mut upserts = Vec::new();
-//                 let mut deletes = Vec::new();
-//                 for write in journal.writes.into_values() {
-//                     match write {
-//                         MirrorWrite::Upsert(record) => upserts.push(record),
-//                         MirrorWrite::Delete(id) => deletes.push(id),
-//                     }
-//                 }
-//                 MirrorBatch {
-//                     space: journal.space,
-//                     collection,
-//                     metric: journal.metric,
-//                     upserts,
-//                     deletes,
-//                     channels: journal.channels,
-//                 }
-//             })
-//             .collect()
-//     }
-//
-//     /// Drops the writes of the journal.
-//     pub fn clear(&self) { drop(self.take()); }
-//
-//     /// True when the journal holds no write.
-//     pub fn is_empty(&self) -> bool {
-//         self.collections
-//             .lock()
-//             .unwrap_or_else(|poisoned| poisoned.into_inner())
-//             .is_empty()
-//     }
-// }
 
 #[cfg(test)]
 mod tests {
@@ -718,12 +613,6 @@ mod tests {
         assert_eq!(writes.space, sid());
         assert_eq!(writes.collection, collection_name(&sid()));
         assert_eq!(writes.metric, MirrorMetric::Cosine);
-        // Retired by decision 114: the writes carry no channels.
-        // assert_eq!(
-        //     writes.channels,
-        //     BTreeMap::from([(channel_digest(&key(1)), key(1).as_bytes().to_vec())]),
-        //     "the channel of the writes, and no channel of a write that coalesced away"
-        // );
         let mut expected = vec![
             MirrorWrite::Upsert(MirrorRecord {
                 id: id(&produce(&new, false)),
@@ -830,18 +719,6 @@ mod tests {
         })
     }
 
-    // Retired by decision 114: the writes carry no channels.
-    // /// The writes `writes` of `collection` on the channel `channel`.
-    // fn writes(collection: &str, writes: Vec<MirrorWrite>, channel: u8) -> MirrorWrites {
-    //     MirrorWrites {
-    //         space: sid(),
-    //         collection: collection.to_string(),
-    //         metric: MirrorMetric::Cosine,
-    //         writes,
-    //         channels: BTreeMap::from([(format!("digest-{channel}"), vec![channel])]),
-    //     }
-    // }
-
     /// Added by decision 114: the writes `writes` of `collection`.
     fn writes(collection: &str, writes: Vec<MirrorWrite>) -> MirrorWrites {
         MirrorWrites {
@@ -851,62 +728,6 @@ mod tests {
             writes,
         }
     }
-
-    // Retired by decision 98 (DR-114 oracle mode): no journal collects the writes of an
-    // evaluation. `mirror_batch_of_writes_keeps_the_record_id_order` tests the batch of one
-    // commit.
-    // /// The journal keeps the last write of each record id of each collection, and it gives one
-    // /// batch for each collection, in record-id order, with the union of the channels of its
-    // /// writes.
-    // #[test]
-    // fn mirror_journal_keeps_the_last_write_of_each_record() {
-    //     let journal = MirrorJournal::new();
-    //     assert!(journal.is_empty());
-    //     journal.record(writes("rrs-b", vec![upsert(3), upsert(1)], 7));
-    //     journal.record(writes("rrs-a", vec![upsert(2)], 5));
-    //     journal.record(writes(
-    //         "rrs-b",
-    //         vec![MirrorWrite::Delete([1; ID_LEN]), upsert(4)],
-    //         8,
-    //     ));
-    //     journal.record(writes("rrs-b", vec![upsert(3)], 7));
-    //     assert!(!journal.is_empty());
-    //     let MirrorWrite::Upsert(two) = upsert(2) else {
-    //         unreachable!("an upsert")
-    //     };
-    //     let MirrorWrite::Upsert(three) = upsert(3) else {
-    //         unreachable!("an upsert")
-    //     };
-    //     let MirrorWrite::Upsert(four) = upsert(4) else {
-    //         unreachable!("an upsert")
-    //     };
-    //     assert_eq!(journal.take(), vec![
-    //         MirrorBatch {
-    //             space: sid(),
-    //             collection: "rrs-a".to_string(),
-    //             metric: MirrorMetric::Cosine,
-    //             upserts: vec![two],
-    //             deletes: Vec::new(),
-    //             channels: BTreeMap::from([("digest-5".to_string(), vec![5])]),
-    //         },
-    //         MirrorBatch {
-    //             space: sid(),
-    //             collection: "rrs-b".to_string(),
-    //             metric: MirrorMetric::Cosine,
-    //             upserts: vec![three, four],
-    //             deletes: vec![[1; ID_LEN]],
-    //             channels: BTreeMap::from([
-    //                 ("digest-7".to_string(), vec![7]),
-    //                 ("digest-8".to_string(), vec![8]),
-    //             ]),
-    //         },
-    //     ]);
-    //     assert!(journal.is_empty(), "take empties the journal");
-    //     journal.record(writes("rrs-a", vec![upsert(5)], 5));
-    //     journal.clear();
-    //     assert!(journal.is_empty());
-    //     assert_eq!(journal.take(), Vec::new());
-    // }
 
     /// Added by decision 98: the batch of one commit keeps the upserts and the deletes of its
     /// writes, each in record-id order.
@@ -1107,9 +928,6 @@ mod tests {
                 }
             }
             expected.sort_by_key(|write| *write.id());
-            // Changed by decision 123 (plan v4 C3d, V3-9, errata V4-17): the receipt
-            // has no deviation and no refused pair. The text before:
-            // let receipt = SpaceTxnReceipt { ops };
             let receipt = SpaceTxnReceipt {
                 ops,
                 deviation: None,
@@ -1119,72 +937,5 @@ mod tests {
             prop_assert_eq!(writes, expected);
         }
 
-        // Retired by decision 98 (DR-114 oracle mode): no journal collects the writes of an
-        // evaluation, so no property test of the journal remains.
-        // /// The journal keeps the last write of each record id of each collection, and it gives
-        // /// one batch for each collection, with the union of the channels of its writes.
-        // #[test]
-        // fn prop_mirror_journal_keeps_the_last_write(
-        //     appends in proptest::collection::vec(
-        //         (
-        //             proptest::bool::ANY,
-        //             proptest::collection::vec((1u8..6, proptest::bool::ANY), 0..5),
-        //             1u8..4,
-        //         ),
-        //         0..10,
-        //     ),
-        // ) {
-        //     let journal = MirrorJournal::new();
-        //     let mut last: BTreeMap<String, BTreeMap<u8, bool>> = BTreeMap::new();
-        //     let mut channels: BTreeMap<String, BTreeSet<u8>> = BTreeMap::new();
-        //     for (first, writes_of, channel) in &appends {
-        //         let collection = if *first { "rrs-a" } else { "rrs-b" };
-        //         let batch: Vec<MirrorWrite> = writes_of
-        //             .iter()
-        //             .map(|(byte, insert)| match insert {
-        //                 true => upsert(*byte),
-        //                 false => MirrorWrite::Delete([*byte; ID_LEN]),
-        //             })
-        //             .collect();
-        //         journal.record(writes(collection, batch, *channel));
-        //         let entry = last.entry(collection.to_string()).or_default();
-        //         for (byte, insert) in writes_of {
-        //             entry.insert(*byte, *insert);
-        //         }
-        //         channels.entry(collection.to_string()).or_default().insert(*channel);
-        //     }
-        //     let expected: Vec<MirrorBatch> = last
-        //         .into_iter()
-        //         .map(|(collection, writes_of)| {
-        //             let upserts = writes_of
-        //                 .iter()
-        //                 .filter(|(_, insert)| **insert)
-        //                 .map(|(byte, _)| match upsert(*byte) {
-        //                     MirrorWrite::Upsert(record) => record,
-        //                     MirrorWrite::Delete(_) => unreachable!("an upsert"),
-        //                 })
-        //                 .collect();
-        //             let deletes = writes_of
-        //                 .iter()
-        //                 .filter(|(_, insert)| !**insert)
-        //                 .map(|(byte, _)| [*byte; ID_LEN])
-        //                 .collect();
-        //             let channels = channels[&collection]
-        //                 .iter()
-        //                 .map(|channel| (format!("digest-{channel}"), vec![*channel]))
-        //                 .collect();
-        //             MirrorBatch {
-        //                 space: sid(),
-        //                 collection,
-        //                 metric: MirrorMetric::Cosine,
-        //                 upserts,
-        //                 deletes,
-        //                 channels,
-        //             }
-        //         })
-        //         .collect();
-        //     prop_assert_eq!(journal.take(), expected);
-        //     prop_assert!(journal.is_empty());
-        // }
     }
 }

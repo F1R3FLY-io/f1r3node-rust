@@ -6,8 +6,6 @@
 //! R1 to R4 and no use-context, because a system process has no lexical context.
 //!
 //! * A space name (R3) runs the produce on its native space and dispatches the fires.
-// Changed by P8 step 2 (design v2 R7A-1): agent routes make the call of TS-1.
-// //! * An agent-tagged name (R4) fails closed until P8.
 //! * An agent-tagged name (R4), and exactly one bundle with both flags around one (R7A-1), make
 //!   the call of TS-1 on the agent, which the backend produces again, so R1 and R4 route it.
 //! * Every other channel goes to the wrapped space unchanged.
@@ -173,19 +171,12 @@ impl ExecutionBackend for RoutingExecution {
         data: ListParWithRandom,
         persistent: bool,
     ) -> Result<ProduceResult, RSpaceError> {
-        // Changed by P8 step 2 (design v2 R7A-1): r7_route also recognizes the bundle of an
-        // agent-minted name.
-        // match route(&None, &channel) {
         match r7_route(&channel) {
             Ok(Route::Default) => self.inner.produce(channel, data, persistent).await,
             Ok(Route::Space { space, key }) => self
                 .produce_in_space(space, key, channel, data, persistent)
                 .await
                 .map_err(backend_error),
-            // Changed by P8 step 2 (design v2 R7A-1): the reply becomes a call on the agent.
-            // Ok(Route::Agent { .. }) => Err(backend_error(
-            //     ReifiedReduceError::AgentSpacesUnavailable.into(),
-            // )),
             Ok(Route::Agent { agent, raw }) => {
                 self.produce_agent_call(&channel, agent, raw, data, persistent)
                     .await
@@ -229,8 +220,6 @@ mod tests {
     use super::*;
     use crate::rust::interpreter::accounting::cost_accounting::CostAccounting;
     use crate::rust::interpreter::accounting::costs::Cost;
-    // Changed by decision 90 (DR-132): the scheduler is gone.
-    // use crate::rust::interpreter::deterministic_reduction::root;
     use crate::rust::interpreter::external_services::ExternalServices;
     use crate::rust::interpreter::matcher::r#match::Matcher;
     use crate::rust::interpreter::reduce::DebruijnInterpreter;
@@ -501,13 +490,6 @@ mod tests {
         let space = native(3);
         let name = space_name(space, 2);
         let out = private(4);
-        // Changed by decision 90 (DR-132): the steps run in the per-call dispatch scope of
-        // the base, as a deploy runs. Before, they ran under the scheduler root.
-        // root(
-        //     core.space.clone(),
-        //     core.metering.budget(),
-        //     core.reduction_coordinator.clone(),
-        //     async {
         crate::rust::interpreter::reduce::with_dispatch_scope(async {
             create(core, space).await?;
             core.reified_consume(
@@ -561,29 +543,6 @@ mod tests {
         );
         assert!(detached.host.get_data(&missing).await.is_empty());
     }
-
-    // Changed by P8 step 2 (design v2 R7A-1): a reply on an agent-tagged name makes the call
-    // of TS-1 (the test below).
-    // /// R4: a reply on an agent-tagged name fails closed until P8.
-    // #[tokio::test]
-    // async fn reducer_space_routing_r7_rejects_agent_tagged_replies() {
-    //     let fixture = detached().await;
-    //     let tagged = new_etuple_par(vec![
-    //         namespace::gprivate(namespace::op_channel(AGENT_TAG)),
-    //         string("agent"),
-    //         int(1),
-    //     ]);
-    //     assert_eq!(
-    //         code(
-    //             fixture
-    //                 .backend
-    //                 .produce(tagged.clone(), datum(vec![int(1)]), false)
-    //                 .await
-    //         ),
-    //         Some("AgentSpacesUnavailable".to_string())
-    //     );
-    //     assert!(fixture.host.get_data(&tagged).await.is_empty());
-    // }
 
     /// R4 and R7A-1 (P8 step 2): a reply on an agent-tagged name, or on the bundle with both
     /// flags that `new` binds to such a name, becomes the call `A'!(sink, "produce", raw, [d…])`
@@ -684,14 +643,6 @@ mod tests {
             backend_error(InterpreterError::OutOfPhlogistonsError),
             RSpaceError::OutOfPhlogistons
         );
-        // Changed by P8 step 4: `AgentSpacesUnavailable` is retired, so another code of the
-        // hooks shows the rule.
-        // assert_eq!(
-        //     code::<()>(Err(backend_error(
-        //         ReifiedReduceError::AgentSpacesUnavailable.into()
-        //     ))),
-        //     Some("AgentSpacesUnavailable".to_string())
-        // );
         assert_eq!(
             code::<()>(Err(backend_error(
                 ReifiedReduceError::CrossSpaceJoin.into()

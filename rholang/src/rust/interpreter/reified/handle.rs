@@ -1,8 +1,6 @@
 //! The handle process `HANDLE_OP` (P4 design C.8, body ref 248, A6, A22 and A23).
 //!
 //! The handle continuation of a space forwards each call `this!(ret, method, a…; k=v…)` as
-// Changed by decision 112: the params are the `EParamsBody` value of a call. The text before:
-// //! `[0xE0, 0x30]!(this, [ret, method, a…, (PARAMS)?])`. The process takes these steps:
 //! `[0xE0, 0x30]!(this, [ret, method, a…, (params)?])`. The process takes these steps:
 //!
 //! 1. It accepts the call only when `this` is a bare handle id `E0‖H‖sid` or `E0‖h‖sid` of 34
@@ -32,9 +30,6 @@
 //! of P4. `produce` runs one collection operation with the random state and the cost authority
 //! of the call (A16). Its named params other than `persistent` go to the agent, which checks
 //! their values (P5b). Its fires, its re-issue and its reply `Nil` are the branches of the
-// Changed by decision 90 (DR-132): racing evaluation has no participants. The text before:
-// //! outcome, and the reply is the last branch: a dispatch ends the reduction participant that
-// //! makes it, so the participant cannot send the reply after a fire. `consume` accepts only
 //! outcome, and the reply is the last branch. `consume` accepts only
 //! the matchers that the translation of one receive on a user agent built (P8, design v2
 //! HC-1 to HC-3). It runs that receive on the space, as a consume for one pair or as a join,
@@ -57,9 +52,6 @@ use models::rust::reified::encoding::{split_trailing_params, SendParams};
 use models::rust::rholang::implicits::single_bundle;
 use models::rust::utils::{new_boundvar_par, new_bundle_par, new_gint_par, union};
 
-// Disabled by P8 step 3: the consume method no longer fails closed with a reducer code, so the
-// library code of this module raises none.
-// use super::errors::ReifiedReduceError;
 use super::factory::ContractArgs;
 use super::runtime::ReifiedRuntime;
 use super::system_channels::{handle_of, HANDLE_OP_PROCESS};
@@ -123,8 +115,6 @@ impl HandleMethod {
     }
 }
 
-// Changed by decision 112: the params are the `EParamsBody` value of a call. The text before:
-// /// A message that the handle process accepts: `[ret, method, a…, (PARAMS)?]`.
 /// A message that the handle process accepts: `[ret, method, a…, (params)?]`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct HandleMessage {
@@ -132,8 +122,6 @@ pub struct HandleMessage {
     pub ret: Par,
     /// The method name.
     pub method: String,
-    // Changed by decision 112: the params are the `EParamsBody` value of a call. The text before:
-    // /// The arguments after the method name, without the PARAMS tuple.
     /// The arguments after the method name, without the params value.
     pub args: Vec<Par>,
     /// The params of the call.
@@ -145,8 +133,6 @@ pub struct HandleMessage {
 pub enum ParsedMessage {
     /// The message has no reply name or no method name. The process drops it (A23).
     Dropped,
-    // Changed by decision 112: the params are the `EParamsBody` value of a call. The text before:
-    // /// The message has a reply name and a method name, but its PARAMS tuple is malformed.
     /// The message has a reply name and a method name, but its params value is malformed.
     Malformed { ret: Par, method: String },
     /// A message that the process runs.
@@ -255,12 +241,6 @@ impl HandleProcess {
         let Some(space) = handle_of(this) else {
             return Ok(Vec::new());
         };
-        // Changed by decision 90 (DR-132): the config read has no scheduler footprint, so it
-        // takes no cost authority.
-        // let config_map = self
-        //     .runtime
-        //     .read_config(Arc::clone(&self.agent), space, call.cost_authority.clone())
-        //     .await?;
         let config_map = self
             .runtime
             .read_config(Arc::clone(&self.agent), space)
@@ -289,13 +269,6 @@ impl HandleProcess {
             MethodEffect::Operation(op) => {
                 let reply = vec![Par::default()];
                 let replied = produce(&reply, &ret);
-                // Changed by decision 91: the reply runs after the commit with the causal history
-                // of the operation, uses included, and it reuses the random state of the call.
-                // So it records that history for the call, and the continuation that the reply
-                // fires knows the uses (`CommitUse` of `SpaceCoordination.tla`).
-                // let then: Pin<
-                //     Box<dyn Future<Output = Result<DispatchType, InterpreterError>> + Send>,
-                // > = Box::pin(async move { replied.await.map(|_| DispatchType::Skip) });
                 let runtime = Arc::clone(&self.runtime);
                 let call_random_state = call.random_state.clone();
                 let then: Pin<
@@ -351,12 +324,6 @@ impl HandleProcess {
             )));
         }
         match handle_method {
-            // Replaced by P5d (P5 design v3 A.10, F11): `gensym` runs the allocation job of the
-            // space first, so an Array or a Vector space gives its next index name.
-            // HandleMethod::Gensym => {
-            //     let random = Blake2b512Random::from_bytes(&call.random_state);
-            //     Ok(MethodEffect::Reply(self.agent.gensym(space, &random)?))
-            // }
             HandleMethod::Gensym => self.gensym(space, call).await.map(MethodEffect::Reply),
             HandleMethod::Qualifier => {
                 Ok(MethodEffect::Reply(string_par(config.qualifier.as_str())))
@@ -365,8 +332,6 @@ impl HandleProcess {
                 config_reply(space, config_map, config).map(MethodEffect::Reply)
             }
             HandleMethod::Produce => produce_method(space, call, &method, &args, named),
-            // Changed by P8 step 3 (design v2 W6): the method runs the translated receive.
-            // HandleMethod::Consume => consume_method(&method, &args).map(MethodEffect::Reply),
             HandleMethod::Consume => consume_method(space, call, &method, &args),
         }
     }
@@ -472,9 +437,6 @@ fn produce_method(
             cost_stack: None,
         },
         persistent,
-        // Replaced by P5b (P5 design v3 A.8): the named params of the discipline go to the
-        // agent, so a priority queue gets the `priority` of the call.
-        // params: BTreeMap::new(),
         params: named,
         authority: call.cost_authority.clone().unwrap_or_default(),
         reissued_ord: None,
@@ -482,50 +444,6 @@ fn produce_method(
     Ok(MethodEffect::Operation(SpaceOp::Produce(op)))
 }
 
-// Replaced by P8 step 3 (design v2 W6, HC-1 to HC-3): a native handle runs the receive that
-// the matchers of a translation describe.
-// /// `consume(pairs, arrow, body)`: the shape checks of a consume whose matchers are user-agent
-// /// matchers (P8). A message that passes them aborts with `AgentSpacesUnavailable`.
-// fn consume_method(method: &str, args: &[Par]) -> Result<Par, InterpreterError> {
-//     let [pairs, arrow, body] = args else {
-//         return Ok(bad_argument(method, "arguments"));
-//     };
-//     if !sole_string(arrow).is_some_and(|arrow| CONSUME_ARROWS.contains(&arrow)) {
-//         return Ok(method_error(
-//             SpaceReplyCode::InvalidArrow,
-//             method,
-//             Vec::new(),
-//         ));
-//     }
-//     let matchers = match sole_list(pairs) {
-//         Some(pairs) if !pairs.is_empty() => pairs
-//             .iter()
-//             .map(|pair| match sole_tuple(pair) {
-//                 Some([matcher, _channel]) => Some(matcher),
-//                 Some(_) | None => None,
-//             })
-//             .collect::<Option<Vec<&Par>>>(),
-//         Some(_) | None => None,
-//     };
-//     let Some(matchers) = matchers else {
-//         return Ok(bad_argument(method, "pairs"));
-//     };
-//     if !matches!(capability_id(body), Some(ReifiedId::Body(..))) {
-//         return Ok(bad_argument(method, "body"));
-//     }
-//     if let Some(index) = matchers
-//         .iter()
-//         .position(|matcher| !matches!(capability_id(matcher), Some(ReifiedId::Matcher(..))))
-//     {
-//         let index = i64::try_from(index).map_err(|_| {
-//             InterpreterError::BugFoundError("a matcher index does not fit in i64".to_string())
-//         })?;
-//         return Ok(method_error(SpaceReplyCode::ForeignMatcher, method, vec![
-//             ("index", new_gint_par(index, Vec::new(), false)),
-//         ]));
-//     }
-//     Err(ReifiedReduceError::AgentSpacesUnavailable.into())
-// }
 /// `consume(pairs, arrow, body)` (P8, design v2 W6, HC-1 to HC-3): the receive that the
 /// matchers of a translation describe, run on this space. Each pair is `(m_i, c_i)`: the
 /// matcher capability of bind `i` and its channel. `body` is the body capability.
@@ -764,10 +682,6 @@ fn config_reply(
     config_map: &Par,
     config: &SpaceConfig,
 ) -> Result<Par, InterpreterError> {
-    // Changed by decision 74: a space with a theory shows the identity map in its reply.
-    // let Some(backend) = config.params.get(MIRROR_PARAM) else {
-    //     return Ok(config_map.clone());
-    // };
     let backend = config.params.get(MIRROR_PARAM);
     if backend.is_none() && config.theory.is_none() {
         return Ok(config_map.clone());
@@ -776,11 +690,6 @@ fn config_reply(
         "the config record is not a map with string keys",
     ))?;
     let mut pairs = Vec::with_capacity(entries.len() + 1);
-    // pairs.extend(
-    //     entries
-    //         .into_iter()
-    //         .map(|(key, value)| (string_par(key), value.clone())),
-    // );
     pairs.extend(entries.into_iter().map(|(key, value)| {
         let shown = match (key, &config.theory) {
             (THEORY_KEY, Some(identity)) => identity.to_par(),
@@ -828,20 +737,6 @@ fn writable_channel(ch: &Par) -> Option<Par> {
         None => Some(ch.clone()),
     }
 }
-
-// Disabled by P8 step 3: consume_method reads the bare id of a capability with capability_par,
-// which keeps the reference for the strict decode of a matcher state, so this function has no
-// caller.
-// /// The Reified id of a capability: a bare id, or an id under one bundle.
-// fn capability_id(capability: &Par) -> Option<ReifiedId<'_>> {
-//     match sole_bundle(capability) {
-//         Some(Bundle {
-//             body: Some(body), ..
-//         }) => namespace::reified_id_of(body),
-//         Some(Bundle { body: None, .. }) => None,
-//         None => namespace::reified_id_of(capability),
-//     }
-// }
 
 /// A `Par` that holds exactly one string.
 fn string_par(value: &str) -> Par {
@@ -1233,13 +1128,6 @@ mod tests {
     use crate::rust::interpreter::spaces::namespace::{NameTail, HANDLE_OP, REIFIED_TAG};
 
     fn params(params: Vec<SendParam>) -> Par {
-        // Changed by decision 112: the builder gives the params message, and a factory reads the
-        // value form. The text before:
-        // ```
-        // builders::send_params(params)
-        //     .expect("valid params")
-        //     .expect("non-empty params")
-        // ```
         let params = builders::send_params(params)
             .expect("valid params")
             .expect("non-empty params");
@@ -1331,19 +1219,6 @@ mod tests {
                 "{message:?}"
             );
         }
-        // Changed by decision 112: no decoder reads a derived flag, so a flagged params value
-        // parses, and an invalid key is the malformed case. The text before:
-        // ```
-        // let mut stale = named(PERSISTENT_PARAM, new_gbool_par(true, Vec::new(), false));
-        // stale.connective_used = true;
-        // assert_eq!(
-        //     ParsedMessage::parse(&list(vec![ret.clone(), string("produce"), stale])),
-        //     ParsedMessage::Malformed {
-        //         ret: ret.clone(),
-        //         method: "produce".to_string(),
-        //     }
-        // );
-        // ```
         let mut flagged = named(PERSISTENT_PARAM, new_gbool_par(true, Vec::new(), false));
         flagged.connective_used = true;
         assert!(matches!(
@@ -1548,9 +1423,6 @@ mod tests {
                 )
                 .await
             {
-                // Changed by the user decision of 2026-10-25 (as DR-128): a dangling handle is a
-                // user failure.
-                // Err(InterpreterError::ReduceError(error)) => {
                 Err(InterpreterError::SpaceUserError(error)) => {
                     assert!(error.starts_with("reified:DanglingHandle: "), "{error}");
                 }
@@ -1728,12 +1600,6 @@ mod tests {
             .expect("the factory creates the space");
         let ch = string("ch");
         let payload = list(vec![int(1)]);
-        // Retired by decision 112: no decoder reads a derived flag, so a flagged value is not
-        // malformed. The text before:
-        // ```
-        // let mut stale = named("k", int(1));
-        // stale.connective_used = true;
-        // ```
         let argument = |method: &str, name: &str| {
             expected_error(SpaceReplyCode::BadArgument, method, vec![(
                 "argument",
@@ -1756,9 +1622,6 @@ mod tests {
                 unknown("config", "k", Par::default()),
             ),
             (
-                // Changed by decision 112: an invalid key makes the params malformed. The text
-                // before:
-                // vec![string("qualifier"), stale],
                 vec![string("qualifier"), params_with_invalid_key()],
                 expected_error(SpaceReplyCode::MalformedMessage, "qualifier", Vec::new()),
             ),
@@ -1829,9 +1692,6 @@ mod tests {
         )
         .await
         {
-            // Changed by the user decision of 2026-10-25 (as DR-128): positional params are a
-            // user failure.
-            // Err(InterpreterError::ReduceError(error)) => {
             Err(InterpreterError::SpaceUserError(error)) => {
                 assert!(
                     error.starts_with("reified:PositionalParamsUnsupported: "),
@@ -2156,126 +2016,6 @@ mod tests {
             (string("1"), int(2)),
         ])]]);
     }
-
-    // Replaced by P8 step 3 (design v2 W6): the test below builds translation states, and the
-    // consume with matchers of a translation runs (space_handle_methods_consume_runs_the_receive).
-    // #[tokio::test]
-    // async fn space_handle_methods_consume_rejects_foreign_matcher() {
-    //     let fixture = Fixture::new().await;
-    //     let space = fixture
-    //         .create(b"consume")
-    //         .await
-    //         .expect("the factory creates the space");
-    //     let matcher = new_bundle_par(capability(b'X', 7), true, false);
-    //     let body = new_bundle_par(capability(b'B', 8), true, false);
-    //     let channel = string("ch");
-    //     let pair = |matcher: Par| tuple(vec![matcher, channel.clone()]);
-    //     let arrow = string("<-");
-    //     let argument = |name: &str| {
-    //         expected_error(SpaceReplyCode::BadArgument, "consume", vec![(
-    //             "argument",
-    //             string(name),
-    //         )])
-    //     };
-    //     let foreign = |index: i64| {
-    //         expected_error(SpaceReplyCode::ForeignMatcher, "consume", vec![(
-    //             "index",
-    //             int(index),
-    //         )])
-    //     };
-    //     let invalid_arrow = expected_error(SpaceReplyCode::InvalidArrow, "consume", Vec::new());
-    //     let cases = [
-    //         (
-    //             vec![list(vec![pair(matcher.clone())]), arrow.clone()],
-    //             argument("arguments"),
-    //         ),
-    //         (
-    //             vec![
-    //                 list(vec![pair(matcher.clone())]),
-    //                 string("<~"),
-    //                 body.clone(),
-    //             ],
-    //             invalid_arrow.clone(),
-    //         ),
-    //         (
-    //             vec![list(vec![pair(matcher.clone())]), int(1), body.clone()],
-    //             invalid_arrow,
-    //         ),
-    //         (vec![int(1), arrow.clone(), body.clone()], argument("pairs")),
-    //         (
-    //             vec![list(Vec::new()), arrow.clone(), body.clone()],
-    //             argument("pairs"),
-    //         ),
-    //         (
-    //             vec![
-    //                 list(vec![tuple(vec![matcher.clone()])]),
-    //                 arrow.clone(),
-    //                 body.clone(),
-    //             ],
-    //             argument("pairs"),
-    //         ),
-    //         (
-    //             vec![
-    //                 list(vec![list(vec![matcher.clone(), channel.clone()])]),
-    //                 arrow.clone(),
-    //                 body.clone(),
-    //             ],
-    //             argument("pairs"),
-    //         ),
-    //         (
-    //             vec![
-    //                 list(vec![pair(matcher.clone())]),
-    //                 arrow.clone(),
-    //                 string("body"),
-    //             ],
-    //             argument("body"),
-    //         ),
-    //         (
-    //             vec![
-    //                 list(vec![pair(matcher.clone()), pair(string("m"))]),
-    //                 arrow.clone(),
-    //                 body.clone(),
-    //             ],
-    //             foreign(1),
-    //         ),
-    //         (
-    //             vec![
-    //                 list(vec![pair(handle_capability(space))]),
-    //                 string("<<-"),
-    //                 body.clone(),
-    //             ],
-    //             foreign(0),
-    //         ),
-    //     ];
-    //     for (index, (arguments, expected)) in cases.into_iter().enumerate() {
-    //         let ret = reply_name(u8::try_from(index).expect("a small index"));
-    //         let mut message = vec![ret.clone(), string("consume")];
-    //         message.extend(arguments);
-    //         let reply = reply_of(&fixture, space, message, b"consume")
-    //             .await
-    //             .expect("a typed reply");
-    //         assert_eq!(reply, vec![expected], "case {index}");
-    //     }
-    //     for arrow in CONSUME_ARROWS {
-    //         let message = vec![
-    //             reply_name(30),
-    //             string("consume"),
-    //             list(vec![pair(matcher.clone()), pair(capability(b'X', 9))]),
-    //             string(arrow),
-    //             body.clone(),
-    //         ];
-    //         match reply_of(&fixture, space, message, b"agents").await {
-    //             Err(InterpreterError::ReduceError(error)) => {
-    //                 assert!(
-    //                     error.starts_with("reified:AgentSpacesUnavailable: "),
-    //                     "{error}"
-    //                 );
-    //             }
-    //             other => panic!("a consume with agent matchers returned {other:?}"),
-    //         }
-    //     }
-    //     assert!(fixture.data(&reply_name(30)).await.is_empty());
-    // }
 
     #[tokio::test]
     async fn space_handle_methods_produce() {

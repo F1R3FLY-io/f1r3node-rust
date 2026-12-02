@@ -7,19 +7,11 @@ use rspace_plus_plus::rspace::internal::ConsumeCandidate;
 //     NativeCandidateIdentity, NativeOperationEpoch, NativeOperationPublication,
 //     NativeOperationTicket, NativeReplayDecision,
 // };
-// Changed by decision 95: the epoch gives the readiness of a space transaction.
-// use rspace_plus_plus::rspace::replay_rspace::native_epoch::{
-//     NativeCandidateIdentity, NativeOperationEpoch, NativeOperationPublication,
-//     NativeOperationTicket, NativeOwnerFilter, NativeReplayDecision,
-// };
 use rspace_plus_plus::rspace::replay_rspace::native_epoch::{
     NativeCandidateIdentity, NativeOperationEpoch, NativeOperationPublication,
     NativeOperationTicket, NativeOwnerFilter, NativeReplayDecision, SpaceTransactionReadiness,
 };
 use rspace_plus_plus::rspace::rspace_interface::{MaybeConsumeResult, MaybeProduceResult};
-// Changed by decision 102 (decision 119 S2): the recorded row of a space transaction holds
-// its COMM.
-// use rspace_plus_plus::rspace::trace::event::{Consume, IOEvent, Produce};
 use rspace_plus_plus::rspace::trace::event::{Consume, IOEvent, Produce, COMM};
 
 use super::*;

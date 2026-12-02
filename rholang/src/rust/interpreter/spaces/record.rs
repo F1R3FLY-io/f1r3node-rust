@@ -73,13 +73,6 @@ use super::errors::SpaceError;
 use super::families;
 use super::namespace::REIFIED_TAG;
 use super::types::config::{map_entries, map_par, string_par};
-// Changed by decision 124 (plan v2 C7.1, decision 99): the machinery seal is the system residue
-// of the payer. The text before:
-// ```
-// use crate::rust::interpreter::accounting::authority::{
-//     resolve_system_residue, AuthorityByteEventKind, ResidueContext,
-// };
-// ```
 use crate::rust::interpreter::accounting::authority::{
     resolve_system_residue, system_residue_authority_with_caller, AuthorityByteEventKind,
     ResidueContext,
@@ -513,39 +506,6 @@ pub fn cost_authority(authority: &CostAuthority) -> Option<CostAuthority> {
     stamped(authority).cloned()
 }
 
-// Disabled by decision 42: the authorities were copied once for each operation, before the
-// operation needed them. The borrowed form below copies an authority only where a record or a
-// callback keeps it, and the meter reserves that copy.
-// /// The authorities of the records that one collection operation stages (P4 design B.7).
-// #[derive(Clone, Debug, Default, PartialEq)]
-// pub struct OperationAuthority {
-//     /// The cost authority of a counter continuation: the cost authority of the datum or of the
-//     /// continuation of the operation.
-//     pub continuation: Option<CostAuthority>,
-//     /// The introduction authority of the operation. Every staged operation registers it, and a
-//     /// new counter datum carries it.
-//     pub introduction: CostAuthority,
-// }
-//
-// impl OperationAuthority {
-//     /// The authorities of a produce: the cost authority of its datum and its introduction
-//     /// authority.
-//     pub fn of_produce(op: &ProduceOp) -> Self {
-//         Self {
-//             continuation: op.data.cost_authority.clone(),
-//             introduction: op.authority.clone(),
-//         }
-//     }
-//
-//     /// The authorities of a consume: its receive authority and its introduction authority.
-//     pub fn of_consume(op: &ConsumeOp) -> Self {
-//         Self {
-//             continuation: cost_authority(&op.authority),
-//             introduction: op.introduction_authority.clone(),
-//         }
-//     }
-// }
-
 /// The authorities of the records that one collection operation stages (P4 design B.7), by
 /// reference.
 #[derive(Clone, Copy)]
@@ -576,34 +536,6 @@ impl<'a> OperationAuthority<'a> {
         }
     }
 }
-
-// Disabled by decision 42: each staged operation copied the budget handle and the authority.
-// One `Introduction` per operation now holds them, and each callback copies one shared pointer
-// (`register_introduction` below).
-// /// The `before_observe` callback of a staged operation. At commit, right before the observer
-// /// sees the operation, it registers `authority` as the introduction authority of the operation
-// /// identity, where the reducer's `produce` and `consume` register it (P4 design B.7). A repeated
-// /// identity, a re-offer or a re-fire, registers its first authority again. Another authority
-// /// fails the commit at that operation.
-// pub fn register_introduction(budget: &RuntimeBudget, authority: &CostAuthority) -> BeforeObserve {
-//     let budget = budget.clone();
-//     let authority = authority.clone();
-//     Box::new(move |source: RSpaceOperationSource<'_>| {
-//         let (identity, kind) = match source {
-//             RSpaceOperationSource::Produce(produce) => (
-//                 produce_introduction_identity(produce),
-//                 AuthorityByteEventKind::ProduceIntroduction,
-//             ),
-//             RSpaceOperationSource::Consume(consume) => (
-//                 consume_introduction_identity(consume),
-//                 AuthorityByteEventKind::ConsumeIntroduction,
-//             ),
-//         };
-//         budget
-//             .register_introduction_authority(identity, kind, &authority)
-//             .map_err(RSpaceError::from)
-//     })
-// }
 
 // ── The builder from parts and the owned decoder of a continuation ────────────────────────
 
@@ -641,14 +573,6 @@ pub fn into_continuation(
     continuation: TaggedContinuation,
 ) -> Result<ContinuationRecord, MalformedRecord> {
     let malformed = MalformedRecord(RecordKind::Continuation);
-    // Replaced by P5b (decision 38): the strict decoder rejects the policy of a waiter of a
-    // priority queue, so a fire of such a waiter would fail after its commit. The decoder of the
-    // priority queue accepts `Nil` and that policy, and it is the strict decoder on `Nil`.
-    // let ord = continuation_ord(&continuation)?;
-    // Replaced by P6 (design v3 4.0): the decoder of the priority queue rejects the query policy
-    // of a VectorDB waiter, so a fire of such a waiter would fail after its commit. The decoder
-    // of every policy accepts `Nil`, the level of a priority queue and a VectorDB query.
-    // let (ord, _) = pq_continuation_slots(&continuation)?;
     let (ord, _) = continuation_policy_slots(&continuation)?;
     let TaggedContinuation {
         tagged_cont,
@@ -967,35 +891,12 @@ pub fn wrap_pq_continuation_from_parts(
 // waiter writes `Nil` for a receive without a query, or the canonical map of its query: the
 // query vector under `q` and the named params of the receive, one entry for each present key.
 // The decoder of the policy is strict: it accepts `Nil`, the exact image of `pq_policy`, and a
-// Changed by decision 128 (kind routing): the registry gives the policy keys. The text before:
-// ```
-// // non-empty map whose keys are in `VDB_QUERY_KEYS` and that equals its own re-encoding. The two
-// // maps cannot be confused, because `"priority"` is not a query key.
-// ```
 // non-empty map whose keys are policy keys (`families::is_policy_key`) and that equals its own
 // re-encoding. The two maps cannot be confused, because `"priority"` is not a query key.
 //
 // A datum of a VectorDB space keeps envelope version 1 and fills the embedding slot: the vector
 // of the record, a ground list, or `Nil` for a record without one. The agent checks the
 // elements of the vector before it stores the record, so the codec checks only the shape.
-
-// Changed by decision 128 (kind routing): the registry gives the keys (`families::is_policy_key`):
-// the query vector `q` and the query params of the families with the similarity window. Without a
-// plug-in they are the 8 keys below. The text before:
-// ```
-// /// The keys that the query map of a VectorDB waiter may hold (P6): the query vector `q` and the
-// /// named params of the receive, in bytewise order.
-// pub const VDB_QUERY_KEYS: [&str; 8] = [
-//     "ids",
-//     "k",
-//     "metric",
-//     "q",
-//     "radius",
-//     "results",
-//     "scores",
-//     "threshold",
-// ];
-// ```
 
 /// The policy slot of a parked waiter (version 1) and of a join slot (version 2).
 ///
@@ -1068,8 +969,6 @@ pub fn policy_of(par: &Par) -> Option<WaiterPolicy> {
         None => {}
     }
     let entries = map_entries(par)?;
-    // Changed by decision 128 (kind routing): the registry gives the policy keys. The text before:
-    // if entries.is_empty() || !entries.keys().all(|key| VDB_QUERY_KEYS.contains(key)) {
     if entries.is_empty() || !entries.keys().all(|key| families::is_policy_key(key)) {
         return None;
     }
@@ -1623,20 +1522,9 @@ impl Introduction {
     /// The host reducer's `produce_peeks` registers the same authority when it sends a peeked
     /// datum again. A seal that does not resolve is `Inconsistent`.
     pub fn for_record(&self, record: &ListParWithRandom) -> Result<Arc<Introduction>, SpaceError> {
-        // Changed by decision 89 (DR-101): a restored record charges its seal as this deployment
-        // resolves it, so the system residue of an earlier deployment stays free.
-        // match &record.cost_authority {
-        //     Some(authority) => Introduction::new(&self.budget, authority),
-        //     None => Introduction::new(&self.budget, &CostAuthority::default()),
-        // }
         const UNRESOLVED: &str = "the seal of a re-stored record does not resolve";
         match &record.cost_authority {
             Some(seal) => {
-                // Changed by decision 107 (DR-135 R4): the resolved payer region carries the
-                // region price of this deployment, as in `produce_peeks`.
-                // let context =
-                //     ResidueContext::new(&self.budget.signature(), self.budget.deploy_id())
-                //         .map_err(|_| SpaceError::Inconsistent(UNRESOLVED))?;
                 let context =
                     ResidueContext::new(&self.budget.signature(), self.budget.deploy_id())
                         .map_err(|_| SpaceError::Inconsistent(UNRESOLVED))?
@@ -2933,8 +2821,6 @@ mod tests {
         ))
     }
 
-    // Changed by decision 128 (kind routing): the registry gives the policy keys. The text before:
-    // /// Query policies with every key of `VDB_QUERY_KEYS` and with one key alone.
     /// Query policies with every policy key and with one key alone.
     fn query_policies() -> Vec<WaiterPolicy> {
         let id = expr_par(ExprInstance::GByteArray(vec![7; 32]));

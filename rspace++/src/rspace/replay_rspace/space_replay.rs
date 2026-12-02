@@ -32,16 +32,6 @@ use crate::rspace::internal::{Datum, WaitingContinuation};
 use crate::rspace::r#match::Match;
 use crate::rspace::reporting_rspace::ReportingRspace;
 use crate::rspace::rspace_interface::{RSpaceAccountingObserver, RSpaceOperationSource};
-// Changed by decision 94: the transaction covers the exact keys of phase B,
-// so the host builds no stripe coverage.
-// use crate::rspace::space_store_handle::{
-//     BeforeObserve, BoxedSpaceTxn, HostTxn, LockCoverage, ReadyConsume, ReadyConsumeFire,
-// ReadyFire,     ReadyProduce, SharedStore, SpaceMode, SpaceOpReceipt, SpaceTxnError,
-// SpaceTxnHost,     StagedConsume, StagedConsumeFire, StagedFire, StagedOperation,
-// StagedProduce, SweepReport,     TxnBackend, TxnRegistration, completion, fired_receipt,
-// installed_channels, ready_consume,     ready_produce, root_leaf_records, run_before_observe,
-// sweep_channels, sweep_volatile_channels, };
-// use crate::rspace::striped_locks;
 use crate::rspace::space_store_handle::{
     BeforeObserve, BoxedSpaceTxn, HostTxn, ReadyConsume, ReadyConsumeFire, ReadyFire, ReadyProduce,
     SharedStore, SpaceMode, SpaceOpReceipt, SpaceTxnError, SpaceTxnHost, StagedConsume,
@@ -92,15 +82,6 @@ where
         binding
     }
 
-    // Changed by decision 92: replay follows its rigged log, which records no
-    // footprint, so it ignores the footprint key.
-    // fn apply_op(
-    //     &self,
-    //     store: &Self::Store,
-    //     operation: StagedOperation<C, P, A, K>,
-    //     before_observe: Option<BeforeObserve>,
-    //     events: &mut Vec<Event>,
-    // ) -> Result<SpaceOpReceipt<C, P, A, K>, SpaceTxnError> {
     fn apply_op(
         &self,
         store: &Self::Store,
@@ -165,19 +146,6 @@ where
         let produce_ref = produce.source.clone();
         let source = RSpaceOperationSource::Produce(&produce_ref);
         run_before_observe(before_observe, source)?;
-        // Changed by decision 90 (DR-132): the start names the recorded row, and the
-        // observed body and the finish run under that name, as `locked_produce`
-        // of the host replay does. Without the name, a native charge has no
-        // operation context. let observer =
-        // self.space.start_accounting_operation(     source,
-        //     std::slice::from_ref(&produce.channel),
-        //     &joins,
-        // )?;
-        // let result = self.produce_observed(store, produce, source,
-        // observer.as_deref(), events); if let Some(observer) = observer {
-        //     observer.observe_operation_finish(source, completion(&result));
-        // }
-        // result
         let (observer, name) = self.space.start_accounting_operation(
             source,
             std::slice::from_ref(&produce.channel),
@@ -312,22 +280,6 @@ where
             }
             None => self.space.mark_replay_waiting_continuation_match(),
         }
-        // Disabled by decision 45 (Rule E, "Apply everywhere"): a retaining
-        // (peek) fire only unjoined its candidates. Every fire now removes its
-        // stored non-persistent records, as the host does.
-        //
-        // ```
-        // match retain {
-        //     false => self
-        //         .space
-        //         .remove_matched_datum_and_join(&channels, &committed),
-        //     true => {
-        //         for candidate in by_descending_index(&committed) {
-        //             store.remove_join(&candidate.channel, &channels);
-        //         }
-        //     }
-        // }
-        // ```
         self.space
             .remove_matched_datum_and_join(&channels, &committed);
         self.space.remove_bindings_for(comm.clone());
@@ -359,16 +311,6 @@ where
         let consume_ref = consume.source.clone();
         let source = RSpaceOperationSource::Consume(&consume_ref);
         run_before_observe(before_observe, source)?;
-        // Changed by decision 90 (DR-132): the start names the recorded row, and the
-        // observed body and the finish run under that name, as `locked_consume`
-        // of the host replay does. let observer = self
-        //     .space
-        //     .start_accounting_operation(source, &consume.channels, &[])?;
-        // let result = self.consume_observed(consume, source, observer.as_deref(),
-        // events); if let Some(observer) = observer {
-        //     observer.observe_operation_finish(source, completion(&result));
-        // }
-        // result
         let (observer, name) =
             self.space
                 .start_accounting_operation(source, &consume.channels, &[])?;
@@ -474,15 +416,6 @@ where
                     "comm.consume",
                 );
                 events.push(Event::Comm(comm.clone()));
-                // Disabled by decision 45 (Rule E, "Apply everywhere"): a
-                // retaining (peek) fire kept its records. Every fire now removes
-                // its stored non-persistent records, as the host does.
-                //
-                // ```
-                // if !retain {
-                //     self.space.store_persistent_data(&committed);
-                // }
-                // ```
                 self.space.store_persistent_data(&committed);
                 self.space.remove_bindings_for(comm.clone());
                 let fired = candidates.len();
@@ -511,19 +444,12 @@ where
         return Err(SpaceTxnError::InvalidOperation("lock keys must not be empty"));
     }
     let hashes: Vec<u64> = lock_keys.iter().map(striped_locks::channel_hash).collect();
-    // Changed by decision 94: the begin takes phase A, and the transaction
-    // takes phase B ([`SpaceTxn::lock_phase_b`]).
-    // let coverage = LockCoverage::new(&hashes, space.phase_a_locks.len(),
-    // space.phase_b_locks.len()); let locks =
-    // space.consume_lock(&hashes).await;
     let phase_a = striped_locks::acquire_locks(&space.phase_a_locks, &hashes).await;
     let store = space.get_store();
     let installed = installed_channels(&space.installs)?;
     let backend = ReplayBackend {
         space: space.clone(),
     };
-    // Ok(Box::new(HostTxn::new(mode, backend, store, installed, coverage, locks,
-    // registration)))
     Ok(Box::new(HostTxn::new(
         mode,
         backend,
@@ -597,15 +523,6 @@ where
 
     fn matcher(&self) -> Arc<Box<dyn Match<P, A, K>>> { Arc::clone(&self.matcher) }
 
-    // Changed by decision 94: the host takes phase A at the begin. The default
-    // `begin` takes both phases over the lock keys.
-    // async fn begin(
-    //     &self,
-    //     lock_keys: &[C],
-    //     registration: TxnRegistration,
-    // ) -> Result<BoxedSpaceTxn<C, P, A, K>, SpaceTxnError> {
-    //     begin_replay(self, SpaceMode::Replay, lock_keys, registration).await
-    // }
     async fn begin_phase_a(
         &self,
         lock_keys: &[C],
@@ -639,15 +556,6 @@ where
 
     fn matcher(&self) -> Arc<Box<dyn Match<P, A, K>>> { Arc::clone(&self.replay_rspace.matcher) }
 
-    // Changed by decision 94: the host takes phase A at the begin. The default
-    // `begin` takes both phases over the lock keys.
-    // async fn begin(
-    //     &self,
-    //     lock_keys: &[C],
-    //     registration: TxnRegistration,
-    // ) -> Result<BoxedSpaceTxn<C, P, A, K>, SpaceTxnError> {
-    //     begin_replay(&self.replay_rspace, SpaceMode::Reporting, lock_keys,
-    // registration).await }
     async fn begin_phase_a(
         &self,
         lock_keys: &[C],

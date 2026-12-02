@@ -3,12 +3,6 @@
 //!
 //! The family agent dispatches each operation of a `pathmap:<inner>` space to the agent
 //! `GenericSpace<PathMapOuter, D>`, which runs it on the join engine through the prefix source
-// Changed by decision 90 (C6, step D): no test of this file takes a replay space. The text
-// before:
-// ```
-// //! (`spaces::pathmap::join`). The tests drive the family agent over an in-memory play space and
-// //! its replay space. A path `p` is a list of elements. A send on `p` stores its record on
-// ```
 //! (`spaces::pathmap::join`). The tests drive the family agent over an in-memory play space. A
 //! path `p` is a list of elements. A send on `p` stores its record on
 //! `D(p)` and one marker on the index channel `I(q)` of each prefix `q ⪯ p`. A receive on `q`
@@ -48,9 +42,6 @@
 //! | `pathmap_cap_restores_owed_markers` | a transaction at the round cap restores each owed marker with its bytes, and the settle job carries the offer (O-2) |
 //! | `pathmap_cap_drops_a_stale_carried_offer` | a carried offer whose datum another job spent stores nothing (O-2) |
 //! | `pathmap_cap_reissues_a_persistent_send_at_its_place` | decision 43 at the cap on a queue and a stack: the resumed send keeps its first order |
-// Changed by decision 90 (decision 69) and decision 125 (the step D restatement at the failing
-// step): native replay certifies the play. The row before:
-// //! | `pathmap_replay_equal` | replay reproduces play: the results, the legacy logs, the costs and the root |
 //! | `pathmap_replay_equal` | native replay certifies the play of the script on each discipline and of the capped chain of two deploys |
 //! | `pathmap_restart` | the records, the markers and the waiters survive a checkpoint and a reset |
 //! | `pathmap_legacy_charges_equal_host` | retired by decision 90 (decision 69) with Option P: each staged operation charged what `ChargingRSpace` charged for its host call |
@@ -66,18 +57,9 @@ mod support;
 
 use std::collections::{BTreeMap, BTreeSet};
 
-// Changed by decision 90 (decision 69): only the retired lone host differential used these
-// imports (see the note of `lone_calls_scenario`).
-// use std::sync::{Arc, Mutex};
 use crypto::rust::hash::blake2b512_random::Blake2b512Random;
 use models::rhoapi::cost_signature::Value as CostSignatureValue;
 use models::rhoapi::expr::ExprInstance;
-// Changed by decision 90 (decision 69): only the retired lone host differential used these
-// imports (see the note of `lone_calls_scenario`).
-// use models::rhoapi::{
-//     BindPattern, CostAuthority, CostRegion, CostSignature, EPathMap, EZipper, Expr,
-//     ListParWithRandom, Par, TaggedContinuation,
-// };
 use models::rhoapi::{
     BindPattern, CostAuthority, CostRegion, CostSignature, EPathMap, EZipper, Expr,
     ListParWithRandom, Par,
@@ -87,19 +69,8 @@ use models::rust::utils::{new_elist_par, new_freevar_par, new_gbool_par};
 use proptest::collection::vec;
 use proptest::prelude::*;
 use proptest::test_runner::TestCaseError;
-// Retired by decision 125 (the step D restatement at the failing step): only the retired legacy
-// jobs of `pathmap_replay_equal` built a budget.
-// use rholang::rust::interpreter::accounting::costs::Cost;
-// use rholang::rust::interpreter::accounting::RuntimeBudget;
 use rholang::rust::interpreter::matcher::r#match::Matcher;
 use rholang::rust::interpreter::reified::costs::{ReissueCause, FIRE_ROUND_CAP};
-// Changed by decision 90 (decision 69): the module `reified::legacy_charges` of Option P and
-// `ChargingRSpace` are deleted with the legacy meter (DR-134). The harness names the staged
-// operations over `Par` (`support::agent`), and a lone host is a plain RSpace.
-// use rholang::rust::interpreter::reified::legacy_charges::{
-//     consume_charges, produce_charges, ParSpaceConsume, ParSpaceProduce,
-// };
-// use rholang::rust::interpreter::rho_runtime::RhoISpace;
 use rholang::rust::interpreter::spaces::agent::{
     ConsumeOp, JoinOp, ProduceOp, QueryParams, SpaceEnv, SpaceOp, SpaceOutcome,
 };
@@ -119,9 +90,6 @@ use rholang::rust::interpreter::spaces::pathmap::{encode_path, path_key, PATH_DE
 use rholang::rust::interpreter::spaces::record;
 use rholang::rust::interpreter::spaces::types::config::SpaceConfig;
 use rholang::rust::interpreter::spaces::types::qualifier::SpaceQualifier;
-// Changed by decision 90 (decision 69): `ChargingRSpace` is deleted with the legacy meter
-// (DR-134).
-// use rholang::rust::interpreter::storage::charging_rspace::ChargingRSpace;
 use rspace_plus_plus::rspace::checkpoint::Checkpoint;
 use rspace_plus_plus::rspace::hashing::blake2b256_hash::Blake2b256Hash;
 use rspace_plus_plus::rspace::hashing::stable_hash_provider::hash;
@@ -132,27 +100,13 @@ use rspace_plus_plus::rspace::merger::merging_logic::{
 };
 use rspace_plus_plus::rspace::r#match::Match;
 use rspace_plus_plus::rspace::rspace_interface::ISpace;
-// Changed by decision 90 (decision 69): only the retired lone host differential used these
-// imports (see the note of `lone_calls_scenario`).
-// use rspace_plus_plus::rspace::shared::in_mem_store_manager::InMemoryStoreManager;
-// use rspace_plus_plus::rspace::shared::key_value_store_manager::KeyValueStoreManager;
-// use rspace_plus_plus::rspace::space_store_handle::{ConsumeOutcome, ProduceOutcome};
 use rspace_plus_plus::rspace::trace::event::{Event, IOEvent, Produce};
-// Changed by decision 90 (decision 69): only the retired lone host differential used these
-// imports (see the note of `lone_calls_scenario`).
-// use support::agent::{
-//     any, budget, config_of, create, creation, env_over, exactly, fired, int, join_on, play,
-//     play_and_replay, receive_on, run, send_on, string, HostRecord, ParRSpace, RecordingHost,
-//     StagedCopy,
-// };
 // Changed by decision 90 (C6, step D): the rigged replay modes retire, so no test of this file
 // takes a play and replay pair.
 use support::agent::{
     any, budget, config_of, create, creation, env_over, exactly, fired, int, join_on, play,
     receive_on, run, send_on, string, HostRecord, ParRSpace, RecordingHost,
 };
-// Changed by decision 90 (decision 69): the host calls return their observer calls.
-// use support::legacy::{host_consume, host_produce, split};
 // Retired by decision 125 (the step D restatement at the failing step): only the retired legacy
 // jobs of `pathmap_replay_equal` recorded the observer calls.
 // Added by decision 125 (the step D restatement at the failing step): `pathmap_replay_equal`
@@ -1401,10 +1355,6 @@ async fn pathmap_set_class_retired() {
         .await;
 }
 
-// Changed by decision 92: a failed job commits its anchor only, so the doc below replaces this
-// one.
-// /// A cell space over prefixes (F15): one record on each path and one waiter on each prefix. A
-// /// second store fails with `CellOccupied`, and the job stages nothing.
 /// A cell space over prefixes (F15): one record on each path and one waiter on each prefix. A
 /// second store fails with `CellOccupied`, and the job commits its anchor only (decision 92). The
 /// anchor leaves the config record in place, so the root does not change.
@@ -1418,8 +1368,6 @@ async fn pathmap_cell_occupied() {
         rig.run(put(&[0, 1], 3)).await,
         Err(SpaceError::CellOccupied)
     );
-    // Changed by decision 92: the failed job commits its anchor only.
-    // assert!(rig.log().await.is_empty());
     assert!(
         support::agent::logs_anchors_only(&rig.log().await, SPACE, 1),
         "the failed job logs its anchor only"
@@ -2155,11 +2103,6 @@ async fn pathmap_cap_restores_owed_markers() {
     );
     for (depth, prefix) in prefixes_of(&at).iter().enumerate() {
         assert_eq!(
-            // Changed by decision 112 (plan-112-protobuf.md 1.5 and 1.6, rule FR-1'): the join
-            // orders its binds by the stable hash of each index channel, and that hash changes.
-            // So after the cap the root can also hold the marker of the datum of [5]. The markers
-            // of the datum of [0,1] keep their bytes. The text before:
-            // rig.marker_datums(prefix).await,
             rig.marker_datums(prefix)
                 .await
                 .into_iter()
@@ -2512,108 +2455,6 @@ fn script_paths(script: &[SpaceOp]) -> Vec<Vec<Par>> {
     paths
 }
 
-// Retired by decision 125 (the step D restatement at the failing step): only the legacy body of
-// `pathmap_replay_equal` ran the items below, and native replay certifies the play now. The
-// legacy replay mode retires at step D.
-// /// What one job of a replay script shows: its result, its legacy log and its phlo.
-// type Metered = (Result<SpaceOutcome, SpaceError>, Vec<Cost>, i64);
-//
-// /// The phlo of a legacy budget: far above every script of the suite.
-// const LEGACY_PHLO: i64 = 1_000_000_000_000;
-//
-// /// Runs one job of `op` over the host of `env` with a legacy budget of its own (decision 45,
-// /// Option P).
-// async fn run_job(env: &SpaceEnv, op: SpaceOp) -> Metered {
-//     let budget = RuntimeBudget::new(Cost::create(LEGACY_PHLO, "rrs pathmap replay step"));
-//     let _scope = budget.enter_legacy_scope();
-//     let env = SpaceEnv {
-//         budget: budget.clone(),
-//         ..env.clone()
-//     };
-//     let before = budget.get().value;
-//     let result = run(&FamilyAgent, &env, op).await;
-//     (result, budget.get_log(), before - budget.get().value)
-// }
-//
-// /// Runs each operation of `script` and every re-issue that follows it, as the jobs of a deploy,
-// /// and returns what each job shows and the operation of each job.
-// async fn run_jobs(env: &SpaceEnv, script: &[SpaceOp]) -> (Vec<Metered>, Vec<SpaceOp>) {
-//     let mut steps = Vec::with_capacity(script.len());
-//     let mut jobs = Vec::with_capacity(script.len());
-//     for op in script {
-//         let mut next = Some(op.clone());
-//         while let Some(op) = next.take() {
-//             jobs.push(op.clone());
-//             let step = run_job(env, op).await;
-//             next = match &step.0 {
-//                 Ok(outcome) => outcome.reissue.as_ref().map(|reissue| reissue.op.clone()),
-//                 Err(_) => None,
-//             };
-//             steps.push(step);
-//         }
-//     }
-//     (steps, jobs)
-// }
-//
-// /// One case of `pathmap_replay_equal`: play runs `script` with its re-issues, and replay runs
-// /// the same jobs with the checkpoint log of the undrained play run.
-// async fn replay_case(inner: SpaceInner, script: Vec<SpaceOp>, label: &str) {
-//     let (play_space, replay_space) = play_and_replay().await;
-//     let play_rig = Rig::over(play_space.clone(), inner).await;
-//     let start = play_space
-//         .create_checkpoint()
-//         .await
-//         .expect("a checkpoint after the creation")
-//         .root;
-//     let (played, jobs) = run_jobs(&play_rig.env, &script).await;
-//     assert!(
-//         played.iter().any(|(result, _, _)| result
-//             .as_ref()
-//             .is_ok_and(|outcome| !outcome.fires.is_empty())),
-//         "{label}: the script fires"
-//     );
-//     let Checkpoint { root, log } = play_space.create_checkpoint().await.expect("a checkpoint");
-//     replay_space
-//         .rig_and_reset(start.clone(), log)
-//         .await
-//         .expect("the replay rigs the play log");
-//     let replay_env = env_over(replay_space.clone(), &budget());
-//     let mut replayed = Vec::with_capacity(jobs.len());
-//     for op in &jobs {
-//         replayed.push(run_job(&replay_env, op.clone()).await);
-//     }
-//     assert_eq!(
-//         replayed, played,
-//         "{label}: the results, the legacy logs and the costs"
-//     );
-//     replay_space.take_event_log().await;
-//     replay_space
-//         .check_replay_data()
-//         .await
-//         .expect("every recorded COMM is paired");
-//     let replay_root = replay_space
-//         .create_checkpoint()
-//         .await
-//         .expect("a checkpoint")
-//         .root;
-//     assert_eq!(replay_root, root, "{label}: the root");
-//
-//     replay_space
-//         .rig_and_reset(start, Vec::new())
-//         .await
-//         .expect("the replay rigs an empty log");
-//     let mut diverged = false;
-//     for op in &jobs {
-//         if let Err(SpaceError::ReplayDivergence(_)) =
-//             run(&FamilyAgent, &replay_env, op.clone()).await
-//         {
-//             diverged = true;
-//             break;
-//         }
-//     }
-//     assert!(diverged, "{label}: a replay without the log diverges");
-// }
-
 /// Added by decision 125 (the step D restatement at the failing step): the operations of
 /// [`pathmap_script`] as the parts of one Rholang term in `use space`, one part for each operation
 /// and in the order of the script. A literal list in `use space` is a path of the space (rule
@@ -2736,30 +2577,6 @@ fn out_labels(played: &Played) -> Vec<String> {
     labels
 }
 
-// Changed by decision 90 (decision 69), decision 92 and decision 125 (the step D restatement at
-// the failing step): native replay certifies the play, and the legacy replay mode retires at
-// step D. The text before:
-// /// Replay stages the transactions of play (decision 36). For each discipline the PathMap script
-// /// replays with the checkpoint log of an undrained play run: the results, the legacy logs, the
-// /// phlo and the root are equal, and every recorded COMM is paired. The capped chain of
-// /// `pathmap_cap_restores_owed_markers` replays too, with its settle job and the restore of its
-// /// offer. A replay without the log diverges at the first COMM.
-// #[tokio::test]
-// async fn pathmap_replay_equal() {
-//     for inner in INNERS {
-//         replay_case(inner, pathmap_script(), &format!("{inner:?}")).await;
-//     }
-//     let mut capped = Vec::new();
-//     for index in 0..FIRE_ROUND_CAP + 3 {
-//         capped.push(joined(JoinOp {
-//             peek: true,
-//             ..join(&[(&[0], any()), (&[5], any())], &format!("w{index}"))
-//         }));
-//     }
-//     capped.push(put(&[0, 1], 1));
-//     capped.push(put(&[5], 2));
-//     replay_case(SpaceInner::Bag, capped, "the capped chain").await;
-// }
 /// Native replay certifies the play of the PathMap script on each discipline and the play of the
 /// capped chain (decision 125, the step D restatement at the failing step).
 ///
@@ -2958,12 +2775,6 @@ async fn pathmap_restart() {
     }
 }
 
-// Changed by decision 94 and decision 92: phase B replaced the escalation, and a positional
-// failure commits its anchor, so the doc below replaces this one.
-// /// The escalation of a PathMap operation (joins plan section 9): the first transaction reads the
-// /// config and stages nothing, and the second transaction locks the keys of the prefix scope.
-// /// Every channel that a job stages lies in the lock keys of its transaction, for every
-// /// discipline and every operation of the script. One transaction commits for each job.
 /// The lock keys of a PathMap operation (joins plan section 9, decision 94). The operation takes
 /// phase A over its own keys, reads the config and classifies its route under phase A. Then it
 /// takes phase B over the keys of the prefix scope in the same transaction. Every channel that a
@@ -2988,12 +2799,6 @@ async fn pathmap_staging_stays_in_the_lock_keys() {
             let label = format!("{inner:?} {op:?}");
             let result = run(&FamilyAgent, &env, op).await;
             let seen = std::mem::take(&mut *record.lock().expect("the record lock"));
-            // Changed by decision 94: phase B takes the scope keys in the one transaction.
-            // assert_eq!(seen.begins.len(), 2, "{label}: one escalation");
-            // assert!(
-            //     seen.staged.iter().all(|(txn, _)| *txn == 1),
-            //     "{label}: the first transaction stages nothing"
-            // );
             assert_eq!(seen.begins.len(), 1, "{label}: one begin");
             assert!(
                 seen.staged.iter().all(|(txn, _)| *txn == 0),
@@ -3007,15 +2812,6 @@ async fn pathmap_staging_stays_in_the_lock_keys() {
                     );
                 }
             }
-            // Changed by decision 94 and decision 92: the one transaction has the index 0, and a
-            // positional failure commits its anchor only.
-            // match result {
-            //     Ok(_) => assert_eq!(seen.commits, vec![1], "{label}: one commit"),
-            //     Err(_) => assert!(
-            //         seen.commits.is_empty(),
-            //         "{label}: a failure commits nothing"
-            //     ),
-            // }
             match result {
                 Ok(_) => assert_eq!(seen.commits, vec![0], "{label}: one commit"),
                 Err(error) if error.is_positional() => assert!(
@@ -3037,383 +2833,8 @@ async fn pathmap_staging_stays_in_the_lock_keys() {
 // (DR-134). Its lone host calls cannot compare observer calls (see the note of
 // `lone_calls_scenario`).
 
-// Changed by decision 90 (decision 69): Option P (the legacy charges of decision 45) is removed with the legacy meter (DR-134).
-//
-// /// The legacy log entries of the charges of the staged operation `staged` (decision 45, Option
-// /// P): the pre-charge, then the post-charges.
-// fn charges_of(staged: &StagedCopy) -> Vec<Cost> {
-//     split(match staged {
-//         StagedCopy::Produce(op) => produce_charges(op).expect("the charges of a staged produce"),
-//         StagedCopy::Consume(op) => consume_charges(op).expect("the charges of a staged consume"),
-//     })
-// }
-
 // Changed by decision 90 (decision 69): only the retired lone host differential ran these helpers
 // (see the note of `lone_calls_scenario`).
-//
-// /// The records that a [`StagedBindingMatcher`] binds, each with the values that the staged
-// /// operation bound from it, or `None` before the pin opens.
-// type Bindings = Arc<Mutex<Vec<(ListParWithRandom, ListParWithRandom)>>>;
-
-// Changed by decision 90 (decision 69): only the retired lone host differential ran these helpers
-// (see the note of `lone_calls_scenario`).
-//
-// /// The matcher of a lone host call of a PathMap space. A PathMap waiter binds the re-rooted
-// /// payload of the datum of a marker, and a vehicle carries the marker before the payload, so a
-// /// matcher of the record alone cannot bind them (`support::legacy::PinnedPayloadMatcher` matches
-// /// the payload of a datum envelope). This matcher binds exactly the records of the staged
-// /// operation, each with the values that the agent bound from it. The guard check is the check of
-// /// the Rholang matcher.
-// #[derive(Clone)]
-// struct StagedBindingMatcher {
-//     bindings: Bindings,
-// }
-
-// Changed by decision 90 (decision 69): only the retired lone host differential ran these helpers
-// (see the note of `lone_calls_scenario`).
-//
-// impl Match<BindPattern, ListParWithRandom, TaggedContinuation> for StagedBindingMatcher {
-//     fn get(&self, _pattern: &BindPattern, data: &ListParWithRandom) -> Option<ListParWithRandom> {
-//         self.bindings
-//             .lock()
-//             .expect("the bindings lock")
-//             .iter()
-//             .find(|(record, _)| record == data)
-//             .map(|(_, matched)| matched.clone())
-//     }
-//
-//     fn check_commit(
-//         &self,
-//         continuation: &TaggedContinuation,
-//         matched: &[ListParWithRandom],
-//     ) -> bool {
-//         Matcher.check_commit(continuation, matched)
-//     }
-// }
-
-// Changed by decision 90 (decision 69): the host records its observer calls, because
-// `ChargingRSpace` is deleted with the legacy meter (DR-134).
-//
-// /// A `ChargingRSpace` over a fresh in-memory space with the matcher of `bindings`, which charges
-// /// `budget`.
-// async fn binding_host(
-//     budget: &RuntimeBudget,
-//     bindings: &Bindings,
-// ) -> impl ISpace<Par, BindPattern, ListParWithRandom, TaggedContinuation> {
-//     let mut stores = InMemoryStoreManager::new();
-//     let space = ParRSpace::create(
-//         stores.r_space_stores().await.expect("in-memory stores"),
-//         Arc::new(Box::new(StagedBindingMatcher {
-//             bindings: Arc::clone(bindings),
-//         })),
-//     )
-//     .expect("an in-memory space");
-//     let host: RhoISpace = Arc::new(Box::new(space));
-//     ChargingRSpace::charging_rspace(host, budget.clone())
-// }
-
-// Changed by decision 90 (decision 69): only the retired lone host differential ran these helpers
-// (see the note of `lone_calls_scenario`).
-
-// Changed by decision 90 (decision 69): a lone host call has no legacy budget, because DR-134
-// deleted the legacy meter.
-//
-// /// The phlo of the budget of a lone host call: far above the charges of one operation.
-// const LONE_PHLO: i64 = 1_000_000_000_000;
-
-// Changed by decision 90 (decision 69): only the retired lone host differential ran these helpers
-// (see the note of `lone_calls_scenario`).
-//
-// /// Stores the record `candidate` of a fire on its channel of a lone host. The bindings are
-// /// empty, so the store fires nothing.
-// async fn store_candidate(
-//     host: &impl ISpace<Par, BindPattern, ListParWithRandom, TaggedContinuation>,
-//     channel: &Par,
-//     record: &ListParWithRandom,
-//     persist: bool,
-// ) {
-//     let fired = host
-//         .produce(channel.clone(), record.clone(), persist)
-//         .await
-//         .expect("a lone host stores a candidate record");
-//     assert!(fired.is_none(), "empty bindings fire nothing");
-// }
-
-// Changed by decision 90 (decision 69): only the retired lone host differential ran these helpers
-// (see the note of `lone_calls_scenario`).
-//
-// /// The legacy log entries of the staged produce `op` when a fresh host runs it alone, as
-// /// `support::legacy::lone_host_produce` runs it, with the bindings of the staged fire.
-// async fn lone_pathmap_produce(op: &ParSpaceProduce) -> Vec<Cost> {
-//     let budget = RuntimeBudget::new(Cost::create(LONE_PHLO, "rrs lone pathmap produce"));
-//     let _scope = budget.enter_legacy_scope();
-//     let bindings: Bindings = Arc::new(Mutex::new(Vec::new()));
-//     let host = binding_host(&budget, &bindings).await;
-//     let mut bound = Vec::new();
-//     let fires = match &op.outcome {
-//         ProduceOutcome::Store => false,
-//         ProduceOutcome::Fire {
-//             channels,
-//             continuation,
-//             data,
-//         } => {
-//             for candidate in data {
-//                 match candidate.datum_index >= 0 {
-//                     true => {
-//                         store_candidate(
-//                             &host,
-//                             &candidate.channel,
-//                             &candidate.removed_datum,
-//                             candidate.datum.persist,
-//                         )
-//                         .await
-//                     }
-//                     false => assert_eq!(candidate.removed_datum, op.data, "the incoming record"),
-//                 }
-//                 bound.push((candidate.removed_datum.clone(), candidate.datum.a.clone()));
-//             }
-//             let parked = host
-//                 .consume(
-//                     channels.clone(),
-//                     continuation.patterns.clone(),
-//                     continuation.continuation.clone(),
-//                     continuation.persist,
-//                     continuation.peeks.clone(),
-//                 )
-//                 .await
-//                 .expect("a lone host parks the waiter of a fire");
-//             assert!(parked.is_none(), "empty bindings park the waiter");
-//             true
-//         }
-//     };
-//     *bindings.lock().expect("the bindings lock") = bound;
-//     let run = host_produce(
-//         &host,
-//         &budget,
-//         op.channel.clone(),
-//         op.data.clone(),
-//         op.persist,
-//     )
-//     .await;
-//     assert_eq!(
-//         run.fired.is_some(),
-//         fires,
-//         "the lone produce fires as the staged one"
-//     );
-//     run.entries
-// }
-
-// Changed by decision 90 (decision 69): only the retired lone host differential ran these helpers
-// (see the note of `lone_calls_scenario`).
-//
-// /// The legacy log entries of the staged consume `op` when a fresh host runs it alone, as
-// /// `support::legacy::lone_host_consume` runs it, with the bindings of the staged fire.
-// async fn lone_pathmap_consume(op: &ParSpaceConsume) -> Vec<Cost> {
-//     let budget = RuntimeBudget::new(Cost::create(LONE_PHLO, "rrs lone pathmap consume"));
-//     let _scope = budget.enter_legacy_scope();
-//     let bindings: Bindings = Arc::new(Mutex::new(Vec::new()));
-//     let host = binding_host(&budget, &bindings).await;
-//     let mut bound = Vec::new();
-//     let fires = match &op.outcome {
-//         ConsumeOutcome::Park => false,
-//         ConsumeOutcome::Fire { data } => {
-//             for candidate in data {
-//                 store_candidate(
-//                     &host,
-//                     &candidate.channel,
-//                     &candidate.removed_datum,
-//                     candidate.datum.persist,
-//                 )
-//                 .await;
-//                 bound.push((candidate.removed_datum.clone(), candidate.datum.a.clone()));
-//             }
-//             true
-//         }
-//     };
-//     *bindings.lock().expect("the bindings lock") = bound;
-//     let run = host_consume(
-//         &host,
-//         &budget,
-//         op.channels.clone(),
-//         op.patterns.clone(),
-//         op.continuation.clone(),
-//         op.persist,
-//         !op.peeks.is_empty(),
-//     )
-//     .await;
-//     assert_eq!(
-//         run.fired.is_some(),
-//         fires,
-//         "the lone consume fires as the staged one"
-//     );
-//     run.entries
-// }
-
-// Changed by decision 90 (decision 69): only the retired lone host differential ran these helpers
-// (see the note of `lone_calls_scenario`).
-//
-// /// The shape of a staged operation of the Option P differential.
-// #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-// enum Shape {
-//     /// A take or a put of the token.
-//     Token,
-//     /// A store of a record or of a marker, or the restore of a marker.
-//     Store,
-//     /// A single-bind waiter that parks on a prefix.
-//     Park,
-//     /// A join waiter that parks on the index channels of its prefixes.
-//     JoinPark,
-//     /// A consume over two or more index channels: a join fire or a class fire `[I(q); n]`.
-//     GroupConsume,
-//     /// A produce-side fire of a join waiter with the vehicle.
-//     GroupFire,
-//     /// A produce-side fire of a single-bind waiter with the vehicle.
-//     SingleFire,
-//     /// A single-bind consume fire: a receive, a `K_retire` or a `K_lift`.
-//     Removal,
-// }
-
-// Changed by decision 90 (decision 69): only the retired lone host differential ran these helpers
-// (see the note of `lone_calls_scenario`).
-//
-// /// The shape of the staged operation `staged`.
-// fn shape_of(staged: &StagedCopy) -> Shape {
-//     let token = token();
-//     match staged {
-//         StagedCopy::Produce(op) if op.channel == token => Shape::Token,
-//         StagedCopy::Consume(op) if op.channels.contains(&token) => Shape::Token,
-//         StagedCopy::Produce(op) => match &op.outcome {
-//             ProduceOutcome::Store => Shape::Store,
-//             ProduceOutcome::Fire { channels, .. } if channels.len() >= 2 => Shape::GroupFire,
-//             ProduceOutcome::Fire { .. } => Shape::SingleFire,
-//         },
-//         StagedCopy::Consume(op) => match (&op.outcome, op.channels.len() >= 2) {
-//             (ConsumeOutcome::Park, true) => Shape::JoinPark,
-//             (ConsumeOutcome::Park, false) => Shape::Park,
-//             (ConsumeOutcome::Fire { .. }, true) => Shape::GroupConsume,
-//             (ConsumeOutcome::Fire { .. }, false) => Shape::Removal,
-//         },
-//     }
-// }
-
-// Disabled by decision 90 (decision 69): Option P (the legacy charges of decision 45) is removed with the legacy meter (DR-134).
-//
-// /// Runs the operations `ops` on a fresh recording rig of `inner` and checks Option P (decision
-// /// 45) for each job: its legacy log is the concatenation of the charges of its committed staged
-// /// operations, in staging order, and a fresh host that runs one staged operation alone logs
-// /// exactly its charges. It returns the shapes of all staged operations.
-// async fn option_p_scenario(inner: SpaceInner, ops: Vec<SpaceOp>) -> BTreeSet<Shape> {
-//     let host = play().await;
-//     let (recording, record) = RecordingHost::new(host.clone());
-//     let env = env_over(recording, &budget());
-//     let config = config_of(
-//         SPACE,
-//         SpaceOuter::PathMap.as_str(),
-//         inner.as_str(),
-//         SpaceQualifier::Default,
-//     );
-//     create(&FamilyAgent, &env, creation(SPACE, config, family(inner))).await;
-//     *record.lock().expect("the record lock") = HostRecord::default();
-//     let mut shapes = BTreeSet::new();
-//     for op in ops {
-//         let budget = RuntimeBudget::new(Cost::create(LEGACY_PHLO, "rrs pathmap option p"));
-//         let _scope = budget.enter_legacy_scope();
-//         let env = SpaceEnv {
-//             budget: budget.clone(),
-//             ..env.clone()
-//         };
-//         let label = format!("{op:?}");
-//         run(&FamilyAgent, &env, op)
-//             .await
-//             .unwrap_or_else(|error| panic!("the operation commits: {error:?}: {label}"));
-//         let seen = std::mem::take(&mut *record.lock().expect("the record lock"));
-//         let staged: Vec<&StagedCopy> = seen
-//             .staged
-//             .iter()
-//             .filter(|(txn, _)| seen.commits.contains(txn))
-//             .map(|(_, staged)| staged)
-//             .collect();
-//         let expected: Vec<Cost> = staged
-//             .iter()
-//             .flat_map(|staged| charges_of(staged))
-//             .collect();
-//         assert_eq!(budget.get_log(), expected, "the legacy log of {label}");
-//         for staged in staged {
-//             let lone = match staged {
-//                 StagedCopy::Produce(op) => lone_pathmap_produce(op).await,
-//                 StagedCopy::Consume(op) => lone_pathmap_consume(op).await,
-//             };
-//             assert_eq!(lone, charges_of(staged), "a lone host call of {label}");
-//             shapes.insert(shape_of(staged));
-//         }
-//     }
-//     shapes
-// }
-
-// Disabled by decision 90 (decision 69): Option P (the legacy charges of decision 45) is removed with the legacy meter (DR-134).
-// Its lone host calls cannot move to the observer calls (see the note of `lone_calls_scenario`).
-//
-// /// Option P for PathMap spaces (decision 45). Every operation that the prefix source stages
-// /// charges what `ChargingRSpace` charges for the equal host call: the stores of records and
-// /// markers, the restore of a peeked marker, the parks on prefixes, the deliveries with the
-// /// vehicle, the `K_retire` of a spent datum, the class fire of a set, a join over prefixes, a
-// /// cascade with its `K_lift`, and the token.
-// #[tokio::test]
-// async fn pathmap_legacy_charges_equal_host() {
-//     let bag = option_p_scenario(SpaceInner::Bag, vec![
-//         put(&[0, 1], 1),
-//         peek(&[0], "p", any()),
-//         take(&[0], "k", any()),
-//         take(&[3], "w", any()),
-//         put(&[3, 1], 2),
-//         joined(join(&[(&[4], any()), (&[5], any())], "j")),
-//         put(&[4], 3),
-//         put(&[5, 2], 4),
-//     ])
-//     .await;
-//     for shape in [
-//         Shape::Token,
-//         Shape::Store,
-//         Shape::Park,
-//         Shape::JoinPark,
-//         Shape::GroupFire,
-//         Shape::SingleFire,
-//         Shape::Removal,
-//     ] {
-//         assert!(bag.contains(&shape), "the bag stages {shape:?}: {bag:?}");
-//     }
-//     let set = option_p_scenario(SpaceInner::Set, vec![
-//         put_salted(&[0, 1], 1, 1),
-//         put_salted(&[0, 1], 1, 2),
-//         take(&[0], "k", any()),
-//     ])
-//     .await;
-//     assert!(
-//         set.contains(&Shape::GroupConsume),
-//         "the set stages a class fire: {set:?}"
-//     );
-//     let queue = option_p_scenario(SpaceInner::Queue, vec![
-//         put(&[0, 1], 1),
-//         put(&[0, 1], 2),
-//         take(&[0], "second", exactly_list(&[1, 2])),
-//         take(&[0, 1], "first", any()),
-//         joined(join(&[(&[7], any()), (&[8], any())], "j")),
-//         put(&[7], 5),
-//         put(&[8], 6),
-//     ])
-//     .await;
-//     for shape in [
-//         Shape::Token,
-//         Shape::Removal,
-//         Shape::SingleFire,
-//         Shape::GroupFire,
-//     ] {
-//         assert!(
-//             queue.contains(&shape),
-//             "the queue stages {shape:?}: {queue:?}"
-//         );
-//     }
-// }
 
 // Disabled by decision 90 (decision 69): a lone host cannot make the observer calls of the agent,
 // because the calls name the history of the store of the agent. A run on 2026-10-26 found 3 staged

@@ -9,9 +9,6 @@ use std::hash::Hash;
 use std::sync::Arc;
 use std::time::Instant;
 
-// Changed by decision 123 (plan v4, V3-8): the play shuffle moved to
-// `candidate_order.rs`, so this file no longer shuffles.
-// use rand::seq::SliceRandom;
 use serde::Serialize;
 
 use super::RSpace;
@@ -35,11 +32,7 @@ use crate::rspace::rspace_interface::{
     MaybeConsumeResult, MaybeProduceCandidate, MaybeProduceResult, RSpaceAccountingObserver,
     RSpaceOperationCompletion, RSpaceOperationSource,
 };
-// Changed by decision 123 (plan v4, V3-2): the shared produce search.
-// use crate::rspace::space_matcher::SpaceMatcher;
 use crate::rspace::space_matcher::{MatchCandidates, SpaceMatcher, StoreGroup, first_match};
-// Changed by decision 123 (plan v4, R8): the event sink of the commit steps.
-// use crate::rspace::trace::event::{COMM, Produce};
 use crate::rspace::trace::event::{COMM, Event, IOEvent, Produce};
 
 impl<C, P, A, K> RSpace<C, P, A, K>
@@ -73,30 +66,6 @@ where
         //     std::slice::from_ref(&channel),
         //     &grouped_channels,
         // )?;
-        // Changed by decision 123 (plan v4, V3-8, R10): the frame after the
-        // start is the shared `run_observed`.
-        // let (observer, name) = self.start_accounting_operation(
-        //     source,
-        //     std::slice::from_ref(&channel),
-        //     &grouped_channels,
-        // )?;
-        // crate::rspace::operation_context::named(name, move || {
-        //     let result = self.locked_produce_observed(
-        //         channel,
-        //         data,
-        //         persist,
-        //         produce_ref,
-        //         grouped_channels,
-        //         observer.as_deref(),
-        //     );
-        //     if let Some(observer) = observer {
-        //         observer.observe_operation_finish(
-        //             source,
-        //             RSpaceOperationCompletion::from_result(&result),
-        //         );
-        //     }
-        //     result
-        // })
         let start = self.start_accounting_operation(
             source,
             std::slice::from_ref(&channel),
@@ -314,19 +283,6 @@ where
         if !comm_observed {
             Self::observe_comm(observer, &comm, _cont, *persist, &data_candidates)?;
         }
-        // Changed by decision 123 (plan v4, R8): the commit steps are the
-        // shared `commit_produce_match`, which Reified play also calls.
-        // self.log_produce(produce_ref, produce_persistent);
-        // self.log_comm(comm, PRODUCE_COMM_LABEL);
-        //
-        // if !persist {
-        //     self.get_store()
-        //         .remove_continuation(&channels, continuation_index);
-        // }
-        //
-        // self.remove_matched_datum_and_join(&channels, &data_candidates);
-        //
-        // Ok(self.wrap_result(&channels, &continuation, &data_candidates))
         let store = self.get_store();
         Ok(self.commit_produce_match(
             &**store,
@@ -389,22 +345,6 @@ where
         produce_ref: &Produce,
         produce_persistent: bool,
     ) -> COMM {
-        // Changed by decision 123 (plan v4, V3-8): the body moved to the free
-        // `produce_comm_with`, which the Reified space transactions also call.
-        // The method forwards with the produce counters of this space.
-        // let produce_counters_closure = |produces: &[Produce]| {
-        //     let mut counters = self.produce_counters(produces);
-        //     if !produce_persistent && produces.contains(produce_ref) {
-        //         *counters.entry(produce_ref.clone()).or_insert(0) += 1;
-        //     }
-        //     counters
-        // };
-        // COMM::new(
-        //     data_candidates,
-        //     consume_ref.clone(),
-        //     peeks.clone(),
-        //     produce_counters_closure,
-        // )
         produce_comm_with(
             data_candidates,
             consume_ref,
@@ -421,46 +361,11 @@ where
         persist: bool,
         produce_ref: Produce,
     ) -> MaybeProduceResult<C, P, A, K> {
-        // Changed by decision 123 (plan v4, V3-8): the store step is the free
-        // `store_data` over the store, which Reified play also calls. The
-        // method forwards.
-        // self.get_store().put_datum(&channel, Datum {
-        //     a: data,
-        //     persist,
-        //     source: produce_ref,
-        // });
         let store = self.get_store();
         store_data(&**store, channel, data, persist, produce_ref);
 
         None
     }
-
-    // Retired by decision 123 (plan v4, R8): `commit_produce_match` calls the
-    // free `remove_matched_datum_and_join` with the store of the operation,
-    // so this method has no caller. The retired method:
-    // ```
-    // fn remove_matched_datum_and_join(
-    //     &self,
-    //     channels: &[C],
-    //     data_candidates: &[ConsumeCandidate<C, A>],
-    // ) {
-    //     let mut sorted_candidates: Vec<_> = data_candidates.iter().collect();
-    //     sorted_candidates.sort_by_key(|candidate| std::cmp::Reverse(candidate.datum_index));
-    //     let store = self.get_store();
-    //     for consume_candidate in sorted_candidates {
-    //         let channel = &consume_candidate.channel;
-    //         let datum_index = consume_candidate.datum_index;
-    //
-    //         if datum_index >= 0 &&
-    //             !consume_candidate.datum.persist &&
-    //             store.remove_datum(channel, datum_index).is_err()
-    //         {
-    //             continue;
-    //         }
-    //         store.remove_join(channel, channels);
-    //     }
-    // }
-    // ```
 
     // Changed by G3 (DR-135, S5): with the owner checks of an owner-funded
     // produce.
@@ -473,62 +378,6 @@ where
     //         -> Vec<(std::sync::Arc<WaitingContinuation<P, K>>, i32)>,
     //     fetch_matching_data: impl Fn(C) -> (C, Vec<(Datum<A>, i32)>),
     // ) -> MaybeProduceCandidate<C, P, A, K> {
-    // Changed by decision 123 (plan v4, V3-2, N5): the body moved to the free
-    // `run_matcher`, which runs over the `StoreLists` of the two fetch
-    // closures here and over the runs of a Reified row elsewhere. The old
-    // body:
-    // ```
-    // fn run_matcher_for_channels(
-    //     &self,
-    //     grouped_channels: Vec<Vec<C>>,
-    //     fetch_matching_continuations: impl Fn(
-    //         Vec<C>,
-    //     )
-    //         -> Vec<(std::sync::Arc<WaitingContinuation<P, K>>, i32)>,
-    //     fetch_matching_data: impl Fn(C) -> (C, Vec<(Datum<A>, i32)>),
-    //     admission: Option<&dyn MatchAdmission<C, P, A, K>>,
-    // ) -> MaybeProduceCandidate<C, P, A, K> {
-    //     for channels in &grouped_channels {
-    //         let t_cont = Instant::now();
-    //         let match_candidates = fetch_matching_continuations(channels.to_vec());
-    //         metrics::counter!("rspace.matcher.fetch_continuations_ns", "source" => RSPACE_METRICS_SOURCE)
-    //             .increment(t_cont.elapsed().as_nanos() as u64);
-    //         metrics::counter!("rspace.matcher.continuations_returned", "source" => RSPACE_METRICS_SOURCE)
-    //             .increment(match_candidates.len() as u64);
-    //
-    //         let t_data = Instant::now();
-    //         let channel_to_indexed_data: HashMap<C, Vec<(Datum<A>, i32)>> = channels
-    //             .iter()
-    //             .map(|c| fetch_matching_data(c.clone()))
-    //             .collect();
-    //         metrics::counter!("rspace.matcher.fetch_data_ns", "source" => RSPACE_METRICS_SOURCE)
-    //             .increment(t_data.elapsed().as_nanos() as u64);
-    //
-    //         let t_match = Instant::now();
-    //         // Changed by G3 (DR-135, S5): with the owner checks.
-    //         // let first_match = self.extract_first_match(
-    //         //     &self.matcher,
-    //         //     channels.to_vec(),
-    //         //     match_candidates,
-    //         //     channel_to_indexed_data,
-    //         // );
-    //         let first_match = self.extract_first_match(
-    //             &self.matcher,
-    //             channels.to_vec(),
-    //             match_candidates,
-    //             channel_to_indexed_data,
-    //             admission,
-    //         );
-    //         metrics::counter!("rspace.matcher.extract_first_match_ns", "source" => RSPACE_METRICS_SOURCE)
-    //             .increment(t_match.elapsed().as_nanos() as u64);
-    //
-    //         if let Some(produce_candidate) = first_match {
-    //             return Some(produce_candidate);
-    //         }
-    //     }
-    //     None
-    // }
-    // ```
     fn run_matcher_for_channels(
         &self,
         grouped_channels: Vec<Vec<C>>,
@@ -558,22 +407,6 @@ where
     //     t: Vec<D>,
     // ) -> Vec<(D, i32)> {
     //     crate::rspace::candidate_order::canonical_candidates(t)
-    // }
-    // Changed by decision 123 (plan v4, V3-8): the body moved to the free
-    // `candidate_order::shuffle_with_index`, which the Reified disciplines
-    // also call (through `space_store_handle::play_order`). The method
-    // forwards, so native play draws the same random numbers in the same
-    // order.
-    // pub(super) fn shuffle_with_index<D>(&self, t: Vec<D>) -> Vec<(D, i32)> {
-    //     let mut indexed_vec = t
-    //         .into_iter()
-    //         .enumerate()
-    //         .map(|(i, d)| (d, i as i32))
-    //         .collect::<Vec<_>>();
-    //     if indexed_vec.len() >= 2 {
-    //         indexed_vec.shuffle(&mut rand::rng());
-    //     }
-    //     indexed_vec
     // }
     pub(super) fn shuffle_with_index<D>(&self, t: Vec<D>) -> Vec<(D, i32)> {
         crate::rspace::candidate_order::shuffle_with_index(t)

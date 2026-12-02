@@ -3,11 +3,6 @@
 //! A space matches with the injected matcher of its host (`SpaceStoreHandle::matcher`): the
 //! same `Match` implementation that host play and replay use, never a hard-wired one. It calls
 //! `get` and `check_commit`, as the host does. Matching meters nothing: a space operation meters
-// Changed by decision 94: a job awaits the stripes of phase B after `begin`. The text before:
-// ```
-// //! only its COMMs and the bytes that it stores (DR-131). Matching is synchronous, so a space
-// //! job never awaits between `begin` and `commit`.
-// ```
 //! only its COMMs and the bytes that it stores (DR-131). Matching is synchronous, so a space job
 //! awaits between `begin` and `commit` only to take the stripes of phase B.
 //!

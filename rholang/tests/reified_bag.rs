@@ -58,25 +58,9 @@
 //! record with the persist flag of the agent (decision 89). Before decision 90 the differential
 //! compared the legacy charges of `ChargingRSpace`, which DR-134 deleted with the legacy meter.
 
-// Changed by decision 102 (plan v2 pins): the host program follows the picks of the agent, which
-// it reads from the receipts of the agent. The text before of the paragraph of the host
-// differential in the module doc above:
-// The host differential runs the equivalent host program on a real `ChargingRSpace`: the host
-// call of each operation, and the calls that the reducer makes after a fire (the re-produce of
-// a persistent send, the re-consume of a persistent receive, and `produce_peeks`). The host
-// space stores the same record bytes on the same channel, and its matcher matches the payload
-// of a record without its envelope, as the agent does. Host play picks at random among
-// candidates since DR-129. So before each host call, the program pins the matcher to the
-// choice of the canonical order of decision 41 on the host records. A consume binds only the
-// first record that its pattern binds, and a produce fires only the first waiter that takes
-// its record. A pin names a record by its bytes only. So the program makes a consume again
-// until it binds the record with the canonical persist flag (decision 89).
-
 #[path = "support/mod.rs"]
 mod support;
 
-// Changed by decision 102 (plan v2 pins): the coverage sets of the tests of random picks.
-// use std::collections::{BTreeMap, VecDeque};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -99,15 +83,9 @@ use rholang::rust::interpreter::accounting::authority::AuthorityByteEventKind;
 use rholang::rust::interpreter::accounting::byte_accounting::{
     consume_introduction_identity, produce_introduction_identity,
 };
-// Changed by decision 90 (decision 69): the host differential compares observer calls, not the
-// legacy charges of a budget (DR-134 deleted the legacy meter).
-// use rholang::rust::interpreter::accounting::costs::Cost;
 use rholang::rust::interpreter::accounting::RuntimeBudget;
 use rholang::rust::interpreter::matcher::r#match::Matcher;
 use rholang::rust::interpreter::reified::costs::{ReissueCause, FIRE_ROUND_CAP};
-// Changed by decision 90 (decision 69): the host of a program is a plain RSpace, because
-// `ChargingRSpace` is deleted with the legacy meter (DR-134).
-// use rholang::rust::interpreter::rho_runtime::RhoISpace;
 use rholang::rust::interpreter::spaces::agent::{
     ConsumeOp, ProduceOp, SpaceEnv, SpaceOp, SpaceOutcome, SpaceReissue,
 };
@@ -119,50 +97,18 @@ use rholang::rust::interpreter::spaces::namespace::{Durability, NativeSpace, SID
 use rholang::rust::interpreter::spaces::outer::hashmap::HashMapOuter;
 use rholang::rust::interpreter::spaces::record;
 use rholang::rust::interpreter::spaces::types::qualifier::SpaceQualifier;
-// Changed by decision 90 (decision 69): `ChargingRSpace` is deleted with the legacy meter
-// (DR-134).
-// use rholang::rust::interpreter::storage::charging_rspace::ChargingRSpace;
-// Retired by decision 90 (C6, step D): the retired replay tests of this file were its only users
-// (decision 125). The text before:
-// use rspace_plus_plus::rspace::checkpoint::Checkpoint;
 use rspace_plus_plus::rspace::hashing::blake2b256_hash::Blake2b256Hash;
 use rspace_plus_plus::rspace::hashing::stable_hash_provider;
-// Changed by decision 102 (plan v2 pins): the host program reads the record of each consume from
-// the receipt of the agent, so it makes no canonical choice of a record.
-// use rspace_plus_plus::rspace::internal::Datum;
 use rspace_plus_plus::rspace::r#match::Match;
 use rspace_plus_plus::rspace::rspace_interface::ISpace;
 use rspace_plus_plus::rspace::shared::in_mem_store_manager::InMemoryStoreManager;
 use rspace_plus_plus::rspace::shared::key_value_store_manager::KeyValueStoreManager;
-// Changed by decision 102 (plan v2 pins): see the change of the import of `Datum`.
-// use rspace_plus_plus::rspace::space_store_handle::canonical_data_order;
 use rspace_plus_plus::rspace::trace::event::{Consume, Event, IOEvent, Produce, COMM};
-// Changed by decision 102 (plan v2 pins): the tests of the replay order replay over the replay
-// space of a play.
-// use support::agent::{
-//     any, body_name, budget, config_of, counter, counter_channel, create, creation, data_channel,
-//     env_over, exactly, fired, int, play, play_and_replay, receive_on, records_on, run, send_on,
-//     space_counter_channel, string, ParRSpace,
-// };
-// Changed by decision 90 (C6, step D): the rigged replay modes retire, so this file no longer uses
-// `play_and_replay`. The text before:
-// ```
-// use support::agent::{
-//     any, body_name, budget, config_of, counter, counter_channel, create, creation, data_channel,
-//     env_over, exactly, fired, int, play, play_and_replay, receive_on, records_on, run, send_on,
-//     space_counter_channel, string, ParRSpace,
-// };
-// ```
 use support::agent::{
     any, body_name, budget, config_of, counter, counter_channel, create, creation, data_channel,
     env_over, exactly, fired, int, play, receive_on, records_on, run, send_on,
     space_counter_channel, string, ParRSpace,
 };
-// Changed by decision 102 (plan v2 pins): the twin test runs `PICK_RUNS` times, because the host
-// program follows the pick of the agent.
-// use support::legacy::{
-//     drawn_consume, host_consume, host_produce, waiter_choice, WaiterPin, TWIN_RUNS,
-// };
 use support::legacy::{drawn_consume, host_consume, host_produce, waiter_choice, WaiterPin};
 // Changed by decision 92: the host differential removes the footprint group of the space.
 // Changed by decision 102 (plan v2 pins): the host program reads the receipts of the agent.
@@ -182,12 +128,6 @@ const SPACE: NativeSpace = NativeSpace {
     sid: [21; SID_LEN],
     durability: Durability::Durable,
 };
-
-// Changed by decision 90 (decision 69): the host differential compares observer calls, so it has
-// no legacy budget (DR-134 deleted the legacy meter).
-//
-// /// The phlo of a legacy differential: far above every program of the suite.
-// const LEGACY_PHLO: i64 = 1_000_000_000_000;
 
 /// The family `hashmap:bag`.
 fn bag_family() -> SpaceFactoryUrn {
@@ -866,127 +806,6 @@ struct BagModel {
 }
 
 impl BagModel {
-    // Changed by decision 102 (plan v2 pins): the model follows the picks of the agent, so it has
-    // no canonical order. The methods before:
-    // /// Applies `op` and returns its fires, as `fired` reports them.
-    // fn apply(&mut self, op: &BagOp) -> Vec<(String, Vec<Par>)> {
-    //     let mut fires = Vec::new();
-    //     match (op, op.space_op()) {
-    //         (
-    //             BagOp::Send {
-    //                 value, persistent, ..
-    //             },
-    //             SpaceOp::Produce(send),
-    //         ) => self.offer(*value, *persistent, record_hash(&send), &mut fires),
-    //         (
-    //             BagOp::Receive {
-    //                 pat,
-    //                 guard,
-    //                 persistent,
-    //                 peek,
-    //                 ..
-    //             },
-    //             SpaceOp::Consume(receive),
-    //         ) => {
-    //             let waiter = ModelWaiter {
-    //                 name: body_name(&parked_body(&receive)),
-    //                 pat: *pat,
-    //                 guard: *guard,
-    //                 persist: *persistent,
-    //                 peek: *peek,
-    //                 hash: waiter_hash(&receive),
-    //             };
-    //             self.receive(waiter, &mut fires)
-    //         }
-    //         _ => panic!("an operation and its space operation disagree"),
-    //     }
-    //     fires
-    // }
-    //
-    // /// The indices of `hashes` in canonical order. Equal hashes are byte-identical entries, so
-    // /// their order does not matter.
-    // fn canonical(hashes: impl Iterator<Item = Blake2b256Hash>) -> Vec<usize> {
-    //     let mut indexed: Vec<(Blake2b256Hash, usize)> = hashes
-    //         .enumerate()
-    //         .map(|(index, hash)| (hash, index))
-    //         .collect();
-    //     indexed.sort();
-    //     indexed.into_iter().map(|(_, index)| index).collect()
-    // }
-    //
-    // /// OFFER: the datum fires the first waiter in canonical order that it fits and whose guard
-    // /// admits it, again while it is not spent, and it is stored when no waiter takes it.
-    // fn offer(
-    //     &mut self,
-    //     value: i64,
-    //     persist: bool,
-    //     hash: Blake2b256Hash,
-    //     fires: &mut Vec<(String, Vec<Par>)>,
-    // ) {
-    //     loop {
-    //         let order = Self::canonical(self.waiters.iter().map(|waiter| waiter.hash.clone()));
-    //         let found = order.into_iter().find(|index| {
-    //             let waiter = &self.waiters[*index];
-    //             waiter.pat.fits(value) && waiter.guard.admits(value)
-    //         });
-    //         let Some(index) = found else {
-    //             self.records.push(ModelRecord {
-    //                 value,
-    //                 persist,
-    //                 hash,
-    //             });
-    //             return;
-    //         };
-    //         let waiter = self.waiters[index].clone();
-    //         fires.push((waiter.name.clone(), waiter.pat.bound(value)));
-    //         if !waiter.persist {
-    //             self.waiters.remove(index);
-    //         }
-    //         let spent = !persist && !waiter.peek;
-    //         assert!(
-    //             spent || !waiter.persist,
-    //             "the generators never make a divergent pair"
-    //         );
-    //         if spent {
-    //             return;
-    //         }
-    //     }
-    // }
-    //
-    // /// RECEIVE: the first record in canonical order that the pattern fits, the guard checked
-    // /// once on it, a park on a refusal, and the re-offer of a peeked record.
-    // fn receive(&mut self, waiter: ModelWaiter, fires: &mut Vec<(String, Vec<Par>)>) {
-    //     loop {
-    //         let order = Self::canonical(self.records.iter().map(|record| record.hash.clone()));
-    //         let found = order
-    //             .into_iter()
-    //             .find(|index| waiter.pat.fits(self.records[*index].value));
-    //         let admitted = found.filter(|index| waiter.guard.admits(self.records[*index].value));
-    //         let Some(index) = admitted else {
-    //             if !self.waiters.iter().any(|parked| parked.hash == waiter.hash) {
-    //                 self.waiters.push(waiter);
-    //             }
-    //             return;
-    //         };
-    //         let record = self.records[index].clone();
-    //         fires.push((waiter.name.clone(), waiter.pat.bound(record.value)));
-    //         if !record.persist {
-    //             self.records.remove(index);
-    //         }
-    //         if waiter.peek && !record.persist {
-    //             self.offer(record.value, false, record.hash.clone(), fires);
-    //         }
-    //         let spent = !waiter.persist;
-    //         assert!(
-    //             spent || !(waiter.peek || record.persist),
-    //             "the generators never make a divergent pair"
-    //         );
-    //         if spent {
-    //             return;
-    //         }
-    //     }
-    // }
-
     /// Applies `op` with the picks that the agent made in its fires `fires`, and returns the fires
     /// of the operation, as `fired` reports them. It fails when the plans do not allow a pick of
     /// the agent, or when the agent makes a fire that the plans do not make.
@@ -1411,43 +1230,6 @@ fn set_pins(pins: &HostPins, records: Option<Vec<ListParWithRandom>>, waiter: Wa
     *pins.lock().expect("the pin lock") = Pins { records, waiter };
 }
 
-// Changed by decision 89 (DR-129): host play picks at random among candidates, so the host of a
-// program matches with the pins of the canonical choice (`chosen_host`).
-//
-// /// A `ChargingRSpace` over a fresh in-memory space with the [`EnvelopeMatcher`], which charges
-// /// `budget`.
-// async fn envelope_host(
-//     budget: &RuntimeBudget,
-// ) -> impl ISpace<Par, BindPattern, ListParWithRandom, TaggedContinuation> {
-//     let mut stores = InMemoryStoreManager::new();
-//     let space = ParRSpace::create(
-//         stores.r_space_stores().await.expect("in-memory stores"),
-//         Arc::new(Box::new(EnvelopeMatcher)),
-//     )
-//     .expect("an in-memory space");
-//     let host: RhoISpace = Arc::new(Box::new(space));
-//     ChargingRSpace::charging_rspace(host, budget.clone())
-// }
-
-// Changed by decision 90 (decision 69): the host records its observer calls, because
-// `ChargingRSpace` is deleted with the legacy meter (DR-134).
-//
-// /// A `ChargingRSpace` over a fresh in-memory space with the [`ChosenMatcher`] of `pins`, which
-// /// charges `budget`.
-// async fn chosen_host(
-//     budget: &RuntimeBudget,
-//     pins: &HostPins,
-// ) -> impl ISpace<Par, BindPattern, ListParWithRandom, TaggedContinuation> {
-//     let mut stores = InMemoryStoreManager::new();
-//     let space = ParRSpace::create(
-//         stores.r_space_stores().await.expect("in-memory stores"),
-//         Arc::new(Box::new(ChosenMatcher { pins: pins.clone() })),
-//     )
-//     .expect("an in-memory space");
-//     let host: RhoISpace = Arc::new(Box::new(space));
-//     ChargingRSpace::charging_rspace(host, budget.clone())
-// }
-
 /// A fresh in-memory space with the [`ChosenMatcher`] of `pins`, whose accounting observer is
 /// `recorder`.
 async fn chosen_host(recorder: &Arc<Recorder>, pins: &HostPins) -> ParRSpace {
@@ -1460,24 +1242,6 @@ async fn chosen_host(recorder: &Arc<Recorder>, pins: &HostPins) -> ParRSpace {
     observe(&space, recorder);
     space
 }
-
-// Changed by decision 102 (plan v2 pins): the host program reads the record of each consume from
-// the receipt of the agent ([`receipt_datum`]), so it makes no canonical choice of a record.
-//
-// /// The stored record that a consume of `receive` binds on `host` under the canonical order of
-// /// decision 41: the first record in canonical order whose payload the pattern binds. The guard
-// /// is checked once on it (decision 37). `None` means that no record binds.
-// async fn record_choice(
-//     host: &impl ISpace<Par, BindPattern, ListParWithRandom, TaggedContinuation>,
-//     receive: &ConsumeOp,
-// ) -> Option<Datum<ListParWithRandom>> {
-//     let records = host.get_data(&data()).await;
-//     canonical_data_order(&records)
-//         .into_iter()
-//         .map(|index| &records[index])
-//         .find(|stored| EnvelopeMatcher.get(&receive.pattern, &stored.a).is_some())
-//         .cloned()
-// }
 
 /// Added by decision 102 (plan v2 section 5): what [`compare_with_host`] compared besides the
 /// observer calls and the stores.
@@ -1614,21 +1378,6 @@ fn host_fire(
 /// Changed by decision 102 (plan v2 pins): the program follows the receipts of the agent. The
 /// text before: "Each call is pinned first to the canonical choice on the host records (decision
 /// 89, DR-129)."
-// Changed by decision 90 (decision 69): the program returns the observer calls of its host calls
-// instead of their legacy log entries.
-// async fn host_program(
-//     host: &impl ISpace<Par, BindPattern, ListParWithRandom, TaggedContinuation>,
-//     budget: &RuntimeBudget,
-//     pins: &HostPins,
-//     op: &SpaceOp,
-// ) -> Result<(Vec<Cost>, Vec<(String, Vec<Par>)>), TestCaseError> {
-// Changed by decision 102 (plan v2 pins): the program reads the receipts of the agent.
-// async fn host_program(
-//     host: &impl ISpace<Par, BindPattern, ListParWithRandom, TaggedContinuation>,
-//     budget: &RuntimeBudget,
-//     pins: &HostPins,
-//     op: &SpaceOp,
-// ) -> Result<(Vec<Cost>, Vec<(String, Vec<Par>)>), TestCaseError> {
 async fn host_program(
     host: &impl ISpace<Par, BindPattern, ListParWithRandom, TaggedContinuation>,
     recorder: &Recorder,
@@ -1646,8 +1395,6 @@ async fn host_program(
         SpaceOp::Settle(_) => panic!("a bag issues no settle"),
         SpaceOp::Join(_) => panic!("the bag programs of this suite issue no join"),
     }]);
-    // Changed by decision 90 (decision 69): the program keeps the observer calls of its host calls.
-    // let mut entries = Vec::new();
     let mut observed_calls = Vec::new();
     let mut fires = Vec::new();
     while let Some(call) = calls.pop_front() {
@@ -1656,10 +1403,6 @@ async fn host_program(
         let receipt = next_receipt(receipts)?;
         let (fired, again, reproduced) = match call {
             HostCall::Send { record, persist } => {
-                // Changed by decision 102 (plan v2 pins): the produce fires the waiter that the
-                // COMM of the agent fires, or no waiter.
-                // let waiter = waiter_choice(host, &data(), &record).await;
-                // set_pins(pins, None, waiter);
                 let waiter = receipt_waiter(receipt);
                 if let WaiterPin::Nothing = waiter {
                     prop_assert_eq!(
@@ -1669,8 +1412,6 @@ async fn host_program(
                     );
                 }
                 set_pins(pins, None, waiter);
-                // let run = host_produce(host, budget, data(), record.clone(), persist).await;
-                // entries.extend(run.entries);
                 let run = host_produce(host, recorder, data(), record.clone(), persist).await;
                 set_pins(pins, None, WaiterPin::Any);
                 observed_calls.extend(run.calls);
@@ -1680,44 +1421,6 @@ async fn host_program(
                 };
                 (run.fired, again, run.reproduced)
             }
-            // Changed by decision 102 (plan v2 pins): the consume binds the record that the COMM
-            // of the agent binds, or it parks as the receive of the agent parks.
-            // HostCall::Receive(receive) => {
-            //     // Changed by decision 89 (DR-129): the consume binds the canonical record.
-            //     // let run = host_consume(
-            //     //     host,
-            //     //     budget,
-            //     //     vec![data()],
-            //     //     vec![receive.pattern.clone()],
-            //     //     parked(&receive),
-            //     //     receive.persistent,
-            //     //     receive.peek,
-            //     // )
-            //     // .await;
-            //     let choice = record_choice(host, &receive).await;
-            //     let expected: Vec<bool> = choice.iter().map(|stored| stored.persist).collect();
-            //     let pinned = choice.into_iter().map(|stored| stored.a).collect();
-            //     set_pins(pins, Some(pinned), WaiterPin::Any);
-            //     let run = drawn_consume(host, &expected, || {
-            //         host_consume(
-            //             host,
-            //             budget,
-            //             vec![data()],
-            //             vec![receive.pattern.clone()],
-            //             parked(&receive),
-            //             receive.persistent,
-            //             receive.peek,
-            //         )
-            //     })
-            //     .await
-            //     .map_err(TestCaseError::fail)?;
-            //     entries.extend(run.entries);
-            //     let again = match (&run.fired, receive.persistent) {
-            //         (Some(_), true) => Some(HostCall::Receive(receive)),
-            //         _ => None,
-            //     };
-            //     (run.fired, again, run.reproduced)
-            // }
             HostCall::Receive(receive) => match receipt_datum(receipt)? {
                 None => {
                     // The receive of the agent parks. The host receive meets only records that
@@ -1784,7 +1487,6 @@ async fn host_program(
             calls.push_front(call);
         }
     }
-    // Ok((entries, fires))
     Ok((observed_calls, fires))
 }
 
@@ -1823,24 +1525,11 @@ async fn store_bytes(
 /// Changed by decision 102 (plan v2 pins): the host program follows the receipts of the agent.
 /// The text before: "The host program pins each call to the canonical choice (decision 89,
 /// DR-129), so the comparison stays exact."
-// Changed by decision 102 (plan v2 pins): the comparison returns what it compared.
-// async fn compare_with_host(ops: &[SpaceOp]) -> Result<(), TestCaseError> {
 async fn compare_with_host(ops: &[SpaceOp]) -> Result<Compared, TestCaseError> {
-    // Changed by decision 90 (decision 69): each side records the observer calls of its host
-    // RSpace, because DR-134 deleted the legacy meter and its scopes.
-    // let agent_budget = RuntimeBudget::new(Cost::create(LEGACY_PHLO, "rrs bag agent"));
-    // let _agent_scope = agent_budget.enter_legacy_scope();
-    // let rig = Rig::with_budget(&agent_budget).await;
-    // let host_budget = RuntimeBudget::new(Cost::create(LEGACY_PHLO, "rrs bag host"));
-    // let _host_scope = host_budget.enter_legacy_scope();
     let rig = Rig::new().await;
     let agent_recorder = observed(&rig.host);
     let host_recorder = Recorder::new();
-    // Changed by decision 89 (DR-129): the host matches under the pins of the canonical choice.
-    // let host = envelope_host(&host_budget).await;
     let pins: HostPins = Arc::new(Mutex::new(open_pins()));
-    // Changed by decision 90 (decision 69): the host records its observer calls.
-    // let host = chosen_host(&host_budget, &pins).await;
     let host = chosen_host(&host_recorder, &pins).await;
     // Added by decision 102 (plan v2 pins).
     let mut compared = Compared {
@@ -1848,35 +1537,17 @@ async fn compare_with_host(ops: &[SpaceOp]) -> Result<Compared, TestCaseError> {
         fires: Vec::with_capacity(ops.len()),
     };
     for (index, op) in ops.iter().enumerate() {
-        // let agent_before = agent_budget.get_log().len();
         let agent_before = agent_recorder.count();
         let outcome = rig
             .run(op.clone())
             .await
             .map_err(|error| TestCaseError::fail(format!("operation {index} fails: {error}")))?;
-        // let agent_entries = agent_budget.get_log()[agent_before..].to_vec();
         // Changed by decision 92: each row of the space names the footprint group, which the
         // host program does not have.
         let agent_calls = without_footprint(
             &agent_recorder.since(agent_before),
             &space_counter_channel(SPACE),
         );
-        // Changed by decision 89 (DR-129): a reverted draw leaves its charges in the log of the
-        // budget, so the host program returns the entries of the calls that it keeps.
-        // let host_before = host_budget.get_log().len();
-        // let host_fires = host_program(&host, &host_budget, op).await;
-        // let host_entries = host_budget.get_log()[host_before..].to_vec();
-        // Changed by decision 90 (decision 69): the program returns the observer calls of the
-        // calls that it keeps.
-        // let (host_entries, host_fires) = host_program(&host, &host_budget, &pins, op).await?;
-        // prop_assert!(!agent_entries.is_empty(), "operation {} charges", index);
-        // prop_assert_eq!(
-        //     &agent_entries,
-        //     &host_entries,
-        //     "the legacy charges of operation {}: {:?}",
-        //     index,
-        //     op
-        // );
         // Changed by decision 102 (plan v2 pins): the host program follows the receipts of the
         // agent.
         let receipts = operations(&agent_calls);
@@ -1900,13 +1571,6 @@ async fn compare_with_host(ops: &[SpaceOp]) -> Result<Compared, TestCaseError> {
             index,
             op
         );
-        // Changed by decision 102 (plan v2 pins): the comparison keeps the fires of the agent.
-        // prop_assert_eq!(
-        //     fired(&outcome),
-        //     host_fires,
-        //     "the fires of operation {}",
-        //     index
-        // );
         let agent_fires = fired(&outcome);
         prop_assert_eq!(
             &agent_fires,
@@ -1918,8 +1582,6 @@ async fn compare_with_host(ops: &[SpaceOp]) -> Result<Compared, TestCaseError> {
         compared.fires.push(agent_fires);
     }
     prop_assert_eq!(store_bytes(&rig.host).await, store_bytes(&host).await);
-    // Changed by decision 102 (plan v2 pins): the comparison returns what it compared.
-    // Ok(())
     Ok(compared)
 }
 
@@ -1982,67 +1644,6 @@ async fn space_disciplines_bag_duplicate_multiplicity() {
 /// hash, whatever the list order of the store (decision 41, F1, F15)."
 #[tokio::test]
 async fn space_disciplines_bag_first_match_canonical_order() {
-    // Changed by decision 102 (plan v2 pins): play picks at random, so the test checks the
-    // allowed outcomes, their coverage and the replay over another list order. The body before:
-    // let rig = Rig::new().await;
-    // let sends = ordered_sends(&[(3, false), (1, false), (2, false)]);
-    // for send in &sends {
-    //     rig.send(send.clone()).await;
-    // }
-    // let listed: Vec<i64> = rig
-    //     .host
-    //     .get_data(&data())
-    //     .await
-    //     .iter()
-    //     .map(|datum| value_of(&record::unwrap_datum(&datum.a).expect("a record").datum.pars))
-    //     .collect();
-    // assert_eq!(
-    //     listed,
-    //     vec![2, 1, 3],
-    //     "the store lists the records newest first, not in canonical order"
-    // );
-    // let mut delivered = Vec::new();
-    // for name in ["a", "b", "c"] {
-    //     delivered.extend(fired(&rig.receive(receiving(name, any())).await));
-    // }
-    // assert_eq!(delivered, vec![
-    //     delivery("a", &[3]),
-    //     delivery("b", &[1]),
-    //     delivery("c", &[2])
-    // ]);
-    //
-    // let rig = Rig::new().await;
-    // let receives = ordered_receives(vec![
-    //     receiving("x", any()),
-    //     receiving("y", any()),
-    //     receiving("z", any()),
-    // ]);
-    // for receive in &receives {
-    //     rig.receive(receive.clone()).await;
-    // }
-    // assert_eq!(
-    //     rig.host
-    //         .get_waiting_continuations(vec![data()])
-    //         .await
-    //         .iter()
-    //         .map(|waiter| body_name(
-    //             &record::unwrap_continuation(&waiter.continuation)
-    //                 .expect("a continuation record")
-    //                 .continuation
-    //         ))
-    //         .collect::<Vec<String>>(),
-    //     vec!["z".to_string(), "y".to_string(), "x".to_string()],
-    //     "the store lists the waiters newest first, not in canonical order"
-    // );
-    // let mut delivered = Vec::new();
-    // for value in [7, 8, 9] {
-    //     delivered.extend(fired(&rig.send(salted(value, 1, false)).await));
-    // }
-    // assert_eq!(delivered, vec![
-    //     delivery("x", &[7]),
-    //     delivery("y", &[8]),
-    //     delivery("z", &[9])
-    // ]);
     let sends = ordered_sends(&[(3, false), (1, false), (2, false)]);
     let stores: Vec<SpaceOp> = sends.iter().cloned().map(SpaceOp::Produce).collect();
     // Retired by decision 90 (C6, step D): the replay half ran through the rigged replay modes,
@@ -2143,18 +1744,6 @@ async fn space_disciplines_bag_first_match_canonical_order() {
 /// would pass the guard (decision 37, F2)."
 #[tokio::test]
 async fn space_disciplines_bag_guard_checked_once_on_first_spatial_match() {
-    // Changed by decision 102 (plan v2 pins): the pick of 1 is one of two allowed outcomes, so
-    // the setup tries fresh rigs until the receive parks. The setup before:
-    // let rig = Rig::new().await;
-    // let sends = ordered_sends(&[(1, false), (2, false)]);
-    // for send in &sends {
-    //     rig.send(send.clone()).await;
-    // }
-    // let parked = rig.receive(guarded(receiving("w", any()), equals(2))).await;
-    // assert!(
-    //     parked.fires.is_empty(),
-    //     "the guard refuses the first match 1"
-    // );
     let sends = ordered_sends(&[(1, false), (2, false)]);
     let rig = parked_by_a_refused_pick(
         &sends,
@@ -2253,14 +1842,6 @@ async fn space_disciplines_bag_peek_restores_record() {
 /// of `2^-128`. The steps after the park have one allowed outcome each.
 #[tokio::test]
 async fn space_disciplines_bag_peek_restore_fires_guarded_waiter() {
-    // Changed by decision 102 (plan v2 pins): the park of `w` is one of two allowed outcomes, so
-    // the setup tries fresh rigs until `w` parks. The setup before:
-    // let rig = Rig::new().await;
-    // let sends = ordered_sends(&[(1, false), (2, false)]);
-    // for send in &sends {
-    //     rig.send(send.clone()).await;
-    // }
-    // rig.receive(guarded(receiving("w", any()), equals(2))).await;
     let sends = ordered_sends(&[(1, false), (2, false)]);
     let rig = parked_by_a_refused_pick(
         &sends,
@@ -2304,15 +1885,6 @@ async fn space_disciplines_bag_peek_restore_fires_guarded_waiter() {
 /// `2^-128`. The steps after that pick have one allowed outcome each.
 #[tokio::test]
 async fn space_disciplines_bag_peek_waiter_reoffers_the_datum() {
-    // Changed by decision 102 (plan v2 pins): the pick of `p` is one of two allowed outcomes, so
-    // the setup tries fresh rigs until the send picks `p` first. The setup before:
-    // let rig = Rig::new().await;
-    // let receives = ordered_receives(vec![peeking(receiving("p", any())), receiving("t", any())]);
-    // for receive in &receives {
-    //     rig.receive(receive.clone()).await;
-    // }
-    // rig.log().await;
-    // let outcome = rig.send(salted(3, 1, false)).await;
     let receives = ordered_receives(vec![peeking(receiving("p", any())), receiving("t", any())]);
     let mut picked = None;
     for _ in 0..PARK_TRIES {
@@ -2378,29 +1950,6 @@ async fn space_disciplines_bag_peek_waiter_reoffers_the_datum() {
 /// send fires every waiter that takes it, in canonical order, and is then stored."
 #[tokio::test]
 async fn space_disciplines_bag_persistent_send_fires_each_waiter_then_stores() {
-    // Changed by decision 102 (plan v2 pins): the order of the fires is one of two allowed
-    // outcomes, so the test runs PICK_RUNS times and checks both orders. The body before:
-    // let rig = Rig::new().await;
-    // let receives = ordered_receives(vec![receiving("w1", any()), receiving("w2", any())]);
-    // for receive in &receives {
-    //     rig.receive(receive.clone()).await;
-    // }
-    // rig.log().await;
-    // let outcome = rig.send(salted(4, 1, true)).await;
-    // assert_eq!(fired(&outcome), vec![
-    //     delivery("w1", &[4]),
-    //     delivery("w2", &[4])
-    // ]);
-    // assert_eq!(outcome.reissue, None);
-    // assert_eq!(labels(&rig.log().await), vec![
-    //     "produce D",
-    //     "comm D",
-    //     "produce D",
-    //     "comm D",
-    //     "produce D"
-    // ]);
-    // assert_eq!(rig.values().await, vec![(4, true)]);
-    // assert!(rig.waiters().await.is_empty());
     let receives = ordered_receives(vec![receiving("w1", any()), receiving("w2", any())]);
     let mut orders: BTreeSet<Vec<String>> = BTreeSet::new();
     for _ in 0..PICK_RUNS {
@@ -2593,13 +2142,6 @@ async fn space_disciplines_bag_peek_restore_reissue_keeps_identity() {
         rig.send(send.clone()).await;
     }
     for index in 0..FIRE_ROUND_CAP {
-        // Changed by decision 102 (plan v2 pins): the park is one of two allowed outcomes, so the
-        // receive retries from a checkpoint until it parks. The receive before:
-        // rig.receive(peeking(guarded(
-        //     receiving(&format!("p{index}"), any()),
-        //     equals(2),
-        // )))
-        // .await;
         parked_from_a_checkpoint(
             &rig,
             &peeking(guarded(receiving(&format!("p{index}"), any()), equals(2))),
@@ -2659,9 +2201,6 @@ async fn space_disciplines_bag_no_counter_events() {
     for send in ordered_sends(&[(1, false), (2, true)]) {
         rig.send(send).await;
     }
-    // Changed by decision 102 (plan v2 pins): a peek over `any()` picks 1 or the persistent 2 at
-    // random, and only a peek of 1 restores a record. The peek before:
-    // rig.receive(peeking(receiving("p", any()))).await;
     rig.receive(peeking(receiving("p", exactly(1)))).await;
     rig.receive(receiving("r", exactly(1))).await;
     rig.receive(receiving("w", exactly(3))).await;
@@ -2712,30 +2251,6 @@ async fn space_disciplines_bag_checkpoint_restart_order_and_root() {
         .await
         .expect("a checkpoint")
         .root;
-    // Changed by decision 102 (plan v2 pins): a receive over `any()` picks at random, so the test
-    // checks each record as the only match, and then the membership of a pick. The body before:
-    // let first = fired(&rig.receive(receiving("a", any())).await);
-    // let after = rig
-    //     .host
-    //     .create_checkpoint()
-    //     .await
-    //     .expect("a checkpoint")
-    //     .root;
-    // rig.host
-    //     .reset(&start)
-    //     .await
-    //     .expect("the reset to the start");
-    // assert_eq!(rig.values().await.len(), 4);
-    // let again = fired(&rig.receive(receiving("a", any())).await);
-    // assert_eq!(again, first, "the choice does not depend on the list order");
-    // assert_eq!(
-    //     rig.host
-    //         .create_checkpoint()
-    //         .await
-    //         .expect("a checkpoint")
-    //         .root,
-    //     after
-    // );
     let mut roots: BTreeMap<i64, Blake2b256Hash> = BTreeMap::new();
     for value in 1..=4 {
         let first = fired(&rig.receive(receiving("a", exactly(value))).await);
@@ -2793,153 +2308,6 @@ async fn space_disciplines_bag_checkpoint_restart_order_and_root() {
     );
 }
 
-// Retired by decision 90 (C6, step D): `space_disciplines_bag_replay_equal` and its replay script
-// ran through the rigged replay modes, which retire (decision 125). Native replay: the family
-// matrix `space_native_replay_equal_{hashmap,pathmap,array,vector}`. Its negative controls:
-// `space_native_forged_predecessor_fails_closed`,
-// `native_space_replay_rejects_a_tampered_candidate`,
-// `native_space_replay_rejects_an_outcome_that_does_not_fit`. The text before:
-// ```
-// /// The script of the replay test: stores, equal records, fires on both sides, guard refusals,
-// /// peeks with their restores, a restore that fires a guarded waiter, persistent operations and,
-// /// at the end, a divergent pair. The records follow each other in canonical order, so every
-// /// operation makes a known number of fires ([`REPLAY_FIRES`]).
-// fn replay_script() -> Vec<SpaceOp> {
-//     let sends = ordered_sends(&[(1, false), (2, false), (5, false)]);
-//     vec![
-//         SpaceOp::Produce(sends[0].clone()),
-//         SpaceOp::Produce(sends[1].clone()),
-//         SpaceOp::Produce(sends[2].clone()),
-//         SpaceOp::Produce(sends[2].clone()),
-//         SpaceOp::Consume(guarded(receiving("g", any()), equals(2))),
-//         SpaceOp::Consume(peeking(receiving("p", exactly(2)))),
-//         SpaceOp::Consume(receiving("a", exactly(5))),
-//         SpaceOp::Consume(peeking(receiving("q", any()))),
-//         SpaceOp::Consume(receiving("t", exactly(7))),
-//         SpaceOp::Consume(guarded(receiving("refuses", any()), refusing())),
-//         SpaceOp::Produce(salted(7, 1, true)),
-//         SpaceOp::Consume(persisting(receiving("drain", exactly(5)))),
-//         SpaceOp::Produce(salted(8, 1, false)),
-//         SpaceOp::Produce(salted(5, 9, true)),
-//     ]
-// }
-//
-// /// The fires of each operation of [`replay_script`]: the guarded waiter parks on 1, the peek of
-// /// 2 and its restore fire `p` and `g`, `a` takes one 5, `q` peeks 1 and restores it, the
-// /// persistent 7 fires `t` and is stored, the drain takes the other 5 and parks, and the last
-// /// persistent 5 fires the drain as a divergent pair.
-// const REPLAY_FIRES: [usize; 14] = [0, 0, 0, 0, 0, 2, 1, 1, 0, 0, 1, 1, 0, 1];
-//
-// /// Runs the replay script on `rig`.
-// async fn run_replay_script(rig: &Rig) -> Result<Vec<SpaceOutcome>, SpaceError> {
-//     let mut outcomes = Vec::new();
-//     for op in replay_script() {
-//         outcomes.push(rig.run(op).await?);
-//     }
-//     Ok(outcomes)
-// }
-//
-// /// Replay stages the transactions of play: equal outcomes, every recorded COMM paired, and the
-// /// root of play. A replay without the log diverges.
-// #[tokio::test]
-// async fn space_disciplines_bag_replay_equal() {
-//     let (play, replay) = play_and_replay().await;
-//     let budget = budget();
-//     let play_rig = Rig::over(play.clone(), &budget).await;
-//     let start = play
-//         .create_checkpoint()
-//         .await
-//         .expect("a checkpoint after the creation")
-//         .root;
-//     let played = run_replay_script(&play_rig)
-//         .await
-//         .expect("the script plays");
-//     assert_eq!(
-//         played
-//             .iter()
-//             .map(|outcome| outcome.fires.len())
-//             .collect::<Vec<usize>>(),
-//         REPLAY_FIRES.to_vec()
-//     );
-//     assert_eq!(
-//         played
-//             .last()
-//             .and_then(|outcome| outcome.reissue.as_ref())
-//             .map(|reissue| reissue.cause),
-//         Some(ReissueCause::DivergentPair)
-//     );
-//     let Checkpoint { root, log } = play.create_checkpoint().await.expect("a checkpoint");
-//     replay
-//         .rig_and_reset(start.clone(), log)
-//         .await
-//         .expect("the replay rigs the play log");
-//     let replay_rig = Rig {
-//         host: play.clone(),
-//         env: env_over(replay.clone(), &budget),
-//     };
-//     let replayed = run_replay_script(&replay_rig)
-//         .await
-//         .expect("the script replays");
-//     assert_eq!(replayed, played);
-//     replay
-//         .check_replay_data()
-//         .await
-//         .expect("every recorded COMM is paired");
-//     assert_eq!(
-//         replay.create_checkpoint().await.expect("a checkpoint").root,
-//         root
-//     );
-//     replay
-//         .rig_and_reset(start, Vec::new())
-//         .await
-//         .expect("the replay rigs an empty log");
-//     replay_rig
-//         .run(replay_script().remove(0))
-//         .await
-//         .expect("a store makes no COMM, so it replays without the log");
-//     match replay_rig
-//         .run(SpaceOp::Consume(receiving("x", any())))
-//         .await
-//     {
-//         Err(error @ SpaceError::ReplayDivergence(_)) => {
-//             assert_eq!(error.code(), "ReplayDivergence")
-//         }
-//         other => panic!("negative control: a log without the COMMs diverges: {other:?}"),
-//     }
-// }
-// ```
-
-// Disabled by decision 90 (decision 69): Option P (the legacy charges of decision 45) is removed with the legacy meter (DR-134).
-// Its host differential continues in `space_disciplines_bag_observer_calls_equal_host`.
-//
-// /// In a legacy deploy, each bag operation pays what `ChargingRSpace` charges for its host
-// /// program, entry by entry, the second send of a peek and its fire included (decision 45,
-// /// Option P and Rule E).
-// #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-// async fn space_disciplines_bag_legacy_charges_equal_host() {
-//     let sends = ordered_sends(&[(1, false), (2, false)]);
-//     // No persistent receive meets a persistent record, so the host program ends.
-//     let ops = vec![
-//         SpaceOp::Produce(sends[0].clone()),
-//         SpaceOp::Produce(sends[1].clone()),
-//         SpaceOp::Consume(guarded(receiving("g", any()), equals(2))),
-//         SpaceOp::Consume(peeking(receiving("p", exactly(2)))),
-//         SpaceOp::Consume(peeking(receiving("q", any()))),
-//         SpaceOp::Consume(receiving("w", exactly(4))),
-//         SpaceOp::Consume(peeking(receiving("o", exactly(4)))),
-//         SpaceOp::Produce(salted(4, 1, true)),
-//         SpaceOp::Consume(receiving("r", exactly(4))),
-//         SpaceOp::Produce(salted(5, 1, false)),
-//         SpaceOp::Consume(persisting(receiving("drain", exactly(5)))),
-//         SpaceOp::Produce(salted(5, 2, false)),
-//         SpaceOp::Consume(guarded(receiving("refuses", any()), refusing())),
-//         SpaceOp::Produce(salted(6, 1, false)),
-//     ];
-//     compare_with_host(&ops)
-//         .await
-//         .unwrap_or_else(|failure| panic!("{failure}"));
-// }
-
 /// Added by decision 90 (decision 69): the host differential of the retired
 /// `space_disciplines_bag_legacy_charges_equal_host`. Each bag operation makes the observer calls
 /// of its host program, call by call and with the same arguments, the second send of a peek and
@@ -2970,11 +2338,6 @@ async fn space_disciplines_bag_observer_calls_equal_host() {
         SpaceOp::Consume(guarded(receiving("refuses", any()), refusing())),
         SpaceOp::Produce(salted(6, 1, false)),
     ];
-    // Changed by decision 102 (plan v2 pins): play picks at random, so the comparison runs
-    // PICK_RUNS times and checks the coverage of the picks. The comparison before:
-    // compare_with_host(&ops)
-    //     .await
-    //     .unwrap_or_else(|failure| panic!("{failure}"));
     let mut guarded_fires: BTreeSet<usize> = BTreeSet::new();
     let mut persistent_orders: BTreeSet<Vec<String>> = BTreeSet::new();
     for _ in 0..PICK_RUNS {
@@ -3022,7 +2385,6 @@ async fn space_disciplines_bag_observer_calls_equal_host() {
 /// (DR-129). So the program makes its consume again until it binds the record with the canonical
 /// persist flag (decision 89). The test runs the program `TWIN_RUNS` times."
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-// async fn space_disciplines_bag_persistent_twin_binds_the_canonical_record() {
 async fn space_disciplines_bag_persistent_twin_binds_the_pick() {
     let twin = salted(1, 0, true);
     let record = salted(1, 0, false);
@@ -3032,13 +2394,6 @@ async fn space_disciplines_bag_persistent_twin_binds_the_pick() {
         SpaceOp::Produce(record),
         SpaceOp::Consume(receiving("t", exactly(1))),
     ];
-    // Changed by decision 102 (plan v2 pins): the comparison follows the pick of the agent, and
-    // the runs check that the agent binds each record. The runs before:
-    // for _ in 0..TWIN_RUNS {
-    //     compare_with_host(&ops)
-    //         .await
-    //         .unwrap_or_else(|failure| panic!("{failure}"));
-    // }
     let mut flags: BTreeSet<bool> = BTreeSet::new();
     for _ in 0..PICK_RUNS {
         let compared = compare_with_host(&ops)
@@ -3068,27 +2423,6 @@ async fn space_disciplines_bag_persistent_twin_binds_the_pick() {
 /// Changed by decision 102 (plan v2 pins): play picks at random, so the test checks both picks.
 #[tokio::test]
 async fn space_disciplines_bag_waiter_removal_by_identity_not_pattern() {
-    // Changed by decision 102 (plan v2 pins): the waiter of the first send is one of two allowed
-    // outcomes. The body before:
-    // let rig = Rig::new().await;
-    // let receives = ordered_receives(vec![receiving("first", any()), receiving("second", any())]);
-    // assert_eq!(
-    //     receives[0].pattern, receives[1].pattern,
-    //     "the two waiters have equal patterns"
-    // );
-    // for receive in receives.iter().rev() {
-    //     rig.receive(receive.clone()).await;
-    // }
-    // assert_eq!(fired(&rig.send(salted(1, 1, false)).await), vec![delivery(
-    //     "first",
-    //     &[1]
-    // )]);
-    // assert_eq!(rig.waiters().await, vec!["second".to_string()]);
-    // assert_eq!(fired(&rig.send(salted(2, 1, false)).await), vec![delivery(
-    //     "second",
-    //     &[2]
-    // )]);
-    // assert!(rig.waiters().await.is_empty());
     let receives = ordered_receives(vec![receiving("first", any()), receiving("second", any())]);
     assert_eq!(
         receives[0].pattern, receives[1].pattern,
@@ -3187,52 +2521,12 @@ fn arb_records(max: usize) -> BoxedStrategy<Vec<(i64, u64)>> {
 /// 41)."
 #[test]
 fn prop_bag_visit_order_canonical() {
-    // Changed by decision 90 (C6, step D): the case no longer replays over a shuffled order, so
-    // the strategy no longer generates one. The text before:
-    // ```
-    // let strategy = arb_records(6)
-    //     .prop_filter("at least one record", |records| !records.is_empty())
-    //     .prop_flat_map(|records| (Just(records.clone()), Just(records).prop_shuffle()));
-    // check(pure_config(), strategy, |(records, shuffled)| {
-    //     tokio_runtime().block_on(visit_order_case(records, shuffled))
-    // });
-    // ```
     let strategy = arb_records(6).prop_filter("at least one record", |records| !records.is_empty());
     check(pure_config(), strategy, |records| {
         tokio_runtime().block_on(visit_order_case(records))
     });
 }
 
-// Changed by decision 102 (plan v2 pins): play picks at random, so the case checks the drained
-// multiset and the replay over the two insertion orders. The case before:
-// async fn visit_order_case(
-//     records: Vec<(i64, u64)>,
-//     shuffled: Vec<(i64, u64)>,
-// ) -> Result<(), TestCaseError> {
-//     let mut drains = Vec::with_capacity(2);
-//     for order in [&records, &shuffled] {
-//         let rig = Rig::new().await;
-//         for (value, salt) in order {
-//             rig.send(salted(*value, *salt, false)).await;
-//         }
-//         let mut hashes = Vec::with_capacity(order.len());
-//         for index in 0..order.len() {
-//             let outcome = rig.receive(receiving(&format!("r{index}"), any())).await;
-//             hashes.push(Produce::create(&data(), &fired_record(&outcome)?, false).hash);
-//         }
-//         let mut sorted = hashes.clone();
-//         sorted.sort();
-//         prop_assert_eq!(&hashes, &sorted, "the records leave in canonical order");
-//         prop_assert!(rig.values().await.is_empty());
-//         drains.push(hashes);
-//     }
-//     prop_assert_eq!(
-//         &drains[0],
-//         &drains[1],
-//         "the insertion order changes nothing"
-//     );
-//     Ok(())
-// }
 async fn visit_order_case(records: Vec<(i64, u64)>) -> Result<(), TestCaseError> {
     let stores = |order: &[(i64, u64)]| -> Vec<SpaceOp> {
         order
@@ -3287,11 +2581,6 @@ fn prop_bag_consume_first_spatial_match() {
     let mixed = Hits::new();
     let strategy = (arb_records(6), arb_pat())
         .prop_flat_map(|(records, pat)| (Just(records), Just(pat), arb_guard(pat)));
-    // Changed by decision 102 (plan v2 pins): the case counts its allowed outcomes. The check
-    // before:
-    // check(pure_config(), strategy, |(records, pat, guard)| {
-    //     tokio_runtime().block_on(first_match_case(records, pat, guard))
-    // });
     check(pure_config(), strategy, |(records, pat, guard)| {
         tokio_runtime().block_on(first_match_case(records, pat, guard, &choices, &mixed))
     });
@@ -3302,49 +2591,6 @@ fn prop_bag_consume_first_spatial_match() {
     );
 }
 
-// Changed by decision 102 (plan v2 pins): play picks at random, so the case runs until every
-// allowed outcome occurs. The case before:
-// async fn first_match_case(
-//     records: Vec<(i64, u64)>,
-//     pat: Pat,
-//     guard: Guard,
-// ) -> Result<(), TestCaseError> {
-//     let rig = Rig::new().await;
-//     let sends: Vec<ProduceOp> = records
-//         .iter()
-//         .map(|(value, salt)| salted(*value, *salt, false))
-//         .collect();
-//     for send in &sends {
-//         rig.send(send.clone()).await;
-//     }
-//     let mut canonical = sends.clone();
-//     canonical.sort_by_key(record_hash);
-//     let first = canonical
-//         .iter()
-//         .find(|send| pat.fits(value_of(&send.data.pars)));
-//     let outcome = rig
-//         .receive(ConsumeOp {
-//             guard: guard.par(),
-//             ..receiving("k", pat.pattern())
-//         })
-//         .await;
-//     match first {
-//         Some(send) if guard.admits(value_of(&send.data.pars)) => {
-//             prop_assert_eq!(fired_record(&outcome)?, record::wrap_datum(0, &send.data));
-//             prop_assert!(rig.waiters().await.is_empty());
-//             prop_assert_eq!(rig.values().await.len() + 1, sends.len());
-//         }
-//         _ => {
-//             prop_assert!(
-//                 outcome.fires.is_empty(),
-//                 "no match, or the guard refuses the first one"
-//             );
-//             prop_assert_eq!(rig.waiters().await, vec!["k".to_string()]);
-//             prop_assert_eq!(rig.values().await.len(), sends.len());
-//         }
-//     }
-//     Ok(())
-// }
 async fn first_match_case(
     records: Vec<(i64, u64)>,
     pat: Pat,
@@ -3442,10 +2688,6 @@ async fn first_match_case(
 /// program runs [`CASE_RUNS`] times.
 #[test]
 fn prop_bag_multiplicity_preserved() {
-    // Changed by decision 102 (plan v2 pins): each program runs CASE_RUNS times. The check before:
-    // check(pure_config(), arb_any_program(), |program| {
-    //     tokio_runtime().block_on(multiplicity_case(program))
-    // });
     check(pure_config(), arb_any_program(), |program| {
         let runtime = tokio_runtime();
         for _ in 0..CASE_RUNS {
@@ -3466,9 +2708,6 @@ async fn multiplicity_case(program: Vec<BagOp>) -> Result<(), TestCaseError> {
     let rig = Rig::new().await;
     let mut model = BagModel::default();
     for (index, op) in program.iter().enumerate() {
-        // Changed by decision 102 (plan v2 pins): the model reads the picks of the agent, so the
-        // operation runs first. The model step before:
-        // let expected = model.apply(op);
         let outcome = rig
             .run(op.space_op())
             .await
@@ -3582,20 +2821,6 @@ async fn persistent_case(
     Ok(())
 }
 
-// Disabled by decision 90 (decision 69): Option P (the legacy charges of decision 45) is removed with the legacy meter (DR-134).
-// Its host differential continues in `prop_bag_observer_calls_equal_host`.
-//
-// /// `bag_peek_restore_is_host_second_send` and Option P: over generated programs, in a legacy
-// /// deploy, each operation stages the operations of its host program and pays its charges, the
-// /// second send of each peek and its fires included. The stores end equal.
-// #[test]
-// fn prop_bag_legacy_charges_equal_host() {
-//     check(pure_config(), arb_any_program(), |program| {
-//         let ops: Vec<SpaceOp> = program.iter().map(BagOp::space_op).collect();
-//         tokio_runtime().block_on(compare_with_host(&ops))
-//     });
-// }
-
 /// Added by decision 90 (decision 69): the host differential of the retired
 /// `prop_bag_legacy_charges_equal_host`. `bag_peek_restore_is_host_second_send`: over generated
 /// programs, each operation makes the observer calls of its host program, the second send of each
@@ -3606,8 +2831,6 @@ async fn persistent_case(
 fn prop_bag_observer_calls_equal_host() {
     check(pure_config(), arb_any_program(), |program| {
         let ops: Vec<SpaceOp> = program.iter().map(BagOp::space_op).collect();
-        // Changed by decision 102 (plan v2 pins): the comparison returns what it compared.
-        // tokio_runtime().block_on(compare_with_host(&ops))
         tokio_runtime()
             .block_on(compare_with_host(&ops))
             .map(|_| ())
@@ -3716,22 +2939,6 @@ fn plain_receive(index: usize, (pat, guard): (Pat, Guard)) -> ConsumeOp {
     }
 }
 
-// Changed by decision 102 (plan v2 pins): play picks the waiter of a send at random among the
-// admitting waiters, so the tests use the set of the admitting waiters ([`admitting_waiters`]).
-// The function before:
-// /// The name of the waiter that a send of `value` fires among `waiters`: the first in canonical
-// /// order whose pattern fits and whose guard admits the value (decision 37, decision 41).
-// fn expected_waiter(waiters: &[(Pat, Guard)], value: i64) -> Option<String> {
-//     let mut candidates: Vec<(Blake2b256Hash, usize)> = waiters
-//         .iter()
-//         .enumerate()
-//         .filter(|(_, (pat, guard))| pat.fits(value) && guard.admits(value))
-//         .map(|(index, waiter)| (waiter_hash(&plain_receive(index, *waiter)), index))
-//         .collect();
-//     candidates.sort();
-//     candidates.first().map(|(_, index)| format!("w{index}"))
-// }
-
 /// Added by decision 102 (plan v2 pins): the names of the waiters among `waiters` that a send of
 /// `value` can fire: each waiter whose pattern fits the value and whose guard admits it (decision
 /// 37). Play picks one of them at random (rule CR-1).
@@ -3758,13 +2965,6 @@ fn admitting_waiters(waiters: &[(Pat, Guard)], value: i64) -> Vec<String> {
 fn prop_bag_waiter_removal_by_record_identity() {
     // Added by decision 102 (plan v2 pins).
     let choices = Hits::new();
-    // Changed by decision 102 (plan v2 pins): the case counts the cases with a choice. The check
-    // before:
-    // check(
-    //     pure_config(),
-    //     (arb_plain_waiters(6), 0i64..4),
-    //     |(waiters, value)| tokio_runtime().block_on(removal_case(waiters, value)),
-    // );
     check(
         pure_config(),
         (arb_plain_waiters(6), 0i64..4),
@@ -3773,34 +2973,6 @@ fn prop_bag_waiter_removal_by_record_identity() {
     choices.assert_at_least(16, "F12 cases with two or more admitting waiters");
 }
 
-// Changed by decision 102 (plan v2 pins): play picks at random, so the case checks that the fired
-// waiter is an admitting waiter. The case before:
-// async fn removal_case(waiters: Vec<(Pat, Guard)>, value: i64) -> Result<(), TestCaseError> {
-//     let rig = Rig::new().await;
-//     for (index, waiter) in waiters.iter().enumerate() {
-//         rig.receive(plain_receive(index, *waiter)).await;
-//     }
-//     let names: Vec<String> = (0..waiters.len())
-//         .map(|index| format!("w{index}"))
-//         .collect();
-//     let outcome = rig.send(salted(value, 1, false)).await;
-//     let fired_names: Vec<String> = fired(&outcome).into_iter().map(|(name, _)| name).collect();
-//     let expected = expected_waiter(&waiters, value);
-//     prop_assert_eq!(
-//         &fired_names,
-//         &expected.iter().cloned().collect::<Vec<String>>()
-//     );
-//     let mut remaining = names.clone();
-//     remaining.retain(|name| Some(name) != expected.as_ref());
-//     remaining.sort();
-//     prop_assert_eq!(rig.waiters().await, remaining);
-//     let stored = match expected {
-//         Some(_) => Vec::new(),
-//         None => vec![(value, false)],
-//     };
-//     prop_assert_eq!(rig.values().await, stored);
-//     Ok(())
-// }
 async fn removal_case(
     waiters: Vec<(Pat, Guard)>,
     value: i64,
@@ -3882,36 +3054,6 @@ async fn equal_pattern_case(pat: Pat, guard: Guard, count: usize) -> Result<(), 
         Pat::Any => 2,
         Pat::Lit(literal) => literal,
     };
-    // Changed by decision 102 (plan v2 pins): play picks the waiter of each send at random, so
-    // the case removes the fired waiter from the remaining waiters. The steps before:
-    // let mut canonical: Vec<(Blake2b256Hash, String)> = waiters
-    //     .iter()
-    //     .enumerate()
-    //     .map(|(index, waiter)| {
-    //         (
-    //             waiter_hash(&plain_receive(index, *waiter)),
-    //             format!("w{index}"),
-    //         )
-    //     })
-    //     .collect();
-    // canonical.sort();
-    // for (step, (_, name)) in canonical.iter().enumerate() {
-    //     let outcome = rig
-    //         .send(salted(
-    //             value,
-    //             u64::try_from(step).expect("a small step"),
-    //             false,
-    //         ))
-    //         .await;
-    //     let names: Vec<String> = fired(&outcome).into_iter().map(|(name, _)| name).collect();
-    //     prop_assert_eq!(names, vec![name.clone()]);
-    //     let mut remaining: Vec<String> = canonical[step + 1..]
-    //         .iter()
-    //         .map(|(_, name)| name.clone())
-    //         .collect();
-    //     remaining.sort();
-    //     prop_assert_eq!(rig.waiters().await, remaining);
-    // }
     let mut remaining: Vec<String> = (0..count).map(|index| format!("w{index}")).collect();
     remaining.sort();
     for step in 0..count {
@@ -3988,47 +3130,12 @@ async fn idempotent_case(pat: Pat, guard: Guard, kind: u8, salt: u64) -> Result<
 /// order that binds and admits it, for every park order (decision 37, decision 41)."
 #[test]
 fn prop_bag_waiter_visit_order_canonical() {
-    // Changed by decision 90 (C6, step D): the case no longer replays over a shuffled order, so
-    // the strategy no longer generates one. The text before:
-    // ```
-    // let strategy = (arb_plain_waiters(6), 0i64..4).prop_flat_map(|(waiters, value)| {
-    //     let count = waiters.len();
-    //     (
-    //         Just(waiters),
-    //         Just(value),
-    //         Just((0..count).collect::<Vec<usize>>()).prop_shuffle(),
-    //     )
-    // });
-    // check(pure_config(), strategy, |(waiters, value, order)| {
-    //     tokio_runtime().block_on(waiter_order_case(waiters, value, order))
-    // });
-    // ```
     let strategy = (arb_plain_waiters(6), 0i64..4);
     check(pure_config(), strategy, |(waiters, value)| {
         tokio_runtime().block_on(waiter_order_case(waiters, value))
     });
 }
 
-// Changed by decision 102 (plan v2 pins): play picks at random, so the case checks that the fire
-// is allowed and that the replay over the two park orders makes it again. The case before:
-// async fn waiter_order_case(
-//     waiters: Vec<(Pat, Guard)>,
-//     value: i64,
-//     order: Vec<usize>,
-// ) -> Result<(), TestCaseError> {
-//     let expected: Vec<String> = expected_waiter(&waiters, value).into_iter().collect();
-//     let natural: Vec<usize> = (0..waiters.len()).collect();
-//     for park_order in [&natural, &order] {
-//         let rig = Rig::new().await;
-//         for index in park_order {
-//             rig.receive(plain_receive(*index, waiters[*index])).await;
-//         }
-//         let outcome = rig.send(salted(value, 1, false)).await;
-//         let names: Vec<String> = fired(&outcome).into_iter().map(|(name, _)| name).collect();
-//         prop_assert_eq!(&names, &expected, "the park order {:?}", park_order);
-//     }
-//     Ok(())
-// }
 async fn waiter_order_case(waiters: Vec<(Pat, Guard)>, value: i64) -> Result<(), TestCaseError> {
     let admitting = admitting_waiters(&waiters, value);
     let parks = |indices: &[usize]| -> Vec<SpaceOp> {

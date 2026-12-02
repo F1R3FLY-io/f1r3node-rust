@@ -109,9 +109,6 @@
 //! cascades, then re-issues the operation. A second send keeps its record, so it keeps its vector
 //! and its id.
 
-// Changed by decision 124 (plan v4 C7.9, ruling B-1, RIBA 2.1): the commit finds a waiter by
-// its source. The text before:
-// use std::collections::{BTreeMap, BTreeSet};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::{Arc, LazyLock};
 
@@ -131,16 +128,11 @@ use rspace_plus_plus::rspace::internal::Datum;
 use rspace_plus_plus::rspace::r#match::Match;
 // Added by decision 102 (plan v4 C5.2): a pick names the operation that picks.
 use rspace_plus_plus::rspace::rspace_interface::RSpaceOperationSource;
-// Changed by decision 124 (plan v4 C7.9, ruling B-1): the row searches read the commit. The text
-// before:
-// use rspace_plus_plus::rspace::space_store_handle::canonical_data_order_with;
 use rspace_plus_plus::rspace::space_store_handle::{
     canonical_continuation_order, canonical_data_order, canonical_data_order_with,
     incoming_candidate, ActualFire, RowItemRule, RowReissue, RowRun, RowSearch, SpaceTxnError,
     TailRead,
 };
-// Changed by decision 102 (plan v4 C5.2): a receive names the consume that it stages.
-// use rspace_plus_plus::rspace::trace::event::Produce;
 use rspace_plus_plus::rspace::trace::event::{Consume, Produce};
 use serde::Serialize;
 
@@ -157,9 +149,6 @@ pub use super::similarity::{
     Eligible, EligibleOrder, Flight, ListFire, Mode, SimilarityConfig as VdbConfig,
     SimilarityQuery as VdbQuery, ID_LEN, QUERY_VECTOR_KEY,
 };
-// Changed by decision 124 (plan v4 C7.11, ruling RADD 1.2): the tail read counts the rounds of
-// its fires. The text before:
-// use crate::rust::interpreter::reified::costs::{FireStep, ReissueCause, FIRE_ROUND_CAP};
 use crate::rust::interpreter::reified::costs::{
     FireRounds, FireStep, ReissueCause, FIRE_ROUND_CAP,
 };
@@ -174,11 +163,6 @@ use crate::rust::interpreter::spaces::errors::SpaceError;
 use crate::rust::interpreter::spaces::factory::defaults::{
     CAPACITY_PARAM, DIMENSIONS_PARAM, MAX_CAPACITY, MAX_DIMENSIONS, METRIC_PARAM,
 };
-// Changed by decision 101 (rule CR-13): a receive fires one bind, so no fire peeks a group.
-// use crate::rust::interpreter::spaces::generic::{
-//     open_plan, peek_set, peek_set_all, Cx, Discipline, JoinWindow, OfferFire, OpView, Ordered,
-//     ParCandidate, ParDatum, ParWaiter, Side, SideBound,
-// };
 // Changed by decision 102 (plan v4 C7.22): a fire names the datum that it offers.
 use crate::rust::interpreter::spaces::generic::{
     open_plan, peek_set, Cx, Discipline, JoinWindow, OfferFire, Offered, OpView, Ordered,
@@ -196,9 +180,6 @@ use crate::rust::interpreter::spaces::namespace::RandomPurpose;
 use crate::rust::interpreter::spaces::record::{self, sole_expr, Introduction, WaiterPolicy};
 // Added by decision 124 (plan v2 C7.10): the reader skips inert machinery waiters.
 use crate::rust::interpreter::spaces::settle::machinery_shape;
-// Changed by decision 124 (plan v4 C7.11, ruling RADD2v2 6.1): the plans re-issue their element
-// with the SETTLE fn that E4.5 reads too. The text before:
-// use crate::rust::interpreter::spaces::settle::{lift_pattern, settle_operation};
 use crate::rust::interpreter::spaces::settle::{
     lift_pattern, reissued_without_order, settle_operation,
 };
@@ -211,25 +192,11 @@ use crate::rust::interpreter::tensor::num::{self, Exact, ExactVector, Number};
 /// The send param that gives the vector of a record (P6, decision 56).
 pub const EMBEDDING_PARAM: &str = "embedding";
 
-// Changed by decision 128 (kind routing): the similarity window owns this item
-// (`disciplines::similarity`), and the re-export above keeps its name here. The text before:
-// ```
-// /// The key of the query vector in the policy of a parked waiter.
-// pub const QUERY_VECTOR_KEY: &str = "q";
-// ```
-
 /// The query param that delivers the score of each record with its value.
 pub const SCORES_KEY: &str = "scores";
 
 /// The query param that keeps only the records whose ids it lists.
 pub const IDS_KEY: &str = "ids";
-
-// Changed by decision 128 (kind routing): the similarity window owns this item
-// (`disciplines::similarity`), and the re-export above keeps its name here. The text before:
-// ```
-// /// The length of a record id: the hash of the source produce of the record.
-// pub const ID_LEN: usize = 32;
-// ```
 
 /// The keys of a query that need a query vector, in bytewise order.
 const VECTOR_KEYS: [&str; 5] = [IDS_KEY, METRIC_KEY, RADIUS_KEY, SCORES_KEY, THRESHOLD_KEY];
@@ -475,21 +442,6 @@ impl Discipline for VectorDbDiscipline {
 
 // ── The config ───────────────────────────────────────────────────────────────
 
-// Changed by decision 128 (kind routing): the similarity window owns this item
-// (`disciplines::similarity`), and the re-export above keeps its name here. The text before:
-// ```
-// /// The params of a VectorDB space (design v3 4.2).
-// #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-// pub struct VdbConfig {
-//     /// The most records of each collection.
-//     pub capacity: usize,
-//     /// The length of every vector of the space.
-//     pub dimensions: usize,
-//     /// The metric of a query without `metric`.
-//     pub metric: Metric,
-// }
-// ```
-
 /// The params of the VectorDB space with the config `config`. The factory stored canonical
 /// params, so a malformed param is `Inconsistent`.
 pub fn vdb_config(config: &SpaceConfig) -> Result<VdbConfig, SpaceError> {
@@ -534,37 +486,6 @@ fn metric_of(value: &Par) -> Option<Metric> {
 }
 
 // ── The query ────────────────────────────────────────────────────────────────
-
-// Changed by decision 128 (kind routing): the similarity window owns this item
-// (`disciplines::similarity`), and the re-export above keeps its name here. The text before:
-// ```
-// /// The mode of a query: one record, or a list of `k` records (`None` for all of them).
-// #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-// pub enum Mode {
-//     /// One record.
-//     Single,
-//     /// The list of the first `k` eligible records, or of all of them for `None`.
-//     List(Option<usize>),
-// }
-// ```
-
-// Changed by decision 128 (kind routing): the similarity window owns this item
-// (`disciplines::similarity`), and the re-export above keeps its name here. The text before:
-// ```
-// /// A checked query of a receive (design v3 4.4).
-// pub struct VdbQuery {
-//     /// The query vector with its metric, or `None` for a read in canonical order.
-//     pub exact: Option<Query>,
-//     /// The `threshold` or the `radius`, or `None`.
-//     pub bound: Option<Bound>,
-//     /// Single mode or list mode.
-//     pub mode: Mode,
-//     /// True for `scores = true`.
-//     pub scores: bool,
-//     /// The ids of `ids`, sorted and without duplicates, or `None`.
-//     pub ids: Option<Vec<[u8; ID_LEN]>>,
-// }
-// ```
 
 /// The checked query of the receive query `query`: its payload holds the query vector, or
 /// nothing.
@@ -985,48 +906,12 @@ pub fn list_data(
 
 // ── Selection ────────────────────────────────────────────────────────────────
 
-// Changed by decision 128 (kind routing): the similarity window owns this item
-// (`disciplines::similarity`), and the re-export above keeps its name here. The text before:
-// ```
-// /// An element in flight as a selection sees it: its record, its payload, the identity of its
-// /// produce, its persistence and its vector.
-// pub struct Flight<'a> {
-//     /// The record: the envelope with its vector, then the payload.
-//     pub record: &'a ListParWithRandom,
-//     /// The payload of the record.
-//     pub payload: &'a ListParWithRandom,
-//     /// The identity of the produce of the record.
-//     pub source: &'a Produce,
-//     /// True for a persistent element.
-//     pub persist: bool,
-//     /// The vector of the record, or `None`.
-//     pub vector: Option<&'a ExactVector>,
-// }
-// ```
-
-// Changed by decision 128 (kind routing): the similarity window owns this item
-// (`disciplines::similarity`), and the re-export above keeps its name here. The text before:
-// ```
-// /// An eligible record: its index in the staged view of its channel, or `None` for the element
-// /// in flight, and its score (`None` for a query without a vector).
-// pub struct Eligible {
-//     /// The index in the staged view, or `None` for the element in flight.
-//     pub index: Option<usize>,
-//     /// The score, or `None` for a query without a vector.
-//     pub score: Option<Score>,
-// }
-// ```
-
 /// The eligible records of `query` on `channel` in selection order (design v3 4.4): the stored
 /// records, and the element `flight` when it is given. A query with a vector orders by the better
 /// score, then by `order`. A query without one keeps `order`. Changed by decision 102 (plan v4
 /// C5.2): the order is an argument. The text before: "then by the canonical order of DR-75. A
 /// query without one keeps the canonical order."
-// Changed by decision 124 (plan v4 C7.9, ruling OP-J): the reads of this fn go through the
-// view `view` in place of `cx`. The comment above a changed line keeps its text before.
-// pub fn eligible(
 pub fn eligible<V: StoreView>(
-    // cx: &mut Cx<'_, '_>,
     view: &mut V,
     cfg: &VdbConfig,
     query: &VdbQuery,
@@ -1034,22 +919,6 @@ pub fn eligible<V: StoreView>(
     flight: Option<&Flight<'_>>,
     order: EligibleOrder<'_>,
 ) -> Result<Vec<Eligible>, SpaceError> {
-    // Changed by decision 124 (plan v4 C7.9, ruling B-1): the body moved to `eligible_in`, which
-    // the commit reads too. The text before:
-    // let stored = cx.data_on(channel)?.len();
-    // Changed by decision 102 (plan v4 C5.2): a single-mode query takes the pick order.
-    // let order = match flight {
-    //     None => cx.canonical_data_order(channel)?,
-    //     Some(flight) => {
-    //         let extra = Datum {
-    //             a: flight.record.clone(),
-    //             persist: flight.persist,
-    //             source: flight.source.clone(),
-    //         };
-    //         let records = cx.data_on(channel)?;
-    //         canonical_data_order_with(records, &extra)
-    //     }
-    // };
     let order = match (flight, order) {
         // Added by decision 102 (plan v4 C5.7): kept DR-75, because a list and a repeated join
         // collection keep one deterministic order (Q-102-1, E1).
@@ -1074,56 +943,6 @@ pub fn eligible<V: StoreView>(
             }
         }
     };
-    // Changed by decision 124 (plan v4 C7.9, ruling B-1): the body moved to `eligible_in`, which
-    // the commit reads too. The text before:
-    // ```
-    // let mut entries = Vec::<Eligible>::with_capacity(order.len());
-    // for &index in &order {
-    //     let in_flight = match (flight, index == stored) {
-    //         (Some(flight), true) => Some(flight),
-    //         _ => None,
-    //     };
-    //     if let Some(ids) = &query.ids {
-    //         let held = match in_flight {
-    //             Some(flight) => holds_id(ids, &flight.source.hash),
-    //             None => holds_id(ids, &stored_at(cx, channel, index)?.source.hash),
-    //         };
-    //         if !held {
-    //             continue;
-    //         }
-    //     }
-    //     let score = match &query.exact {
-    //         None => None,
-    //         Some(exact) => {
-    //             let score = match in_flight {
-    //                 Some(flight) => match flight.vector {
-    //                     Some(vector) => score_of(exact, vector, query)?,
-    //                     None => None,
-    //                 },
-    //                 None => {
-    //                     let record = &stored_at(cx, channel, index)?.a;
-    //                     match record_vector(record, cfg)? {
-    //                         Some(vector) => score_of(exact, &vector, query)?,
-    //                         None => None,
-    //                     }
-    //                 }
-    //             };
-    //             let Some(score) = score else {
-    //                 continue;
-    //             };
-    //             Some(score)
-    //         }
-    //     };
-    //     entries.push(Eligible {
-    //         index: in_flight.is_none().then_some(index),
-    //         score,
-    //     });
-    // }
-    // match query.exact {
-    //     None => Ok(entries),
-    //     Some(_) => ranked(entries),
-    // }
-    // ```
     let records = view.data_on(channel)?;
     eligible_in(records, &order, cfg, query, flight)
 }
@@ -1344,30 +1163,10 @@ pub fn waiter_pattern(waiter: &ParWaiter) -> Result<&BindPattern, SpaceError> {
     }
 }
 
-// Changed by decision 128 (kind routing): the similarity window owns this item
-// (`disciplines::similarity`), and the re-export above keeps its name here. The text before:
-// ```
-// /// A list that a list-mode bind binds: the values that the pattern binds, and the members of
-// /// the list in delivery order, each with its index in the staged view, or `None` for the element
-// /// in flight.
-// pub struct ListFire {
-//     /// The values that the pattern binds.
-//     pub matched: ListParWithRandom,
-//     /// The members of the list in delivery order: the stored record and its index, or `None`
-//     /// for the element in flight.
-//     pub members: Vec<Option<(ParDatum, usize)>>,
-// }
-// ```
-
 /// LIST of the list-mode query `query` with the length `k` on `channel`: the first `min(k, |E|)`
 /// eligible records, with the element `flight` among them when it is given, when the list is not
 /// empty and `pattern` binds it. Only the binding is checked, not the guard.
-// Changed by decision 124 (plan v4 C7.9, rulings OP-J and RADD 1.7): the reads of this fn go
-// through the view `view` in place of `cx`, so the commit reads the same list. The comment above
-// a changed line keeps its text before.
-// pub fn list_selection(
 pub fn list_selection<V: StoreView>(
-    // cx: &mut Cx<'_, '_>,
     view: &mut V,
     cfg: &VdbConfig,
     query: &VdbQuery,
@@ -1376,53 +1175,11 @@ pub fn list_selection<V: StoreView>(
     channel: &Par,
     flight: Option<&Flight<'_>>,
 ) -> Result<Option<ListFire>, SpaceError> {
-    // Changed by decision 102 (plan v4 C5.2, Q-102-1): a list keeps the DR-75 order.
-    // let entries = eligible(cx, cfg, query, channel, flight)?;
     let entries = eligible(view, cfg, query, channel, flight, EligibleOrder::Canonical)?;
-    // Changed by decision 124 (plan v4 C7.9, ruling B-1): the body moved to `list_window`, which
-    // the commit reads too. The text before:
-    // ```
-    // let length = k.map_or(entries.len(), |k| k.min(entries.len()));
-    // if length == 0 {
-    //     return Ok(None);
-    // }
-    // let list = entries.get(..length).ok_or(SpaceError::Inconsistent(
-    //     "a list is longer than its eligible records",
-    // ))?;
-    // let mut members = Vec::<Option<(ParDatum, usize)>>::with_capacity(length);
-    // let mut payloads = Vec::<ListParWithRandom>::with_capacity(length);
-    // for entry in list {
-    //     match entry.index {
-    //         Some(index) => {
-    //             let record = stored_at(cx, channel, index)?.clone();
-    //             payloads.push(payload_of(&record.a)?);
-    //             members.push(Some((record, index)));
-    //         }
-    //         None => {
-    //             let flight = flight.ok_or(SpaceError::Inconsistent(
-    //                 "a list holds an element in flight, but none is in flight",
-    //             ))?;
-    //             payloads.push(flight.payload.clone());
-    //             members.push(None);
-    //         }
-    //     }
-    // }
-    // let mut views = Vec::<ListMember<'_>>::with_capacity(length);
-    // views.extend(
-    //     list.iter()
-    //         .zip(&payloads)
-    //         .map(|(entry, payload)| ListMember {
-    //             payload,
-    //             score: entry.score.as_ref(),
-    //         }),
-    // );
-    // let data = list_data(query, &views)?;
-    // ```
     let records = view.data_on(channel)?;
     let Some((data, members)) = list_window(records, &entries, k, query, flight)? else {
         return Ok(None);
     };
-    // Ok(cx
     Ok(view
         .bind(pattern, &data)
         .map(|matched| ListFire { matched, members }))
@@ -1435,11 +1192,7 @@ pub fn list_selection<V: StoreView>(
 /// decision 124 (plan v4 C7.9, ruling RADD 1.7): the members of the list in list order, with
 /// `None` at the place of the element, so the item test of each member (C4v2 B.4) reads the
 /// element at its place. `ListFire::into_stored` gives the form before.
-// Changed by decision 124 (plan v4 C7.9, rulings OP-J and RADD 1.7): the fn reads any view and
-// returns the list. The comment above a changed line keeps its text before.
-// pub fn list_offer(
 pub fn list_offer<V: StoreView>(
-    // cx: &mut Cx<'_, '_>,
     view: &mut V,
     cfg: &VdbConfig,
     query: &VdbQuery,
@@ -1447,18 +1200,13 @@ pub fn list_offer<V: StoreView>(
     pattern: &BindPattern,
     channel: &Par,
     flight: &Flight<'_>,
-    // ) -> Result<Option<(ListParWithRandom, Vec<ParDatum>)>, SpaceError> {
 ) -> Result<Option<ListFire>, SpaceError> {
-    // let Some(fire) = list_selection(cx, cfg, query, k, pattern, channel, Some(flight))? else {
     let Some(fire) = list_selection(view, cfg, query, k, pattern, channel, Some(flight))? else {
         return Ok(None);
     };
     if !fire.members.iter().any(Option::is_none) {
         return Ok(None);
     }
-    // let mut others = Vec::<ParDatum>::with_capacity(fire.members.len());
-    // others.extend(fire.members.into_iter().flatten().map(|(record, _)| record));
-    // Ok(Some((fire.matched, others)))
     Ok(Some(fire))
 }
 
@@ -1478,13 +1226,9 @@ pub fn retire_members(
     cx: &mut Cx<'_, '_>,
     channel: &Par,
     members: Vec<ParDatum>,
-    // Changed by decision 101 (rule CR-13): the random state and the authority of the fire.
-    // element: &ListParWithRandom,
     random: &Blake2b512Random,
     authority: Option<&CostAuthority>,
 ) -> Result<bool, SpaceError> {
-    // Changed by decision 101 (rule CR-13): the caller gives the random state of the fire.
-    // let random = RandomPurpose::Retire.derive(&Blake2b512Random::from_bytes(&element.random_state));
     let random = RandomPurpose::Retire.derive(random);
     let mut retired = false;
     // Added by decision 124 (plan v2 C7.6, decision 99): `K_retire` takes the machinery seal.
@@ -1501,9 +1245,6 @@ pub fn retire_members(
             .ok_or(SpaceError::Inconsistent(
                 "a retired member does not bind the retire pattern",
             ))?;
-        // Changed by decision 101 (rule CR-13): the authority of the fire is an argument.
-        // let authority = element.cost_authority.as_ref().cloned();
-        // let continuation = retire_continuation(&member.source.hash, &random, authority);
         let continuation = retire_continuation(&member.source.hash, &random, seal.clone());
         let mut channels = Vec::<Par>::with_capacity(1);
         channels.push(channel.clone());
@@ -1515,9 +1256,6 @@ pub fn retire_members(
             matched,
             view_index: view_index(index)?,
         }));
-        // Changed by decision 124 (plan v4 C7.11, ruling RADD2 1.6): the retire names the
-        // VectorDB discipline, which its machinery search keeps. The text before:
-        // cx.retire(channels, patterns, continuation, candidates)?;
         cx.retire::<VectorDbDiscipline>(channels, patterns, continuation, candidates)?;
         retired = true;
     }
@@ -1542,9 +1280,6 @@ pub fn lift_record(
         .ok_or(SpaceError::Inconsistent(
             "a stored record does not match the lift pattern",
         ))?;
-    // Changed by decision 124 (plan v2 C7.6, decision 99): the `K_lift` of a VectorDB lift takes
-    // the machinery seal. The text before:
-    // let authority = authority.cloned();
     let authority = cx.introduction().seal_of(authority)?;
     let continuation = retire_continuation(&lead.source.hash, random, authority);
     let mut channels = Vec::<Par>::with_capacity(1);
@@ -1557,9 +1292,6 @@ pub fn lift_record(
         matched,
         view_index: view_index(index)?,
     }));
-    // Changed by decision 124 (plan v4 C7.11, ruling RADD2 1.6): the lift names the VectorDB
-    // discipline, which its machinery search keeps. The text before:
-    // cx.lift(channels, patterns, continuation, candidates)
     cx.lift::<VectorDbDiscipline>(channels, patterns, continuation, candidates)
 }
 
@@ -1690,15 +1422,6 @@ impl Tail {
         }
     }
 
-    // Retired by decision 101 (rule CR-13): a peek receive binds one member, so it owes one
-    // second send at most.
-    // /// Owes `records` as second sends, the first of `records` first.
-    // fn owe_all(&mut self, records: Vec<ListParWithRandom>) {
-    //     for record in records.into_iter().rev() {
-    //         self.owe(record);
-    //     }
-    // }
-
     /// The stop of a transaction with the cause `cause`: it owes the second sends of the tail, in
     /// the order in which they run.
     fn stop(&mut self, cause: ReissueCause) -> Stop {
@@ -1791,24 +1514,7 @@ fn offer_plan(
     let settle = stop
         .as_ref()
         .map(|_| settle_operation(OpView::Produce(&op)));
-    // Changed by decision 124 (plan v4 C7.11, rulings RADD2 1.1 and RADD2v2 6.1): the re-issue
-    // of the operation is `settle::reissued_without_order`, which the tail read of a row and
-    // E4.5 call too. The text before:
-    // ```
-    // let resume = own.map(|cause| {
-    //     (
-    //         SpaceOp::Produce(ProduceOp {
-    //             reissued_ord: None,
-    //             ..op
-    //         }),
-    //         cause,
-    //     )
-    // });
-    // ```
     let resume = own.map(|cause| (reissued_without_order(SpaceOp::Produce(op)), cause));
-    // Changed by decision 124 (plan v4 C7.11, ruling RADD2 1.1): `conclude` reads no `cx`. The
-    // text before:
-    // Ok(conclude(cx, settle, stop, resume))
     Ok(conclude(settle, stop, resume))
 }
 
@@ -1821,25 +1527,12 @@ fn offer_vdb(
     tail: &mut Tail,
 ) -> Result<OfferEnd, SpaceError> {
     let data = cx.data_channel();
-    // Retired by decision 102 (decision 119 S4): each search scans its pick order from the head.
-    // let mut tested = 0;
     loop {
-        // Changed by decision 102 (plan v4 C5.2): the search takes the pick order of the
-        // element, whose produce is `element.source`. A Rule E second send offers its record
-        // through here too.
-        // let Some(target) = first_offer_target(cx, cfg, &element, tested)? else {
         let Some((target, order)) = first_offer_target(cx, cfg, &element)? else {
             cx.check_capacity::<VectorDbDiscipline>(Side::Data)?;
             cx.store_on(data, element.record, element.persist, &element.introduction)?;
             return Ok(OfferEnd::Settled);
         };
-        // Changed by decision 102 (decision 119 S4): a found waiter has no resume position.
-        // let OfferTarget {
-        //     position,
-        //     waiter,
-        //     matched,
-        //     others,
-        // } = target;
         let OfferTarget {
             waiter,
             matched,
@@ -1851,10 +1544,6 @@ fn offer_vdb(
         let peeks = !waiter.peeks.is_empty();
         let spent = !element.persist && !peeks;
         let stays = waiter.persist;
-        // Changed by decision 124 (plan v4 C7.9, ruling B-1, RIBA 2.6): the fire carries the row
-        // search of the VectorDB offer, which the two lines after the literal set. The text
-        // before:
-        // let fire = OfferFire {
         let mut fire = OfferFire {
             persistent: element.persist,
             waiter,
@@ -1881,9 +1570,6 @@ fn offer_vdb(
         // A peek waiter takes no datum, so its fire retires nothing (decision 37).
         let retired = match peeks {
             true => false,
-            // Changed by decision 101 (rule CR-13): the random state and the authority of the
-            // element are arguments.
-            // false => retire_members(cx, data, others, &element.record)?,
             false => {
                 let random = Blake2b512Random::from_bytes(&element.record.random_state);
                 let authority = element.record.cost_authority.as_ref();
@@ -1892,11 +1578,6 @@ fn offer_vdb(
         };
         tail.removed |= retired;
         match step {
-            // Changed by decision 102 (decision 119 S4): the next search scans its pick order
-            // from the head. The text before: "A retire changes the lists of the other list
-            // waiters, so the next round tests every waiter again. Otherwise the waiters before
-            // the fired one fail again."
-            // FireStep::Continue => tested = if retired { 0 } else { position },
             FireStep::Continue => {}
             FireStep::Done => return Ok(OfferEnd::Settled),
             FireStep::Reissue(cause) => return Ok(OfferEnd::Reissue(cause)),
@@ -1909,8 +1590,6 @@ fn offer_vdb(
 /// text before: "its position in the canonical order, its copy, the values that it binds, and
 /// the other stored members of its list that the fire retires."
 struct OfferTarget {
-    // Retired by decision 102 (decision 119 S4): no search resumes at a position.
-    // position: usize,
     waiter: ParWaiter,
     matched: ListParWithRandom,
     others: Vec<ParDatum>,
@@ -1925,18 +1604,8 @@ fn first_offer_target(
     cx: &mut Cx<'_, '_>,
     cfg: &VdbConfig,
     element: &Element,
-    // Retired by decision 102 (decision 119 S4): each search scans its pick order from the head.
-    // tested: usize,
-    // Changed by decision 124 (plan v4 C7.9, ruling B-1): the pick hands out its pick order,
-    // which the row search of the fire lists. The text before:
-    // ) -> Result<Option<OfferTarget>, SpaceError> {
 ) -> Result<Option<(OfferTarget, Vec<usize>)>, SpaceError> {
     let data = cx.data_channel();
-    // Changed by decision 102 (plan v4 C5.2): the pick order of the produce of the element,
-    // scanned from its head.
-    // let order = cx.canonical_waiter_order(data)?;
-    // let flight = element.flight();
-    // for (position, &index) in order.iter().enumerate().skip(tested) {
     let order = cx.pick_waiter_order(data, RSpaceOperationSource::Produce(&element.source))?;
     let flight = element.flight();
     for &index in &order {
@@ -1965,9 +1634,6 @@ fn first_offer_target(
                             .map(|matched| (matched, Vec::new()))
                     }
                 },
-                // Changed by decision 124 (plan v4 C7.9, ruling RADD 1.7): `list_offer` keeps the
-                // place of the element. The text before:
-                // Mode::List(k) => list_offer(cx, cfg, &query, k, &pattern, data, &flight)?,
                 Mode::List(k) => list_offer(cx, cfg, &query, k, &pattern, data, &flight)?
                     .map(ListFire::into_stored),
             },
@@ -1992,13 +1658,6 @@ fn first_offer_target(
             |record| Some(&record.a),
             payload_of,
         )? {
-            // Changed by decision 102 (decision 119 S4): no resume position.
-            // return Ok(Some(OfferTarget {
-            //     position,
-            //     waiter,
-            //     matched,
-            //     others,
-            // }));
             return Ok(Some((
                 OfferTarget {
                     waiter,
@@ -2013,14 +1672,7 @@ fn first_offer_target(
 }
 
 /// The waiting continuation at `index` of the staged view of the collection.
-// Changed by decision 124 (plan v4 C7.11, ruling RADD 1.2): the reads of this fn go through
-// the view `view` in place of `cx`. The comment above a changed line keeps its text before.
-// fn waiter_at<'v>(cx: &'v mut Cx<'_, '_>, index: usize) -> Result<&'v ParWaiter, SpaceError> {
-// Changed by CD-2 (clippy -D warnings, the final verification of merge 2): the lifetime of the
-// view is elided (`clippy::needless_lifetimes`). The text before:
-// fn waiter_at<'v, V: StoreView>(view: &'v mut V, index: usize) -> Result<&'v ParWaiter, SpaceError> {
 fn waiter_at<V: StoreView>(view: &mut V, index: usize) -> Result<&ParWaiter, SpaceError> {
-    // cx.waiters()?.get(index).ok_or(SpaceError::Inconsistent(
     view.waiters()?.get(index).ok_or(SpaceError::Inconsistent(
         "a canonical index is outside the staged view",
     ))
@@ -2069,10 +1721,6 @@ fn receive_plan(
         {
             cx.check_capacity::<VectorDbDiscipline>(Side::Waiters)?;
             let peeks = peek_set(op.peek);
-            // Changed by decision 124 (plan v4 C7.9, errata V4-17, ruling B-1): the E3-a park
-            // carries the receive search for `verify_row_refusals`, CanStop and the enumeration.
-            // The text before:
-            // cx.park(&op, continuation, peeks)?;
             let receive = (&source, &continuation);
             let search = vdb_receive_search(cx, &cfg, &op, receive, query.as_ref(), None, &tail)?;
             let mut channels = Vec::<Par>::with_capacity(1);
@@ -2089,8 +1737,6 @@ fn receive_plan(
             )?;
             break None;
         }
-        // Changed by decision 102 (plan v4 C5.2): the search takes the pick order of the receive.
-        // let found = receive_selection(cx, &cfg, query.as_ref(), &op.pattern, data)?;
         let found = receive_selection(cx, &cfg, query.as_ref(), &op.pattern, data, &source)?;
         // Added by decision 124 (plan v4 C7.8, rule CR-20, rulings OP-F13 and RAMD 1.5): a fire
         // with a member whose pair with the consume the book holds parks the continuation, as a
@@ -2111,22 +1757,6 @@ fn receive_plan(
                 break None;
             }
         }
-        // Changed by decision 124 (plan v4 C7.9, ruling B-1): the pick hands out its pick order,
-        // which the row search of the fire lists. The text before:
-        // ```
-        // let fire = match found {
-        //     Some(fire)
-        //         if cx.admits_records(
-        //             &continuation,
-        //             &fire.matched,
-        //             &fire.members,
-        //             |(record, _)| Some(&record.a),
-        //             payload_of,
-        //         )? =>
-        //     {
-        //         fire
-        //     }
-        // ```
         let (fire, entries) = match found {
             Some((fire, entries))
                 if cx.admits_records(
@@ -2158,19 +1788,6 @@ fn receive_plan(
         let stays = op.peek || fire.members.iter().any(|(record, _)| record.persist);
         // Rule E (decision 45): the peek fire removes the first member when it is not
         // persistent, as the host COMM does, and the transaction sends it again after the fire.
-        // Changed by decision 101 (rule CR-13): a peek binds the first member only and retires
-        // nothing, so it owes one second send at most. The text before: "the peek fire removes
-        // each non-persistent member, as the host COMM does, and the transaction sends each one
-        // again after the fire."
-        // if op.peek {
-        //     let mut sends = Vec::<ListParWithRandom>::with_capacity(fire.members.len());
-        //     for (record, _) in &fire.members {
-        //         if !record.persist {
-        //             sends.push(record.a.clone());
-        //         }
-        //     }
-        //     tail.owe_all(sends);
-        // }
         match (op.peek, fire.members.first()) {
             (true, Some((first, _))) if !first.persist => tail.owe(first.a.clone()),
             (true, _) | (false, _) => {}
@@ -2178,21 +1795,12 @@ fn receive_plan(
         let step = cx.rounds().after_fire(spent, stays);
         tail.removed = true;
         match step {
-            // Changed by decision 124 (plan v4 C7.9, ruling B-1): the fire takes its search. The
-            // text before:
-            // FireStep::Continue => fire_members(cx, &op, continuation.clone(), fire)?,
             FireStep::Continue => fire_members(cx, &op, continuation.clone(), fire, search)?,
             FireStep::Done => {
-                // Changed by decision 124 (plan v4 C7.9, ruling B-1): the fire takes its search.
-                // The text before:
-                // fire_members(cx, &op, continuation, fire)?;
                 fire_members(cx, &op, continuation, fire, search)?;
                 break None;
             }
             FireStep::Reissue(cause) => {
-                // Changed by decision 124 (plan v4 C7.9, ruling B-1): the fire takes its search.
-                // The text before:
-                // fire_members(cx, &op, continuation, fire)?;
                 fire_members(cx, &op, continuation, fire, search)?;
                 break Some(cause);
             }
@@ -2202,24 +1810,7 @@ fn receive_plan(
     let settle = stop
         .as_ref()
         .map(|_| settle_operation(OpView::Consume(&op)));
-    // Changed by decision 124 (plan v4 C7.11, rulings RADD2 1.1 and RADD2v2 6.1): the re-issue
-    // of the operation is `settle::reissued_without_order`, which the tail read of a row and
-    // E4.5 call too. The text before:
-    // ```
-    // let resume = own.map(|cause| {
-    //     (
-    //         SpaceOp::Consume(ConsumeOp {
-    //             reissued_ord: None,
-    //             ..op
-    //         }),
-    //         cause,
-    //     )
-    // });
-    // ```
     let resume = own.map(|cause| (reissued_without_order(SpaceOp::Consume(op)), cause));
-    // Changed by decision 124 (plan v4 C7.11, ruling RADD2 1.1): `conclude` reads no `cx`. The
-    // text before:
-    // Ok(conclude(cx, settle, stop, resume))
     Ok(conclude(settle, stop, resume))
 }
 
@@ -2243,22 +1834,14 @@ fn receive_selection(
     channel: &Par,
     // Added by decision 102 (plan v4 C5.2): the consume of the receive names its picks.
     source: &Consume,
-    // Changed by decision 124 (plan v4 C7.9, ruling B-1): the pick hands out its pick order,
-    // which the row search of the fire lists. The text before:
-    // ) -> Result<Option<ReceiveFire>, SpaceError> {
 ) -> Result<Option<(ReceiveFire, Vec<Eligible>)>, SpaceError> {
     match query {
         None => {
-            // Changed by decision 102 (plan v4 C5.2, Q-102-2): the pick order of the receive.
-            // let order = cx.canonical_data_order(channel)?;
             let order = cx.pick_data_order(channel, RSpaceOperationSource::Consume(source))?;
             for &index in &order {
                 let payload = payload_of(&stored_at(cx, channel, index)?.a)?;
                 if let Some(matched) = cx.bind(pattern, &payload) {
                     let record = stored_at(cx, channel, index)?.clone();
-                    // Changed by decision 124 (plan v4 C7.9, ruling B-1): the pick hands out its
-                    // pick order, which the row search of the fire lists. The text before:
-                    // return Ok(Some(one_member(matched, record, index)));
                     let mut entries = Vec::<Eligible>::with_capacity(order.len());
                     entries.extend(order.iter().map(|&listed| Eligible {
                         index: Some(listed),
@@ -2271,9 +1854,6 @@ fn receive_selection(
         }
         Some(query) => match query.mode {
             Mode::Single => {
-                // Changed by decision 102 (plan v4 C5.2): the ties of a score take the pick
-                // order of the receive.
-                // for entry in eligible(cx, cfg, query, channel, None)? {
                 let order = EligibleOrder::Pick(RSpaceOperationSource::Consume(source));
                 let entries = eligible(cx, cfg, query, channel, None, order)?;
                 for entry in &entries {
@@ -2284,10 +1864,6 @@ fn receive_selection(
                     let data = single_data(query, &payload, entry.score.as_ref())?;
                     if let Some(matched) = cx.bind(pattern, &data) {
                         let record = stored_at(cx, channel, index)?.clone();
-                        // Changed by decision 124 (plan v4 C7.9, ruling B-1): the pick hands out
-                        // its pick order, which the row search of the fire lists. The text
-                        // before:
-                        // return Ok(Some(one_member(matched, record, index)));
                         return Ok(Some((one_member(matched, record, index), entries)));
                     }
                 }
@@ -2303,14 +1879,6 @@ fn receive_selection(
                         "a receive met an element in flight",
                     ))?);
                 }
-                // Changed by decision 124 (plan v4 C7.9, ruling B-1): the pick hands out its pick
-                // order, which the row search of the fire lists. The text before:
-                // ```
-                // Ok(Some(ReceiveFire {
-                //     matched: fire.matched,
-                //     members,
-                // }))
-                // ```
                 let mut entries = Vec::<Eligible>::with_capacity(members.len());
                 entries.extend(members.iter().map(|(_, index)| Eligible {
                     index: Some(*index),
@@ -2470,10 +2038,6 @@ fn alternative_admits(
         .matcher
         .check_commit_by_reference(request.continuation, &[matched])
     {
-        // Changed by CD-2 (clippy -D warnings, the final verification of merge 2): the empty arm
-        // comes first (`clippy::single_match`). The text before:
-        // false => return Ok(false),
-        // true => {}
         true => {}
         false => return Ok(false),
     }
@@ -3366,67 +2930,11 @@ fn fire_members(
     search: Option<ParRowSearch>,
 ) -> Result<(), SpaceError> {
     let data = cx.data_channel();
-    // Changed by decision 101 (rule CR-13): one bind over `[D]`, then the retires.
-    // let width = fire.members.len();
-    // let peeks = match op.peek {
-    //     true => peek_set_all(width)?,
-    //     false => peek_set(false),
-    // };
-    // let mut channels = Vec::<Par>::with_capacity(width);
-    // let mut patterns = Vec::<BindPattern>::with_capacity(width);
-    // let mut candidates = Vec::<ParCandidate>::with_capacity(width);
-    // let mut first = Some(fire.matched);
-    // for (record, index) in fire.members {
-    //     let matched = match first.take() {
-    //         Some(matched) => matched,
-    //         None => payload_of(&record.a)?,
-    //     };
-    //     channels.push(data.clone());
-    //     patterns.push(op.pattern.clone());
-    //     candidates.push(stored_candidate(data.clone(), Member {
-    //         record,
-    //         matched,
-    //         view_index: view_index(index)?,
-    //     }));
-    // }
-    // cx.fire_receive_group(
-    //     channels,
-    //     patterns,
-    //     continuation,
-    //     op.persistent,
-    //     peeks,
-    //     candidates,
-    //     1,
-    // )
     let ReceiveFire { matched, members } = fire;
     let mut members = members.into_iter();
     let (record, index) = members
         .next()
         .ok_or(SpaceError::Inconsistent("a receive fire has no member"))?;
-    // Changed by decision 124 (plan v4 C7.9, rulings B-1 and OP-R): the one-bind fire takes the
-    // receive search as the sixth input of `fire_receive`, which stages the same group. The text
-    // before:
-    // ```
-    // let mut channels = Vec::<Par>::with_capacity(1);
-    // channels.push(data.clone());
-    // let mut patterns = Vec::<BindPattern>::with_capacity(1);
-    // patterns.push(op.pattern.clone());
-    // let mut candidates = Vec::<ParCandidate>::with_capacity(1);
-    // candidates.push(stored_candidate(data.clone(), Member {
-    //     record,
-    //     matched,
-    //     view_index: view_index(index)?,
-    // }));
-    // cx.fire_receive_group(
-    //     channels,
-    //     patterns,
-    //     continuation,
-    //     op.persistent,
-    //     peek_set(op.peek),
-    //     candidates,
-    //     1,
-    // )?;
-    // ```
     cx.fire_receive(
         op,
         StoredFire {
@@ -3467,9 +2975,6 @@ fn finish_tail(
             true => Ok(None),
             false => Ok(Some(tail.stop(ReissueCause::RoundCap))),
         },
-        // Changed by decision 124 (plan v4 C7.7): only a finish gives the cause of an owner
-        // refusal, never the own element of a plan, so it runs the tail as a divergent pair does.
-        // Some(ReissueCause::DivergentPair) | None => run_tail(cx, cfg, tail, origin),
         Some(ReissueCause::DivergentPair | ReissueCause::OwnerRefusal) | None => {
             // Added by decision 124 (plan v4 C7.11, ruling RADD2 1.1): the searches of the tail
             // read the end of the element, for the re-issue of their rows.
@@ -3508,10 +3013,6 @@ fn run_tail(
         if !tail.removed {
             return Ok(None);
         }
-        // Changed by decision 124 (plan v4 C7.9 and C7.11, rulings B-1 and RADD 1.2): the pick
-        // hands out its pick order, which the row search of the fire lists, and it reads through
-        // the view, so the data channel is an input. The text before:
-        // let Some(target) = first_cascade_target(cx, cfg)? else {
         let data = cx.data_channel();
         let Some((target, order)) = first_cascade_target(cx, cfg, data)? else {
             tail.removed = false;
@@ -3523,9 +3024,6 @@ fn run_tail(
         // Added by decision 124 (L6, CR30 D-b): the fire takes one lease for each stored member
         // of its list (VJ V11): after the cap check.
         cx.lease_stored(target.members.len());
-        // Changed by decision 124 (plan v4 C7.9, ruling B-1, RIBA 2.6): the re-offer builds its
-        // row search with the config and the order of the cascade pick. The text before:
-        // if let FireStep::Reissue(cause) = lift_and_reoffer(cx, target, origin, tail)? {
         if let FireStep::Reissue(cause) = lift_and_reoffer(cx, cfg, &order, target, origin, tail)? {
             return Ok(Some(tail.stop(cause)));
         }
@@ -3705,16 +3203,10 @@ fn vdb_end(
 /// the re-issue of the operation (arbitration A7). `settle` holds the fields of the settle job
 /// (`settle::settle_operation`).
 fn conclude(
-    // Retired by decision 124 (plan v4 C7.11, ruling RADD2 1.1): the re-issue reads no `cx`, so
-    // the tail read of a VectorDB row runs it too (`vdb_end`). The text before:
-    // cx: &mut Cx<'_, '_>,
     settle: Option<SettleOp>,
     stop: Option<Stop>,
     resume: Option<(SpaceOp, ReissueCause)>,
 ) -> Option<SpaceReissue> {
-    // Changed by decision 124 (plan v4 C7.11, ruling RADD2 1.1): the value of `Cx::reissue`,
-    // built without `cx`. The text before:
-    // let resume = resume.map(|(op, cause)| cx.reissue(op, cause));
     let resume = resume.map(|(op, cause)| SpaceReissue { op, cause });
     let (Some(mut settle), Some(stop)) = (settle, stop) else {
         return resume;
@@ -3733,9 +3225,6 @@ fn conclude(
         pending,
         resume: resume.map(Box::new),
     }));
-    // Changed by decision 124 (plan v4 C7.11, ruling RADD2 1.1): the value of `Cx::reissue`,
-    // built without `cx`. The text before:
-    // Some(cx.reissue(SpaceOp::Settle(settle), stop.cause))
     Some(SpaceReissue {
         op: SpaceOp::Settle(settle),
         cause: stop.cause,
@@ -3754,30 +3243,18 @@ struct CascadeTarget {
 
 /// The first parked list waiter of the collection, in canonical order, whose list `L(W, R)` is
 /// not empty, binds its pattern and passes its guard.
-// Changed by decision 124 (plan v4 C7.11, ruling RADD 1.2): the reads of this fn go through
-// the view `view` in place of `cx`. The comment above a changed line keeps its text before.
-// fn first_cascade_target(
 fn first_cascade_target<V: StoreView>(
-    // cx: &mut Cx<'_, '_>,
     view: &mut V,
     cfg: &VdbConfig,
     // Added by decision 124 (plan v4 C7.11, ruling RADD 1.2): the data channel of the collection,
     // which no read of the view borrows.
     data: &Par,
-    // Changed by decision 124 (plan v4 C7.9, ruling B-1): the pick hands out its pick order, which
-    // the row search of the fire lists. The text before:
-    // ) -> Result<Option<CascadeTarget>, SpaceError> {
 ) -> Result<Option<(CascadeTarget, Vec<usize>)>, SpaceError> {
-    // Changed by decision 124 (plan v4 C7.11, ruling RADD 1.2): the caller gives the data channel
-    // `data`. The text before:
-    // let data = cx.data_channel();
     // Added by decision 102 (plan v4 C5.7): kept DR-75, because the cascade keeps DR-75 in both
     // roles (F3, decision 124 L1).
-    // let order = cx.canonical_waiter_order(data)?;
     let order = canonical_continuation_order(view.waiters_on(data)?);
     for &index in &order {
         let (pattern, policy) = {
-            // let waiter = waiter_at(cx, index)?;
             let waiter = waiter_at(view, index)?;
             // Added by decision 124 (plan v2 C7.10, decision 100): an inert machinery waiter is
             // no candidate.
@@ -3795,11 +3272,9 @@ fn first_cascade_target<V: StoreView>(
         let Mode::List(k) = query.mode else {
             continue;
         };
-        // let Some(fire) = list_selection(cx, cfg, &query, k, &pattern, data, None)? else {
         let Some(fire) = list_selection(view, cfg, &query, k, &pattern, data, None)? else {
             continue;
         };
-        // let waiter = waiter_at(cx, index)?.clone();
         let waiter = waiter_at(view, index)?.clone();
         // Added by decision 124 (plan v4 C7.8, rule CR-20, ruling RAMD 1.5): a list with a member
         // whose pair the book holds does not fire again.
@@ -3812,7 +3287,6 @@ fn first_cascade_target<V: StoreView>(
             false => {}
             true => continue,
         }
-        // if !cx.admits_records(
         if !view.admits_records(
             &waiter.continuation,
             &fire.matched,
@@ -3829,15 +3303,6 @@ fn first_cascade_target<V: StoreView>(
             ))?;
             members.push(record);
         }
-        // Changed by decision 124 (plan v4 C7.9, ruling B-1): the pick hands out its pick order,
-        // which the row search of the fire lists. The text before:
-        // ```
-        // return Ok(Some(CascadeTarget {
-        //     waiter,
-        //     matched: fire.matched,
-        //     members,
-        // }));
-        // ```
         return Ok(Some((
             CascadeTarget {
                 waiter,
@@ -3891,9 +3356,6 @@ fn lift_and_reoffer(
     let introduction = cx.introduction().for_record(&lead.a)?;
     let spent = !lead.persist && !peeks;
     let stays = waiter.persist;
-    // Changed by decision 124 (plan v4 C7.9, ruling B-1, RIBA 2.6): the fire carries the row
-    // search of the cascade re-offer, which the two lines after the literal set. The text before:
-    // let fire = OfferFire {
     let mut fire = OfferFire {
         persistent: lead.persist,
         waiter,
@@ -3926,9 +3388,6 @@ fn lift_and_reoffer(
         (true, true) => tail.owe(lead.a),
         (true, false) => {}
         (false, _) => {
-            // Changed by decision 101 (rule CR-13): the random state and the authority of the
-            // lifted record are arguments.
-            // retire_members(cx, data, members, &lead.a)?;
             let random = Blake2b512Random::from_bytes(&lead.a.random_state);
             retire_members(cx, data, members, &random, lead.a.cost_authority.as_ref())?;
         }

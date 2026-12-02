@@ -40,9 +40,6 @@ where
         owner: Option<(&dyn NativeOwnerFilter<C, P, A, K>, bool)>,
         reader: &CandidateReader<'_, C, P, A, K>,
     ) -> Result<Option<PreparedConsumeCandidate<C, A>>> {
-        // Changed by D-O1 (DR-108): block accounting charges inline bytes
-        // once per enclosing block.
-        // native_backing::inspect(consume, reader.meter)?;
         if let Some(identity) = expected {
             if !identity.matches_consume(consume) {
                 return Ok(None);
@@ -62,29 +59,8 @@ where
         {
             return Ok(None);
         }
-        // Changed by C2 (DR-82): the channel data borrow copy-free views.
-        // let data = self.metered_channel_data(channels, None, expected, reader)?;
         let views = self.data_views(channels, keys, reader)?;
-        // Changed by D-D4 (DR-106): the match reads the recorded positions.
-        // let data =
-        //     self.metered_channel_data(channels, &views, None, expected, reader)?;
-        // let Some(data) = self.metered_match_data(
-        //     channels,
-        //     patterns,
-        //     continuation,
-        //     &data,
-        //     reader.meter,
-        // )?
-        // else {
-        //     return Ok(None);
-        // };
         let (data, positions) = self.channel_data(channels, &views, None, expected);
-        // Changed by G3 (DR-135, S6): with the item test of the owner checks.
-        // let Some(data) =
-        //     self.match_data(channels, &positions, patterns, continuation, &data)?
-        // else {
-        //     return Ok(None);
-        // };
         let Some(data) =
             self.match_data(channels, &positions, patterns, continuation, &data, owner)?
         else {
@@ -120,12 +96,9 @@ where
                 "native replay join keys do not match the joins".to_owned(),
             ));
         }
-        // Changed by D-D5 (DR-107): the fields of the incoming datum.
-        // let next = if persist {
         let next = if incoming.persist {
             None
         } else {
-            // let count = self.metered_produce_count(source, reader.meter)?;
             let count = self.get_produce_count(&incoming.source);
             let Some(next) = count.checked_add(1) else {
                 let message = "Native replay produce counter overflow";
@@ -140,16 +113,8 @@ where
                 canonical_candidates((reader.continuations)(&channels, group_keys)?);
             // Changed by C2 (DR-82): the channel data borrow copy-free views.
             let views = self.data_views(&channels, &group_keys.channels, reader)?;
-            // Changed by D-D4 (DR-106): the match reads the recorded positions.
-            // let data = self.metered_channel_data(
-            let (data, positions) = self.channel_data(
-                &channels,
-                &views,
-                // Changed by D-D5 (DR-107): the entries borrow the datum.
-                // Some((channel, value, persist, source)),
-                Some((channel, &incoming)),
-                expected,
-            );
+            let (data, positions) =
+                self.channel_data(&channels, &views, Some((channel, &incoming)), expected);
             // Added by G3 (DR-135, S6): on a channel that the join names
             // once, the patterns read only the incoming datum (R6).
             let mut data = data;
@@ -157,9 +122,6 @@ where
                 keep_only_incoming(&mut data, &channels, &positions, channel);
             }
             for (continuation, index) in continuations {
-                // Changed by D-O1 (DR-108): block accounting charges inline bytes
-                // once per enclosing block.
-                // native_backing::inspect(&continuation.source, reader.meter)?;
                 if let Some(identity) = expected {
                     if !identity.matches_consume(&continuation.source) {
                         continue;
@@ -200,34 +162,15 @@ where
                     &data_candidates,
                     &continuation.source,
                     &continuation.peeks,
-                    // Changed by D-D5 (DR-107): the source of the datum.
-                    // next.map(|next| (source, next)),
                     next.map(|next| (&incoming.source, next)),
                 );
                 if let Some(identity) = expected {
                     if !identity.matches_comm(&comm) {
-                        // Changed by D-D5 (DR-107): the datum goes back.
-                        // return Ok(None);
                         return Ok(ProduceSelection::Unmatched(incoming));
                     }
                 }
                 // C1 (DR-81): only the selected continuation is copied.
-                // Changed by D-O1 (DR-108): block accounting charges inline bytes
-                // once per enclosing block.
-                // native_backing::reserve_copy_and_cleanup(
-                //     continuation.as_ref(),
-                //     reader.meter,
-                // )?;
                 let continuation = continuation.as_ref().clone();
-                // Changed by D-D5 (DR-107): the incoming candidates receive
-                // the produce's value, and the source goes back.
-                // let candidate = ProduceCandidate {
-                //     channels,
-                //     continuation,
-                //     continuation_index: index,
-                //     data_candidates,
-                // };
-                // return Ok(Some((PreparedProduceCandidate { candidate, comm }, group)));
                 let mut data_candidates = data_candidates;
                 let Datum {
                     a: value, source, ..
@@ -246,8 +189,6 @@ where
                 });
             }
         }
-        // Changed by D-D5 (DR-107): the datum goes back.
-        // Ok(None)
         Ok(ProduceSelection::Unmatched(incoming))
     }
 

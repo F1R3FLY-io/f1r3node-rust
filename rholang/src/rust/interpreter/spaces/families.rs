@@ -3,38 +3,15 @@
 //! [`FamilyAgent`] is the [`SpaceAgent`] of the native spaces. A collection operation opens its
 //! transaction over the channels of its collection and reads the config of its space once. The
 //! agent of the family that the config names then runs the operation in that transaction
-// Changed by decision 127 (kind registry): the families are values of the registry. The text
-// before:
-// ```
-// //! ([`FamilySpace::run_with`]). The dispatch is static, as the agent factory of the legacy branch
-// //! was. A family that is not wired fails with `FamilyUnavailable`.
-// ```
 //! ([`FamilySpace::run_with`]). The registry of kinds holds the families, and a family that is
 //! not registered fails with `FamilyUnavailable`.
 //!
 //! [`Family`] is the one source of truth for the wired families. It gives the agent of each
 //! family, its send params and its query params. The factory and the handle method `produce`
 //! read the param schemas from it.
-// Changed by decisions 94 and 128 (kind routing): phase A opens the routed layout, and no
-// operation runs in a new transaction. The text before:
-// ```
-// //! The HashMap, Array and Vector stores key a collection by the canonical bytes of its channel
-// //! (A5), so the agent opens every collection with the channels of the HashMap store. A PathMap
-// //! operation opens the same first transaction to read the config. The PathMap store then runs it
-// //! in a new transaction over the lock keys of its prefix scope (`pathmap::join`).
-// ```
 //!
 //! A store of a routed layout keys a collection by the canonical bytes of its channel (A5), so
 //! the agent opens the collection with the channels of that layout.
-// Changed by decision 127 (kind registry): a registered kind adds families with no edit here.
-// The text before:
-// ```
-// //! Each arm of the dispatch compares the config names with its family. The first arm is
-// //! `hashmap:queue`, the family of the P4 agent. The other arms follow in ascending family index,
-// //! then the PathMap arms of P5e, then the VectorDB arms of P6, then the HashSet arms of P7. So the
-// //! arm at dispatch position `i` makes `i + 1` comparisons, and a later phase changes the dispatch
-// //! of no earlier family.
-// ```
 //!
 //! The dispatch asks the registry for the family that the config names (`Family::of_config`).
 //! The registration order keeps the dispatch of every earlier family unchanged.
@@ -48,9 +25,6 @@ use crypto::rust::hash::blake2b512_random::Blake2b512Random;
 // Added by decision 127 (kind registry).
 use linkme::distributed_slice;
 use models::rhoapi::Par;
-// Changed by decision 127 (kind registry): a family carries the qualifiers of its store. The text
-// before:
-// use models::rust::space_factory_urn::{SpaceFactoryUrn, SpaceInner, SpaceOuter};
 use models::rust::space_factory_urn::{SpaceFactoryUrn, SpaceInner, SpaceOuter, SpaceQualifier};
 
 use super::agent::{
@@ -72,15 +46,6 @@ use super::factory::defaults::{
     ParamCheck, ARRAY_PARAMS, ARRAY_PRIORITY_QUEUE_PARAMS, ARRAY_REQUIRED, NO_PARAMS,
     PRIORITY_QUEUE_PARAMS, VECTORDB_PARAMS, VECTORDB_REQUIRED,
 };
-// Changed by decision 127 (kind registry): a family compares its own names with a config, and
-// it carries the join window of its discipline. The text before:
-// ```
-// use super::generic::{
-//     begin_allocation, begin_collection, begin_join, family_matches, family_unavailable,
-//     prepare_collection_op, read_config_map, CollectionTxn, Discipline, FamilySpace, GenericSpace,
-//     OuterStore,
-// };
-// ```
 use super::generic::{
     begin_allocation, begin_collection, begin_join, family_unavailable, prepare_collection_op,
     read_config_map, CollectionTxn, Discipline, FamilySpace, GenericSpace, JoinWindow, OuterStore,
@@ -237,78 +202,6 @@ static HASHSET_PRIORITY_QUEUE: GenericSpace<HashSetOuter, PriorityQueueDisciplin
     GenericSpace::new(HashSetOuter, PriorityQueueDiscipline);
 
 /// A wired family of native spaces.
-// Changed by decision 127 (kind registry): a family is a value of the registry, so a registered
-// kind adds families with no edit here. The built-in families are the constants of the old
-// variant names. The text before:
-// ```
-// #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-// pub enum Family {
-//     /// `hashmap:queue` (P4).
-//     HashMapQueue,
-//     /// `hashmap:bag` (P5a).
-//     HashMapBag,
-//     /// `hashmap:stack` (P5b).
-//     HashMapStack,
-//     /// `hashmap:set` (P5a).
-//     HashMapSet,
-//     /// `hashmap:cell` (P5, F15).
-//     HashMapCell,
-//     /// `hashmap:priorityqueue` (P5b, decision 38).
-//     HashMapPriorityQueue,
-//     /// `array:bag` (P5d).
-//     ArrayBag,
-//     /// `array:queue` (P5d).
-//     ArrayQueue,
-//     /// `array:stack` (P5d).
-//     ArrayStack,
-//     /// `array:set` (P5d).
-//     ArraySet,
-//     /// `array:cell` (P5d).
-//     ArrayCell,
-//     /// `array:priorityqueue` (P5d).
-//     ArrayPriorityQueue,
-//     /// `vector:bag` (P5d).
-//     VectorBag,
-//     /// `vector:queue` (P5d).
-//     VectorQueue,
-//     /// `vector:stack` (P5d).
-//     VectorStack,
-//     /// `vector:set` (P5d).
-//     VectorSet,
-//     /// `vector:cell` (P5d).
-//     VectorCell,
-//     /// `vector:priorityqueue` (P5d).
-//     VectorPriorityQueue,
-//     /// `pathmap:bag` (P5e).
-//     PathMapBag,
-//     /// `pathmap:queue` (P5e).
-//     PathMapQueue,
-//     /// `pathmap:stack` (P5e).
-//     PathMapStack,
-//     /// `pathmap:set` (P5e).
-//     PathMapSet,
-//     /// `pathmap:cell` (P5e).
-//     PathMapCell,
-//     /// `pathmap:priorityqueue` (P5e).
-//     PathMapPriorityQueue,
-//     /// `hashmap:vectordb` (P6).
-//     HashMapVectorDb,
-//     /// `vector:vectordb` (P6).
-//     VectorVectorDb,
-//     /// `hashset:bag` (P7).
-//     HashSetBag,
-//     /// `hashset:queue` (P7).
-//     HashSetQueue,
-//     /// `hashset:stack` (P7).
-//     HashSetStack,
-//     /// `hashset:set` (P7).
-//     HashSetSet,
-//     /// `hashset:cell` (P7).
-//     HashSetCell,
-//     /// `hashset:priorityqueue` (P7).
-//     HashSetPriorityQueue,
-// }
-// ```
 #[derive(Clone, Copy)]
 pub struct Family {
     urn: SpaceFactoryUrn,
@@ -547,266 +440,27 @@ impl Family {
     }
 
     /// The family of the factory URN `urn`, or `None` when it is not wired.
-    // Changed by decision 127 (kind registry, ruling Q5): the registry holds the families, a
-    // family holds its fields, and a lookup returns a reference to the registered family, so no
-    // operation copies a family. The text before:
-    // ```
-    // pub fn of_urn(urn: SpaceFactoryUrn) -> Option<Family> {
-    //     match (urn.outer, urn.inner) {
-    //         (SpaceOuter::HashMap, SpaceInner::Queue) => Some(Family::HashMapQueue),
-    //         (SpaceOuter::HashMap, SpaceInner::Bag) => Some(Family::HashMapBag),
-    //         (SpaceOuter::HashMap, SpaceInner::Stack) => Some(Family::HashMapStack),
-    //         (SpaceOuter::HashMap, SpaceInner::Set) => Some(Family::HashMapSet),
-    //         (SpaceOuter::HashMap, SpaceInner::Cell) => Some(Family::HashMapCell),
-    //         (SpaceOuter::HashMap, SpaceInner::PriorityQueue) => Some(Family::HashMapPriorityQueue),
-    //         (SpaceOuter::Array, SpaceInner::Bag) => Some(Family::ArrayBag),
-    //         (SpaceOuter::Array, SpaceInner::Queue) => Some(Family::ArrayQueue),
-    //         (SpaceOuter::Array, SpaceInner::Stack) => Some(Family::ArrayStack),
-    //         (SpaceOuter::Array, SpaceInner::Set) => Some(Family::ArraySet),
-    //         (SpaceOuter::Array, SpaceInner::Cell) => Some(Family::ArrayCell),
-    //         (SpaceOuter::Array, SpaceInner::PriorityQueue) => Some(Family::ArrayPriorityQueue),
-    //         (SpaceOuter::Vector, SpaceInner::Bag) => Some(Family::VectorBag),
-    //         (SpaceOuter::Vector, SpaceInner::Queue) => Some(Family::VectorQueue),
-    //         (SpaceOuter::Vector, SpaceInner::Stack) => Some(Family::VectorStack),
-    //         (SpaceOuter::Vector, SpaceInner::Set) => Some(Family::VectorSet),
-    //         (SpaceOuter::Vector, SpaceInner::Cell) => Some(Family::VectorCell),
-    //         (SpaceOuter::Vector, SpaceInner::PriorityQueue) => Some(Family::VectorPriorityQueue),
-    //         (SpaceOuter::PathMap, SpaceInner::Bag) => Some(Family::PathMapBag),
-    //         (SpaceOuter::PathMap, SpaceInner::Queue) => Some(Family::PathMapQueue),
-    //         (SpaceOuter::PathMap, SpaceInner::Stack) => Some(Family::PathMapStack),
-    //         (SpaceOuter::PathMap, SpaceInner::Set) => Some(Family::PathMapSet),
-    //         (SpaceOuter::PathMap, SpaceInner::Cell) => Some(Family::PathMapCell),
-    //         (SpaceOuter::PathMap, SpaceInner::PriorityQueue) => Some(Family::PathMapPriorityQueue),
-    //         (SpaceOuter::HashMap, SpaceInner::VectorDb) => Some(Family::HashMapVectorDb),
-    //         (SpaceOuter::Vector, SpaceInner::VectorDb) => Some(Family::VectorVectorDb),
-    //         (SpaceOuter::HashSet, SpaceInner::Bag) => Some(Family::HashSetBag),
-    //         (SpaceOuter::HashSet, SpaceInner::Queue) => Some(Family::HashSetQueue),
-    //         (SpaceOuter::HashSet, SpaceInner::Stack) => Some(Family::HashSetStack),
-    //         (SpaceOuter::HashSet, SpaceInner::Set) => Some(Family::HashSetSet),
-    //         (SpaceOuter::HashSet, SpaceInner::Cell) => Some(Family::HashSetCell),
-    //         (SpaceOuter::HashSet, SpaceInner::PriorityQueue) => Some(Family::HashSetPriorityQueue),
-    //         // Changed by P7 step 3 (design v3 HS-7): the six HashSet families are wired. Every
-    //         // pair that remains is not a family: the PathMap, Array and HashSet stores hold no
-    //         // VectorDB collection (`SpaceFactoryUrn::is_supported_pair`).
-    //         // // Every inner collection of the HashMap and Vector stores is wired since P6. The
-    //         // // PathMap and Array stores have no VectorDB family (design v3 4.2), and HashSet is
-    //         // // wired in P7 (F1).
-    //         // (SpaceOuter::PathMap | SpaceOuter::Array | SpaceOuter::HashSet, _) => None,
-    //         (
-    //             SpaceOuter::PathMap | SpaceOuter::Array | SpaceOuter::HashSet,
-    //             SpaceInner::VectorDb,
-    //         ) => None,
-    //     }
-    // }
-    // ```
     pub fn of_urn(urn: SpaceFactoryUrn) -> Option<&'static Family> {
         Family::registered().find(|family| family.urn == urn)
     }
 
-    // Changed by decision 127 (kind registry): a lookup reads the registry. The text before:
-    // ```
-    // /// The family that `config` names, or `None` when it is not wired. Each arm compares the
-    // /// config names with its family.
-    // ```
     /// The family that `config` names, or `None` when it is not registered.
-    // Changed by decision 127 (kind registry, ruling Q5): the registry holds the families, a
-    // family holds its fields, and a lookup returns a reference to the registered family, so no
-    // operation copies a family. The text before:
-    // ```
-    // pub fn of_config(config: &SpaceConfig) -> Option<Family> {
-    //     Family::WIRED
-    //         .into_iter()
-    //         .find(|family| family.is_named_by(config))
-    // }
-    // ```
     pub fn of_config(config: &SpaceConfig) -> Option<&'static Family> {
         Family::registered().find(|family| family.is_named_by(config))
     }
 
     /// True when `config` names this family.
-    // Changed by decision 127 (kind registry, ruling Q5): the registry holds the families, a
-    // family holds its fields, and a lookup returns a reference to the registered family, so no
-    // operation copies a family. The text before:
-    // ```
-    // fn is_named_by(self, config: &SpaceConfig) -> bool {
-    //     match self {
-    //         Family::HashMapQueue => family_matches::<HashMapOuter, QueueDiscipline>(config),
-    //         Family::HashMapBag => family_matches::<HashMapOuter, BagDiscipline>(config),
-    //         Family::HashMapStack => family_matches::<HashMapOuter, StackDiscipline>(config),
-    //         Family::HashMapSet => family_matches::<HashMapOuter, SetDiscipline>(config),
-    //         Family::HashMapCell => family_matches::<HashMapOuter, CellDiscipline>(config),
-    //         Family::HashMapPriorityQueue => {
-    //             family_matches::<HashMapOuter, PriorityQueueDiscipline>(config)
-    //         }
-    //         Family::ArrayBag => family_matches::<ArrayOuter, BagDiscipline>(config),
-    //         Family::ArrayQueue => family_matches::<ArrayOuter, QueueDiscipline>(config),
-    //         Family::ArrayStack => family_matches::<ArrayOuter, StackDiscipline>(config),
-    //         Family::ArraySet => family_matches::<ArrayOuter, SetDiscipline>(config),
-    //         Family::ArrayCell => family_matches::<ArrayOuter, CellDiscipline>(config),
-    //         Family::ArrayPriorityQueue => {
-    //             family_matches::<ArrayOuter, PriorityQueueDiscipline>(config)
-    //         }
-    //         Family::VectorBag => family_matches::<VectorOuter, BagDiscipline>(config),
-    //         Family::VectorQueue => family_matches::<VectorOuter, QueueDiscipline>(config),
-    //         Family::VectorStack => family_matches::<VectorOuter, StackDiscipline>(config),
-    //         Family::VectorSet => family_matches::<VectorOuter, SetDiscipline>(config),
-    //         Family::VectorCell => family_matches::<VectorOuter, CellDiscipline>(config),
-    //         Family::VectorPriorityQueue => {
-    //             family_matches::<VectorOuter, PriorityQueueDiscipline>(config)
-    //         }
-    //         Family::PathMapBag => family_matches::<PathMapOuter, BagDiscipline>(config),
-    //         Family::PathMapQueue => family_matches::<PathMapOuter, QueueDiscipline>(config),
-    //         Family::PathMapStack => family_matches::<PathMapOuter, StackDiscipline>(config),
-    //         Family::PathMapSet => family_matches::<PathMapOuter, SetDiscipline>(config),
-    //         Family::PathMapCell => family_matches::<PathMapOuter, CellDiscipline>(config),
-    //         Family::PathMapPriorityQueue => {
-    //             family_matches::<PathMapOuter, PriorityQueueDiscipline>(config)
-    //         }
-    //         Family::HashMapVectorDb => family_matches::<HashMapOuter, VectorDbDiscipline>(config),
-    //         Family::VectorVectorDb => family_matches::<VectorOuter, VectorDbDiscipline>(config),
-    //         Family::HashSetBag => family_matches::<HashSetOuter, BagDiscipline>(config),
-    //         Family::HashSetQueue => family_matches::<HashSetOuter, QueueDiscipline>(config),
-    //         Family::HashSetStack => family_matches::<HashSetOuter, StackDiscipline>(config),
-    //         Family::HashSetSet => family_matches::<HashSetOuter, SetDiscipline>(config),
-    //         Family::HashSetCell => family_matches::<HashSetOuter, CellDiscipline>(config),
-    //         Family::HashSetPriorityQueue => {
-    //             family_matches::<HashSetOuter, PriorityQueueDiscipline>(config)
-    //         }
-    //     }
-    // }
-    // ```
     fn is_named_by(&self, config: &SpaceConfig) -> bool {
         config.is_family(self.urn.outer.as_str(), self.urn.inner.as_str())
     }
 
     /// The agent of this family.
-    // Changed by decision 127 (kind registry, ruling Q5): the registry holds the families, a
-    // family holds its fields, and a lookup returns a reference to the registered family, so no
-    // operation copies a family. The text before:
-    // ```
-    // pub fn agent(self) -> &'static dyn FamilySpace {
-    //     match self {
-    //         Family::HashMapQueue => &HASHMAP_QUEUE,
-    //         Family::HashMapBag => &HASHMAP_BAG,
-    //         Family::HashMapStack => &HASHMAP_STACK,
-    //         Family::HashMapSet => &HASHMAP_SET,
-    //         Family::HashMapCell => &HASHMAP_CELL,
-    //         Family::HashMapPriorityQueue => &HASHMAP_PRIORITY_QUEUE,
-    //         Family::ArrayBag => &ARRAY_BAG,
-    //         Family::ArrayQueue => &ARRAY_QUEUE,
-    //         Family::ArrayStack => &ARRAY_STACK,
-    //         Family::ArraySet => &ARRAY_SET,
-    //         Family::ArrayCell => &ARRAY_CELL,
-    //         Family::ArrayPriorityQueue => &ARRAY_PRIORITY_QUEUE,
-    //         Family::VectorBag => &VECTOR_BAG,
-    //         Family::VectorQueue => &VECTOR_QUEUE,
-    //         Family::VectorStack => &VECTOR_STACK,
-    //         Family::VectorSet => &VECTOR_SET,
-    //         Family::VectorCell => &VECTOR_CELL,
-    //         Family::VectorPriorityQueue => &VECTOR_PRIORITY_QUEUE,
-    //         Family::PathMapBag => &PATHMAP_BAG,
-    //         Family::PathMapQueue => &PATHMAP_QUEUE,
-    //         Family::PathMapStack => &PATHMAP_STACK,
-    //         Family::PathMapSet => &PATHMAP_SET,
-    //         Family::PathMapCell => &PATHMAP_CELL,
-    //         Family::PathMapPriorityQueue => &PATHMAP_PRIORITY_QUEUE,
-    //         Family::HashMapVectorDb => &HASHMAP_VECTORDB,
-    //         Family::VectorVectorDb => &VECTOR_VECTORDB,
-    //         Family::HashSetBag => &HASHSET_BAG,
-    //         Family::HashSetQueue => &HASHSET_QUEUE,
-    //         Family::HashSetStack => &HASHSET_STACK,
-    //         Family::HashSetSet => &HASHSET_SET,
-    //         Family::HashSetCell => &HASHSET_CELL,
-    //         Family::HashSetPriorityQueue => &HASHSET_PRIORITY_QUEUE,
-    //     }
-    // }
-    // ```
     pub fn agent(&self) -> &'static dyn FamilySpace { self.agent }
 
     /// The named params of a send to a collection of this family: the schema of its discipline.
-    // Changed by decision 127 (kind registry, ruling Q5): the registry holds the families, a
-    // family holds its fields, and a lookup returns a reference to the registered family, so no
-    // operation copies a family. The text before:
-    // ```
-    // pub fn send_params(self) -> &'static [&'static str] {
-    //     match self {
-    //         Family::HashMapQueue
-    //         | Family::ArrayQueue
-    //         | Family::VectorQueue
-    //         | Family::PathMapQueue
-    //         | Family::HashSetQueue => QueueDiscipline::SEND_PARAMS,
-    //         Family::HashMapBag
-    //         | Family::ArrayBag
-    //         | Family::VectorBag
-    //         | Family::PathMapBag
-    //         | Family::HashSetBag => BagDiscipline::SEND_PARAMS,
-    //         Family::HashMapStack
-    //         | Family::ArrayStack
-    //         | Family::VectorStack
-    //         | Family::PathMapStack
-    //         | Family::HashSetStack => StackDiscipline::SEND_PARAMS,
-    //         Family::HashMapCell
-    //         | Family::ArrayCell
-    //         | Family::VectorCell
-    //         | Family::PathMapCell
-    //         | Family::HashSetCell => CellDiscipline::SEND_PARAMS,
-    //         Family::HashMapSet
-    //         | Family::ArraySet
-    //         | Family::VectorSet
-    //         | Family::PathMapSet
-    //         | Family::HashSetSet => SetDiscipline::SEND_PARAMS,
-    //         Family::HashMapPriorityQueue
-    //         | Family::ArrayPriorityQueue
-    //         | Family::VectorPriorityQueue
-    //         | Family::PathMapPriorityQueue
-    //         | Family::HashSetPriorityQueue => PriorityQueueDiscipline::SEND_PARAMS,
-    //         Family::HashMapVectorDb | Family::VectorVectorDb => VectorDbDiscipline::SEND_PARAMS,
-    //     }
-    // }
-    // ```
     pub fn send_params(&self) -> &'static [&'static str] { self.send_params }
 
     /// The named query params of a receive on a collection of this family.
-    // Changed by decision 127 (kind registry, ruling Q5): the registry holds the families, a
-    // family holds its fields, and a lookup returns a reference to the registered family, so no
-    // operation copies a family. The text before:
-    // ```
-    // pub fn query_params(self) -> &'static [&'static str] {
-    //     match self {
-    //         Family::HashMapQueue
-    //         | Family::ArrayQueue
-    //         | Family::VectorQueue
-    //         | Family::PathMapQueue
-    //         | Family::HashSetQueue => QueueDiscipline::QUERY_PARAMS,
-    //         Family::HashMapBag
-    //         | Family::ArrayBag
-    //         | Family::VectorBag
-    //         | Family::PathMapBag
-    //         | Family::HashSetBag => BagDiscipline::QUERY_PARAMS,
-    //         Family::HashMapStack
-    //         | Family::ArrayStack
-    //         | Family::VectorStack
-    //         | Family::PathMapStack
-    //         | Family::HashSetStack => StackDiscipline::QUERY_PARAMS,
-    //         Family::HashMapCell
-    //         | Family::ArrayCell
-    //         | Family::VectorCell
-    //         | Family::PathMapCell
-    //         | Family::HashSetCell => CellDiscipline::QUERY_PARAMS,
-    //         Family::HashMapSet
-    //         | Family::ArraySet
-    //         | Family::VectorSet
-    //         | Family::PathMapSet
-    //         | Family::HashSetSet => SetDiscipline::QUERY_PARAMS,
-    //         Family::HashMapPriorityQueue
-    //         | Family::ArrayPriorityQueue
-    //         | Family::VectorPriorityQueue
-    //         | Family::PathMapPriorityQueue
-    //         | Family::HashSetPriorityQueue => PriorityQueueDiscipline::QUERY_PARAMS,
-    //         Family::HashMapVectorDb | Family::VectorVectorDb => VectorDbDiscipline::QUERY_PARAMS,
-    //     }
-    // }
-    // ```
     pub fn query_params(&self) -> &'static [&'static str] { self.query_params }
 
     /// Added by decision 127 (kind registry): the URN of this family.
@@ -1013,8 +667,6 @@ impl SpaceAgent for FamilyAgent {
         env: &SpaceEnv,
         op: ProduceOp,
     ) -> Result<Prepared<SpaceOutcome>, SpaceError> {
-        // Changed by decision 128 (kind routing): phase A opens the routed layout. The text before:
-        // let opened = begin_collection(&HashMapOuter, env, op.space, &op.key, &op.channel).await?;
         let opened = begin_collection(&RoutedLayout, env, op.space, &op.key, &op.channel).await?;
         dispatch(env, opened, SpaceOp::Produce(op)).await
     }
@@ -1024,8 +676,6 @@ impl SpaceAgent for FamilyAgent {
         env: &SpaceEnv,
         op: ConsumeOp,
     ) -> Result<Prepared<SpaceOutcome>, SpaceError> {
-        // Changed by decision 128 (kind routing): phase A opens the routed layout. The text before:
-        // let opened = begin_collection(&HashMapOuter, env, op.space, &op.key, &op.channel).await?;
         let opened = begin_collection(&RoutedLayout, env, op.space, &op.key, &op.channel).await?;
         dispatch(env, opened, SpaceOp::Consume(op)).await
     }
@@ -1035,14 +685,10 @@ impl SpaceAgent for FamilyAgent {
         env: &SpaceEnv,
         op: SettleOp,
     ) -> Result<Prepared<SpaceOutcome>, SpaceError> {
-        // Changed by decision 128 (kind routing): phase A opens the routed layout. The text before:
-        // let opened = begin_collection(&HashMapOuter, env, op.space, &op.key, &op.channel).await?;
         let opened = begin_collection(&RoutedLayout, env, op.space, &op.key, &op.channel).await?;
         dispatch(env, opened, SpaceOp::Settle(op)).await
     }
 
-    // Changed by decision 128 (kind routing): phase A opens the routed layout. The text before:
-    // /// The join locks the collections of its binds in the HashMap store, as every keyed
     /// The join locks the collections of its binds in the routed layout, as every keyed
     /// operation does (A5).
     async fn prepare_join(
@@ -1050,8 +696,6 @@ impl SpaceAgent for FamilyAgent {
         env: &SpaceEnv,
         op: JoinOp,
     ) -> Result<Prepared<SpaceOutcome>, SpaceError> {
-        // Changed by decision 128 (kind routing): phase A opens the routed layout. The text before:
-        // let opened = begin_join(&HashMapOuter, env, &op).await?;
         let opened = begin_join(&RoutedLayout, env, &op).await?;
         dispatch(env, opened, SpaceOp::Join(op)).await
     }
@@ -1089,8 +733,6 @@ impl SpaceAgent for FamilyAgent {
     /// the same way, and an Array or a Vector space allocates its index names with
     /// [`SpaceAgent::allocate`] instead (P5d).
     fn gensym(&self, space: NativeSpace, random: &Blake2b512Random) -> Result<Par, SpaceError> {
-        // Changed by decision 128 (kind routing): phase A opens the routed layout. The text before:
-        // HashMapOuter.gensym(space, random)
         RoutedLayout.gensym(space, random)
     }
 }
@@ -1105,9 +747,6 @@ mod tests {
     use models::rust::utils::new_gstring_par;
 
     use super::*;
-    // Changed by decision 128 (kind routing): the routed layout test names a durable space. The
-    // text before:
-    // use crate::rust::interpreter::spaces::namespace::SID_LEN;
     use crate::rust::interpreter::spaces::namespace::{Durability, SID_LEN};
     use crate::rust::interpreter::spaces::record::WaiterPolicy;
     use crate::rust::interpreter::spaces::types::qualifier::SpaceQualifier;
@@ -1173,13 +812,6 @@ mod tests {
                 .iter()
                 .find(|(wired_urn, _)| *wired_urn == urn)
                 .map(|(_, family)| *family);
-            // Changed by decision 127 (kind registry, ruling Q5): a lookup returns a reference. The
-            // text before:
-            // ```
-            // assert_eq!(Family::of_urn(urn), family, "{urn}");
-            // assert_eq!(send_params(urn), family.map(Family::send_params), "{urn}");
-            // assert_eq!(query_params(urn), family.map(Family::query_params), "{urn}");
-            // ```
             assert_eq!(Family::of_urn(urn).copied(), family, "{urn}");
             assert_eq!(
                 send_params(urn),
@@ -1361,14 +993,6 @@ mod tests {
 
     #[test]
     fn space_families_dispatch_by_config() {
-        // Changed by P7 step 3 (design v3 HS-7): `hashset:set` is wired. The unsupported pair
-        // `hashset:vectordb` takes its place.
-        // let unwired = [
-        //     ("hashmap", "deque"),
-        //     ("pathmap", "vectordb"),
-        //     ("array", "vectordb"),
-        //     ("hashset", "set"),
-        // ];
         let unwired = [
             ("hashmap", "deque"),
             ("pathmap", "vectordb"),
@@ -1384,9 +1008,6 @@ mod tests {
         }
         for (outer, inner, expected) in cases {
             assert_eq!(
-                // Changed by decision 127 (kind registry, ruling Q5): a lookup returns a reference.
-                // The text before:
-                // Family::of_config(&config(outer, inner)),
                 Family::of_config(&config(outer, inner)).copied(),
                 expected,
                 "{outer}:{inner}"

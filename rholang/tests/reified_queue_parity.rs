@@ -24,8 +24,6 @@
 //! To capture the golden, set `RRS_CAPTURE_QUEUE_PARITY_OUT` to an absolute directory under
 //! `target/`, run this suite, and assemble the fragments with
 //! `scripts/verify-reified/merge-queue-parity-capture.py`. Without the variable, each test
-// Changed by decision 112: the golden of this tree is v2. The text before:
-// //! compares its scenario with `test-vectors/reified-queue-parity-v1.json`.
 //! compares its scenario with `test-vectors/reified-queue-parity-v2.json`.
 //!
 //! Changed by decision 90 (C6, decision 69): spaces have one execution model, native funded
@@ -50,10 +48,6 @@
 //! In the re-entry send, the datum 99 arrives before or after the re-issued send, and the cost
 //! follows that race.
 
-// Disabled by decision 90 (C6): the native session reads the names of the setup space.
-// #[path = "../../models/tests/support/reified_strategies.rs"]
-// mod reified_strategies;
-
 // Added by decision 90 (C6): the native session of the shared harness.
 #[path = "support/mod.rs"]
 mod support;
@@ -61,39 +55,16 @@ mod support;
 use std::collections::HashMap;
 use std::path::{Component, Path, PathBuf};
 
-// Disabled by decision 90 (C6): the native session seeds and funds each deploy.
-// use crypto::rust::hash::blake2b512_random::Blake2b512Random;
 use models::rhoapi::Par;
-// Disabled by decision 90 (C6): the native session reads the names of the setup space.
-// use reified_strategies::gstring;
-// Disabled by decision 90 (C6): the native session seeds and funds each deploy.
-// use rholang::rust::interpreter::accounting::costs::Cost;
-// use rholang::rust::interpreter::accounting::Sig;
 use prost::Message;
 use rholang::rust::interpreter::errors::InterpreterError;
 use rholang::rust::interpreter::interpreter::EvaluateResult;
-// Disabled by decision 90 (C6): the native session builds its runtime in the shared harness.
-// use rholang::rust::interpreter::rho_runtime::{RhoRuntime, RhoRuntimeImpl};
-// use rholang::rust::interpreter::test_utils::resources::create_runtimes;
 use rspace_plus_plus::rspace::hashing::blake2b256_hash::Blake2b256Hash;
-// Disabled by decision 90 (C6): the native session builds its runtime in the shared harness.
-// use rspace_plus_plus::rspace::shared::in_mem_store_manager::InMemoryStoreManager;
-// use rspace_plus_plus::rspace::shared::key_value_store_manager::KeyValueStoreManager;
 use rspace_plus_plus::rspace::trace::event::{Consume, Event, IOEvent, Produce, COMM};
 use serde_json::{json, Map, Value};
 // Added by decision 90 (C6): the native session of the shared harness.
 use support::session::{counter_channel, counter_of, Injections, Session, Space, PHLO};
 
-// Disabled by decision 90 (C6): the native session funds each deploy, and `PHLO` of the shared
-// harness is the native phlo limit of a deploy.
-// const DEPLOY_SIGNATURE: &[u8] = b"rrs-p5-parity-deploy";
-// const FUNDING_SIGNATURE: &[u8] = b"rrs-p5-parity-payer";
-// const PHLO: i64 = 100_000_000;
-
-// Changed by decision 90 (C6): the limit of the divergent pair is a native phlo limit, as in the
-// queue suite (`reified_queue.rs`).
-// /// The phlo limit of the divergent pair. It stops the endless re-issue in about 100 ms.
-// const DIVERGENT_PHLO: i64 = 100_000;
 /// The native phlo limit of the divergent pair. It stops the endless re-issue after a few rounds.
 const DIVERGENT_PHLO: u64 = 20_000;
 
@@ -106,9 +77,6 @@ const CAPPED_WAITERS: usize = 66;
 const REENTRY_WAITERS: usize = 64;
 
 /// The golden file, relative to the workspace root.
-// Changed by decision 112: the fields change the vector of this tree, and decision 120 keeps v1
-// frozen as evidence for the masked comparison (ruling 6). The text before:
-// const CORPUS: &str = "test-vectors/reified-queue-parity-v1.json";
 const CORPUS: &str = "test-vectors/reified-queue-parity-v2.json";
 
 /// The environment variable that switches the suite to capture mode.
@@ -126,21 +94,6 @@ const RACING_WORKERS: [usize; 3] = [0, 2, 8];
 /// Added by decision 90 (C6): the factory of the setup space.
 const QUEUE_FACTORY: &str = "rho:space:hashmap:queue";
 
-// Disabled by decision 90 (C6): the native session creates the setup space with
-// `Session::setup` of the shared harness, which also publishes the handle.
-// /// A deploy that creates a queue space and two names of it. The names go to `@"rrs-names"`.
-// const SETUP: &str = r#"
-// new factory(`rho:space:hashmap:queue`) in {
-//   for (queue <- factory!?("default")) {
-//     for (a <- queue!?("gensym")) {
-//       for (b <- queue!?("gensym")) {
-//         @"rrs-names"!(*a, *b)
-//       }
-//     }
-//   }
-// }
-// "#;
-
 /// The URI of an injected name.
 fn injected(name: &str) -> String { format!("rho:rrs:test:{name}") }
 
@@ -149,10 +102,6 @@ fn injected(name: &str) -> String { format!("rho:rrs:test:{name}") }
 enum Budget {
     /// A token budget, the default of the runtime.
     Token,
-    // Changed by decision 90 (decision 69): DR-134 deleted the legacy meter and its scope, so no
-    // deploy runs with a legacy budget.
-    // /// A legacy budget: the deploys run inside `RuntimeBudget::enter_legacy_scope`.
-    // Legacy,
 }
 
 /// One deploy of a scenario: its label (the source of its random state), its body over the
@@ -160,8 +109,6 @@ enum Budget {
 struct Step {
     label: String,
     body: String,
-    // Changed by decision 90 (C6): the phlo limit of a deploy is a native phlo limit.
-    // phlo: i64,
     phlo: u64,
     // Added by decision 93: the observations of the deploy that racing evaluation leaves free.
     free: &'static [Free],
@@ -185,93 +132,6 @@ impl Step {
     /// Whether racing evaluation leaves `observation` of the deploy free.
     fn frees(&self, observation: Free) -> bool { self.free.contains(&observation) }
 }
-
-// Changed by decision 90 (C6): the native session of the shared harness plays and certifies
-// each deploy ([`run_scenario`]). The legacy session follows.
-//
-// /// A play runtime over a fresh in-memory store, after the setup deploy, with the injected
-// /// names of the setup space.
-// struct Session {
-//     play: RhoRuntimeImpl,
-//     injections: HashMap<String, Par>,
-// }
-//
-// impl Session {
-//     async fn new() -> Self {
-//         let mut manager = InMemoryStoreManager::new();
-//         let stores = manager
-//             .r_space_stores()
-//             .await
-//             .expect("create the in-memory RSpace stores");
-//         let (mut play, _replay, _history) = create_runtimes(stores, false, &mut Vec::new()).await;
-//         play.cost
-//             .set_deploy_signature_funded(DEPLOY_SIGNATURE, Sig::Ground(FUNDING_SIGNATURE.to_vec()));
-//         let setup = play
-//             .evaluate(
-//                 SETUP,
-//                 Cost::create(PHLO, "rrs-p5-parity-setup"),
-//                 HashMap::new(),
-//                 Blake2b512Random::create_from_bytes(b"rrs-p5-parity-setup"),
-//             )
-//             .await
-//             .expect("the setup returns a result");
-//         assert!(
-//             setup.errors.is_empty(),
-//             "the setup fails: {:?}",
-//             setup.errors
-//         );
-//         play.create_checkpoint().await;
-//         let names = play.get_data(&gstring("rrs-names")).await;
-//         let pars = match <[_; 1]>::try_from(names) {
-//             Ok([datum]) => datum.a.pars,
-//             Err(data) => panic!("@\"rrs-names\" holds {} data instead of one", data.len()),
-//         };
-//         let [a, b] = <[Par; 2]>::try_from(pars).expect("the setup makes two names");
-//         let injections = HashMap::from([(injected("a"), a), (injected("b"), b)]);
-//         Self { play, injections }
-//     }
-//
-//     fn source(step: &Step) -> String {
-//         format!(
-//             "new a(`{}`), b(`{}`) in {{ {} }}",
-//             injected("a"),
-//             injected("b"),
-//             step.body
-//         )
-//     }
-//
-//     /// Runs `step` as Casper runs a user deploy: a soft checkpoint, the evaluation, the event
-//     /// log, and the revert of a failed deploy. Then it creates a checkpoint, so each record
-//     /// holds the root after its deploy.
-//     async fn deploy(&mut self, step: &Step) -> Deployed {
-//         let fallback = self.play.create_soft_checkpoint().await;
-//         let source = Self::source(step);
-//         let phlo = Cost::create(step.phlo, step.label.clone());
-//         let random = Blake2b512Random::create_from_bytes(step.label.as_bytes());
-//         let result = self
-//             .play
-//             .evaluate(&source, phlo, self.injections.clone(), random)
-//             .await
-//             .unwrap_or_else(|error| {
-//                 panic!(
-//                     "{}: the evaluation returns no result: {error:?}",
-//                     step.label
-//                 )
-//             });
-//         let legacy = self.play.cost.get_log();
-//         let log = self.play.take_event_log().await;
-//         if !result.errors.is_empty() {
-//             self.play.revert_to_soft_checkpoint(fallback).await;
-//         }
-//         let root = self.play.create_checkpoint().await.root;
-//         Deployed {
-//             result,
-//             legacy,
-//             log,
-//             root,
-//         }
-//     }
-// }
 
 /// Added by decision 90 (C6): the source of `step`, with the injected names `a` and `b` of the
 /// setup space.
@@ -312,8 +172,6 @@ enum Free {
 /// The observations of one deploy.
 struct Deployed {
     result: EvaluateResult,
-    // Changed by decision 90 (decision 69): only a legacy budget read its log.
-    // legacy: Vec<Cost>,
     log: Vec<Event>,
     root: Blake2b256Hash,
     // Added by decision 93: the collections of the setup space after the deploy.
@@ -457,9 +315,6 @@ fn push_codes(error: &InterpreterError, codes: &mut Vec<String>) {
                 push_codes(inner, codes);
             }
         }
-        // Changed by Reified RSpaces (user decision of 2026-10-25, as DR-128): a user failure of
-        // a space is a `SpaceUserError` with the text of its reduce error.
-        // InterpreterError::ReduceError(message) => codes.push(
         InterpreterError::ReduceError(message) | InterpreterError::SpaceUserError(message) => codes
             .push(
                 message
@@ -471,22 +326,6 @@ fn push_codes(error: &InterpreterError, codes: &mut Vec<String>) {
         other => codes.push(format!("{other:?}")),
     }
 }
-
-// Changed by decision 90 (decision 69): only the records of a legacy budget held legacy charges,
-// and DR-134 deleted the legacy meter.
-//
-// /// The labels of the storage charges of `ChargingRSpace` and of the legacy charges of the
-// /// space jobs (decision 45, Option P).
-// const STORAGE_LABELS: [&str; 6] = [
-//     "produces storage",
-//     "consume storage",
-//     "consume storage refund",
-//     "produces storage refund",
-//     "event storage cost",
-//     "comm event storage cost",
-// ];
-//
-// fn charge_value(charge: &Cost) -> Value { json!([charge.operation.to_string(), charge.value]) }
 
 /// The record of one deploy: the token-budget fields. A deploy of a legacy budget also held its
 /// legacy charges until DR-134 deleted the legacy meter (decision 90, decision 69).
@@ -516,9 +355,6 @@ fn record(step: &Step, deployed: &Deployed, budget: Budget, order: Order) -> Val
         Order::Arrival => {}
     }
     // Changed by decision 90 (C6): the cost of a record is the native phlo usage of its deploy.
-    // Changed by decision 93: a race of the deploy can decide the cost, and then the record holds
-    // no cost. The legacy cost follows.
-    // fields.insert("cost".to_owned(), json!(deployed.result.cost.value));
     if !step.frees(Free::Cost) {
         fields.insert(
             "native_phlo_usage".to_owned(),
@@ -547,52 +383,11 @@ fn record(step: &Step, deployed: &Deployed, budget: Budget, order: Order) -> Val
         json!(error_codes(&deployed.result.errors)),
     );
     match budget {
-        // Changed by decision 90 (decision 69): no budget is a legacy budget, because DR-134
-        // deleted the legacy meter.
-        // Budget::Legacy => {
-        //     let storage: Vec<Value> = deployed
-        //         .legacy
-        //         .iter()
-        //         .filter(|charge| STORAGE_LABELS.contains(&charge.operation.as_ref()))
-        //         .map(charge_value)
-        //         .collect();
-        //     let mut all: Vec<(String, i64)> = deployed
-        //         .legacy
-        //         .iter()
-        //         .map(|charge| (charge.operation.to_string(), charge.value))
-        //         .collect();
-        //     all.sort();
-        //     fields.insert("storage_charges".to_owned(), Value::Array(storage));
-        //     fields.insert(
-        //         "charges".to_owned(),
-        //         Value::Array(
-        //             all.into_iter()
-        //                 .map(|(label, value)| json!([label, value]))
-        //                 .collect(),
-        //         ),
-        //     );
-        // }
         Budget::Token => {}
     }
     Value::Object(fields)
 }
 
-// Changed by decision 90 (C6): a native session runs the deploys of a scenario. The legacy
-// runner follows.
-//
-// /// Runs the deploys of a scenario and returns their records.
-// ///
-// /// Each deploy runs as the plain evaluation of a user deploy.
-// async fn run_scenario(steps: &[Step], budget: Budget) -> Value {
-//     let mut plain = Session::new().await;
-//     let _legacy = (budget == Budget::Legacy).then(|| plain.play.cost.enter_legacy_scope());
-//     let mut records = Vec::with_capacity(steps.len());
-//     for step in steps {
-//         let deployed = plain.deploy(step).await;
-//         records.push(record(step, &deployed, budget));
-//     }
-//     Value::Array(records)
-// }
 /// Runs the deploys of a scenario on a new native session after the setup, and returns their
 /// records. Each deploy runs as Casper runs an offered deploy, and native replay of its own
 /// record certifies it (`Session::deploy_full`). The root of each record is the checkpoint
@@ -645,16 +440,6 @@ fn workspace_root() -> PathBuf {
         .to_path_buf()
 }
 
-// Changed by decision 93: each scenario runs on the racing runtimes, and every run must give
-// the same records. The legacy observation of one run follows.
-//
-// /// Writes the scenario to the capture directory, or compares it with the golden file.
-// fn observe(scenario: &str, actual: Value) {
-//     match std::env::var_os(CAPTURE_DIRECTORY) {
-//         Some(directory) => write_fragment(Path::new(&directory), scenario, actual),
-//         None => verify_scenario(scenario, &actual),
-//     }
-// }
 /// Runs the scenario `steps` [`RACING_RUNS`] times on a runtime with each worker count of
 /// [`RACING_WORKERS`]. Every run must give the records of the first run. Then it writes those
 /// records to the capture directory, or compares them with the golden file.
@@ -778,9 +563,6 @@ fn parks_on_a(count: usize) -> String {
     parks
 }
 
-// Changed by decision 93: the scenario runs on the racing runtimes of `observe`.
-// #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-// async fn queue_parity_fifo_and_peek_restore() {
 #[test]
 fn queue_parity_fifo_and_peek_restore() {
     // FIFO enqueue and dequeue, and a consume-side peek of the head: the COMM removes the
@@ -795,11 +577,6 @@ fn queue_parity_fifo_and_peek_restore() {
             "for (@z <- a) { for (@w <- a) { Nil } }",
         ),
     ];
-    // Changed by decision 93: the scenario runs on the racing runtimes of `observe`.
-    // observe(
-    //     "fifo_and_peek_restore",
-    //     run_scenario(&steps, Budget::Token).await,
-    // );
     observe(
         "fifo_and_peek_restore",
         &steps,
@@ -808,9 +585,6 @@ fn queue_parity_fifo_and_peek_restore() {
     );
 }
 
-// Changed by decision 93: the scenario runs on the racing runtimes of `observe`.
-// #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-// async fn queue_parity_produce_side_peek_reoffer() {
 #[test]
 fn queue_parity_produce_side_peek_reoffer() {
     // A send fires a peek waiter and offers the datum to the next waiter in the same
@@ -823,11 +597,6 @@ fn queue_parity_produce_side_peek_reoffer() {
         step("rrs-parity-reoffer-peek-a", "for (@x <<- a) { Nil }"),
         step("rrs-parity-reoffer-store", "a!(6)"),
     ];
-    // Changed by decision 93: the scenario runs on the racing runtimes of `observe`.
-    // observe(
-    //     "produce_side_peek_reoffer",
-    //     run_scenario(&steps, Budget::Token).await,
-    // );
     observe(
         "produce_side_peek_reoffer",
         &steps,
@@ -836,9 +605,6 @@ fn queue_parity_produce_side_peek_reoffer() {
     );
 }
 
-// Changed by decision 93: the scenario runs on the racing runtimes of `observe`.
-// #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-// async fn queue_parity_capped_persistent_send() {
 #[test]
 fn queue_parity_capped_persistent_send() {
     // A persistent send past FIRE_ROUND_CAP waiters: the agent commits the first rounds and
@@ -848,11 +614,6 @@ fn queue_parity_capped_persistent_send() {
         step("rrs-parity-capped-park", &parks_on_a(CAPPED_WAITERS)),
         step("rrs-parity-capped-send", "a!!(8)"),
     ];
-    // Changed by decision 93: the scenario runs on the racing runtimes of `observe`.
-    // observe(
-    //     "capped_persistent_send",
-    //     run_scenario(&steps, Budget::Token).await,
-    // );
     observe(
         "capped_persistent_send",
         &steps,
@@ -861,9 +622,6 @@ fn queue_parity_capped_persistent_send() {
     );
 }
 
-// Changed by decision 93: the scenario runs on the racing runtimes of `observe`.
-// #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-// async fn queue_parity_reentry() {
 #[test]
 fn queue_parity_reentry() {
     // Decision 43: a body that the first round fires sends a younger datum, and the re-issued
@@ -875,59 +633,29 @@ fn queue_parity_reentry() {
     let steps = [
         step("rrs-parity-reentry-park", &parks),
         step("rrs-parity-reentry-park-one", "for (@1 <- a) { Nil }"),
-        // Changed by decision 93: the datum 99 of the fired body arrives before or after the
-        // re-issued send, and the cost follows that race.
-        // step("rrs-parity-reentry-send", "a!!(1)"),
         step("rrs-parity-reentry-send", "a!!(1)").with_free(&[Free::Cost]),
     ];
-    // Changed by decision 93: the scenario runs on the racing runtimes of `observe`.
-    // observe("reentry", run_scenario(&steps, Budget::Token).await);
     observe("reentry", &steps, Budget::Token, Order::Arrival);
 }
 
-// Changed by decision 93: the scenario runs on the racing runtimes of `observe`.
-// #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-// async fn queue_parity_divergent_pair() {
 #[test]
 fn queue_parity_divergent_pair() {
     // A persistent receive and a persistent send on one collection re-issue after every round
     // (A10) until the phlo runs out.
-    // Changed by decision 93: the operation of the pair that arrives second re-issues after each
-    // round, so the race decides the number of events of each kind.
-    // let steps = [Step {
-    //     label: "rrs-parity-divergent".to_owned(),
-    //     body: "for (@x <= a) { Nil } | a!!(1)".to_owned(),
-    //     phlo: DIVERGENT_PHLO,
-    // }];
     let steps = [Step {
         label: "rrs-parity-divergent".to_owned(),
         body: "for (@x <= a) { Nil } | a!!(1)".to_owned(),
         phlo: DIVERGENT_PHLO,
         free: &[Free::Kinds],
     }];
-    // Changed by decision 93: the scenario runs on the racing runtimes of `observe`.
-    // observe("divergent_pair", run_scenario(&steps, Budget::Token).await);
     observe("divergent_pair", &steps, Budget::Token, Order::Arrival);
 }
 
-// Changed by decision 93: the scenario runs on the racing runtimes of `observe`.
-// #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-// async fn queue_parity_persistent_operations() {
 #[test]
 fn queue_parity_persistent_operations() {
     // A persistent send with two waiters on b, and a persistent receive that drains a.
     let steps = [
-        // Changed by decision 93: the parallel sends take their places in the queue in the order
-        // of their arrival.
-        // step("rrs-parity-persistent-fill", "a!(1) | a!(2) | b!(3)"),
         step("rrs-parity-persistent-fill", "a!(1) | a!(2) | b!(3)").with_free(&[Free::Places]),
-        // Changed by decision 93: the records of `a` keep the places of the parallel sends of the
-        // fill. The send fires the parked second receive, or the second receive takes the stored
-        // send, and the number of events of each kind follows that race.
-        // step(
-        //     "rrs-parity-persistent-send",
-        //     "b!!(4) | for (@z <- b) { Nil } | for (@w <- b) { Nil }",
-        // ),
         step(
             "rrs-parity-persistent-send",
             "b!!(4) | for (@z <- b) { Nil } | for (@w <- b) { Nil }",
@@ -935,11 +663,6 @@ fn queue_parity_persistent_operations() {
         .with_free(&[Free::Places, Free::Kinds]),
         step("rrs-parity-persistent-drain", "for (@d <= a) { Nil }"),
     ];
-    // Changed by decision 93: the scenario runs on the racing runtimes of `observe`.
-    // observe(
-    //     "persistent_operations",
-    //     run_scenario(&steps, Budget::Token).await,
-    // );
     observe(
         "persistent_operations",
         &steps,
@@ -947,25 +670,3 @@ fn queue_parity_persistent_operations() {
         Order::Arrival,
     );
 }
-
-// Disabled by decision 90 (decision 69): Option P (the legacy charges of decision 45) is removed with the legacy meter (DR-134).
-//
-// #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-// async fn queue_parity_legacy_budget() {
-//     // Decision 45, Option P: the deploys of a legacy budget pay the legacy charges of the
-//     // equivalent host program.
-//     let steps = [
-//         step("rrs-parity-legacy-sends", "a!(1) | a!(2) | b!(3)"),
-//         step(
-//             "rrs-parity-legacy-receives",
-//             "for (@x <- a) { Nil } | for (@y <- b) { Nil }",
-//         ),
-//         step("rrs-parity-legacy-peek", "for (@x <<- a) { Nil }"),
-//         step(
-//             "rrs-parity-legacy-persistent",
-//             "b!!(4) | for (@z <- b) { Nil } | for (@w <- b) { Nil }",
-//         ),
-//         step("rrs-parity-legacy-drain", "for (@d <= a) { Nil }"),
-//     ];
-//     observe("legacy_budget", run_scenario(&steps, Budget::Legacy).await);
-// }

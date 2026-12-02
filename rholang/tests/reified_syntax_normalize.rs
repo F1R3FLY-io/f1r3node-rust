@@ -13,15 +13,6 @@ use std::collections::{BTreeMap, HashMap};
 
 use models::create_bit_vector;
 use models::rhoapi::expr::ExprInstance;
-// Changed by decision 112: the Reified syntax is a set of protobuf fields, so the test builds and
-// reads the fields and not marker tuples. The text before:
-// ```
-// use models::rhoapi::{ETuple, Expr, New, Par, Send};
-// use models::rust::reified::builders::{
-//     efree, new_space, push_process_expr, query_spec, send_params, use_block,
-// };
-// use models::rust::reified::encoding::{split_trailing_params, SendParams};
-// ```
 use models::rhoapi::{EFree, Expr, New, Par, Send, SendParams, UseBlock};
 use models::rust::reified::builders::{
     efree, new_space, push_free, push_use_block, query_spec, send_params, use_block,
@@ -35,13 +26,6 @@ use proptest::prelude::*;
 use proptest::sample::select;
 use proptest::test_runner::RngSeed;
 use prost::Message;
-// Changed by decision 112: the helper `send_with_params` takes the flags of the params from
-// `bits`. The text before:
-// ```
-// use reified_strategies::{
-//     bound_var, contains_marker, expr_par, gint, gstring, list, new_term, send, sorted, tuple,
-// };
-// ```
 use reified_strategies::{
     bits, bound_var, contains_marker, expr_par, gint, gstring, list, new_term, send, sorted, tuple,
 };
@@ -97,12 +81,6 @@ fn gdouble(value: f64) -> Par {
     expr_par(ExprInstance::GDouble(value.to_bits()), Vec::new(), false)
 }
 
-// Changed by decision 112: a use block is a field of the Par, so the helper pushes a block. A
-// free value and an annotated new have their own forms. The text before:
-// ```
-// /// The process `Par` that holds exactly the marker tuple `tuple`.
-// fn process(tuple: ETuple) -> Par { push_process_expr(Par::default(), tuple) }
-// ```
 /// The process `Par` that holds exactly the use block `block`.
 fn process(block: UseBlock) -> Par { push_use_block(Par::default(), block) }
 
@@ -111,12 +89,6 @@ fn free_value(free: EFree) -> Par { push_free(Par::default(), free) }
 
 fn new_par(new: New) -> Par { prepend_new(Par::default(), new) }
 
-// Changed by decision 112: the params of a persistent send are a field of the send. The text
-// before:
-// ```
-// fn persistent_send(chan: Par, data: Vec<Par>) -> Par {
-//     let mut par = send(chan, data);
-// ```
 fn persistent_send(chan: Par, data: Vec<Par>, params: SendParams) -> Par {
     let mut par = send_with_params(chan, data, params);
     for send in &mut par.sends {
@@ -125,8 +97,6 @@ fn persistent_send(chan: Par, data: Vec<Par>, params: SendParams) -> Par {
     par
 }
 
-// Changed by decision 112: the builder returns the `SendParams` field. The text before:
-// fn params(params: Vec<SendParam>) -> Par {
 fn params(params: Vec<SendParam>) -> SendParams {
     send_params(params)
         .expect("the test params are well formed")
@@ -169,30 +139,6 @@ fn sole_new_body(par: &Par) -> &Par {
         other => panic!("expected exactly one new, found {other:?}"),
     }
 }
-
-// Retired by decision 112: the normalized forms are fields, so no test reads a marker tuple or a
-// query that wraps the source of a bind. The helpers below read the fields. The text before:
-// ```
-// fn sole_tuple(par: &Par) -> &ETuple {
-//     match par.exprs.as_slice() {
-//         [Expr {
-//             expr_instance: Some(ExprInstance::ETupleBody(tuple)),
-//         }] => tuple,
-//         other => panic!("expected exactly one tuple expression, found {other:?}"),
-//     }
-// }
-//
-// /// The source of the single bind of the single receive of `par`.
-// fn sole_bind_source(par: &Par) -> &Par {
-//     match par.receives.as_slice() {
-//         [receive] => match receive.binds.as_slice() {
-//             [bind] => bind.source.as_ref().expect("a receive bind has a source"),
-//             other => panic!("expected exactly one bind, found {other:?}"),
-//         },
-//         other => panic!("expected exactly one receive, found {other:?}"),
-//     }
-// }
-// ```
 
 /// The single use block of `par`.
 fn sole_use_block(par: &Par) -> &UseBlock {
@@ -288,18 +234,6 @@ fn p_use_block_builds_the_use_tuple() {
 fn p_use_block_space_and_body_see_the_current_scope() {
     let par = compile("new s in { use s { s!(1) } }");
     let body = send(bound_var(0), vec![gint(1)]);
-    // Changed by decision 112: the use block is a field, so the flags of its holder carry the
-    // free variables. The text before:
-    // ```
-    // let tuple = use_block(bound_var(0), body);
-    // assert_eq!(
-    //     par,
-    //     sorted(new_par(new_term(1, Vec::new(), process(tuple.clone()))))
-    // );
-    // let normalized = sole_tuple(sole_new_body(&par));
-    // assert_eq!(normalized, &tuple);
-    // assert_eq!(normalized.locally_free, create_bit_vector(&[0]));
-    // ```
     let block = use_block(bound_var(0), body);
     assert_eq!(
         par,
@@ -345,21 +279,6 @@ fn normalize_new_space_annotations_follow_the_binding_order() {
         send(bound_var(1), vec![gint(2)]),
     );
     let inner = new_term(3, vec!["rho:io:stdout".to_owned()], sorted(body));
-    // Changed by decision 112: the annotated new is a `New` with its annotations, in the news of
-    // the body. The text before:
-    // ```
-    // let tuple = new_space(inner, vec![
-    //     None,
-    //     Some(bound_var(0)),
-    //     Some(gstring("t")),
-    //     None,
-    // ])
-    // .expect("the binding-order annotations are well formed");
-    // assert_eq!(
-    //     par,
-    //     sorted(new_par(new_term(1, Vec::new(), process(tuple))))
-    // );
-    // ```
     let annotated = new_space(inner, vec![
         None,
         Some(bound_var(0)),
@@ -377,20 +296,6 @@ fn normalize_new_space_annotations_follow_the_binding_order() {
 fn normalize_new_space_annotation_names_bind_outside_the_new() {
     let par = compile("new x in { new x : x in { x!(1) } }");
     let inner = new_term(1, Vec::new(), send(bound_var(0), vec![gint(1)]));
-    // Changed by decision 112: the annotated new is a `New` in the news of the body, and the
-    // flags of that body carry the free variable of the annotation. The text before:
-    // ```
-    // let tuple =
-    //     new_space(inner, vec![Some(bound_var(0))]).expect("one annotated binder is well formed");
-    // assert_eq!(
-    //     par,
-    //     sorted(new_par(new_term(1, Vec::new(), process(tuple))))
-    // );
-    // assert_eq!(
-    //     sole_tuple(sole_new_body(&par)).locally_free,
-    //     create_bit_vector(&[0])
-    // );
-    // ```
     let annotated =
         new_space(inner, vec![Some(bound_var(0))]).expect("one annotated binder is well formed");
     assert_eq!(
@@ -444,11 +349,6 @@ fn normalize_new_space_unannotated_new_is_ordinary_and_uri_annotation_is_rejecte
 
 #[test]
 fn normalize_free_theory_builds_the_free_value() {
-    // Changed by decision 112: a free theory is the value `EFree`. The text before:
-    // ```
-    // let nat = process(efree("Nat", Vec::new()).expect("Nat is a theory name"));
-    // let theory = process(efree("Th", vec![gint(1), bound_var(0)]).expect("Th is a theory name"));
-    // ```
     let nat = free_value(efree("Nat", Vec::new()).expect("Nat is a theory name"));
     let theory = free_value(efree("Th", vec![gint(1), bound_var(0)]).expect("Th is a theory name"));
     assert_eq!(
@@ -464,8 +364,6 @@ fn normalize_free_theory_builds_the_free_value() {
         sorted(concatenate_pars(send(gstring("x"), vec![gint(1)]), nat))
     );
     for builtin in ["Nat", "Int", "String", "Bool", "Any"] {
-        // Changed by decision 112: a free theory is the value `EFree`. The text before:
-        // let value = process(efree(builtin, Vec::new()).expect("a builtin theory name"));
         let value = free_value(efree(builtin, Vec::new()).expect("a builtin theory name"));
         assert_eq!(
             compile(&format!(r#"@"x"!(free {builtin}())"#)),
@@ -498,17 +396,6 @@ fn normalize_free_theory_rejects_names_outside_the_theory_position() {
 fn normalize_send_params_build_the_trailing_params_tuple() {
     let par = compile(r#"@"x"!(1; 2, k=3)"#);
     let trailing = params(vec![SendParam::Positional(gint(2)), named("k", gint(3))]);
-    // Changed by decision 112: the params are the `params` field of the send. The text before:
-    // ```
-    // assert_eq!(par, sorted(send(gstring("x"), vec![gint(1), trailing])));
-    // assert_eq!(
-    //     split_trailing_params(&sole_send(&par).data),
-    //     Ok(Some(SendParams {
-    //         positional: vec![gint(2)],
-    //         named: BTreeMap::from([("k".to_owned(), gint(3))]),
-    //     }))
-    // );
-    // ```
     assert_eq!(
         par,
         sorted(send_with_params(gstring("x"), vec![gint(1)], trailing))
@@ -566,8 +453,6 @@ proptest! {
         let mut built = Vec::with_capacity(positional.len() + shuffled.len());
         built.extend(positional.iter().map(|value| SendParam::Positional(gint(*value))));
         built.extend(shuffled.iter().map(|(key, value)| named(key, gint(*value))));
-        // Changed by decision 112: the params are a field of the send. The text before:
-        // let expected = sorted(send(gstring("x"), vec![gint(0), params(built)]));
         let expected = sorted(send_with_params(gstring("x"), vec![gint(0)], params(built)));
         prop_assert_eq!(from_shuffled, expected.encode_to_vec());
     }
@@ -601,8 +486,6 @@ fn normalize_send_params_empty_section_is_erased() {
 fn normalize_send_params_params_only_send() {
     assert_eq!(
         compile(r#"@"x"!(; k=1)"#),
-        // Changed by decision 112: the params are a field of the send. The text before:
-        // sorted(send(gstring("x"), vec![params(vec![named("k", gint(1))])]))
         sorted(send_with_params(
             gstring("x"),
             Vec::new(),
@@ -611,12 +494,6 @@ fn normalize_send_params_params_only_send() {
     );
     assert_eq!(
         compile(r#"@"x"!(; 7)"#),
-        // Changed by decision 112: the params are a field of the send. The text before:
-        // ```
-        // sorted(send(gstring("x"), vec![params(vec![
-        //     SendParam::Positional(gint(7))
-        // ])]))
-        // ```
         sorted(send_with_params(
             gstring("x"),
             Vec::new(),
@@ -630,13 +507,6 @@ fn normalize_send_params_persistent_send_keeps_its_params() {
     let par = compile(r#"@"x"!!(1; k=1)"#);
     assert_eq!(
         par,
-        // Changed by decision 112: the params are a field of the send. The text before:
-        // ```
-        // sorted(persistent_send(gstring("x"), vec![
-        //     gint(1),
-        //     params(vec![named("k", gint(1))])
-        // ]))
-        // ```
         sorted(persistent_send(
             gstring("x"),
             vec![gint(1)],
@@ -654,15 +524,6 @@ fn normalize_send_params_sync_send_appends_params_after_the_reply_name() {
         prost(r#"new r in { @"x"!(*r, 1; k=1) | for (_ <- r) { Nil } }"#)
     );
     let reply_send = sole_send(sole_new_body(&par));
-    // Changed by decision 112: the data hold the reply name and the argument, and the params
-    // are a field of the send. The text before:
-    // ```
-    // assert_eq!(reply_send.data, vec![
-    //     bound_var(0),
-    //     gint(1),
-    //     params(vec![named("k", gint(1))])
-    // ]);
-    // ```
     assert_eq!(reply_send.data, vec![bound_var(0), gint(1)]);
     assert_eq!(reply_send.params, Some(params(vec![named("k", gint(1))])));
     assert_eq!(
@@ -704,23 +565,11 @@ fn normalize_send_params_values_bind_in_the_current_scope() {
         sorted(new_par(new_term(
             2,
             Vec::new(),
-            // Changed by decision 112: the params are a field of the send. The text before:
-            // send(bound_var(1), vec![gint(1), trailing.clone()])
             send_with_params(bound_var(1), vec![gint(1)], trailing.clone())
         )))
     );
     let normalized = sole_send(sole_new_body(&par));
     assert_eq!(normalized.locally_free, create_bit_vector(&[0, 1]));
-    // Changed by decision 112: the params are a field of the send, and the flags stay on the
-    // values. The text before:
-    // ```
-    // let normalized_params = normalized
-    //     .data
-    //     .last()
-    //     .expect("the send has a trailing params element");
-    // assert_eq!(normalized_params, &trailing);
-    // assert_eq!(normalized_params.locally_free, create_bit_vector(&[0]));
-    // ```
     let normalized_params = normalized.params.as_ref().expect("the send has params");
     assert_eq!(normalized_params, &trailing);
     assert_eq!(
@@ -736,13 +585,6 @@ fn normalize_send_params_values_bind_in_the_current_scope() {
         sorted(new_par(new_term(
             2,
             Vec::new(),
-            // Changed by decision 112: the params are a field of the send. The text before:
-            // ```
-            // send(bound_var(1), vec![
-            //     gint(1),
-            //     params(vec![SendParam::Positional(bound_var(0))])
-            // ])
-            // ```
             send_with_params(
                 bound_var(1),
                 vec![gint(1)],
@@ -816,8 +658,6 @@ fn normalize_send_params_recheck_rejects_invalid_params() {
         )
     );
     let deferred = compile(r#"new v in { @"x"!(1; priority=*v) }"#);
-    // Changed by decision 112: deferred params stay a field of the send. The text before:
-    // assert!(contains_marker(&deferred));
     assert!(sole_send(sole_new_body(&deferred)).params.is_some());
 }
 
@@ -825,13 +665,6 @@ fn normalize_send_params_recheck_rejects_invalid_params() {
 // Receive queries `for (y <- ch ~ q) P`
 // ---------------------------------------------------------------------------
 
-// Changed by decision 112: the query is a field of the bind, and it holds no channel. The text
-// before:
-// ```
-// fn query(channel: Par, payload: Vec<Par>, params: Vec<SendParam>) -> Par {
-//     query_spec(channel, payload, params).expect("the test query is well formed")
-// }
-// ```
 fn query(payload: Vec<Par>, params: Vec<SendParam>) -> Option<models::rhoapi::QuerySpec> {
     Some(query_spec(payload, params).expect("the test query is well formed"))
 }
@@ -839,14 +672,6 @@ fn query(payload: Vec<Par>, params: Vec<SendParam>) -> Option<models::rhoapi::Qu
 #[test]
 fn normalize_receive_query_bare_payload_wraps_the_channel() {
     let par = compile(r#"for (y <- @"x" ~ 5) { Nil }"#);
-    // Changed by decision 112: the query is a field of the bind, next to its source. The text
-    // before:
-    // ```
-    // assert_eq!(
-    //     sole_bind_source(&par),
-    //     &query(gstring("x"), vec![gint(5)], Vec::new())
-    // );
-    // ```
     assert_eq!(
         sole_bind(&par),
         (gstring("x"), query(vec![gint(5)], Vec::new()))
@@ -854,9 +679,6 @@ fn normalize_receive_query_bare_payload_wraps_the_channel() {
     let mut unwrapped = par.clone();
     for receive in &mut unwrapped.receives {
         for bind in &mut receive.binds {
-            // Changed by decision 112: dropping the query field leaves the plain bind. The text
-            // before:
-            // bind.source = Some(gstring("x"));
             bind.query_spec = None;
         }
     }
@@ -878,16 +700,6 @@ fn normalize_receive_query_group_without_params_equals_the_bare_form() {
 #[test]
 fn normalize_receive_query_tuple_without_semicolon_is_one_payload() {
     assert_eq!(
-        // Changed by decision 112: the query is a field of the bind, next to its source. The
-        // text before:
-        // ```
-        // sole_bind_source(&compile(r#"for (y <- @"x" ~ (1, 2)) { Nil }"#)),
-        // &query(
-        //     gstring("x"),
-        //     vec![tuple(vec![gint(1), gint(2)])],
-        //     Vec::new()
-        // )
-        // ```
         sole_bind(&compile(r#"for (y <- @"x" ~ (1, 2)) { Nil }"#)),
         (
             gstring("x"),
@@ -895,12 +707,6 @@ fn normalize_receive_query_tuple_without_semicolon_is_one_payload() {
         )
     );
     assert_eq!(
-        // Changed by decision 112: the query is a field of the bind, next to its source. The
-        // text before:
-        // ```
-        // sole_bind_source(&compile(r#"for (y <- @"x" ~ (1, 2;)) { Nil }"#)),
-        // &query(gstring("x"), vec![gint(1), gint(2)], Vec::new())
-        // ```
         sole_bind(&compile(r#"for (y <- @"x" ~ (1, 2;)) { Nil }"#)),
         (gstring("x"), query(vec![gint(1), gint(2)], Vec::new()))
     );
@@ -912,20 +718,6 @@ fn normalize_receive_query_named_params_and_params_only_groups() {
         r#"for (@doc <- @"db" ~ ([0.5, 0.25]; metric="cosine", threshold=0.8, k=3)) { Nil }"#,
     );
     assert_eq!(
-        // Changed by decision 112: the query is a field of the bind, next to its source. The
-        // text before:
-        // ```
-        // sole_bind_source(&par),
-        // &query(
-        //     gstring("db"),
-        //     vec![list(vec![gdouble(0.5), gdouble(0.25)])],
-        //     vec![
-        //         named("metric", gstring("cosine")),
-        //         named("threshold", gdouble(0.8)),
-        //         named("k", gint(3)),
-        //     ]
-        // )
-        // ```
         sole_bind(&par),
         (
             gstring("db"),
@@ -937,17 +729,6 @@ fn normalize_receive_query_named_params_and_params_only_groups() {
         )
     );
     assert_eq!(
-        // Changed by decision 112: the query is a field of the bind, next to its source. The
-        // text before:
-        // ```
-        // sole_bind_source(&compile(
-        //     r#"for (@task <- @"tasks" ~ (; priority=0)) { Nil }"#
-        // )),
-        // &query(gstring("tasks"), Vec::new(), vec![named(
-        //     "priority",
-        //     gint(0)
-        // )])
-        // ```
         sole_bind(&compile(
             r#"for (@task <- @"tasks" ~ (; priority=0)) { Nil }"#
         )),
@@ -963,12 +744,6 @@ fn normalize_receive_query_binds_in_the_scope_outside_the_receive() {
     let par = compile(r#"new y in { for (y <- @"x" ~ *y) { y!(1) } }"#);
     let body = sole_new_body(&par);
     assert_eq!(
-        // Changed by decision 112: the query is a field of the bind, next to its source. The
-        // text before:
-        // ```
-        // sole_bind_source(body),
-        // &query(gstring("x"), vec![bound_var(0)], Vec::new())
-        // ```
         sole_bind(body),
         (gstring("x"), query(vec![bound_var(0)], Vec::new()))
     );
@@ -995,22 +770,6 @@ fn normalize_receive_query_composes_with_joins_guards_and_receipts() {
     let join = compile(r#"for (@a <- @"x" ~ 1 & @b <- @"y" where a == b) { Nil }"#);
     let receive = join.receives.first().expect("one receive");
     assert!(receive.condition.is_some());
-    // Changed by decision 112: each bind holds its source and its query side by side. The text
-    // before:
-    // ```
-    // let mut sources: Vec<Par> = receive
-    //     .binds
-    //     .iter()
-    //     .map(|bind| bind.source.clone().expect("a bind has a source"))
-    //     .collect();
-    // let mut expected = vec![
-    //     query(gstring("x"), vec![gint(1)], Vec::new()),
-    //     sorted(gstring("y")),
-    // ];
-    // sources.sort_by_key(Message::encode_to_vec);
-    // expected.sort_by_key(Message::encode_to_vec);
-    // assert_eq!(sources, expected);
-    // ```
     let mut sources: Vec<(Par, Option<models::rhoapi::QuerySpec>)> = receive
         .binds
         .iter()
@@ -1031,12 +790,6 @@ fn normalize_receive_query_composes_with_joins_guards_and_receipts() {
 
     let receipts = compile(r#"for (@a <- @"x" ~ 1; @b <- @"y" ~ (; k=2)) { Nil }"#);
     assert_eq!(
-        // Changed by decision 112: the query is a field of the bind, next to its source. The
-        // text before:
-        // ```
-        // sole_bind_source(&receipts),
-        // &query(gstring("x"), vec![gint(1)], Vec::new())
-        // ```
         sole_bind(&receipts),
         (gstring("x"), query(vec![gint(1)], Vec::new()))
     );
@@ -1045,12 +798,6 @@ fn normalize_receive_query_composes_with_joins_guards_and_receipts() {
         .as_ref()
         .expect("the outer receive has a body");
     assert_eq!(
-        // Changed by decision 112: the query is a field of the bind, next to its source. The
-        // text before:
-        // ```
-        // sole_bind_source(inner),
-        // &query(gstring("y"), Vec::new(), vec![named("k", gint(2))])
-        // ```
         sole_bind(inner),
         (gstring("y"), query(Vec::new(), vec![named("k", gint(2))]))
     );
@@ -1071,12 +818,6 @@ fn normalize_receive_query_rejects_invalid_values() {
         out_of_range("threshold", "a Float, a BigRat or a FixedPoint in [0, 1]")
     );
     // A fixed-point threshold (decision 56) lies in [0, 1] as the other forms do.
-    // Changed by decision 112: the query is a field of the bind. The text before:
-    // ```
-    // assert!(contains_marker(&compile(
-    //     r#"for (y <- @"x" ~ (1; threshold=0.85p2)) { Nil }"#
-    // )));
-    // ```
     assert!(sole_bind(&compile(
         r#"for (y <- @"x" ~ (1; threshold=0.85p2)) { Nil }"#
     ))
@@ -1098,8 +839,6 @@ fn normalize_receive_query_rejects_invalid_values() {
         )
     );
     let deferred = compile(r#"new n in { for (y <- @"x" ~ (1; k=*n)) { Nil } }"#);
-    // Changed by decision 112: a deferred query stays a field of the bind. The text before:
-    // assert!(contains_marker(&deferred));
     assert!(sole_bind(sole_new_body(&deferred)).1.is_some());
 }
 
@@ -1275,22 +1014,11 @@ fn normalizer_native_vector_keeps_the_kind_and_order_of_each_element() {
     assert_eq!(list_elements(sole_datum(&reversed)), expected);
 }
 
-// Changed by decision 112: the params and the query are fields. The text before:
-// ```
-// /// A vector in the send param `embedding` and in the payload of a receive query keeps the arm
-// /// and the order of each element inside the marker tuples (decision 21).
-// ```
 /// A vector in the send param `embedding` and in the payload of a receive query keeps the arm
 /// and the order of each element inside the fields of the send and the bind (decision 21).
 #[test]
 fn normalizer_native_vector_in_params_and_queries_keeps_its_elements() {
     let par = compile(r#"@"v"!("doc"; embedding=[3, -4n, 5r, 0.5, -2.5f32, 1.25p2, true, 1e3])"#);
-    // Changed by decision 112: the params are a field of the send. The text before:
-    // ```
-    // let trailing = split_trailing_params(&sole_send(&par).data)
-    //     .expect("canonical params")
-    //     .expect("the params of the send");
-    // ```
     let trailing = sole_send(&par)
         .params
         .as_ref()
@@ -1305,12 +1033,6 @@ fn normalizer_native_vector_in_params_and_queries_keeps_its_elements() {
     let par = compile(
         r#"for (y <- @"v" ~ ([3, -4n, 5r, 0.5, -2.5f32, 1.25p2, true, 1e3]; k=2)) { Nil }"#,
     );
-    // Changed by decision 112: the query is a field of the bind. The text before:
-    // ```
-    // let spec = models::rust::reified::encoding::decode_query_source(sole_bind_source(&par))
-    //     .expect("a canonical query")
-    //     .expect("the query of the receive");
-    // ```
     let (_, spec) = sole_bind(&par);
     let spec = spec.expect("the query of the receive");
     match spec.payload.as_slice() {

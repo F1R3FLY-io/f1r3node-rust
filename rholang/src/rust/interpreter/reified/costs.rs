@@ -6,8 +6,6 @@
 //!
 //! The fire loop of a collection operation (P4 design B.4) is bounded. A bounded chain fires
 //! in the transaction for at most [`FIRE_ROUND_CAP`] rounds. Then the agent commits the staged
-// Changed by decision 90: racing evaluation has no `Intent::Space`. The text before:
-// //! prefix and re-issues the rest as a new `Intent::Space`. A divergent pair re-issues after
 //! prefix and re-issues the rest as a new space job. A divergent pair re-issues after
 //! each round (A10).
 
@@ -16,8 +14,6 @@
 /// matcher calls.
 pub const FIRE_ROUND_CAP: usize = 64;
 
-// Changed by decision 90: racing evaluation has no `Intent::Space`. The text before:
-// /// Why a collection operation re-issues as a new `Intent::Space`.
 /// Why a collection operation re-issues as a new space job.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ReissueCause {

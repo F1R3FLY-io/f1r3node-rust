@@ -59,9 +59,6 @@
 //!     push every Par, Expr and CostSignature child of node
 //! ```
 
-// Changed by decision 91: the causal histories need the map, the cell, the shared pointer and
-// the task-local future.
-// use std::collections::BTreeSet;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::future::Future;
@@ -71,16 +68,6 @@ use models::rhoapi::connective::ConnectiveInstance;
 use models::rhoapi::cost_signature::Value as SignatureValue;
 use models::rhoapi::expr::ExprInstance;
 use models::rhoapi::g_unforgeable::UnfInstance;
-// Changed by decision 112: the scan walks the new fields. The text before:
-// ```
-// use models::rhoapi::{
-//     Bundle, Connective, ConnectiveBody, CostSignature, CostSignatureCompound, CostSignedTerm,
-//     CostStack, EAnd, EDiv, EEq, EGt, EGte, EList, ELt, ELte, EMap, EMatches, EMethod, EMinus,
-//     EMinusMinus, EMod, EMult, ENeg, ENeq, ENot, EOr, EPathMap, EPercentPercent, EPlus, EPlusPlus,
-//     ESet, ETuple, EVar, EZipper, Expr, GPrivate, GUnforgeable, If, KeyValuePair, Match, MatchCase,
-//     New, Par, Receive, ReceiveBind, Send,
-// };
-// ```
 use models::rhoapi::{
     Bundle, Connective, ConnectiveBody, CostSignature, CostSignatureCompound, CostSignedTerm,
     CostStack, EAnd, EDiv, EEq, EFree, EGt, EGte, EList, ELt, ELte, EMap, EMatches, EMethod,
@@ -363,9 +350,6 @@ fn scan_par<'a>(
         work.optional(if_false);
     }
     for term in cost_signed_terms {
-        // Changed by decision 90 (DR-135): a signed term also holds its held price, a plain
-        // integer with no name in it.
-        // let CostSignedTerm { body, signature } = term;
         let CostSignedTerm {
             body,
             signature,
