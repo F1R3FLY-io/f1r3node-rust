@@ -550,6 +550,7 @@ pub async fn setup_node_program<T: TransportLayer + Send + Sync + Clone + 'stati
             },
             Arc::new(ReplayLock::with_permits(validation_width + 2)),
             cold_gc,
+            conf.casper.enable_strict_missing_leaf,
         );
         tracing::debug!("[Setup] RuntimeManager created successfully");
         result

@@ -613,6 +613,7 @@ pub fn minimal_casper_conf() -> casper::rust::casper_conf::CasperConf {
         enable_history_pruning: false,
         enable_cold_gc_bookkeeping: false,
         enable_cold_gc_sweep: false,
+        enable_strict_missing_leaf: false,
         rejection_search_cap_from_height: None,
         rejection_search_group_branch_cap:
             casper::rust::casper_conf::default_rejection_search_group_branch_cap(),
