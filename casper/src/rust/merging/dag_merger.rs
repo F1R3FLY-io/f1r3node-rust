@@ -1885,9 +1885,23 @@ pub fn merge(
             branches
         };
 
-    let sample_anchor = hex::encode(base);
-    let sample_scope_blocks = scope.as_ref().map_or(0, |s| s.len());
+    let sample_scope_blocks = actual_blocks.len();
     let resolve_once = |actual_seq: Vec<DeployChainIndex>, late_seq: Vec<DeployChainIndex>| {
+        let sample_n = tracing::enabled!(target: "f1r3fly.merge.sample", tracing::Level::INFO)
+            .then(|| {
+                #[allow(clippy::mutable_key_type)]
+                let actual: HashSet<DeployChainIndex> = actual_seq.iter().cloned().collect();
+                #[allow(clippy::mutable_key_type)]
+                let late: HashSet<DeployChainIndex> = late_seq.iter().cloned().collect();
+                let (_, merge_set) =
+                    conflict_set_merger::split_late_dependents(&actual, &late, &depends_fn);
+                merge_set
+                    .0
+                    .iter()
+                    .flat_map(|chain| chain.deploys_with_cost.0.iter())
+                    .filter(|deploy| !is_system_deploy_id(&deploy.deploy_id))
+                    .count()
+            });
         let resolved = conflict_set_merger::resolve_conflicts(
             actual_seq,
             late_seq,
@@ -1901,23 +1915,18 @@ pub fn merge(
             &pinned,
         )
         .map_err(CasperError::HistoryError)?;
-        let n = resolved
-            .merge_set
-            .0
-            .iter()
-            .flat_map(|chain| chain.deploys_with_cost.0.iter())
-            .filter(|deploy| !is_system_deploy_id(&deploy.deploy_id))
-            .count();
-        tracing::info!(
-            target: "f1r3fly.merge.sample",
-            n,
-            scope_anchor = %sample_anchor,
-            scope_blocks = sample_scope_blocks,
-            branches_seconds = resolved.branches_time.as_secs_f64(),
-            conflicts_map_seconds = resolved.conflicts_map_time.as_secs_f64(),
-            rejection_options_seconds = resolved.rejection_options_time.as_secs_f64(),
-            "merge sample"
-        );
+        if let Some(n) = sample_n {
+            tracing::info!(
+                target: "f1r3fly.merge.sample",
+                n,
+                scope_anchor = %hex::encode(base),
+                scope_blocks = sample_scope_blocks,
+                branches_seconds = resolved.branches_time.as_secs_f64(),
+                conflicts_map_seconds = resolved.conflicts_map_time.as_secs_f64(),
+                rejection_options_seconds = resolved.rejection_options_time.as_secs_f64(),
+                "merge sample"
+            );
+        }
         Ok::<_, CasperError>(resolved)
     };
 
@@ -2683,7 +2692,6 @@ mod tests {
             rejection_options_count: 0,
             branches_time: std::time::Duration::ZERO,
             conflicts_map_time: std::time::Duration::ZERO,
-            merge_set: HashableSet(HashSet::new()),
             rejection_options_time: std::time::Duration::ZERO,
         };
 
