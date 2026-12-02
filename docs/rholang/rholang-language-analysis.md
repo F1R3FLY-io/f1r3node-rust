@@ -48,8 +48,8 @@ let x <- expr1 in body
 
 ### Concurrent Let:
 ```rho  
-let x <- expr1, y <- expr2 in body
-// Transforms to parallel sends + for-comprehension
+let x <- expr1 & y <- expr2 in body
+// Transforms to parallel sends and one joined receive
 ```
 
 ### Multiple Binding:
@@ -186,11 +186,11 @@ new thisMint, internalMakePurse in {
 
 2. **Concurrent Let → New + Parallel**:
    ```rho  
-   let x <- rhs1, y <- rhs2 in body
+   let x <- rhs1 & y <- rhs2 in body
    // becomes
    new temp1, temp2 in {
      temp1!(rhs1) | temp2!(rhs2) |
-     for (x <- temp1; y <- temp2) { body }
+     for (x <- temp1 & y <- temp2) { body }
    }
    ```
 
