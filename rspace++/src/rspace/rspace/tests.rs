@@ -232,21 +232,34 @@ async fn a_guarded_receive_is_charged_for_its_guard_against_every_candidate() {
 
     assert_eq!(measured.load(Ordering::SeqCst), RECEIVES, "each receive's guard is measured once");
     let size = "datum-0".len();
-    let per_receive = |count: usize| {
-        (count * size +
-            count * PATTERN +
-            count * GUARD.size +
-            (GUARD.references + 1) * count * size) as u64
+    // Per-receive charge after the SearchWork split (plan §7.12 / fix
+    // for #1049):
+    //   pattern: count * size + count * PATTERN           (candidates: count)
+    //   guard:   combinations * (GUARD.size + total_size * (refs+1))
+    //           (candidates: combinations)
+    // On a single channel `combinations == count` and
+    // `total_size == count * size`.
+    let per_receive = |count: usize| -> SearchWork {
+        let pattern_bytes = (count * size + count * PATTERN) as u64;
+        let combinations = count as u64;
+        let total_size = (count * size) as u64;
+        let guard_per_eval = GUARD.size as u64 + total_size * (GUARD.references as u64 + 1);
+        let guard_bytes = combinations * guard_per_eval;
+        SearchWork {
+            candidates: count as u64 + combinations,
+            bytes: pattern_bytes + guard_bytes,
+        }
     };
     let paid = paid.lock().unwrap();
-    assert_eq!(paid[0], SearchWork {
-        candidates: DATA as u64,
-        bytes: per_receive(DATA),
-    });
-    assert_eq!(*paid.last().unwrap(), SearchWork {
-        candidates: (RECEIVES * (DATA + 1)) as u64,
-        bytes: RECEIVES as u64 * per_receive(DATA + 1),
-    });
+    assert_eq!(paid[0], per_receive(DATA));
+    let last_expected = {
+        let one = per_receive(DATA + 1);
+        SearchWork {
+            candidates: RECEIVES as u64 * one.candidates,
+            bytes: RECEIVES as u64 * one.bytes,
+        }
+    };
+    assert_eq!(*paid.last().unwrap(), last_expected);
 }
 
 // Measures contention on the event_log mutex while N concurrent tasks call
