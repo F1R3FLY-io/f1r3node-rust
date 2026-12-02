@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use casper::rust::api::block_api::BlockAPI;
@@ -18,14 +19,16 @@ use models::rust::utils::new_gint_par;
 use crate::helper::test_node::{ShardOverrides, TestNode};
 use crate::util::genesis_builder::GenesisBuilder;
 
-const INSTALL: &str = r#"
-new insertArbitrary(`rho:registry:insertArbitrary`), deployId(`rho:system:deployId`),
-    counter, uriCh in {
-  contract counter(@n, ret) = { ret!(n + 1) } |
-  insertArbitrary!(bundle+{*counter}, *uriCh) |
-  for (@uri <- uriCh) { deployId!(uri) }
+fn install_term(step: i64) -> String {
+    format!(
+        r#"new insertArbitrary(`rho:registry:insertArbitrary`), deployId(`rho:system:deployId`),
+    counter, uriCh in {{
+  contract counter(@n, ret) = {{ ret!(n + {step}) }} |
+  insertArbitrary!(bundle+{{*counter}}, *uriCh) |
+  for (@uri <- uriCh) {{ deployId!(uri) }}
+}}"#
+    )
 }
-"#;
 
 fn signed_deploy(
     term: String,
@@ -108,7 +111,7 @@ async fn finalized_calls_keep_their_deploy_id_replies_after_parallel_registry_in
         .set(Arc::new(EngineWithCasper::new(reader.casper.clone())))
         .await;
 
-    let install = signed_deploy(INSTALL.to_owned(), 1, &left_key, &shard);
+    let install = signed_deploy(install_term(1), 1, &left_key, &shard);
     let setup = TestNode::propagate_block_at_index(&mut nodes, 2, std::slice::from_ref(&install))
         .await
         .expect("install and propagate the contract");
@@ -126,8 +129,13 @@ async fn finalized_calls_keep_their_deploy_id_replies_after_parallel_registry_in
     assert!(uri.starts_with("rho:id:"));
 
     let mut calls = Vec::new();
-    let fork_deploys = [(&left_key, [10, 11]), (&right_key, [20, 21])].map(|(key, inputs)| {
-        let mut deploys = vec![signed_deploy(INSTALL.to_owned(), inputs[0], key, &shard)];
+    let fork_steps = [2, 3];
+    let fork_deploys = [
+        (&left_key, fork_steps[0], [10, 11]),
+        (&right_key, fork_steps[1], [20, 21]),
+    ]
+    .map(|(key, step, inputs)| {
+        let mut deploys = vec![signed_deploy(install_term(step), inputs[0], key, &shard)];
         for input in inputs {
             let call = signed_deploy(call_term(uri, input), input + 100, key, &shard);
             calls.push((call.sig.clone(), input + 1));
@@ -181,7 +189,7 @@ async fn finalized_calls_keep_their_deploy_id_replies_after_parallel_registry_in
         );
     }
 
-    let mut uris = vec![uri.clone()];
+    let mut contracts = vec![(uri.clone(), 1)];
     for (index, fork) in forks.iter().enumerate() {
         let reply = deploy_reply(&engine, &fork_deploys[index][0].sig, &fork.block_hash).await;
         let Some(ExprInstance::GUri(fork_uri)) = reply
@@ -191,14 +199,20 @@ async fn finalized_calls_keep_their_deploy_id_replies_after_parallel_registry_in
         else {
             panic!("the install in parallel block {index} must return a registry URI: {reply:?}");
         };
-        uris.push(fork_uri.clone());
+        contracts.push((fork_uri.clone(), fork_steps[index]));
     }
-    let after_merge: Vec<_> = uris
+    let distinct: HashSet<_> = contracts.iter().map(|(uri, _)| uri).collect();
+    assert_eq!(
+        distinct.len(),
+        contracts.len(),
+        "each install must register its own URI: {contracts:?}"
+    );
+    let after_merge: Vec<_> = contracts
         .iter()
         .zip(500..)
-        .map(|(uri, input)| {
+        .map(|((uri, step), input)| {
             let call = signed_deploy(call_term(uri, input), input + 100, &left_key, &shard);
-            calls.push((call.sig.clone(), input + 1));
+            calls.push((call.sig.clone(), input + step));
             call
         })
         .collect();
