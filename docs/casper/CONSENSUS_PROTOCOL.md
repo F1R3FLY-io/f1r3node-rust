@@ -580,9 +580,12 @@ Operator config files are minimal overrides — HOCON's fallback semantics merge
 - `max-parent-depth`, `deploy-lifespan`, `min-phlo-price`, `epoch-length`, `max-phlo-limit` — baked into the PoS contract and exposed via its `getConsensusParameters` getter. Validity rules fork on these: parent spread, expiry, repeat-deploy, phlo floor, phlo cap, and the slash authorization and neglect epochs. Every node reads them back at casper construction and always adopts the on-chain values. If a value is absent or out of range, startup fails. No method changes them on a running shard.
 - `native-token-name`, `native-token-symbol`, `native-token-decimals` — baked into the `TokenMetadata` Rholang contract at `rho:system:tokenMetadata` with nonce `i64::MAX`, making them immutable via the registry's `insertSigned` protocol
 
-- `quarantine-length`, `bond-minimum`, `bond-maximum`, `number-of-active-validators` — macro parameters of the PoS contract. The contract enforces them in state.
+- `quarantine-length` — enforced by the PoS contract and returned as the sixth field of `getConsensusParameters`. Every node adopts it at Casper construction and reports it through `/api/epoch`. The standalone `getQuarantineLength` getter remains available.
+- `bond-minimum`, `bond-maximum`, `number-of-active-validators` — macro parameters of the PoS contract. The contract enforces them in state.
 
 Changing any of these requires a new genesis (new network).
+The six-field `getConsensusParameters` contract also requires regenerated genesis.
+A genesis contract that returns the earlier five-field tuple is incompatible with this decoder and fails startup.
 
 **Node-local settings that validity reads.** Two settings are local but change block validity, so every validator must set the same value:
 - `max-number-of-parents` — `Validate::parents` returns `InvalidParents` for a block with more parents.

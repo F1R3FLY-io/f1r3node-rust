@@ -4179,6 +4179,7 @@ async fn consensus_parameters_round_trip_through_genesis() {
     parameters.2.proof_of_stake.deploy_lifespan = 70;
     parameters.2.proof_of_stake.min_phlo_price = (3).into();
     parameters.2.proof_of_stake.epoch_length = 9;
+    parameters.2.proof_of_stake.quarantine_length = 23;
     parameters.2.proof_of_stake.max_phlo_limit = 7_000_000;
 
     let genesis_context = GenesisBuilder::new()
@@ -4207,6 +4208,7 @@ async fn consensus_parameters_round_trip_through_genesis() {
             deploy_lifespan: 70,
             min_phlo_price: 3.into(),
             epoch_length: 9,
+            quarantine_length: 23,
             max_phlo_limit: 7_000_000,
         }),
         "genesis must bake the consensus parameters into the PoS contract and \
@@ -4314,6 +4316,7 @@ async fn consensus_parameters_are_adopted_from_chain_over_local_config() {
     parameters.2.proof_of_stake.deploy_lifespan = 70;
     parameters.2.proof_of_stake.min_phlo_price = (3).into();
     parameters.2.proof_of_stake.epoch_length = 9;
+    parameters.2.proof_of_stake.quarantine_length = 23;
     parameters.2.proof_of_stake.max_phlo_limit = 7_000_000;
 
     let genesis_context = GenesisBuilder::new()
@@ -4348,6 +4351,7 @@ async fn consensus_parameters_are_adopted_from_chain_over_local_config() {
     local_conf.deploy_lifespan = 50;
     local_conf.min_phlo_price = (1).into();
     local_conf.epoch_length = 10000;
+    local_conf.quarantine_length = 10000;
     local_conf.max_phlo_limit = 20_000_000;
 
     let casper = hash_set_casper(
@@ -4374,11 +4378,36 @@ async fn consensus_parameters_are_adopted_from_chain_over_local_config() {
             adopted.deploy_lifespan,
             adopted.min_phlo_price.clone(),
             adopted.epoch_length,
+            adopted.quarantine_length,
             adopted.max_phlo_limit
         ),
-        (21, 70, 3.into(), 9, 7_000_000),
+        (21, 70, 3.into(), 9, 23, 7_000_000),
         "the on-chain consensus parameters must be adopted over local configuration"
     );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn consensus_parameters_preserve_a_zero_quarantine_length() {
+    use crate::util::genesis_builder::GenesisBuilder;
+    use crate::util::rholang::resources::{
+        mk_runtime_manager_with_history_at, mk_test_rnode_store_manager_from_genesis,
+    };
+
+    let mut parameters = GenesisBuilder::build_genesis_parameters_with_defaults(None, Some(4));
+    parameters.2.proof_of_stake.quarantine_length = 0;
+    let genesis_context = GenesisBuilder::new()
+        .build_genesis_with_parameters(Some(parameters))
+        .await
+        .expect("genesis with a zero quarantine length");
+    let mut kvm = mk_test_rnode_store_manager_from_genesis(&genesis_context);
+    let (runtime_manager, _history) = mk_runtime_manager_with_history_at(&mut *kvm).await;
+
+    let parameters = runtime_manager
+        .get_consensus_parameters(&genesis_context.genesis_block.body.state.post_state_hash)
+        .await
+        .expect("on-chain consensus parameters")
+        .expect("genesis exposes consensus parameters");
+    assert_eq!(parameters.quarantine_length, 0);
 }
 
 /// Strict exploratory-query regression (PR #122 review r3588246166): the

@@ -356,6 +356,7 @@ pub async fn hash_set_casper(
         deploy_lifespan: casper_shard_conf.deploy_lifespan,
         min_phlo_price: casper_shard_conf.min_phlo_price.clone(),
         epoch_length: casper_shard_conf.epoch_length,
+        quarantine_length: casper_shard_conf.quarantine_length,
         max_phlo_limit: casper_shard_conf.max_phlo_limit,
     };
     if onchain != local {
@@ -369,6 +370,7 @@ pub async fn hash_set_casper(
     casper_shard_conf.deploy_lifespan = onchain.deploy_lifespan;
     casper_shard_conf.min_phlo_price = onchain.min_phlo_price;
     casper_shard_conf.epoch_length = onchain.epoch_length;
+    casper_shard_conf.quarantine_length = onchain.quarantine_length;
     casper_shard_conf.max_phlo_limit = onchain.max_phlo_limit;
 
     // Startup validation ran on the LOCAL values; everything derived from or
@@ -474,6 +476,7 @@ pub async fn hash_set_casper(
         judged_twins: Arc::new(crate::rust::util::bounded_cache::BoundedCache::new(
             MultiParentCasperImpl::MAX_JUDGED_TWINS,
         )),
+        committee_exit_proofs: Arc::new(dashmap::DashMap::new()),
     })
 }
 
