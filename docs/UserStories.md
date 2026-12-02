@@ -135,6 +135,23 @@ I want an expiry outcome for an accepted deploy that no block includes.
 
 ## Planned Stories
 
+#### US-011: Pluggable state machine replication per shard
+
+> As a **platform architect**, I want **each shard to select its state machine replication mechanism (CBC Casper, Cordial Miners, Casanova, or the RGB peer-clique sidecar with Bitcoin anchoring) behind one replication boundary** so that **a new mechanism plugs in without changes to node wiring, APIs, transport, or Rholang execution**.
+
+**Implemented in:** EPIC-025 (design PR #627, issue #624 with PR #651, and issue #625)
+
+**Status:** In Progress
+
+**Acceptance Criteria:**
+- [ ] A design document extends docs/artifacts/f1r3fly-consensus-neutral-sm.md. It defines the boundary, maps the needs of all four mechanisms, and resolves the OrderingMedium question (section 12). Maintainers approve it before code.
+- [ ] The boundary expresses ordering, validity, finality or settlement, and external anchoring. It has no DAG parent, justification, bond, or equivocation types, so a mechanism without a block DAG can implement it.
+- [ ] Node services (startup wiring, gRPC and HTTP APIs, proposer loop, transport handlers) use only the boundary. Mechanism-specific API fields move to mechanism-scoped extensions. CBC wire compatibility stays.
+- [ ] CBC Casper implements the boundary with no behavior change. The full test suite passes and a soak gives the same consensus results.
+- [ ] Shard configuration selects the mechanism. A test-only second mechanism runs the node wiring tests without CBC code.
+
+---
+
 #### US-012: Shards that adapt to the hardware of each node
 
 > As a **node operator running a validator on hardware that is slower or faster than other validators in the shard**, I want **the node to measure its own capacity, adapt its work from continuous telemetry, and degrade gracefully under load** so that **my shard keeps a sustained deploy throughput and finalizes deploys within the deadline on every hardware tier, for any replication mechanism**.

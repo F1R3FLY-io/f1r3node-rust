@@ -466,6 +466,98 @@ async fn a_match_is_charged_per_step_and_replays_identically() {
     .unwrap()
 }
 
+/// A persistent send or receive that matches on arrival is issued again, so
+/// play and replay, running in different orders, perform different numbers of
+/// sends and receives; replay finds the term's part of the log from the
+/// recorded range, not from what it performed.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn terms_whose_persistent_sends_and_receives_are_issued_again_replay_identically() {
+    with_runtime_manager(
+        |mut runtime_manager, genesis_context, genesis_block| async move {
+            runtime_manager.replay_cache = None;
+            let state = genesis_block.body.state.post_state_hash;
+            for (term, fails) in [
+                ("for (@x <<- @1) { Nil } | @1!(42)", false),
+                (
+                    "new c in { contract c(@n) = { Nil } | c!(1) | c!(2) | c!(3) }",
+                    false,
+                ),
+                ("@0!!(0) | @0!!(0) | for (_ <- @0) { Nil }", false),
+                (
+                    "new x(`rho:does:not:exist`) in { Nil } | \
+                     new c in { contract c(@n) = { Nil } | c!(1) | c!(2) }",
+                    true,
+                ),
+            ] {
+                for _ in 0..10 {
+                    let deploy = construct_deploy::source_deploy_now_full(
+                        term.to_string(),
+                        Some(1_000_000),
+                        None,
+                        None,
+                        None,
+                        None,
+                    )
+                    .unwrap();
+                    let (next, processed) =
+                        compute_state(&mut runtime_manager, &genesis_context, deploy, &state).await;
+                    assert_eq!(processed.is_failed, fails, "{term}");
+                    assert!(
+                        processed.user_log.start > 0
+                            && processed.user_log.end < processed.deploy_log.len(),
+                        "{term}: the term's events {:?} lie between the precharge's and the \
+                         refund's in a log of {}",
+                        processed.user_log,
+                        processed.deploy_log.len()
+                    );
+                    let replayed = replay_compute_state(
+                        &mut runtime_manager,
+                        &genesis_context,
+                        processed,
+                        &state,
+                    )
+                    .await
+                    .unwrap_or_else(|error| panic!("{term}: {error:?}"));
+                    assert_eq!(replayed, next, "{term}");
+                }
+            }
+        },
+    )
+    .await
+    .unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_user_log_outside_the_deploy_log_fails_replay_as_a_search_mismatch() {
+    with_runtime_manager(
+        |mut runtime_manager, genesis_context, genesis_block| async move {
+            runtime_manager.replay_cache = None;
+            let state = genesis_block.body.state.post_state_hash;
+            let deploy = construct_deploy::source_deploy_now_full(
+                "@0!(0)".to_string(),
+                Some(1_000_000),
+                None,
+                None,
+                None,
+                None,
+            )
+            .unwrap();
+            let (_, mut processed) =
+                compute_state(&mut runtime_manager, &genesis_context, deploy, &state).await;
+            processed.user_log = processed.user_log.start..processed.deploy_log.len() + 1;
+
+            match replay_compute_state(&mut runtime_manager, &genesis_context, processed, &state)
+                .await
+            {
+                Err(CasperError::ReplayFailure(ReplayFailure::SearchMismatch { .. })) => {}
+                other => panic!("expected a search mismatch, got {other:?}"),
+            }
+        },
+    )
+    .await
+    .unwrap()
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_deploy_binding_an_unknown_urn_fails_for_the_work_done_and_replays_identically() {
     with_runtime_manager(
@@ -1912,8 +2004,8 @@ async fn replaycomputestate_should_catch_discrepancies_in_initial_and_replay_cos
             initial_cost,
             replay_cost,
         })) => {
-            assert_eq!(initial_cost, 322);
-            assert_eq!(replay_cost, 323);
+            assert_eq!(initial_cost, 329);
+            assert_eq!(replay_cost, 330);
         }
         _ => panic!("Expected ReplayCostMismatch error"),
     }
@@ -4087,6 +4179,7 @@ async fn consensus_parameters_round_trip_through_genesis() {
     parameters.2.proof_of_stake.deploy_lifespan = 70;
     parameters.2.proof_of_stake.min_phlo_price = (3).into();
     parameters.2.proof_of_stake.epoch_length = 9;
+    parameters.2.proof_of_stake.quarantine_length = 23;
     parameters.2.proof_of_stake.max_phlo_limit = 7_000_000;
 
     let genesis_context = GenesisBuilder::new()
@@ -4115,6 +4208,7 @@ async fn consensus_parameters_round_trip_through_genesis() {
             deploy_lifespan: 70,
             min_phlo_price: 3.into(),
             epoch_length: 9,
+            quarantine_length: 23,
             max_phlo_limit: 7_000_000,
         }),
         "genesis must bake the consensus parameters into the PoS contract and \
@@ -4222,6 +4316,7 @@ async fn consensus_parameters_are_adopted_from_chain_over_local_config() {
     parameters.2.proof_of_stake.deploy_lifespan = 70;
     parameters.2.proof_of_stake.min_phlo_price = (3).into();
     parameters.2.proof_of_stake.epoch_length = 9;
+    parameters.2.proof_of_stake.quarantine_length = 23;
     parameters.2.proof_of_stake.max_phlo_limit = 7_000_000;
 
     let genesis_context = GenesisBuilder::new()
@@ -4256,6 +4351,7 @@ async fn consensus_parameters_are_adopted_from_chain_over_local_config() {
     local_conf.deploy_lifespan = 50;
     local_conf.min_phlo_price = (1).into();
     local_conf.epoch_length = 10000;
+    local_conf.quarantine_length = 10000;
     local_conf.max_phlo_limit = 20_000_000;
 
     let casper = hash_set_casper(
@@ -4282,11 +4378,36 @@ async fn consensus_parameters_are_adopted_from_chain_over_local_config() {
             adopted.deploy_lifespan,
             adopted.min_phlo_price.clone(),
             adopted.epoch_length,
+            adopted.quarantine_length,
             adopted.max_phlo_limit
         ),
-        (21, 70, 3.into(), 9, 7_000_000),
+        (21, 70, 3.into(), 9, 23, 7_000_000),
         "the on-chain consensus parameters must be adopted over local configuration"
     );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn consensus_parameters_preserve_a_zero_quarantine_length() {
+    use crate::util::genesis_builder::GenesisBuilder;
+    use crate::util::rholang::resources::{
+        mk_runtime_manager_with_history_at, mk_test_rnode_store_manager_from_genesis,
+    };
+
+    let mut parameters = GenesisBuilder::build_genesis_parameters_with_defaults(None, Some(4));
+    parameters.2.proof_of_stake.quarantine_length = 0;
+    let genesis_context = GenesisBuilder::new()
+        .build_genesis_with_parameters(Some(parameters))
+        .await
+        .expect("genesis with a zero quarantine length");
+    let mut kvm = mk_test_rnode_store_manager_from_genesis(&genesis_context);
+    let (runtime_manager, _history) = mk_runtime_manager_with_history_at(&mut *kvm).await;
+
+    let parameters = runtime_manager
+        .get_consensus_parameters(&genesis_context.genesis_block.body.state.post_state_hash)
+        .await
+        .expect("on-chain consensus parameters")
+        .expect("genesis exposes consensus parameters");
+    assert_eq!(parameters.quarantine_length, 0);
 }
 
 /// Strict exploratory-query regression (PR #122 review r3588246166): the
