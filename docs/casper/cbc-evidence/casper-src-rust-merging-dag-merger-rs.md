@@ -11,6 +11,8 @@ Claim:
 
 ```json
 {
+  "schema": "cbc-claim/v1",
+  "claim_id": "PR299-ADJUDICATION",
   "artifact": {
     "path": "casper/src/rust/merging/dag_merger.rs",
     "commit": "fd72f2aae",
@@ -85,7 +87,7 @@ Claim:
 ```json
 {
   "schema": "cbc-claim/v1",
-  "claim_id": "R-CREATOR",
+  "claim_id": "R-CREATOR-SAME-BLOCK",
   "artifact": {
     "path": "casper/src/rust/merging/dag_merger.rs",
     "commit": "24cde6d68",
