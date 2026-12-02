@@ -15,6 +15,7 @@ use crate::rspace::metrics_constants::{
     CONSUME_COMM_LABEL, LOCKED_CONSUME_SPAN, RSPACE_METRICS_SOURCE,
 };
 use crate::rspace::rspace_interface::{ContResult, MaybeConsumeResult, RSpaceResult};
+use crate::rspace::search_charge::{self, SearchWork};
 use crate::rspace::space_matcher::SpaceMatcher;
 use crate::rspace::trace::event::{COMM, Consume, Produce};
 
@@ -44,9 +45,38 @@ where
             .increment(t0.elapsed().as_nanos() as u64);
 
         let t1 = Instant::now();
-        let mut channel_to_indexed_data = self.fetch_channel_to_index_data(channels);
+        let channel_to_indexed_data = self.fetch_channel_to_index_data(channels);
         metrics::counter!("rspace.consume.fetch_data_ns", "source" => RSPACE_METRICS_SOURCE)
             .increment(t1.elapsed().as_nanos() as u64);
+        let pattern_sizes: Vec<usize> = patterns
+            .iter()
+            .map(|pattern| self.matcher.pattern_size(pattern))
+            .collect();
+        let guard_size = self.matcher.guard_size(continuation);
+        let mut work = SearchWork::default();
+        let totals: Vec<(usize, usize)> = channels
+            .iter()
+            .map(|c| {
+                let data = &channel_to_indexed_data[c];
+                let size: usize = data.iter().map(|(datum, _)| datum.size).sum();
+                (data.len(), size)
+            })
+            .collect();
+        for ((count, size), pattern_size) in totals.iter().zip(&pattern_sizes) {
+            work += SearchWork::of(*count, *size, *pattern_size, 1);
+        }
+        if let Some(guard) = guard_size {
+            // A `where`-guarded receive's DFS evaluates the guard once per
+            // combination of per-channel data in the worst case, so price
+            // for the product, not the sum (plan §7.12 / fix for #1049).
+            // Product and sum are computed with saturating u64 math so a
+            // pathological producer can't wrap them to a small value and
+            // slip past the charge.
+            let combinations = SearchWork::combinations_of(totals.iter().map(|(c, _)| c));
+            let total_size = SearchWork::total_size_of(totals.iter().map(|(_, s)| s));
+            work += SearchWork::of_guard(combinations, total_size, guard, 1);
+        }
+        search_charge::charge(work, self.search_charging_required())?;
 
         let t2 = Instant::now();
         let zipped: Vec<(C, P)> = channels
@@ -54,10 +84,18 @@ where
             .cloned()
             .zip(patterns.iter().cloned())
             .collect();
-        let options: Option<Vec<ConsumeCandidate<C, A>>> = self
-            .extract_data_candidates(&self.matcher, &zipped, &mut channel_to_indexed_data)
-            .into_iter()
-            .collect();
+        // DFS over per-channel spatial matches. On a `where`-guarded
+        // receive, the predicate below rejects combinations whose bound
+        // values don't pass the guard, and the search backtracks to the
+        // next combination. On an unguarded receive, `check_commit` is
+        // the default-true no-op and the first spatial combination wins
+        // (plan §7.12 / fix for #1049).
+        let options: Option<Vec<ConsumeCandidate<C, A>>> = self.extract_data_candidates(
+            &self.matcher,
+            &zipped,
+            &channel_to_indexed_data,
+            |matched| self.matcher.check_commit(continuation, matched),
+        );
         metrics::counter!("rspace.consume.match_ns", "source" => RSPACE_METRICS_SOURCE)
             .increment(t2.elapsed().as_nanos() as u64);
 
@@ -67,22 +105,12 @@ where
             persist,
             peeks: peeks.clone(),
             source: consume_ref.clone(),
-        };
-
-        let commit_ok = match &options {
-            // Cross-channel commit hook: a `where` guard on the consume
-            // can veto even after every spatial bind matched. On false
-            // we install the wk and leave the data alone, just as if
-            // the spatial match itself had failed (plan §7.12).
-            Some(data_candidates) => {
-                let matched: Vec<A> = data_candidates.iter().map(|c| c.datum.a.clone()).collect();
-                self.matcher.check_commit(continuation, &matched)
-            }
-            None => false,
+            pattern_sizes,
+            guard_size,
         };
 
         match options {
-            Some(data_candidates) if commit_ok => {
+            Some(data_candidates) => {
                 let t3 = Instant::now();
                 let produce_counters_closure =
                     |produces: &[Produce]| self.produce_counters(produces);
@@ -102,7 +130,7 @@ where
                 tracing::trace!(target: "f1r3fly.rspace.ops", mark = "finished-locked-consume", "locked_consume");
                 Ok(self.wrap_result(channels, &wk, &data_candidates))
             }
-            _ => {
+            None => {
                 let t3 = Instant::now();
                 self.store_waiting_continuation(channels.to_vec(), wk);
                 metrics::counter!("rspace.consume.store_continuation_ns", "source" => RSPACE_METRICS_SOURCE)
