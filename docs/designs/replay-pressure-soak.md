@@ -38,7 +38,7 @@ The maintainer decided on 2026-11-29 that "better" means asymptotic performance.
 The A-LIN path of the candidate must scale as O(n).
 The merge of the regular train scales as O(n²).
 The value n is the number of deploys in the merge scope of each block.
-For the candidate, n is the number of deploys in the linearization scope of each block.
+For the candidate, n is the number of user deploys in the blocks that one linearization step emits.
 The quadratic steps of the regular train are `branches` and `conflicts_map` (see the original analysis in [issue #24](https://github.com/F1R3FLY-io/f1r3node-rust/issues/24)).
 
 Issue #24 closes when this comparison shows that the candidate is better.
@@ -205,10 +205,16 @@ The run keeps the effective policy and limits with the evidence.
 | Liveness | LFB height for each node over time, stalls and their durations, drain and convergence results |
 | Replay and execution work | The stage metrics that `scripts/bench/extend-issue24-metrics.sh` adds |
 | A-LIN | `v6.linearizer.alin-holds` and `finalizer.commit.alin-violations` on the candidate |
-| Scaling time | For each block: n, and the time of `linearizer.advance` on the candidate. For each merge: n, and the sum of `dag.merge.branches.time`, `dag.merge.conflicts-map.time`, and `dag.merge.rejection-options.time` on the baseline. |
+| Scaling time | For each linearization step that emits blocks: n, and the time of the step (`v6.linearizer.advance.time`) on the candidate. For each merge: n, and the sum of `dag.merge.branches.time`, `dag.merge.conflicts-map.time`, and `dag.merge.rejection-options.time` on the baseline. |
 
-The node has no timer for `linearizer.advance` now.
-The candidate needs one before the scaling ramp can give a result.
+The timer `v6.linearizer.advance.time` measures one linearization step.
+It starts immediately before `Linearizer::advance` and stops after the last block of the step is emitted.
+It does not include replay or execution.
+
+`Linearizer::advance` alone reads only DAG metadata, so its time does not grow with the number of deploys.
+One step can emit more than one block, so the sample unit is the emitting step, not the block.
+Each emitting step also writes one `linearized blocks` log line with n, the elapsed time, and the hashes of the emitted blocks.
+The profile pairs n with the time from that line.
 The timer goes in the same `ca/` pull request as the A-LIN counter registration.
 
 A missing sample is unknown.
@@ -252,7 +258,8 @@ A local subprocess run gives evidence for the subprocess provider only.
 
 The scaling verdict decides whether the candidate is better.
 For each role and each provider, the run fits the slope of log(time) against log(n) over the scaling ramp.
-The fit uses the measured n of each block, as the scaling ramp section describes.
+The fit uses the measured n of each baseline block and of each candidate emitting step.
+The scaling ramp section describes the measurement.
 The candidate is better when all these conditions are true:
 
 - The candidate slope is at most 1.2.
@@ -278,7 +285,7 @@ It adds these files:
 A separate `ca/` pull request from `ca-canary` changes the node:
 
 - It registers `v6.linearizer.alin-holds` and `finalizer.commit.alin-violations` with the value 0 at node start.
-- It adds the `linearizer.advance` timer.
+- It adds the `v6.linearizer.advance.time` timer, with one sample for each emitting linearization step.
 
 The new claim is under the existing harness contract.
 The [harness claim](../claims/casper-soak-harness.md) supplies the identity, evidence completeness, and verdict rules.

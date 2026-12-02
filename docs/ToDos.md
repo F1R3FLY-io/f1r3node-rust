@@ -5080,7 +5080,7 @@ tasks:
     pr_base_branch: ca-canary
     acceptance:
       - "A clean node exports v6.linearizer.alin-holds and finalizer.commit.alin-violations with the value 0 from node start."
-      - "The candidate records the time of linearizer.advance for each block, with the n of that block."
+      - "The candidate records the time of each linearization step that emits blocks (v6.linearizer.advance.time), with the n of that step: the user deploys of the emitted blocks."
       - "Tests show the zero series on a clean node and an increase after an A-LIN event."
   - id: TASK-032-2
     title: "Implement the replay_pressure campaign profile and its run adapter"
