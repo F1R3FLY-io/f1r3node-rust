@@ -135,14 +135,16 @@ use super::agent::{
 use super::anchor::SpaceJob;
 use super::counter::CounterChannels;
 use super::disciplines::lanes::{Lane, Level};
+// Added by decision 138: the query window and the shared guards of a list fire. The engine calls
+// the steps of the window through the discipline of its source.
+use super::disciplines::query::{
+    list_pairs, member_failures, members_admit, retire_list_members, EligibleOrder, Flight,
+    ListFire, Mode, QueryWindow, BIND_OUTSIDE_WINDOW, LIST_OUTSIDE_WINDOW, RECORD_FROM_SEND_PARAMS,
+};
 // Changed by decision 124 (plan v4 C7.9, ruling RADD 1.5): the join row searches name these too.
 use super::disciplines::scan::{
     class_members, commit_error, retire_class_on, retire_continuation, same_class, ClassKey,
     Member, ParConsume, RetireRows,
-};
-use super::disciplines::similarity::{
-    EligibleOrder, Flight, ListFire, Mode, SimilarityConfig, SimilarityQuery, BIND_OUTSIDE_WINDOW,
-    LIST_OUTSIDE_WINDOW, RECORD_FROM_SEND_PARAMS,
 };
 use super::ephemeral::{BookPairs, ClaimRole, SeqClaims, SeqReads};
 use super::errors::SpaceError;
@@ -169,8 +171,6 @@ use crate::rust::interpreter::reified::costs::{
     FireRounds, FireStep, ReissueCause, FIRE_ROUND_CAP,
 };
 use crate::rust::interpreter::spaces::record::bincode_digest;
-use crate::rust::interpreter::tensor::exact::Score;
-use crate::rust::interpreter::tensor::num::ExactVector;
 
 // ── Routes and scopes ───────────────────────────────────────────────────────────────────────
 
@@ -339,17 +339,19 @@ pub(crate) fn distinct_bind_keys(op: &JoinOp) -> Vec<CollectionKey> {
 
 /// CLASSIFY (joins plan section 4.1): `Single` for a produce, a consume or a settle without a
 /// cascade whose data channel holds no join group other than `[D(sid,k)]`, and otherwise `Join`
-/// with the closure.
+/// with the closure. Changed by decision 142: every operation of a discipline with
+/// `Discipline::ENGINE_ROUTE` takes `Join`.
 pub(crate) fn classify<S: OuterStore, D: Discipline>(
     agent: &GenericSpace<S, D>,
     opened: &mut CollectionTxn,
     op: &SpaceOp,
 ) -> Result<JoinRoute, SpaceError> {
-    let always = match op {
-        SpaceOp::Join(_) => true,
-        SpaceOp::Settle(settle) => settle.cascade.is_some(),
-        SpaceOp::Produce(_) | SpaceOp::Consume(_) => false,
-    };
+    let always = D::ENGINE_ROUTE
+        || match op {
+            SpaceOp::Join(_) => true,
+            SpaceOp::Settle(settle) => settle.cascade.is_some(),
+            SpaceOp::Produce(_) | SpaceOp::Consume(_) => false,
+        };
     if !always {
         let data = opened.channels.data();
         let single = match opened.txn.joins(data)? {
@@ -409,10 +411,10 @@ fn validate<S: OuterStore, D: Discipline>(
                 agent.outer().check_key(config, &bind.channel, &bind.key)?;
                 agent.outer().check_patterns(&bind.pattern)?;
                 agent.check_params(config, &no_params, bind.query.as_ref())?;
-                // A list is one value of one bind (decision 66): a VectorDB bind of a join is in
+                // A list is one value of one bind (decision 66): a query bind of a join is in
                 // single mode.
-                if let (JoinWindow::Similarity, Some(query)) = (D::JOIN_WINDOW, &bind.query) {
-                    if D::is_list_query(query) {
+                if let (JoinWindow::Query, Some(query)) = (D::JOIN_WINDOW, &bind.query) {
+                    if D::Window::is_list_query(query) {
                         return Err(SpaceError::ListModeInJoin);
                     }
                 }
@@ -845,8 +847,8 @@ impl<'s> WindowOrder<'s> {
         }
     }
 
-    /// Added by decision 102 (plan v4 C5.3): the order of the eligible records of a similarity
-    /// bind, with the same name.
+    /// Added by decision 102 (plan v4 C5.3): the order of the eligible records of a query bind,
+    /// with the same name.
     fn eligible(self) -> EligibleOrder<'s> {
         match self {
             WindowOrder::Canonical => EligibleOrder::Canonical,
@@ -1272,7 +1274,7 @@ pub(crate) trait JoinSource {
     fn row_search(
         &self,
         cx: &mut Cx<'_, '_>,
-        row: JoinRow,
+        row: JoinRow<Self::Discipline>,
         spent: Option<&Self::Spent>,
     ) -> Result<ParRowSearch, SpaceError>;
 
@@ -1321,9 +1323,7 @@ impl<S: OuterStore, D: Discipline> KeyedSource<'_, S, D> {
     fn lane_of(&self, slot: &JoinSlot) -> Option<Lane> {
         match D::JOIN_WINDOW {
             JoinWindow::Lanes => Some(Lane::of_slot(slot.policy.level())),
-            JoinWindow::Head | JoinWindow::Scan | JoinWindow::Classes | JoinWindow::Similarity => {
-                None
-            }
+            JoinWindow::Head | JoinWindow::Scan | JoinWindow::Classes | JoinWindow::Query => None,
         }
     }
 
@@ -1626,10 +1626,10 @@ impl<S: OuterStore, D: Discipline> JoinSource for KeyedSource<'_, S, D> {
             (JoinWindow::Head | JoinWindow::Scan | JoinWindow::Classes, None) => {
                 Ok(record::wrap_datum(ord, data))
             }
-            // A VectorDB record holds the vector of its send (P6, design v3 4.3), so the engine
-            // builds it from the params of the send (the record step of the discipline), never from
-            // the data alone.
-            (JoinWindow::Similarity, _) => Err(SpaceError::Inconsistent(RECORD_FROM_SEND_PARAMS)),
+            // A record of the query window holds the key of its send (P6, design v3 4.3), so the
+            // engine builds it from the params of the send (the record step of the window), never
+            // from the data alone.
+            (JoinWindow::Query, _) => Err(SpaceError::Inconsistent(RECORD_FROM_SEND_PARAMS)),
             _ => Err(SpaceError::Inconsistent(
                 "a record level does not fit its discipline",
             )),
@@ -1645,7 +1645,7 @@ impl<S: OuterStore, D: Discipline> JoinSource for KeyedSource<'_, S, D> {
             JoinWindow::Head | JoinWindow::Scan | JoinWindow::Classes => {
                 Ok((record::datum_ord(record)?, None))
             }
-            JoinWindow::Similarity => Ok((record::vdb_datum_slots(record)?.0, None)),
+            JoinWindow::Query => Ok((D::Window::record_ord(record)?, None)),
         }
     }
 
@@ -1655,7 +1655,7 @@ impl<S: OuterStore, D: Discipline> JoinSource for KeyedSource<'_, S, D> {
             JoinWindow::Head | JoinWindow::Scan | JoinWindow::Classes => {
                 Ok(record::unwrap_datum(record)?.datum)
             }
-            JoinWindow::Similarity => D::similarity_payload(record),
+            JoinWindow::Query => D::Window::payload(record),
         }
     }
 
@@ -1676,7 +1676,7 @@ impl<S: OuterStore, D: Discipline> JoinSource for KeyedSource<'_, S, D> {
                         bind: 0,
                         policy: WaiterPolicy::None,
                     },
-                    JoinWindow::Similarity => {
+                    JoinWindow::Query => {
                         let (ord, policy) =
                             record::continuation_policy_slots(&waiter.continuation)?;
                         JoinSlot {
@@ -1697,10 +1697,8 @@ impl<S: OuterStore, D: Discipline> JoinSource for KeyedSource<'_, S, D> {
                     JoinWindow::Head | JoinWindow::Scan | JoinWindow::Classes => {
                         slots.iter().all(|slot| slot.policy == WaiterPolicy::None)
                     }
-                    // A VectorDB bind keeps its query map, or Nil without a query.
-                    JoinWindow::Similarity => {
-                        slots.iter().all(|slot| slot.policy.level().is_none())
-                    }
+                    // A query bind keeps its query map, or Nil without a query.
+                    JoinWindow::Query => slots.iter().all(|slot| slot.policy.level().is_none()),
                 };
                 match (slots.len() == width, lanes_fit) {
                     (true, true) => Ok(slots),
@@ -1770,9 +1768,9 @@ impl<S: OuterStore, D: Discipline> JoinSource for KeyedSource<'_, S, D> {
                 }
                 window
             }
-            // A similarity bind sees its own eligible records (`Engine::similarity_bind`); this
-            // window of every record is the window of a bind without a query.
-            JoinWindow::Scan | JoinWindow::Classes | JoinWindow::Similarity => {
+            // A query bind sees its own eligible records (`Engine::query_bind`). This window of
+            // every record is the window of a bind without a query.
+            JoinWindow::Scan | JoinWindow::Classes | JoinWindow::Query => {
                 // Every stored record is in the window. An element in flight always lies in the
                 // window of a scan, so it joins it at the end: no stored record takes its place.
                 let order = match (need, order, D::RANDOM_PICKS) {
@@ -1818,7 +1816,7 @@ impl<S: OuterStore, D: Discipline> JoinSource for KeyedSource<'_, S, D> {
                 }
                 None => Ok(Claim::Record { coll, at }),
             },
-            JoinWindow::Head | JoinWindow::Lanes | JoinWindow::Scan | JoinWindow::Similarity => {
+            JoinWindow::Head | JoinWindow::Lanes | JoinWindow::Scan | JoinWindow::Query => {
                 Ok(Claim::Record { coll, at })
             }
         }
@@ -1853,7 +1851,7 @@ impl<S: OuterStore, D: Discipline> JoinSource for KeyedSource<'_, S, D> {
                 }
                 self.oldest_first(&seats, heads)
             }
-            JoinWindow::Scan | JoinWindow::Classes | JoinWindow::Similarity => {
+            JoinWindow::Scan | JoinWindow::Classes | JoinWindow::Query => {
                 let order = self.union_order(cx, scope, incoming.coll)?;
                 match D::RANDOM_PICKS {
                     true => pick_waiters(
@@ -1904,11 +1902,11 @@ impl<S: OuterStore, D: Discipline> JoinSource for KeyedSource<'_, S, D> {
             }
             // Decision 50: a set cascades over every waiter of the collection, in canonical order,
             // because a class can move when its first member leaves (F-JF-1). A bag needs none.
-            // A VectorDB cascades over its list waiters (decision 66, LM-b), which the engine
-            // picks out of every waiter of the collection.
+            // A collection of the query window cascades over its list waiters (decision 66, LM-b),
+            // which the engine picks out of every waiter of the collection.
             // Added by decision 102 (plan v4 C5.7): kept DR-75, because the cascade keeps DR-75
             // in both roles (F3, decision 124 L1).
-            JoinWindow::Classes | JoinWindow::Similarity => self.union_order(view, scope, coll),
+            JoinWindow::Classes | JoinWindow::Query => self.union_order(view, scope, coll),
             JoinWindow::Scan => Ok(Vec::new()),
         }
     }
@@ -1923,7 +1921,7 @@ impl<S: OuterStore, D: Discipline> JoinSource for KeyedSource<'_, S, D> {
         coll: usize,
     ) -> Result<bool, SpaceError> {
         match D::JOIN_WINDOW {
-            JoinWindow::Scan | JoinWindow::Classes | JoinWindow::Similarity => Ok(true),
+            JoinWindow::Scan | JoinWindow::Classes | JoinWindow::Query => Ok(true),
             JoinWindow::Head | JoinWindow::Lanes => {
                 let seats = self.seats(view, scope, coll)?;
                 for lane in self.lanes_on(slots, colls, coll) {
@@ -1932,7 +1930,7 @@ impl<S: OuterStore, D: Discipline> JoinSource for KeyedSource<'_, S, D> {
                         JoinWindow::Head
                         | JoinWindow::Scan
                         | JoinWindow::Classes
-                        | JoinWindow::Similarity => None,
+                        | JoinWindow::Query => None,
                     };
                     let Some(head) = self.head_seat(&seats.seats, filter)? else {
                         return Ok(false);
@@ -1960,7 +1958,7 @@ impl<S: OuterStore, D: Discipline> JoinSource for KeyedSource<'_, S, D> {
         carried: Option<i64>,
     ) -> Result<bool, SpaceError> {
         match D::JOIN_WINDOW {
-            JoinWindow::Scan | JoinWindow::Classes | JoinWindow::Similarity => Ok(true),
+            JoinWindow::Scan | JoinWindow::Classes | JoinWindow::Query => Ok(true),
             JoinWindow::Head | JoinWindow::Lanes => {
                 let seats = self.seats(cx, scope, coll)?;
                 for lane in self.lanes_on(slots, colls, coll) {
@@ -1969,7 +1967,7 @@ impl<S: OuterStore, D: Discipline> JoinSource for KeyedSource<'_, S, D> {
                         JoinWindow::Head
                         | JoinWindow::Scan
                         | JoinWindow::Classes
-                        | JoinWindow::Similarity => None,
+                        | JoinWindow::Query => None,
                     };
                     let reaches = match carried {
                         None => {
@@ -2266,7 +2264,7 @@ impl<S: OuterStore, D: Discipline> JoinSource for KeyedSource<'_, S, D> {
     fn row_search(
         &self,
         cx: &mut Cx<'_, '_>,
-        row: JoinRow,
+        row: JoinRow<D>,
         spent: Option<&Self::Spent>,
     ) -> Result<ParRowSearch, SpaceError> {
         let staged = spent.cloned();
@@ -2540,8 +2538,8 @@ impl<S: OuterStore, D: Discipline> KeyedSource<'_, S, D> {
 /// (a source of keyed collections). It holds the parts that the kinds share, a copy of the
 /// discipline, the class claims that c0's fire spends, and the count of the class retires that
 /// the staging stages after c0's fire (RETIRE-SET-BINDS, CR-33).
-struct KeyedRowSearch<S, D> {
-    row: JoinRow,
+struct KeyedRowSearch<S, D: Discipline> {
+    row: JoinRow<D>,
     discipline: D,
     outer: std::marker::PhantomData<fn() -> S>,
     /// What c0's fire spends: the claim of each position. `None` for a fire that peeks.
@@ -2636,7 +2634,7 @@ impl<S: OuterStore, D: Discipline>
         tuple: &[ParCandidate],
     ) -> ActualFire<Par, BindPattern, ListParWithRandom, TaggedContinuation> {
         let retires = std::mem::take(&mut self.retires);
-        self.row.fire::<D>(request, tuple, retires)
+        self.row.fire(request, tuple, retires)
     }
 
     fn actual_claims(&self) -> Option<RowClaims<Par>> { Some(self.row.actual_claims()) }
@@ -2781,7 +2779,7 @@ pub(crate) struct Work {
 }
 
 /// A fire that the cascade owes (joins plan section 4.9): a stored pair with one bound entry for
-/// each position, or a VectorDB list waiter with its list (P6, decision 66, LM-b).
+/// each position, or a list waiter of the query window with its list (P6, decision 66, LM-b).
 enum Fireable {
     /// A stored pair.
     Pair(Waiter, Vec<Bound>),
@@ -2803,8 +2801,13 @@ enum Own {
 /// The template of the lift pattern.
 static LIFT_PATTERN: LazyLock<BindPattern> = LazyLock::new(lift_pattern);
 
+/// Added by decision 138: the query window of the discipline of the join source `Src`
+/// (`Discipline::Window`). The engine calls the steps of the window through it. The engine also
+/// names the config, the key, the query and the rank of the kind through its associated types.
+type Win<Src> = <<Src as JoinSource>::Discipline as Discipline>::Window;
+
 /// The transaction of the join engine.
-struct Engine<'r, Src> {
+struct Engine<'r, Src: JoinSource> {
     source: &'r Src,
     scope: &'r JoinScope,
     /// The random state of the operation: its counter continuations take it, and its lifts and
@@ -2832,8 +2835,9 @@ struct Engine<'r, Src> {
     stop: Option<ReissueCause>,
     /// The order of the operation on each own collection, by scope index.
     ords: Vec<Option<i64>>,
-    /// The params of a VectorDB space (P6), read once, or `None` for every other discipline.
-    similarity: Option<SimilarityConfig>,
+    /// The params of a space of the query window (P6), read once, or `None` for every other
+    /// discipline.
+    query_config: Option<<Win<Src> as QueryWindow>::Config>,
     /// Added by decision 124 (plan v4 C7.9, ruling OP-J): the inputs that the row searches of an
     /// owner-funded run share, or `None` without owner funding (RC2 D-10).
     commit_inputs: Option<Arc<EngineInputs>>,
@@ -2874,12 +2878,14 @@ pub(crate) fn join_commit_error(error: SpaceError) -> SpaceTxnError {
 }
 
 /// Added by decision 124 (plan v4 C7.9, ruling RADD 1.5, ADD A1.10 (b)): the side of a join row.
-enum JoinSide {
-    /// An offer of the element `x` with its vector `vector` to the waiters of the pick order
-    /// `order` of the staging (CR-1), c0 among them.
+/// Changed by decision 138: the key of the element has the type of the query window of the
+/// discipline `D` of the row.
+enum JoinSide<D: Discipline> {
+    /// An offer of the element `x` with its key `key` to the waiters of the pick order `order`
+    /// of the staging (CR-1), c0 among them.
     Offer {
         x: Incoming,
-        vector: Option<ExactVector>,
+        key: Option<<D::Window as QueryWindow>::Key>,
         order: Vec<WaiterRef>,
     },
     /// A receive or its E3-a park: the group of the waiter of the operation, the collection and
@@ -2924,13 +2930,14 @@ struct StagedFire<'f> {
 /// Added by decision 124 (plan v4 C7.9, ruling RADD 1.5, ADD A1.10 (b)): the parts of a join row
 /// search that both kinds share. The search owns them, because `RowSearch` has no lifetime. The
 /// engine copies them at the fire (`Engine::row_search`), and the search of the kind runs the
-/// engine search over the store of the commit with them.
-pub(crate) struct JoinRow {
+/// engine search over the store of the commit with them. Changed by decision 138: the row names
+/// the discipline `D` of its source, whose query window gives the type of the key of its element.
+pub(crate) struct JoinRow<D: Discipline> {
     /// The inputs of `Engine::new`, shared by the searches of the run.
     inputs: Arc<EngineInputs>,
     /// The second sends that the staging owes at the fire. The windows leave them out.
     work: Vec<Work>,
-    side: JoinSide,
+    side: JoinSide<D>,
     /// The consume of c0.
     staged: Consume,
     /// The channel of the row: the data channel of the collection of c0's fire.
@@ -3160,7 +3167,7 @@ pub(crate) fn refused_lift_end<Src: JoinSource>(
     engine.refusal_stop(SpaceOp::clone(&inputs.op))
 }
 
-impl JoinRow {
+impl<D: Discipline> JoinRow<D> {
     /// The inputs of the engine of the commit.
     pub(crate) fn inputs(&self) -> &Arc<EngineInputs> { &self.inputs }
 
@@ -3252,7 +3259,7 @@ impl JoinRow {
     /// (V4-17). Replay can also stage another tuple than the pick of play that a refusal names,
     /// because a Stored row stages in DR-75 order. That staged tuple is not named, so the row
     /// runs the search, whose picks read the named records first.
-    pub(crate) fn tuple<Src: JoinSource>(
+    pub(crate) fn tuple<Src: JoinSource<Discipline = D>>(
         &mut self,
         source: &Src,
         view: &mut CommitView<'_, '_>,
@@ -3278,11 +3285,11 @@ impl JoinRow {
         }
         let searched = match (&self.side, staged, named) {
             (JoinSide::Offer { .. }, true, true) => return Ok(None),
-            (JoinSide::Offer { x, vector, order }, _, _) => {
+            (JoinSide::Offer { x, key, order }, _, _) => {
                 let Some(at) = order.iter().find(|at| at.source == request.source.hash) else {
                     return Ok(None);
                 };
-                engine.commit_offer(view, at, x, vector.as_ref(), request)?
+                engine.commit_offer(view, at, x, key.as_ref(), request)?
             }
             (
                 JoinSide::Receive {
@@ -3332,21 +3339,12 @@ impl JoinRow {
             (None, _) => {}
             (Some(list), JoinSide::Offer { x, .. }) => {
                 let element = incoming_datum(x);
-                let pairs =
-                    Src::Discipline::list_pairs(&list.members, Some((&element, &x.payload)))?;
-                return Ok(Src::Discipline::members_admit(
-                    request,
-                    &list.matched,
-                    &pairs,
-                )?);
+                let pairs = list_pairs::<Win<Src>>(&list.members, Some((&element, &x.payload)))?;
+                return Ok(members_admit(request, &list.matched, &pairs)?);
             }
             (Some(list), JoinSide::Receive { .. }) => {
-                let pairs = Src::Discipline::list_pairs(&list.members, None)?;
-                return Ok(Src::Discipline::members_admit(
-                    request,
-                    &list.matched,
-                    &pairs,
-                )?);
+                let pairs = list_pairs::<Win<Src>>(&list.members, None)?;
+                return Ok(members_admit(request, &list.matched, &pairs)?);
             }
         }
         for candidate in &self.tuple {
@@ -3453,7 +3451,7 @@ impl JoinRow {
     /// (RADD 1.8): the channels of the tuple and of the retires as `Data`, and the group of the
     /// request as `Waiter`. The machinery search of each retire names the discipline `D` of the
     /// search (RADD2 1.6).
-    pub(crate) fn fire<D: Discipline>(
+    pub(crate) fn fire(
         &mut self,
         request: &ParRowRequest<'_>,
         tuple: &[ParCandidate],
@@ -3520,7 +3518,7 @@ impl JoinRow {
     /// The allowed pairs of the row that fail `rule` (CR-20 item 2, ADD A1.10 (c) 8): for each
     /// waiter of the row order, or the waiter of a receive, each record of the window of each
     /// collection of its group once, with the element in flight at its place, in DR-75 order.
-    pub(crate) fn item_failures<Src: JoinSource>(
+    pub(crate) fn item_failures<Src: JoinSource<Discipline = D>>(
         &self,
         source: &Src,
         lists: &ParRowLists<'_>,
@@ -3535,7 +3533,7 @@ impl JoinRow {
         let mut view = CommitView::new(lists, matcher, theory.as_deref(), None, width);
         let mut failed = Vec::<(Blake2b256Hash, Blake2b256Hash)>::new();
         match &self.side {
-            JoinSide::Offer { x, vector, order } => {
+            JoinSide::Offer { x, key, order } => {
                 for at in order {
                     let Some(at) = commit_ref(&mut view, at)? else {
                         continue;
@@ -3549,7 +3547,7 @@ impl JoinRow {
                             &mut view,
                             &waiter.colls,
                             waiting,
-                            Some((x, vector.as_ref())),
+                            Some((x, key.as_ref())),
                             list,
                             rule,
                             &mut failed,
@@ -3934,7 +3932,7 @@ fn incoming_datum(x: &Incoming) -> ParDatum {
 /// Added by decision 124 (plan v4 C7.9, rulings RADD 1.5 and 1.7, CR-13): the members of the list
 /// `members` on `channel` that its fire retires after it: each stored member that is not
 /// persistent, in list order, other than the member that the fire binds, as
-/// `retire_members` retires them. The fire binds the element in flight at its place
+/// `retire_list_members` retires them. The fire binds the element in flight at its place
 /// (an offer), or else the first member (a receive, or a cascade, which lifts it).
 fn list_retires<D: Discipline>(
     members: &[Option<(ParDatum, usize)>],
@@ -3953,7 +3951,7 @@ fn list_retires<D: Discipline>(
         retired.push(RetiredMember {
             channel: channel.clone(),
             stored: stored.clone(),
-            payload: D::similarity_payload(&stored.a)?,
+            payload: D::Window::payload(&stored.a)?,
             index: *index,
         });
     }
@@ -3981,8 +3979,8 @@ impl<'r, Src: JoinSource> Engine<'r, Src> {
         op: &SpaceOp,
         config: &SpaceConfig,
     ) -> Result<Self, SpaceError> {
-        let similarity = match source.shape() {
-            JoinWindow::Similarity => Some(Src::Discipline::similarity_config(config)?),
+        let query_config = match source.shape() {
+            JoinWindow::Query => Some(Win::<Src>::config(config)?),
             JoinWindow::Head | JoinWindow::Lanes | JoinWindow::Scan | JoinWindow::Classes => None,
         };
         let (random_state, authority): (&[u8], Option<&CostAuthority>) = match op {
@@ -4023,7 +4021,7 @@ impl<'r, Src: JoinSource> Engine<'r, Src> {
             own_placement,
             stop: None,
             ords,
-            similarity,
+            query_config,
             // Added by decision 124 (plan v4 C7.9, ruling OP-J): `run` sets it.
             commit_inputs: None,
         })
@@ -4037,7 +4035,7 @@ impl<'r, Src: JoinSource> Engine<'r, Src> {
     fn cascades(&self) -> bool {
         matches!(
             self.source.shape(),
-            JoinWindow::Head | JoinWindow::Lanes | JoinWindow::Classes | JoinWindow::Similarity
+            JoinWindow::Head | JoinWindow::Lanes | JoinWindow::Classes | JoinWindow::Query
         )
     }
 
@@ -4272,15 +4270,13 @@ impl<'r, Src: JoinSource> Engine<'r, Src> {
         let ord = self.ord_on(coll)?;
         let level = match self.source.shape() {
             JoinWindow::Lanes => Some(Src::Discipline::send_level(&op.params)?),
-            JoinWindow::Head | JoinWindow::Scan | JoinWindow::Classes | JoinWindow::Similarity => {
-                None
-            }
+            JoinWindow::Head | JoinWindow::Scan | JoinWindow::Classes | JoinWindow::Query => None,
         };
         let record = match self.source.shape() {
-            // The record of a VectorDB send holds its vector (P6, design v3 4.3).
-            JoinWindow::Similarity => {
-                let cfg = Src::Discipline::similarity_config(cx.config())?;
-                Src::Discipline::similarity_record(&cfg, &op.params, &op.data)?.0
+            // The record of a send of the query window holds its key (P6, design v3 4.3).
+            JoinWindow::Query => {
+                let cfg = Win::<Src>::config(cx.config())?;
+                Win::<Src>::record(&cfg, &op.params, &op.data)?.0
             }
             JoinWindow::Head | JoinWindow::Lanes | JoinWindow::Scan | JoinWindow::Classes => {
                 self.source.wrap_record(ord, level, &op.data)?
@@ -4317,13 +4313,11 @@ impl<'r, Src: JoinSource> Engine<'r, Src> {
         let ord = self.ord_on(coll)?;
         let lane = match self.source.shape() {
             JoinWindow::Lanes => Some(Src::Discipline::receive_lane(&op.query)?),
-            JoinWindow::Head | JoinWindow::Scan | JoinWindow::Classes | JoinWindow::Similarity => {
-                None
-            }
+            JoinWindow::Head | JoinWindow::Scan | JoinWindow::Classes | JoinWindow::Query => None,
         };
-        // A VectorDB waiter keeps its query in its policy slot (P6, design v3 4.3).
+        // A waiter of the query window keeps its query in its policy slot (P6, design v3 4.3).
         let query_policy = match self.source.shape() {
-            JoinWindow::Similarity => Some(Src::Discipline::policy_of_query(op.query.as_ref())),
+            JoinWindow::Query => Some(Win::<Src>::policy_of_query(op.query.as_ref())),
             JoinWindow::Head | JoinWindow::Lanes | JoinWindow::Scan | JoinWindow::Classes => None,
         };
         let continuation = match (lane, &query_policy) {
@@ -4401,14 +4395,13 @@ impl<'r, Src: JoinSource> Engine<'r, Src> {
             let coll = self.scope.index_of_key(&bind.key)?;
             let lane = match self.source.shape() {
                 JoinWindow::Lanes => Some(Src::Discipline::receive_lane(&bind.query)?),
-                JoinWindow::Head
-                | JoinWindow::Scan
-                | JoinWindow::Classes
-                | JoinWindow::Similarity => None,
+                JoinWindow::Head | JoinWindow::Scan | JoinWindow::Classes | JoinWindow::Query => {
+                    None
+                }
             };
-            // A VectorDB bind keeps its query in its slot (P6, design v3 4.6).
+            // A query bind keeps its query in its slot (P6, design v3 4.6).
             let policy = match self.source.shape() {
-                JoinWindow::Similarity => Src::Discipline::policy_of_query(bind.query.as_ref()),
+                JoinWindow::Query => Win::<Src>::policy_of_query(bind.query.as_ref()),
                 JoinWindow::Head | JoinWindow::Lanes | JoinWindow::Scan | JoinWindow::Classes => {
                     WaiterPolicy::of_level(lane.and_then(Lane::slot))
                 }
@@ -4478,9 +4471,7 @@ impl<'r, Src: JoinSource> Engine<'r, Src> {
         let mut lanes = Vec::<Option<Lane>>::with_capacity(slots.len());
         lanes.extend(slots.iter().map(|slot| match self.source.shape() {
             JoinWindow::Lanes => Some(Lane::of_slot(slot.policy.level())),
-            JoinWindow::Head | JoinWindow::Scan | JoinWindow::Classes | JoinWindow::Similarity => {
-                None
-            }
+            JoinWindow::Head | JoinWindow::Scan | JoinWindow::Classes | JoinWindow::Query => None,
         }));
         lanes
     }
@@ -4510,8 +4501,9 @@ impl<'r, Src: JoinSource> Engine<'r, Src> {
 
     /// The search of the positions `colls` with `patterns`, `lanes` and the slots `slots` (joins
     /// plan sections 3.4 and 3.5). `fixed` binds the element in flight at one position first. It
-    /// returns one bound entry for each position, or `None`. A position on a VectorDB collection
-    /// sees the records that the query of its slot makes eligible (P6, design v3 4.6).
+    /// returns one bound entry for each position, or `None`. A position on a collection of the
+    /// query window sees the records that the query of its slot makes eligible (P6, design v3
+    /// 4.6).
     /// Added by decision 102 (plan v4 C5.3): the lanes come from `slots`, and `order` gives the
     /// order of each window ([`Engine::window_order`]).
     fn search<V: StoreView>(
@@ -4520,7 +4512,12 @@ impl<'r, Src: JoinSource> Engine<'r, Src> {
         colls: &[usize],
         patterns: &[BindPattern],
         slots: &[JoinSlot],
-        fixed: Option<(usize, &Incoming, ListParWithRandom, Option<&ExactVector>)>,
+        fixed: Option<(
+            usize,
+            &Incoming,
+            ListParWithRandom,
+            Option<&<Win<Src> as QueryWindow>::Key>,
+        )>,
         // Added by decision 102 (plan v4 C5.3): the order of the windows.
         order: WindowOrder<'_>,
     ) -> Result<Option<Vec<Bound>>, SpaceError> {
@@ -4543,8 +4540,8 @@ impl<'r, Src: JoinSource> Engine<'r, Src> {
         // class whose members the commit tested.
         let mut items: Vec<(Claim, bool)> = Vec::new();
         let incoming = fixed.as_ref().map(|(_, x, _, _)| *x);
-        // Added by decision 103 (decision 118, rule CR-9, decision-c6 §4.1): the vector of x.
-        let x_vector = fixed.as_ref().and_then(|(_, _, _, vector)| *vector);
+        // Added by decision 103 (decision 118, rule CR-9, decision-c6 §4.1): the key of x.
+        let x_key = fixed.as_ref().and_then(|(_, _, _, key)| *key);
         // Added by decision 103 (decision 118, rule CR-11, U3 (i)): the collection of the pinned
         // position. A persistent x binds a later position only there.
         let fired = fixed
@@ -4578,7 +4575,7 @@ impl<'r, Src: JoinSource> Engine<'r, Src> {
             let coll = *colls
                 .get(position)
                 .ok_or(SpaceError::Inconsistent("a position has no collection"))?;
-            if self.similarity.is_some() {
+            if self.query_config.is_some() {
                 let pattern = patterns
                     .get(position)
                     .ok_or(SpaceError::Inconsistent("a position has no pattern"))?;
@@ -4592,9 +4589,10 @@ impl<'r, Src: JoinSource> Engine<'r, Src> {
                 let flight = match x_entry {
                     Some((x, claim)) if x.persist && fired == Some(coll) => {
                         let cfg = self
-                            .similarity
+                            .query_config
+                            .as_ref()
                             .ok_or(SpaceError::Inconsistent(BIND_OUTSIDE_WINDOW))?;
-                        self.similarity_flight_bind(view, &cfg, &slot.policy, pattern, x, x_vector)?
+                        self.query_flight_bind(view, cfg, &slot.policy, pattern, x, x_key)?
                             .map(|matched| Bound {
                                 at: EntryAt::Incoming,
                                 matched,
@@ -4606,9 +4604,7 @@ impl<'r, Src: JoinSource> Engine<'r, Src> {
                 };
                 let found = match flight {
                     Some(found) => Some(found),
-                    None => {
-                        self.similarity_bind(view, coll, &slot.policy, pattern, &claimed, pick)?
-                    }
+                    None => self.query_bind(view, coll, &slot.policy, pattern, &claimed, pick)?,
                 };
                 let Some(found) = found else {
                     return Ok(None);
@@ -4885,7 +4881,7 @@ impl<'r, Src: JoinSource> Engine<'r, Src> {
         view: &mut V,
         waiter: &Waiter,
         x: &Incoming,
-        x_vector: Option<&ExactVector>,
+        x_key: Option<&<Win<Src> as QueryWindow>::Key>,
     ) -> Result<Option<(usize, Vec<Bound>)>, SpaceError> {
         if !self.all_at_head(view, waiter)? {
             return Ok(None);
@@ -4905,9 +4901,9 @@ impl<'r, Src: JoinSource> Engine<'r, Src> {
             if !self.source.enters(self.scope, x, coll)? {
                 continue;
             }
-            // P6: `x` enters a VectorDB position when the query of the position makes it
-            // eligible, and the position binds the value that its query delivers.
-            if let Some(cfg) = &self.similarity {
+            // P6: `x` enters a position of the query window when the query of the position makes
+            // it eligible. The position binds the value that its query delivers.
+            if let Some(cfg) = &self.query_config {
                 let pattern = waiter
                     .waiting
                     .patterns
@@ -4915,7 +4911,7 @@ impl<'r, Src: JoinSource> Engine<'r, Src> {
                     .ok_or(SpaceError::Inconsistent("a position has no pattern"))?;
                 let slot = slot_at(&waiter.slots, position)?;
                 let Some(matched) =
-                    self.similarity_flight_bind(view, cfg, &slot.policy, pattern, x, x_vector)?
+                    self.query_flight_bind(view, cfg, &slot.policy, pattern, x, x_key)?
                 else {
                     continue;
                 };
@@ -4929,7 +4925,7 @@ impl<'r, Src: JoinSource> Engine<'r, Src> {
                     &waiter.colls,
                     &waiter.waiting.patterns,
                     &waiter.slots,
-                    Some((position, x, matched, x_vector)),
+                    Some((position, x, matched, x_key)),
                     WindowOrder::of_produce(source.as_ref()),
                 )? {
                     return Ok(Some((position, bound)));
@@ -4999,7 +4995,7 @@ impl<'r, Src: JoinSource> Engine<'r, Src> {
                 &waiter.colls,
                 &waiter.waiting.patterns,
                 &waiter.slots,
-                Some((position, x, matched, x_vector)),
+                Some((position, x, matched, x_key)),
                 WindowOrder::of_produce(source.as_ref()),
             )? {
                 return Ok(Some((position, bound)));
@@ -5008,14 +5004,14 @@ impl<'r, Src: JoinSource> Engine<'r, Src> {
         Ok(None)
     }
 
-    /// The first stored record of the VectorDB collection `coll` that a bind with the policy
-    /// `policy` and the pattern `pattern` binds, skipping the records of `claimed` (P6, design v3
-    /// 4.6): in the selection order of the query of the policy, with the value that the query
-    /// delivers, or in canonical order without a query. A list-mode bind takes the list paths of
-    /// the engine, never this search.
+    /// The first stored record of the collection `coll` of the query window that a bind with the
+    /// policy `policy` and the pattern `pattern` binds, skipping the records of `claimed` (P6,
+    /// design v3 4.6): in the selection order of the query of the policy, with the value that the
+    /// query delivers, or in canonical order without a query. A list-mode bind takes the list
+    /// paths of the engine, never this search.
     /// Added by decision 102 (plan v4 C5.3): `order` orders the records of a bind without a
-    /// query and the ties of a score. The bind reads the config of the space itself.
-    fn similarity_bind<V: StoreView>(
+    /// query and the ties of a rank. The bind reads the config of the space itself.
+    fn query_bind<V: StoreView>(
         &self,
         view: &mut V,
         coll: usize,
@@ -5025,50 +5021,51 @@ impl<'r, Src: JoinSource> Engine<'r, Src> {
         // Added by decision 102 (plan v4 C5.3): the order of the records and of the ties.
         order: WindowOrder<'_>,
     ) -> Result<Option<Bound>, SpaceError> {
-        // Added by decision 102 (plan v4 C5.3): the config of the space. `SimilarityConfig` is
-        // `Copy`.
+        // Added by decision 102 (plan v4 C5.3): the config of the space. Changed by decision 138:
+        // the bind borrows it, because a `QueryWindow::Config` is `Clone` and not `Copy`.
         let cfg = self
-            .similarity
+            .query_config
+            .as_ref()
             .ok_or(SpaceError::Inconsistent(BIND_OUTSIDE_WINDOW))?;
         let channel = self.channel(coll)?;
-        let query = Src::Discipline::policy_query(&cfg, policy)?;
-        let entries: Vec<(usize, Option<Score>)> = match &query {
+        let query = Win::<Src>::policy_query(cfg, policy)?;
+        let entries: Vec<(usize, Option<<Win<Src> as QueryWindow>::Rank>)> = match &query {
             None => {
                 let order = match order {
                     WindowOrder::Pick(source) => view.pick_data_order(channel, source)?,
                     WindowOrder::Canonical => view.canonical_data_order(channel)?,
                 };
-                let mut entries = Vec::<(usize, Option<Score>)>::with_capacity(order.len());
+                let mut entries =
+                    Vec::<(usize, Option<<Win<Src> as QueryWindow>::Rank>)>::with_capacity(
+                        order.len(),
+                    );
                 entries.extend(order.into_iter().map(|index| (index, None)));
                 entries
             }
-            Some(query) => match query.mode {
+            Some(query) => match Win::<Src>::mode(query) {
                 Mode::List(_) => {
                     return Err(SpaceError::Inconsistent(
                         "a list-mode bind reached the search of the engine",
                     ))
                 }
                 Mode::Single => {
-                    let eligible = Src::Discipline::eligible(
-                        view,
-                        &cfg,
-                        query,
-                        channel,
-                        None,
-                        order.eligible(),
-                    )?;
-                    let mut entries = Vec::<(usize, Option<Score>)>::with_capacity(eligible.len());
+                    let eligible =
+                        Win::<Src>::eligible(view, cfg, query, channel, None, order.eligible())?;
+                    let mut entries =
+                        Vec::<(usize, Option<<Win<Src> as QueryWindow>::Rank>)>::with_capacity(
+                            eligible.len(),
+                        );
                     for entry in eligible {
                         let index = entry.index.ok_or(SpaceError::Inconsistent(
                             "a search met an element in flight",
                         ))?;
-                        entries.push((index, entry.score));
+                        entries.push((index, entry.rank));
                     }
                     entries
                 }
             },
         };
-        for (index, score) in entries {
+        for (index, rank) in entries {
             let stored = self.source.stored_entry(
                 view,
                 self.scope,
@@ -5080,10 +5077,10 @@ impl<'r, Src: JoinSource> Engine<'r, Src> {
                 continue;
             }
             let data = match &query {
-                Some(query) => Cow::Owned(Src::Discipline::single_data(
+                Some(query) => Cow::Owned(Win::<Src>::single_data(
                     query,
                     &stored.payload,
-                    score.as_ref(),
+                    rank.as_ref(),
                 )?),
                 None => Cow::Borrowed(&stored.payload),
             };
@@ -5099,22 +5096,23 @@ impl<'r, Src: JoinSource> Engine<'r, Src> {
         Ok(None)
     }
 
-    /// The values that the element in flight `x`, with the vector `x_vector`, binds at a VectorDB
-    /// position with the policy `policy` and the pattern `pattern` (P6, design v3 4.6), or `None`
-    /// when the query of the policy does not make it eligible or the pattern refuses its value.
-    fn similarity_flight_bind<V: StoreView>(
+    /// The values that the element in flight `x`, with the key `x_key`, binds at a position of the
+    /// query window with the policy `policy` and the pattern `pattern` (P6, design v3 4.6), or
+    /// `None` when the query of the policy does not make it eligible or the pattern refuses its
+    /// value.
+    fn query_flight_bind<V: StoreView>(
         &self,
         view: &mut V,
-        cfg: &SimilarityConfig,
+        cfg: &<Win<Src> as QueryWindow>::Config,
         policy: &WaiterPolicy,
         pattern: &BindPattern,
         x: &Incoming,
-        x_vector: Option<&ExactVector>,
+        x_key: Option<&<Win<Src> as QueryWindow>::Key>,
     ) -> Result<Option<ListParWithRandom>, SpaceError> {
-        let Some(query) = Src::Discipline::policy_query(cfg, policy)? else {
+        let Some(query) = Win::<Src>::policy_query(cfg, policy)? else {
             return view.bind_item(pattern, &x.payload, x.persist);
         };
-        if let Mode::List(_) = query.mode {
+        if let Mode::List(_) = Win::<Src>::mode(&query) {
             return Err(SpaceError::Inconsistent(
                 "a list-mode bind reached the search of the engine",
             ));
@@ -5124,29 +5122,29 @@ impl<'r, Src: JoinSource> Engine<'r, Src> {
             payload: &x.payload,
             source: &x.source,
             persist: x.persist,
-            vector: x_vector,
+            key: x_key,
         };
-        match Src::Discipline::flight_eligibility(&query, &flight)? {
+        match Win::<Src>::flight_eligibility(&query, &flight)? {
             None => Ok(None),
-            Some(score) => {
-                let data = Src::Discipline::single_data(&query, &x.payload, score.as_ref())?;
+            Some(rank) => {
+                let data = Win::<Src>::single_data(&query, &x.payload, rank.as_ref())?;
                 view.bind_item(pattern, &data, x.persist)
             }
         }
     }
 
     /// The query and the length of the list of the stored waiter `waiter` when it is a list
-    /// waiter of a VectorDB collection: one bind whose policy holds a list-mode query (decision
-    /// 66, a list waiter always parks on `[D]`). Every other waiter is `None`.
+    /// waiter of a collection of the query window: one bind whose policy holds a list-mode query
+    /// (decision 66, a list waiter always parks on `[D]`). Every other waiter is `None`.
     fn list_waiter(
         &self,
         slots: &[JoinSlot],
-    ) -> Result<Option<(SimilarityQuery, Option<usize>)>, SpaceError> {
-        let (Some(cfg), [slot]) = (&self.similarity, slots) else {
+    ) -> Result<Option<(<Win<Src> as QueryWindow>::Query, Option<usize>)>, SpaceError> {
+        let (Some(cfg), [slot]) = (&self.query_config, slots) else {
             return Ok(None);
         };
-        match Src::Discipline::policy_query(cfg, &slot.policy)? {
-            Some(query) => match query.mode {
+        match Win::<Src>::policy_query(cfg, &slot.policy)? {
+            Some(query) => match Win::<Src>::mode(&query) {
                 Mode::List(k) => Ok(Some((query, k))),
                 Mode::Single => Ok(None),
             },
@@ -5344,9 +5342,9 @@ impl<'r, Src: JoinSource> Engine<'r, Src> {
     /// fires. On a head-only collection the head blocks: a refusal stores `x`. Otherwise a refusal
     /// moves on to the next waiter (decisions 37 and 38).
     fn offer(&mut self, cx: &mut Cx<'_, '_>, mut x: Incoming) -> Result<(), SpaceError> {
-        // P6: the vector of a VectorDB element, read once for every waiter that it meets.
-        let x_vector = match &self.similarity {
-            Some(cfg) => Src::Discipline::record_vector(&x.record, cfg)?,
+        // P6: the key of an element of the query window, read once for every waiter that it meets.
+        let x_key = match &self.query_config {
+            Some(cfg) => Win::<Src>::record_key(&x.record, cfg)?,
             None => None,
         };
         loop {
@@ -5392,7 +5390,7 @@ impl<'r, Src: JoinSource> Engine<'r, Src> {
                     // (`refusal_blocks`).
                     _ if skip => None,
                     Some((query, k)) => {
-                        match self.offer_list(cx, &waiter, &x, x_vector.as_ref(), &query, k)? {
+                        match self.offer_list(cx, &waiter, &x, x_key.as_ref(), &query, k)? {
                             None => None,
                             // The theory of the space checks the stored members of the list, and
                             // not the element in flight (P7, TH-6).
@@ -5401,7 +5399,7 @@ impl<'r, Src: JoinSource> Engine<'r, Src> {
                                 &fire.matched,
                                 &fire.members,
                                 |member| member.as_ref().map(|(record, _)| &record.a),
-                                Src::Discipline::similarity_payload,
+                                Win::<Src>::payload,
                             )? {
                                 false => None,
                                 true => {
@@ -5417,7 +5415,7 @@ impl<'r, Src: JoinSource> Engine<'r, Src> {
                             },
                         }
                     }
-                    None => match self.search_produce(cx, &waiter, &x, x_vector.as_ref())? {
+                    None => match self.search_produce(cx, &waiter, &x, x_key.as_ref())? {
                         Some((position, bound)) => {
                             match self.admits(
                                 cx,
@@ -5468,9 +5466,7 @@ impl<'r, Src: JoinSource> Engine<'r, Src> {
                 // E3-a park does. The row order of the round holds the waiters that replay
                 // skipped.
                 let search = match (stored, row_order) {
-                    (Some(true), Some(order)) => {
-                        self.store_search(cx, &x, x_vector.clone(), order)?
-                    }
+                    (Some(true), Some(order)) => self.store_search(cx, &x, x_key.clone(), order)?,
                     (_, _) => None,
                 };
                 return self.store(cx, x, search);
@@ -5538,7 +5534,7 @@ impl<'r, Src: JoinSource> Engine<'r, Src> {
             // fire decides for the steps after it.
             let side = row_order.map(|order| JoinSide::Offer {
                 x: x.clone(),
-                vector: x_vector.clone(),
+                key: x_key.clone(),
                 order,
             });
             let retires_list = match &list {
@@ -5600,7 +5596,7 @@ impl<'r, Src: JoinSource> Engine<'r, Src> {
             if let Some(others) = list_others {
                 let element_random = Blake2b512Random::from_bytes(&x.record.random_state);
                 let authority = x.record.cost_authority.as_ref();
-                if Src::Discipline::retire_list_members(
+                if retire_list_members::<Src::Discipline>(
                     cx,
                     channel,
                     others,
@@ -5649,7 +5645,7 @@ impl<'r, Src: JoinSource> Engine<'r, Src> {
     }
 
     /// OFFER-LIST (P6, decision 66): the list waiter `waiter`, with the list-mode query `query`
-    /// and the length `k`, against the element `x` with the vector `x_vector`. When `x` is in the
+    /// and the length `k`, against the element `x` with the key `x_key`. When `x` is in the
     /// list `L(W, R + x)`, the pattern binds the list and the guard admits it, the position 0, its
     /// bound entry (the element in flight, with the values of the list) and the other stored
     /// members of the list, which a fire without a peek retires. Changed by decision 124 (plan v4
@@ -5661,12 +5657,12 @@ impl<'r, Src: JoinSource> Engine<'r, Src> {
         view: &mut V,
         waiter: &Waiter,
         x: &Incoming,
-        x_vector: Option<&ExactVector>,
-        query: &SimilarityQuery,
+        x_key: Option<&<Win<Src> as QueryWindow>::Key>,
+        query: &<Win<Src> as QueryWindow>::Query,
         k: Option<usize>,
     ) -> Result<Option<ListFire>, SpaceError> {
         let cfg = self
-            .similarity
+            .query_config
             .as_ref()
             .ok_or(SpaceError::Inconsistent(LIST_OUTSIDE_WINDOW))?;
         let coll = *waiter
@@ -5686,10 +5682,10 @@ impl<'r, Src: JoinSource> Engine<'r, Src> {
             payload: &x.payload,
             source: &x.source,
             persist: x.persist,
-            vector: x_vector,
+            key: x_key,
         };
         let channel = self.channel(coll)?;
-        Src::Discipline::list_offer(view, cfg, query, k, pattern, channel, &flight)
+        Win::<Src>::list_offer(view, cfg, query, k, pattern, channel, &flight)
     }
 
     /// Added by decision 124 (plan v4 C7.9, ruling RADD 1.7): the bound entry of the element `x`
@@ -5722,7 +5718,7 @@ impl<'r, Src: JoinSource> Engine<'r, Src> {
         view: &mut CommitView<'_, '_>,
         at: &WaiterRef,
         x: &Incoming,
-        vector: Option<&ExactVector>,
+        key: Option<&<Win<Src> as QueryWindow>::Key>,
         request: &ParRowRequest<'_>,
     ) -> Result<Option<Searched<Src::Spent>>, SpaceError> {
         let Some(at) = commit_ref(view, at)? else {
@@ -5732,7 +5728,7 @@ impl<'r, Src: JoinSource> Engine<'r, Src> {
         let peeks = !waiter.waiting.peeks.is_empty();
         let (position, bound, admitted, others) = match self.list_waiter(&waiter.slots)? {
             None => {
-                let Some((position, bound)) = self.search_produce(view, &waiter, x, vector)? else {
+                let Some((position, bound)) = self.search_produce(view, &waiter, x, key)? else {
                     return Ok(None);
                 };
                 let admitted = self.admits(
@@ -5745,13 +5741,12 @@ impl<'r, Src: JoinSource> Engine<'r, Src> {
                 (position, bound, admitted, Vec::new())
             }
             Some((query, k)) => {
-                let Some(fire) = self.offer_list(view, &waiter, x, vector, &query, k)? else {
+                let Some(fire) = self.offer_list(view, &waiter, x, key, &query, k)? else {
                     return Ok(None);
                 };
                 let element = incoming_datum(x);
-                let pairs =
-                    Src::Discipline::list_pairs(&fire.members, Some((&element, &x.payload)))?;
-                match Src::Discipline::members_admit(request, &fire.matched, &pairs)? {
+                let pairs = list_pairs::<Win<Src>>(&fire.members, Some((&element, &x.payload)))?;
+                match members_admit(request, &fire.matched, &pairs)? {
                     true => {}
                     false => return Ok(None),
                 }
@@ -5760,7 +5755,7 @@ impl<'r, Src: JoinSource> Engine<'r, Src> {
                     &fire.matched,
                     &fire.members,
                     |member| member.as_ref().map(|(record, _)| &record.a),
-                    Src::Discipline::similarity_payload,
+                    Win::<Src>::payload,
                 )?;
                 let others = list_retires::<Src::Discipline>(&fire.members, self.channel(x.coll)?)?;
                 (0, self.list_bound(x, fire.matched)?, admitted, others)
@@ -5850,17 +5845,17 @@ impl<'r, Src: JoinSource> Engine<'r, Src> {
             None => {}
             Some((query, k)) => {
                 let cfg = self
-                    .similarity
+                    .query_config
                     .as_ref()
                     .ok_or(SpaceError::Inconsistent(LIST_OUTSIDE_WINDOW))?;
                 let channel = self.channel(coll)?;
                 let Some(fire) =
-                    Src::Discipline::list_selection(view, cfg, &query, k, pattern, channel, None)?
+                    Win::<Src>::list_selection(view, cfg, &query, k, pattern, channel, None)?
                 else {
                     return Ok(None);
                 };
-                let pairs = Src::Discipline::list_pairs(&fire.members, None)?;
-                match Src::Discipline::members_admit(request, &fire.matched, &pairs)? {
+                let pairs = list_pairs::<Win<Src>>(&fire.members, None)?;
+                match members_admit(request, &fire.matched, &pairs)? {
                     true => {}
                     false => return Ok(None),
                 }
@@ -5869,7 +5864,7 @@ impl<'r, Src: JoinSource> Engine<'r, Src> {
                     &fire.matched,
                     &fire.members,
                     |member| member.as_ref().map(|(record, _)| &record.a),
-                    Src::Discipline::similarity_payload,
+                    Win::<Src>::payload,
                 )?;
                 let others = match admitted && !peek {
                     false => Vec::new(),
@@ -6137,7 +6132,7 @@ impl<'r, Src: JoinSource> Engine<'r, Src> {
     /// Added by decision 124 (plan v4 C7.9, rules CR-20 item 2 and R5, ruling RADD 1.5): the
     /// allowed pairs of the list waiter `waiting` with the query and the length `list` that
     /// fail `rule`. The one candidate of a list waiter is its list over `view`. For an element
-    /// in flight it is the list of [`Self::offer_list`], with the element `x` and its vector at
+    /// in flight it is the list of [`Self::offer_list`], with the element `x` and its key at
     /// its place. Otherwise it is the list of the store: for a receive, and for a stored
     /// persistent record that a cascade offers again. An offer to a waiter of another collection
     /// has no list.
@@ -6147,14 +6142,14 @@ impl<'r, Src: JoinSource> Engine<'r, Src> {
         view: &mut CommitView<'_, '_>,
         colls: &[usize],
         waiting: &ParWaiter,
-        x: Option<(&Incoming, Option<&ExactVector>)>,
-        list: (SimilarityQuery, Option<usize>),
+        x: Option<(&Incoming, Option<&<Win<Src> as QueryWindow>::Key>)>,
+        list: (<Win<Src> as QueryWindow>::Query, Option<usize>),
         rule: &dyn RowItemRule<TaggedContinuation, ListParWithRandom>,
         failed: &mut Vec<(Blake2b256Hash, Blake2b256Hash)>,
     ) -> Result<(), SpaceError> {
         let (query, k) = list;
         let cfg = self
-            .similarity
+            .query_config
             .as_ref()
             .ok_or(SpaceError::Inconsistent(LIST_OUTSIDE_WINDOW))?;
         let coll = *colls
@@ -6166,12 +6161,12 @@ impl<'r, Src: JoinSource> Engine<'r, Src> {
             .ok_or(SpaceError::Inconsistent("a list waiter has no pattern"))?;
         let channel = self.channel(coll)?;
         let fire = match x {
-            Some((x, vector)) => match (coll == x.coll, x.in_flight) {
+            Some((x, key)) => match (coll == x.coll, x.in_flight) {
                 (false, _) => None,
                 // A stored persistent record that a cascade offers again stays in the store,
                 // so its list is the list of the store, as `list_cascade_fire` reads it.
                 (true, false) => {
-                    Src::Discipline::list_selection(view, cfg, &query, k, pattern, channel, None)?
+                    Win::<Src>::list_selection(view, cfg, &query, k, pattern, channel, None)?
                 }
                 (true, true) => {
                     let flight = Flight {
@@ -6179,22 +6174,22 @@ impl<'r, Src: JoinSource> Engine<'r, Src> {
                         payload: &x.payload,
                         source: &x.source,
                         persist: x.persist,
-                        vector,
+                        key,
                     };
-                    Src::Discipline::list_offer(view, cfg, &query, k, pattern, channel, &flight)?
+                    Win::<Src>::list_offer(view, cfg, &query, k, pattern, channel, &flight)?
                 }
             },
-            None => Src::Discipline::list_selection(view, cfg, &query, k, pattern, channel, None)?,
+            None => Win::<Src>::list_selection(view, cfg, &query, k, pattern, channel, None)?,
         };
         let Some(fire) = fire else {
             return Ok(());
         };
         let element = x.map(|(x, _)| (incoming_datum(x), &x.payload));
-        let pairs = Src::Discipline::list_pairs(
+        let pairs = list_pairs::<Win<Src>>(
             &fire.members,
             element.as_ref().map(|(datum, payload)| (datum, *payload)),
         )?;
-        Src::Discipline::member_failures(
+        member_failures(
             rule,
             (&waiting.source, &waiting.continuation, waiting.persist),
             &fire.matched,
@@ -6587,13 +6582,14 @@ impl<'r, Src: JoinSource> Engine<'r, Src> {
         &mut self,
         cx: &mut Cx<'_, '_>,
         mut w: NewWaiter,
-        query: &SimilarityQuery,
+        query: &<Win<Src> as QueryWindow>::Query,
         k: Option<usize>,
         // Added by decision 102 (plan v4 C5.6): the consume of the waiter decides E3-a.
         source: &Consume,
     ) -> Result<(), SpaceError> {
         let cfg = self
-            .similarity
+            .query_config
+            .clone()
             .ok_or(SpaceError::Inconsistent(LIST_OUTSIDE_WINDOW))?;
         let coll = *w
             .colls
@@ -6617,7 +6613,7 @@ impl<'r, Src: JoinSource> Engine<'r, Src> {
                 .first()
                 .ok_or(SpaceError::Inconsistent("a consume has no pattern"))?;
             let Some(ListFire { matched, members }) =
-                Src::Discipline::list_selection(cx, &cfg, query, k, pattern, channel, None)?
+                Win::<Src>::list_selection(cx, &cfg, query, k, pattern, channel, None)?
             else {
                 return self.park(cx, w);
             };
@@ -6638,7 +6634,7 @@ impl<'r, Src: JoinSource> Engine<'r, Src> {
                 &matched,
                 &members,
                 |member| member.as_ref().map(|(record, _)| &record.a),
-                Src::Discipline::similarity_payload,
+                Win::<Src>::payload,
             )? {
                 return self.park(cx, w);
             }
@@ -6744,7 +6740,7 @@ impl<'r, Src: JoinSource> Engine<'r, Src> {
             if !peek {
                 let mut others = Vec::<ParDatum>::with_capacity(records.len());
                 others.extend(records.map(|(record, _)| record));
-                Src::Discipline::retire_list_members(
+                retire_list_members::<Src::Discipline>(
                     cx,
                     channel,
                     others,
@@ -6809,7 +6805,7 @@ impl<'r, Src: JoinSource> Engine<'r, Src> {
     /// Added by decision 124 (plan v4 C7.9, ruling RADD 1.5): the receive side of the row of the
     /// waiter `w` with the consume `source`: its group, the collection and the slot of each
     /// position, and its copy. `None` without owner funding (RC2 D-10).
-    fn receive_side(&self, w: &NewWaiter, source: &Consume) -> Option<JoinSide> {
+    fn receive_side(&self, w: &NewWaiter, source: &Consume) -> Option<JoinSide<Src::Discipline>> {
         let Some(_inputs) = &self.commit_inputs else {
             return None;
         };
@@ -6830,21 +6826,25 @@ impl<'r, Src: JoinSource> Engine<'r, Src> {
     /// Added by decision 124 (plan v4 C7.9, ruling RADD 1.5): the offer side of the row of a
     /// cascade fire of the lifted element `x` to the waiter `at`. A cascade fires the one waiter
     /// that `next_fire` found, so the order holds c0 alone and the row has no
-    /// alternative. The vector of the element gives it its place in the list of a list waiter
+    /// alternative. The key of the element gives it its place in the list of a list waiter
     /// (`list_failures`, CR-20 item 2). `None` without owner funding (RC2 D-10).
-    fn cascade_side(&self, x: &Incoming, at: &WaiterRef) -> Result<Option<JoinSide>, SpaceError> {
+    fn cascade_side(
+        &self,
+        x: &Incoming,
+        at: &WaiterRef,
+    ) -> Result<Option<JoinSide<Src::Discipline>>, SpaceError> {
         let Some(_inputs) = &self.commit_inputs else {
             return Ok(None);
         };
-        let vector = match &self.similarity {
-            Some(cfg) => Src::Discipline::record_vector(&x.record, cfg)?,
+        let key = match &self.query_config {
+            Some(cfg) => Win::<Src>::record_key(&x.record, cfg)?,
             None => None,
         };
         let mut order = Vec::<WaiterRef>::with_capacity(1);
         order.push(at.clone());
         Ok(Some(JoinSide::Offer {
             x: x.clone(),
-            vector,
+            key,
             order,
         }))
     }
@@ -6883,7 +6883,7 @@ impl<'r, Src: JoinSource> Engine<'r, Src> {
     fn row_search(
         &self,
         cx: &mut Cx<'_, '_>,
-        side: Option<JoinSide>,
+        side: Option<JoinSide<Src::Discipline>>,
         fire: StagedFire<'_>,
         spent: Option<&Src::Spent>,
     ) -> Result<Option<ParRowSearch>, SpaceError> {
@@ -6983,12 +6983,12 @@ impl<'r, Src: JoinSource> Engine<'r, Src> {
         &self,
         cx: &mut Cx<'_, '_>,
         x: &Incoming,
-        vector: Option<ExactVector>,
+        key: Option<<Win<Src> as QueryWindow>::Key>,
         order: Vec<WaiterRef>,
     ) -> Result<Option<ParRowSearch>, SpaceError> {
         let side = JoinSide::Offer {
             x: x.clone(),
-            vector,
+            key,
             order,
         };
         let consume = Consume::default();
@@ -7080,9 +7080,9 @@ impl<'r, Src: JoinSource> Engine<'r, Src> {
             }
             for at in self.source.cascade_order(view, self.scope, coll)? {
                 let waiter = self.load(view, at)?;
-                // P6 (decision 66, LM-b): a VectorDB collection cascades over its list waiters
-                // only. A removal never exposes a single-mode waiter (`ref_fill_mono`).
-                if self.similarity.is_some() {
+                // P6 (decision 66, LM-b): a collection of the query window cascades over its list
+                // waiters only. A removal never exposes a single-mode waiter (`ref_fill_mono`).
+                if self.query_config.is_some() {
                     if let Some(fire) = self.list_cascade_fire(view, &waiter)? {
                         return Ok(Some(Fireable::List(waiter, fire)));
                     }
@@ -7124,9 +7124,9 @@ impl<'r, Src: JoinSource> Engine<'r, Src> {
         Ok(None)
     }
 
-    /// The list of the stored list waiter `waiter` of a VectorDB collection when the cascade owes
-    /// its fire (P6, decision 66, LM-b): the list `L(W, R)` is not empty, the pattern binds it and
-    /// the guard admits it. Every other waiter is `None`.
+    /// The list of the stored list waiter `waiter` of a collection of the query window when the
+    /// cascade owes its fire (P6, decision 66, LM-b): the list `L(W, R)` is not empty, the pattern
+    /// binds it and the guard admits it. Every other waiter is `None`.
     fn list_cascade_fire<V: StoreView>(
         &self,
         view: &mut V,
@@ -7136,7 +7136,8 @@ impl<'r, Src: JoinSource> Engine<'r, Src> {
             return Ok(None);
         };
         let cfg = self
-            .similarity
+            .query_config
+            .as_ref()
             .ok_or(SpaceError::Inconsistent(LIST_OUTSIDE_WINDOW))?;
         let coll = *waiter
             .colls
@@ -7148,8 +7149,7 @@ impl<'r, Src: JoinSource> Engine<'r, Src> {
             .first()
             .ok_or(SpaceError::Inconsistent("a list waiter has no pattern"))?;
         let channel = self.channel(coll)?;
-        let Some(fire) =
-            Src::Discipline::list_selection(view, &cfg, &query, k, pattern, channel, None)?
+        let Some(fire) = Win::<Src>::list_selection(view, cfg, &query, k, pattern, channel, None)?
         else {
             return Ok(None);
         };
@@ -7169,7 +7169,7 @@ impl<'r, Src: JoinSource> Engine<'r, Src> {
             &fire.matched,
             &fire.members,
             |member| member.as_ref().map(|(record, _)| &record.a),
-            Src::Discipline::similarity_payload,
+            Win::<Src>::payload,
         )? {
             true => Ok(Some(fire)),
             false => Ok(None),
@@ -7428,7 +7428,7 @@ impl<'r, Src: JoinSource> Engine<'r, Src> {
                 others.extend(records.into_iter().map(|(record, _)| record));
                 let element_random = Blake2b512Random::from_bytes(&x.record.random_state);
                 let authority = x.record.cost_authority.as_ref();
-                Src::Discipline::retire_list_members(
+                retire_list_members::<Src::Discipline>(
                     cx,
                     channel,
                     others,
@@ -10536,7 +10536,7 @@ mod tests {
             let coll = scope.index_of_key(&key_of(&s))?;
             *engine.ords.get_mut(coll).expect("s has an order slot") = Some(0);
             let x = engine.own_datum(cx, &element, coll)?;
-            let Some(cfg) = engine.similarity.as_ref() else {
+            let Some(cfg) = engine.query_config.as_ref() else {
                 panic!("a VectorDB engine holds its config");
             };
             let x_vector = vectordb::record_vector(&x.record, cfg)?;
@@ -10678,8 +10678,9 @@ mod tests {
     }
 
     /// Added by decision 124 (plan v4 C7.11, rule CR-31, ruling RADD 1.2): the side of a row of an
-    /// offer, whose element is the element of the operation when `own` holds.
-    fn offer_side(own: bool) -> JoinSide {
+    /// offer, whose element is the element of the operation when `own` holds. Changed by decision
+    /// 138: the side names the discipline of its row, the queue of the tests that build it.
+    fn offer_side(own: bool) -> JoinSide<QueueDiscipline> {
         JoinSide::Offer {
             x: Incoming {
                 coll: 0,
@@ -10698,14 +10699,15 @@ mod tests {
                 in_flight: true,
                 restore: None,
             },
-            vector: None,
+            key: None,
             order: Vec::new(),
         }
     }
 
     /// Added by decision 124 (plan v4 C7.11, rule CR-31, ruling RADD 1.2): the side of a row of a
-    /// receive.
-    fn receive_side() -> JoinSide {
+    /// receive. Changed by decision 138: the side names the discipline of its row, the queue of
+    /// the tests that build it.
+    fn receive_side() -> JoinSide<QueueDiscipline> {
         let waiting = ParWaiter {
             patterns: Vec::new(),
             continuation: named("k"),
@@ -10724,14 +10726,15 @@ mod tests {
     /// Added by decision 124 (plan v4 C7.11, rule CR-31, ruling RADD 1.2): a row at the site
     /// `site` with the side `side` and the engine state `before`, in the plan `cx`. The search of a
     /// staged fire is opaque to a test (`Box<dyn RowSearch>`), so a test of the site table or of
-    /// the end of a read builds the row by hand, with what the read of its part takes.
-    fn row_at(
+    /// the end of a read builds the row by hand, with what the read of its part takes. Changed by
+    /// decision 138: the row has the discipline `D` of its side.
+    fn row_at<D: Discipline>(
         cx: &Cx<'_, '_>,
         inputs: &Arc<EngineInputs>,
-        side: JoinSide,
+        side: JoinSide<D>,
         site: FireSite,
         before: Before,
-    ) -> JoinRow {
+    ) -> JoinRow<D> {
         let channel = data_of(&string("a"));
         let staged = Consume::create(&vec![channel.clone()], &vec![any()], &named("k"), false);
         let random = Blake2b512Random::create_from_bytes(b"join row retire");
@@ -11465,8 +11468,8 @@ mod tests {
 
     /// Added by decision 124 (rule CR-31, ruling RADD2v4 7.7): the answer and the end of the tail
     /// read of `row` over the lists `lists`, with the marks `marks`.
-    fn tail_answer<Src: JoinSource>(
-        row: &mut JoinRow,
+    fn tail_answer<D: Discipline, Src: JoinSource>(
+        row: &mut JoinRow<D>,
         source: &Src,
         lists: &ParRowLists<'_>,
         marks: &[usize],
@@ -11485,8 +11488,8 @@ mod tests {
     /// Added by decision 124 (rule CR-31, ruling RADD2v4 7.7): the step of `drain_step` of `row`
     /// over the lists `lists`, for an engine at the state `before` that owes the sends `work`
     /// after `fired` fires.
-    fn drain_answer<Src: JoinSource>(
-        row: &JoinRow,
+    fn drain_answer<D: Discipline, Src: JoinSource>(
+        row: &JoinRow<D>,
         source: &Src,
         lists: &ParRowLists<'_>,
         before: &Before,

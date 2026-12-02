@@ -29,6 +29,8 @@ use rholang::rust::interpreter::reified::system_processes::{
     definitions, KindHandler, ServiceFailure, SpaceProcess,
 };
 use rholang::rust::interpreter::reified::vectordb_services::{uninstall, EmbedFailure};
+// Added by decision 138: the window of a discipline without the query window.
+use rholang::rust::interpreter::spaces::disciplines::query::NoQueryWindow;
 use rholang::rust::interpreter::spaces::disciplines::queue::QueueDiscipline;
 use rholang::rust::interpreter::spaces::errors::SpaceError;
 use rholang::rust::interpreter::spaces::factory::defaults::{ParamCheck, ParamRule};
@@ -61,6 +63,8 @@ impl Discipline for PlugQueue {
     const NAME: &'static str = "plugqueue";
     const USES_COUNTER: bool = QueueDiscipline::USES_COUNTER;
     const SEND_PARAMS: &'static [&'static str] = QueueDiscipline::SEND_PARAMS;
+    /// Added by decision 138: the test discipline has no query window, as the queue.
+    type Window = NoQueryWindow;
 
     fn param_rule(key: &str) -> Option<ParamCheck> {
         match key {

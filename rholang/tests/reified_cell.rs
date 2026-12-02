@@ -42,6 +42,8 @@ use rholang::rust::interpreter::spaces::agent::{
     SpaceOutcome, SpaceReissue,
 };
 use rholang::rust::interpreter::spaces::disciplines::cell::CellDiscipline;
+// Added by decision 138: the window of a discipline without the query window.
+use rholang::rust::interpreter::spaces::disciplines::query::NoQueryWindow;
 use rholang::rust::interpreter::spaces::errors::SpaceError;
 use rholang::rust::interpreter::spaces::generic::{
     Cx, Discipline, GenericSpace, Ordered, OuterStore, Side,
@@ -290,6 +292,8 @@ impl Discipline for CheckedRestore {
     const USES_COUNTER: bool = CellDiscipline::USES_COUNTER;
     const SEND_PARAMS: &'static [&'static str] = CellDiscipline::SEND_PARAMS;
     const CAPACITY: Option<usize> = CellDiscipline::CAPACITY;
+    /// Added by decision 138: the twin has no query window, as the cell.
+    type Window = NoQueryWindow;
 
     fn head<T: Serialize>(
         &self,
@@ -329,6 +333,8 @@ impl Discipline for CountingRestore {
     const USES_COUNTER: bool = CellDiscipline::USES_COUNTER;
     const SEND_PARAMS: &'static [&'static str] = CellDiscipline::SEND_PARAMS;
     const CAPACITY: Option<usize> = CellDiscipline::CAPACITY;
+    /// Added by decision 138: the twin has no query window, as the cell.
+    type Window = NoQueryWindow;
 
     fn head<T: Serialize>(
         &self,
@@ -372,6 +378,8 @@ impl Discipline for QueueRuleCell {
     const USES_COUNTER: bool = CellDiscipline::USES_COUNTER;
     const SEND_PARAMS: &'static [&'static str] = CellDiscipline::SEND_PARAMS;
     const CAPACITY: Option<usize> = CellDiscipline::CAPACITY;
+    /// Added by decision 138: the twin has no query window, as the cell.
+    type Window = NoQueryWindow;
 
     fn head<T: Serialize>(
         &self,

@@ -1594,7 +1594,7 @@ fn region(byte: u8) -> CostAuthority {
 }
 
 /// Added by decision 124 (plan v2 C7.6, decision 99, C2v3 8.2): the `K_retire` rows of
-/// `retire_members` and the `K_lift` of `lift_record` carry the machinery seal of the authority
+/// `retire_list_members` and the `K_lift` of `lift_record` carry the machinery seal of the authority
 /// of their operation: its system residue under the deploy id of the budget (`seal_of`). A
 /// receive of the list `[a, b]` that does not peek retires `b`, and the take of `cascade_peek`
 /// lifts `first`. The agent runs over a recording host, which keeps each staged consume.
@@ -1824,7 +1824,7 @@ async fn space_vectordb_join_waiter_fires_on_an_eligible_send() {
 }
 
 /// Added by decision 103 (decision 118, rule CR-9, decision-c6 §6 item 12): a persistent element
-/// in flight binds two positions of its collection through `similarity_flight_bind`. The join
+/// in flight binds two positions of its collection through `query_flight_bind`. The join
 /// binds the collection twice, each bind in single mode by the query `[1, 0]`, and it parks on
 /// the empty collection. The persistent send of `[1, 0.1]` claims nothing, so it fires the join
 /// with its vector at both binds, in one COMM whose two candidates are the send. The record

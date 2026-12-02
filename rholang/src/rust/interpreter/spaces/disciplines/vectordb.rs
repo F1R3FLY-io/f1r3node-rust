@@ -18,7 +18,7 @@
 //! collection without a join group, and the join engine (`spaces::join`) runs the others with
 //! the same functions: [`vdb_config`], [`query_of`], [`policy_of_query`], [`policy_query`],
 //! [`vdb_record`], [`eligible`], [`flight_eligibility`], [`single_data`], [`list_data`],
-//! [`list_selection`], [`list_offer`], [`retire_members`] and [`lift_record`].
+//! [`list_selection`], [`list_offer`], [`retire_list_members`] and [`lift_record`].
 //!
 //! **Records (design v3 4.3).** A datum record keeps envelope version 1 and fills the embedding
 //! slot: the `embedding` param of the send, or else the payload itself when it is exactly one
@@ -139,15 +139,15 @@ use rspace_plus_plus::rspace::space_store_handle::{
 use rspace_plus_plus::rspace::trace::event::{Consume, Produce};
 use serde::Serialize;
 
+// Added by decision 138: the trait of the query window and the shared guards of a list fire.
+use super::query::{list_pairs, member_failures, members_admit, retire_list_members, QueryWindow};
 use super::queue::QueueDiscipline;
 // Added by decision 124 (plan v4 C7.9, ruling B-1): the shared parts of the kind searches.
 use super::scan::{commit_error, source_positions, RetireRows};
-use super::scan::{
-    located, retire_continuation, stored_candidate, view_index, Member, RETIRE_PATTERN,
-};
-// Added by decision 128 (kind routing): the similarity window owns the types of its steps
-// (`disciplines::similarity`). The VectorDB discipline is the one discipline of that window, and
-// it keeps its names for them.
+use super::scan::{located, retire_continuation, stored_candidate, view_index, Member};
+// Added by decision 128 (kind routing): the VectorDB discipline keeps its names for the types of
+// a similarity selection (`disciplines::similarity`). Changed by decision 138: the types that
+// name no vector are the types of the query window (`disciplines::query`).
 pub use super::similarity::{
     Eligible, EligibleOrder, Flight, ListFire, Mode, SimilarityConfig as VdbConfig,
     SimilarityQuery as VdbQuery, ID_LEN, QUERY_VECTOR_KEY,
@@ -286,10 +286,13 @@ impl Discipline for VectorDbDiscipline {
         SCORES_KEY,
         THRESHOLD_KEY,
     ];
-    const JOIN_WINDOW: JoinWindow = JoinWindow::Similarity;
+    const JOIN_WINDOW: JoinWindow = JoinWindow::Query;
     /// Added by decision 102 (plan v4 C4.3, rule CR-1): a VectorDB picks at random in play:
     /// a tie of equal best scores, a read without a query and some waiters.
     const RANDOM_PICKS: bool = true;
+    /// Added by decision 138: the VectorDB discipline gives the steps of its query window itself
+    /// (`impl QueryWindow for VectorDbDiscipline`).
+    type Window = Self;
 
     /// Added by decision 145 (registry seams): the VectorDB discipline brings the value rules of
     /// its params `capacity`, `dimensions`, `metric` and `mirror` (P6). The shared constructor
@@ -420,15 +423,22 @@ impl Discipline for VectorDbDiscipline {
     fn config_entries(space: NativeSpace, config: &SpaceConfig) -> Vec<(&'static str, Par)> {
         mirror::config_entry(space, config).into_iter().collect()
     }
+}
 
-    // Added by decision 128 (kind routing): the steps of the similarity window. Each one calls
-    // the function of this module with the same arguments.
+/// Added by decision 128 (kind routing): the steps of the window of the VectorDB discipline. Each
+/// one calls the function of this module with the same arguments. Changed by decision 138: the
+/// window is the query window, and its steps are the trait `QueryWindow`. The steps `record_ord`
+/// and `mode` are new. They read the envelope of a record and the mode of a query for the join
+/// engine, which names neither.
+impl QueryWindow for VectorDbDiscipline {
+    type Config = VdbConfig;
+    type Key = ExactVector;
+    type Query = VdbQuery;
+    type Rank = Score;
 
-    fn similarity_config(config: &SpaceConfig) -> Result<VdbConfig, SpaceError> {
-        vdb_config(config)
-    }
+    fn config(config: &SpaceConfig) -> Result<VdbConfig, SpaceError> { vdb_config(config) }
 
-    fn similarity_record(
+    fn record(
         cfg: &VdbConfig,
         params: &BTreeMap<String, Par>,
         data: &ListParWithRandom,
@@ -436,14 +446,18 @@ impl Discipline for VectorDbDiscipline {
         vdb_record(cfg, params, data)
     }
 
-    fn record_vector(
+    fn record_key(
         record: &ListParWithRandom,
         cfg: &VdbConfig,
     ) -> Result<Option<ExactVector>, SpaceError> {
         self::record_vector(record, cfg)
     }
 
-    fn similarity_payload(record: &ListParWithRandom) -> Result<ListParWithRandom, SpaceError> {
+    fn record_ord(record: &ListParWithRandom) -> Result<i64, SpaceError> {
+        Ok(record::vdb_datum_slots(record)?.0)
+    }
+
+    fn payload(record: &ListParWithRandom) -> Result<ListParWithRandom, SpaceError> {
         payload_of(record)
     }
 
@@ -457,6 +471,8 @@ impl Discipline for VectorDbDiscipline {
     ) -> Result<Option<VdbQuery>, SpaceError> {
         self::policy_query(cfg, policy)
     }
+
+    fn mode(query: &VdbQuery) -> Mode { query.mode }
 
     fn eligible<V: StoreView>(
         view: &mut V,
@@ -506,41 +522,6 @@ impl Discipline for VectorDbDiscipline {
         flight: &Flight<'_>,
     ) -> Result<Option<ListFire>, SpaceError> {
         self::list_offer(view, cfg, query, k, pattern, channel, flight)
-    }
-
-    fn list_pairs(
-        members: &[Option<(ParDatum, usize)>],
-        element: Option<(&ParDatum, &ListParWithRandom)>,
-    ) -> Result<Vec<(ParDatum, ListParWithRandom)>, SpaceError> {
-        self::list_pairs(members, element)
-    }
-
-    fn members_admit(
-        request: &ParRowRequest<'_>,
-        matched: &ListParWithRandom,
-        members: &[(ParDatum, ListParWithRandom)],
-    ) -> Result<bool, SpaceTxnError> {
-        self::members_admit(request, matched, members)
-    }
-
-    fn member_failures(
-        rule: &dyn RowItemRule<TaggedContinuation, ListParWithRandom>,
-        waiter: (&Consume, &TaggedContinuation, bool),
-        matched: &ListParWithRandom,
-        members: &[(ParDatum, ListParWithRandom)],
-        failed: &mut Vec<(Blake2b256Hash, Blake2b256Hash)>,
-    ) -> Result<(), SpaceTxnError> {
-        self::member_failures(rule, waiter, matched, members, failed)
-    }
-
-    fn retire_list_members(
-        cx: &mut Cx<'_, '_>,
-        channel: &Par,
-        members: Vec<ParDatum>,
-        random: &Blake2b512Random,
-        authority: Option<&CostAuthority>,
-    ) -> Result<bool, SpaceError> {
-        retire_members(cx, channel, members, random, authority)
     }
 }
 
@@ -1088,7 +1069,7 @@ fn eligible_in(
             None => None,
             Some(exact) => {
                 let score = match (in_flight, record) {
-                    (Some(flight), _) => match flight.vector {
+                    (Some(flight), _) => match flight.key {
                         Some(vector) => score_of(exact, vector, query)?,
                         None => None,
                     },
@@ -1106,7 +1087,7 @@ fn eligible_in(
         };
         entries.push(Eligible {
             index: in_flight.is_none().then_some(index),
-            score,
+            rank: score,
         });
     }
     match query.exact {
@@ -1162,7 +1143,7 @@ fn list_window(
             .zip(&payloads)
             .map(|(entry, payload)| ListMember {
                 payload,
-                score: entry.score.as_ref(),
+                score: entry.rank.as_ref(),
             }),
     );
     let data = list_data(query, &views)?;
@@ -1207,7 +1188,7 @@ pub fn flight_eligibility(
     }
     match &query.exact {
         None => Ok(Some(None)),
-        Some(exact) => match flight.vector {
+        Some(exact) => match flight.key {
             None => Ok(None),
             Some(vector) => Ok(score_of(exact, vector, query)?.map(Some)),
         },
@@ -1221,7 +1202,7 @@ fn ranked(entries: Vec<Eligible>) -> Result<Vec<Eligible>, SpaceError> {
     let mut indices = Vec::<Option<usize>>::with_capacity(entries.len());
     let mut candidates = Vec::<Candidate>::with_capacity(entries.len());
     for (position, entry) in entries.into_iter().enumerate() {
-        let score = entry.score.ok_or(SpaceError::Inconsistent(
+        let score = entry.rank.ok_or(SpaceError::Inconsistent(
             "a record of a query with a vector has no score",
         ))?;
         indices.push(entry.index);
@@ -1238,7 +1219,7 @@ fn ranked(entries: Vec<Eligible>) -> Result<Vec<Eligible>, SpaceError> {
         ))?;
         sorted.push(Eligible {
             index,
-            score: Some(candidate.score),
+            rank: Some(candidate.score),
         });
     }
     Ok(sorted)
@@ -1316,56 +1297,6 @@ pub fn list_offer<V: StoreView>(
 
 // ── Retires and lifts ────────────────────────────────────────────────────────
 
-/// Retires the stored members `members` of `channel` that are not persistent: one consume of
-/// `K_retire(m)` over `[channel]` with the record `m` for each, in delivery order (the set
-/// precedent, F3). The retires derive their random state from `random`, the random state of the
-/// element or of the receive that fired, and carry its cost authority `authority`, as the join
-/// engine retires (`RandomPurpose::Retire`). A COMM never removes a persistent record, so a
-/// persistent member stays. Returns true when a record was retired. Changed by decision 101
-/// (rule CR-13): a receive that does not peek retires the other members of its list too, so the
-/// random state and the authority are arguments. The text before: "The retires derive their
-/// random state from the element `element` that fired and carry its cost authority (as
-/// `scan::retiring_of`)."
-pub fn retire_members(
-    cx: &mut Cx<'_, '_>,
-    channel: &Par,
-    members: Vec<ParDatum>,
-    random: &Blake2b512Random,
-    authority: Option<&CostAuthority>,
-) -> Result<bool, SpaceError> {
-    let random = RandomPurpose::Retire.derive(random);
-    let mut retired = false;
-    // Added by decision 124 (plan v2 C7.6, decision 99): `K_retire` takes the machinery seal.
-    // The seal is the same for each member, so it is built once.
-    let seal = cx.introduction().seal_of(authority)?;
-    for member in members {
-        if member.persist {
-            continue;
-        }
-        let index = located(cx, channel, &member.source.hash)?;
-        let payload = payload_of(&member.a)?;
-        let matched = cx
-            .bind(&RETIRE_PATTERN, &payload)
-            .ok_or(SpaceError::Inconsistent(
-                "a retired member does not bind the retire pattern",
-            ))?;
-        let continuation = retire_continuation(&member.source.hash, &random, seal.clone());
-        let mut channels = Vec::<Par>::with_capacity(1);
-        channels.push(channel.clone());
-        let mut patterns = Vec::<BindPattern>::with_capacity(1);
-        patterns.push((*RETIRE_PATTERN).clone());
-        let mut candidates = Vec::<ParCandidate>::with_capacity(1);
-        candidates.push(stored_candidate(channel.clone(), Member {
-            record: member,
-            matched,
-            view_index: view_index(index)?,
-        }));
-        cx.retire::<VectorDbDiscipline>(channels, patterns, continuation, candidates)?;
-        retired = true;
-    }
-    Ok(retired)
-}
-
 /// Stages the lift of the stored record `lead` of `channel` (P5b, F2): a consume of `K_lift`
 /// over `[channel]` that removes it and is never dispatched. A VectorDB collection has no
 /// counter, so `K_lift` has the shape of `K_retire` with the source hash of the record, as the
@@ -1426,7 +1357,7 @@ impl Element {
             payload: &self.payload,
             source: &self.source,
             persist: self.persist,
-            vector: self.vector.as_ref(),
+            key: self.vector.as_ref(),
         }
     }
 
@@ -1677,7 +1608,7 @@ fn offer_vdb(
             false => {
                 let random = Blake2b512Random::from_bytes(&element.record.random_state);
                 let authority = element.record.cost_authority.as_ref();
-                retire_members(cx, data, others, &random, authority)?
+                retire_list_members::<VectorDbDiscipline>(cx, data, others, &random, authority)?
             }
         };
         tail.removed |= retired;
@@ -1949,7 +1880,7 @@ fn receive_selection(
                     let mut entries = Vec::<Eligible>::with_capacity(order.len());
                     entries.extend(order.iter().map(|&listed| Eligible {
                         index: Some(listed),
-                        score: None,
+                        rank: None,
                     }));
                     return Ok(Some((one_member(matched, record, index), entries)));
                 }
@@ -1965,7 +1896,7 @@ fn receive_selection(
                         "a receive met an element in flight",
                     ))?;
                     let payload = payload_of(&stored_at(cx, channel, index)?.a)?;
-                    let data = single_data(query, &payload, entry.score.as_ref())?;
+                    let data = single_data(query, &payload, entry.rank.as_ref())?;
                     if let Some(matched) = cx.bind(pattern, &data) {
                         let record = stored_at(cx, channel, index)?.clone();
                         return Ok(Some((one_member(matched, record, index), entries)));
@@ -1986,7 +1917,7 @@ fn receive_selection(
                 let mut entries = Vec::<Eligible>::with_capacity(members.len());
                 entries.extend(members.iter().map(|(_, index)| Eligible {
                     index: Some(*index),
-                    score: None,
+                    rank: None,
                 }));
                 Ok(Some((
                     ReceiveFire {
@@ -2051,77 +1982,6 @@ pub(crate) struct VdbReceiveSearch {
     fired: Option<VdbFire>,
     /// The end of Tail(actual) that the last tail read built (RADD2 1.1).
     reissue: Option<RowReissue>,
-}
-
-/// Added by decision 124 (plan v4 C7.9, ruling RADD 1.7, C4v2 B.4): the record and the payload
-/// of each member of a list in list order, with the element `element` at its place (`None`), for
-/// the item test of the members (`members_admit`).
-pub(crate) fn list_pairs(
-    members: &[Option<(ParDatum, usize)>],
-    element: Option<(&ParDatum, &ListParWithRandom)>,
-) -> Result<Vec<(ParDatum, ListParWithRandom)>, SpaceError> {
-    let mut pairs = Vec::<(ParDatum, ListParWithRandom)>::with_capacity(members.len());
-    for member in members {
-        match (member, element) {
-            (Some((stored, _)), _) => pairs.push((stored.clone(), payload_of(&stored.a)?)),
-            (None, Some((datum, payload))) => pairs.push((datum.clone(), payload.clone())),
-            (None, None) => {
-                return Err(SpaceError::Inconsistent(
-                    "a list holds an element in flight, but none is in flight",
-                ))
-            }
-        }
-    }
-    Ok(pairs)
-}
-
-/// Added by decision 124 (plan v4 C7.9, ruling B-1): the item test of each member of a list
-/// (C4v2 B.4): the first member with the values of the bind, each other member with its payload.
-pub(crate) fn members_admit(
-    request: &ParRowRequest<'_>,
-    matched: &ListParWithRandom,
-    members: &[(ParDatum, ListParWithRandom)],
-) -> Result<bool, SpaceTxnError> {
-    let Some(item) = &request.item else {
-        return Ok(true);
-    };
-    for (position, (stored, payload)) in members.iter().enumerate() {
-        let value = match position {
-            0 => matched,
-            _ => payload,
-        };
-        match item.admits(value, stored.persist)? {
-            true => {}
-            false => return Ok(false),
-        }
-    }
-    Ok(true)
-}
-
-/// Added by decision 124 (plan v4 C7.9, rules CR-20 item 2 and R5, ruling B-1): the pairs of the
-/// members of a list that the waiter `waiter` (its consume, its continuation, and whether it
-/// persists) may not take, by the item test of [`members_admit`]: the first member with the
-/// values of the bind, each other member with its payload. Each pair is the source hash of the
-/// member and the hash of the consume.
-pub(crate) fn member_failures(
-    rule: &dyn RowItemRule<TaggedContinuation, ListParWithRandom>,
-    waiter: (&Consume, &TaggedContinuation, bool),
-    matched: &ListParWithRandom,
-    members: &[(ParDatum, ListParWithRandom)],
-    failed: &mut Vec<(Blake2b256Hash, Blake2b256Hash)>,
-) -> Result<(), SpaceTxnError> {
-    let (consume, continuation, persistent) = waiter;
-    for (position, (stored, payload)) in members.iter().enumerate() {
-        let value = match position {
-            0 => matched,
-            _ => payload,
-        };
-        match rule.admit_item(continuation, persistent, 1, value, stored.persist)? {
-            true => {}
-            false => failed.push((stored.source.hash.clone(), consume.hash.clone())),
-        }
-    }
-    Ok(())
 }
 
 /// Added by decision 124 (plan v4 C7.9, ruling B-1): the guard once, then the theory on each
@@ -2397,7 +2257,8 @@ impl RowSearch<Par, BindPattern, ListParWithRandom, TaggedContinuation> for VdbR
                 let Some(fire) = fire else {
                     return Ok(Vec::new());
                 };
-                let pairs = list_pairs(&fire.members, None).map_err(commit_error)?;
+                let pairs =
+                    list_pairs::<VectorDbDiscipline>(&fire.members, None).map_err(commit_error)?;
                 let mut failed =
                     Vec::<(Blake2b256Hash, Blake2b256Hash)>::with_capacity(pairs.len());
                 member_failures(
@@ -2515,7 +2376,7 @@ impl VdbOfferSearch {
             payload: &self.payload,
             source: &self.element.source,
             persist: self.element.persist,
-            vector: self.vector.as_ref(),
+            key: self.vector.as_ref(),
         };
         let query = policy_query(&self.cfg, &policy).map_err(commit_error)?;
         let k = match (&query, self.lead) {
@@ -2634,7 +2495,8 @@ impl RowSearch<Par, BindPattern, ListParWithRandom, TaggedContinuation> for VdbO
             return Ok(None);
         };
         let pairs =
-            list_pairs(&members, Some((&self.element, &self.payload))).map_err(commit_error)?;
+            list_pairs::<VectorDbDiscipline>(&members, Some((&self.element, &self.payload)))
+                .map_err(commit_error)?;
         match members_admit(&request, &matched, &pairs)? {
             true => {}
             false => return Ok(None),
@@ -2780,8 +2642,11 @@ impl RowSearch<Par, BindPattern, ListParWithRandom, TaggedContinuation> for VdbO
                     let Some((matched, members)) = bound else {
                         continue;
                     };
-                    let pairs = list_pairs(&members, Some((&self.element, &self.payload)))
-                        .map_err(commit_error)?;
+                    let pairs = list_pairs::<VectorDbDiscipline>(
+                        &members,
+                        Some((&self.element, &self.payload)),
+                    )
+                    .map_err(commit_error)?;
                     member_failures(
                         rule,
                         (&waiter.source, &waiter.continuation, waiter.persist),
@@ -2970,7 +2835,7 @@ fn vdb_receive_search(
                             "a receive met an element in flight",
                         ))?;
                         let stored = stored_at(cx, data, index)?;
-                        ranked.push((stored.source.clone(), entry.score.clone()));
+                        ranked.push((stored.source.clone(), entry.rank.clone()));
                     }
                     ReceiveWindow::Ranked(ranked)
                 }
@@ -3056,7 +2921,13 @@ fn fire_members(
             let mut others = Vec::<ParDatum>::with_capacity(members.len());
             others.extend(members.map(|(record, _)| record));
             let random = Blake2b512Random::from_bytes(&op.body.random_state);
-            retire_members(cx, data, others, &random, record::stamped(&op.authority))?;
+            retire_list_members::<VectorDbDiscipline>(
+                cx,
+                data,
+                others,
+                &random,
+                record::stamped(&op.authority),
+            )?;
             Ok(())
         }
     }
@@ -3493,7 +3364,13 @@ fn lift_and_reoffer(
         (true, false) => {}
         (false, _) => {
             let random = Blake2b512Random::from_bytes(&lead.a.random_state);
-            retire_members(cx, data, members, &random, lead.a.cost_authority.as_ref())?;
+            retire_list_members::<VectorDbDiscipline>(
+                cx,
+                data,
+                members,
+                &random,
+                lead.a.cost_authority.as_ref(),
+            )?;
         }
     }
     Ok(step)
@@ -3643,7 +3520,7 @@ mod tests {
         let (first, last) = (stored(&first_payload), stored(&last_payload));
         let element = stored(&element_payload);
         let members = vec![Some((first.clone(), 0)), None, Some((last.clone(), 1))];
-        let pairs = list_pairs(&members, Some((&element, &element_payload)))
+        let pairs = list_pairs::<VectorDbDiscipline>(&members, Some((&element, &element_payload)))
             .expect("the pairs of a list with the element in flight");
         assert_eq!(
             pairs,
@@ -3698,7 +3575,7 @@ mod tests {
         let (first_payload, element_payload) = (payload(1), payload(2));
         let element = stored(&element_payload);
         let members = vec![Some((stored(&first_payload), 0)), None];
-        let pairs = list_pairs(&members, Some((&element, &element_payload)))
+        let pairs = list_pairs::<VectorDbDiscipline>(&members, Some((&element, &element_payload)))
             .expect("the pairs of a list whose first member is stored");
         let matched = payload(9);
         let continuation = TaggedContinuation::default();

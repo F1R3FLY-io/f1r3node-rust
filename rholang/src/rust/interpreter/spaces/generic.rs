@@ -117,9 +117,8 @@ use super::anchor::{self, SpaceJob};
 use super::counter::{self, BumpContext, CounterChannels, CounterOp};
 // Added by decision 128 (kind routing): the types of the windows whose steps a discipline gives.
 use super::disciplines::lanes::{Lane, Level};
-use super::disciplines::similarity::{
-    Eligible, EligibleOrder, Flight, ListFire, SimilarityConfig, SimilarityQuery,
-};
+// Added by decision 138: the query window of a discipline.
+use super::disciplines::query::QueryWindow;
 // Changed by decision 124 (L14, plan v4 C7.8): the plan holds a snapshot of the book.
 use super::ephemeral::{BookPairs, ClaimRole, SeqClaims, SeqReads, SeqSnapshot};
 use super::errors::SpaceError;
@@ -136,9 +135,6 @@ use super::types::config::SpaceConfig;
 use crate::rust::interpreter::reified::costs::{
     FireRounds, FireStep, ReissueCause, FIRE_ROUND_CAP,
 };
-// Added by decision 128 (kind routing).
-use crate::rust::interpreter::tensor::exact::Score;
-use crate::rust::interpreter::tensor::num::ExactVector;
 
 /// A record of a collection in the staged view.
 pub type ParDatum = Datum<ListParWithRandom>;
@@ -852,9 +848,10 @@ pub enum JoinWindow {
     /// that it binds.
     Classes,
     /// For each bind, the records that its query makes eligible, in its selection order: the
-    /// similarity window (P6, design v3 4.6). A bind without a query sees every record in the
-    /// order of `Scan`.
-    Similarity,
+    /// query window (P6, design v3 4.6). A bind without a query sees every record in the order
+    /// of `Scan`. Changed by decision 138: the steps of the window are the `QueryWindow` of the
+    /// discipline (`Discipline::Window`), so the variant names no space kind.
+    Query,
 }
 
 /// The bound of one side of a collection (F15, P6): the most entries of the side, and the error
@@ -887,10 +884,6 @@ impl SideBound {
 /// Added by decision 128 (kind routing): the error of a lanes step of a discipline without the
 /// lanes window.
 const NO_LANES: &str = "the discipline has no lanes window";
-
-/// Added by decision 128 (kind routing): the error of a similarity step of a discipline without
-/// the similarity window.
-const NO_SIMILARITY: &str = "the discipline has no similarity window";
 
 /// The inner collection of a family: the order in which the entries of a collection interact,
 /// and the plans of its operations (P5 design v3, A.3.3).
@@ -932,6 +925,18 @@ pub trait Discipline: Default + Send + Sync + 'static {
     /// The window of a join bind on a collection of the discipline (P5c). The default is the
     /// head window of the head-only disciplines.
     const JOIN_WINDOW: JoinWindow = JoinWindow::Head;
+
+    /// Added by decision 138: the query window of the discipline, which holds the steps of
+    /// `JoinWindow::Query` ([`QueryWindow`]). The kind gives its config, its key, its query and
+    /// its rank through it, so the join engine names no space kind (decision 126). A discipline
+    /// without the window sets `NoQueryWindow`, whose steps fail closed.
+    type Window: QueryWindow;
+
+    /// Added by decision 142: true when every operation of the discipline runs in the join
+    /// engine (`join::classify`). A discipline with the query window then writes the steps of
+    /// its window and no plan of its own. The default is false, and no built-in discipline sets
+    /// it.
+    const ENGINE_ROUTE: bool = false;
 
     /// Added by decision 102 (plan v4 C4.3, rules CR-1 and CR-14): true when a plan of the
     /// discipline can pick at random in play: the bag, the set and the VectorDB. Only such a
@@ -1087,9 +1092,10 @@ pub trait Discipline: Default + Send + Sync + 'static {
         Vec::new()
     }
 
-    // Added by decision 128 (kind routing): the steps of the lanes window (decision 38) and of
-    // the similarity window (P6, design v3 4.4). The join engine calls a step only for a
-    // discipline with its window (`JoinSource::Discipline`), so the defaults fail closed.
+    // Added by decision 128 (kind routing): the steps of the lanes window (decision 38). The join
+    // engine calls a step only for a discipline with its window (`JoinSource::Discipline`), so
+    // the defaults fail closed. Changed by decision 138: the steps of the query window are the
+    // trait `QueryWindow` of `Discipline::Window`.
 
     /// The level of a send with the named params `params`.
     fn send_level(_params: &BTreeMap<String, Par>) -> Result<Level, SpaceError> {
@@ -1099,148 +1105,6 @@ pub trait Discipline: Default + Send + Sync + 'static {
     /// The lane of a receive with the query `query`.
     fn receive_lane(_query: &Option<QueryParams>) -> Result<Lane, SpaceError> {
         Err(SpaceError::Inconsistent(NO_LANES))
-    }
-
-    /// The params of a space with the config `config`.
-    fn similarity_config(_config: &SpaceConfig) -> Result<SimilarityConfig, SpaceError> {
-        Err(SpaceError::Inconsistent(NO_SIMILARITY))
-    }
-
-    /// The record of a send with the params `params` and the data `data`, and its vector.
-    fn similarity_record(
-        _cfg: &SimilarityConfig,
-        _params: &BTreeMap<String, Par>,
-        _data: &ListParWithRandom,
-    ) -> Result<(ListParWithRandom, Option<ExactVector>), SpaceError> {
-        Err(SpaceError::Inconsistent(NO_SIMILARITY))
-    }
-
-    /// The vector of the stored record `record`.
-    fn record_vector(
-        _record: &ListParWithRandom,
-        _cfg: &SimilarityConfig,
-    ) -> Result<Option<ExactVector>, SpaceError> {
-        Err(SpaceError::Inconsistent(NO_SIMILARITY))
-    }
-
-    /// The payload of the stored record `record`.
-    fn similarity_payload(_record: &ListParWithRandom) -> Result<ListParWithRandom, SpaceError> {
-        Err(SpaceError::Inconsistent(NO_SIMILARITY))
-    }
-
-    /// True for a list-mode query.
-    fn is_list_query(_query: &QueryParams) -> bool { false }
-
-    /// The waiter policy of a receive with the query `query`.
-    fn policy_of_query(_query: Option<&QueryParams>) -> record::WaiterPolicy {
-        record::WaiterPolicy::None
-    }
-
-    /// The checked query of the waiter policy `policy`, or `None` for a policy without a query.
-    fn policy_query(
-        _cfg: &SimilarityConfig,
-        _policy: &record::WaiterPolicy,
-    ) -> Result<Option<SimilarityQuery>, SpaceError> {
-        Err(SpaceError::Inconsistent(NO_SIMILARITY))
-    }
-
-    /// The eligible records of `query` on `channel` in selection order, over the store view
-    /// `view`.
-    fn eligible<V: StoreView>(
-        _view: &mut V,
-        _cfg: &SimilarityConfig,
-        _query: &SimilarityQuery,
-        _channel: &Par,
-        _flight: Option<&Flight<'_>>,
-        _order: EligibleOrder<'_>,
-    ) -> Result<Vec<Eligible>, SpaceError> {
-        Err(SpaceError::Inconsistent(NO_SIMILARITY))
-    }
-
-    /// The eligibility of the element in flight `flight`, with its score.
-    fn flight_eligibility(
-        _query: &SimilarityQuery,
-        _flight: &Flight<'_>,
-    ) -> Result<Option<Option<Score>>, SpaceError> {
-        Err(SpaceError::Inconsistent(NO_SIMILARITY))
-    }
-
-    /// The data that a single-mode bind binds.
-    fn single_data(
-        _query: &SimilarityQuery,
-        _payload: &ListParWithRandom,
-        _score: Option<&Score>,
-    ) -> Result<ListParWithRandom, SpaceError> {
-        Err(SpaceError::Inconsistent(NO_SIMILARITY))
-    }
-
-    /// The list that a list-mode bind binds, or `None`, over the store view `view`.
-    fn list_selection<V: StoreView>(
-        _view: &mut V,
-        _cfg: &SimilarityConfig,
-        _query: &SimilarityQuery,
-        _k: Option<usize>,
-        _pattern: &BindPattern,
-        _channel: &Par,
-        _flight: Option<&Flight<'_>>,
-    ) -> Result<Option<ListFire>, SpaceError> {
-        Err(SpaceError::Inconsistent(NO_SIMILARITY))
-    }
-
-    /// The list that the element in flight `flight` completes for a list-mode waiter, or `None`,
-    /// over the store view `view`.
-    fn list_offer<V: StoreView>(
-        _view: &mut V,
-        _cfg: &SimilarityConfig,
-        _query: &SimilarityQuery,
-        _k: Option<usize>,
-        _pattern: &BindPattern,
-        _channel: &Par,
-        _flight: &Flight<'_>,
-    ) -> Result<Option<ListFire>, SpaceError> {
-        Err(SpaceError::Inconsistent(NO_SIMILARITY))
-    }
-
-    /// The record and the payload of each member of a fired list in list order, with the element
-    /// `element` at its place, for the item test of the members.
-    fn list_pairs(
-        _members: &[Option<(ParDatum, usize)>],
-        _element: Option<(&ParDatum, &ListParWithRandom)>,
-    ) -> Result<Vec<(ParDatum, ListParWithRandom)>, SpaceError> {
-        Err(SpaceError::Inconsistent(NO_SIMILARITY))
-    }
-
-    /// The item test of each member of a list: the first member with the values `matched` of
-    /// the bind, each other member with its payload.
-    fn members_admit(
-        _request: &ParRowRequest<'_>,
-        _matched: &ListParWithRandom,
-        _members: &[(ParDatum, ListParWithRandom)],
-    ) -> Result<bool, SpaceTxnError> {
-        Err(SpaceTxnError::Inconsistent(NO_SIMILARITY))
-    }
-
-    /// The pairs of the members of a list that the waiter `waiter` may not take, by the item test
-    /// of [`Discipline::members_admit`], appended to `failed`.
-    fn member_failures(
-        _rule: &dyn RowItemRule<TaggedContinuation, ListParWithRandom>,
-        _waiter: (&Consume, &TaggedContinuation, bool),
-        _matched: &ListParWithRandom,
-        _members: &[(ParDatum, ListParWithRandom)],
-        _failed: &mut Vec<(Blake2b256Hash, Blake2b256Hash)>,
-    ) -> Result<(), SpaceTxnError> {
-        Err(SpaceTxnError::Inconsistent(NO_SIMILARITY))
-    }
-
-    /// Retires the stored members `members` of a fired list from `channel`.
-    fn retire_list_members(
-        _cx: &mut Cx<'_, '_>,
-        _channel: &Par,
-        _members: Vec<ParDatum>,
-        _random: &Blake2b512Random,
-        _authority: Option<&CostAuthority>,
-    ) -> Result<bool, SpaceError> {
-        Err(SpaceError::Inconsistent(NO_SIMILARITY))
     }
 }
 
@@ -5669,6 +5533,8 @@ mod tests {
     use crate::rust::interpreter::reified::costs::{ReissueCause, FIRE_ROUND_CAP};
     use crate::rust::interpreter::spaces::agent::run_op;
     use crate::rust::interpreter::spaces::counter::{counter_continuation, counter_pattern};
+    // Added by decision 138: the window of a discipline without the query window.
+    use crate::rust::interpreter::spaces::disciplines::query::NoQueryWindow;
     use crate::rust::interpreter::spaces::disciplines::queue::QueueDiscipline;
     use crate::rust::interpreter::spaces::families::FamilyAgent;
     use crate::rust::interpreter::spaces::namespace::{Durability, SID_LEN};
@@ -8043,6 +7909,8 @@ mod tests {
         const SEND_PARAMS: &'static [&'static str] = &["priority"];
         const QUERY_PARAMS: &'static [&'static str] = &["priority"];
         const CAPACITY: Option<usize> = Some(1);
+        /// Added by decision 138: the test discipline has no query window.
+        type Window = NoQueryWindow;
 
         fn head<T: Serialize>(
             &self,
@@ -8106,6 +7974,8 @@ mod tests {
         const NAME: &'static str = "probe";
         const USES_COUNTER: bool = true;
         const SEND_PARAMS: &'static [&'static str] = &[];
+        /// Added by decision 138: the test discipline has no query window.
+        type Window = NoQueryWindow;
 
         fn head<T: Serialize>(
             &self,

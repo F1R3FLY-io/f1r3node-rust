@@ -20,11 +20,16 @@
 //! - A derived entry of the `config` reply: `Discipline::config_entries`.
 //! - A value that a commit derives: `Discipline::commit_capture`, with a [`CommitCapture`] and a
 //!   [`CommitEffect`].
+//! - The query window (decision 138): `Discipline::Window` with a [`QueryWindow`], or
+//!   [`NoQueryWindow`] for a kind without one. `Discipline::ENGINE_ROUTE` (decision 142) routes
+//!   each operation of the kind to the join engine.
 //!
 //! The module holds the traits and the registry types of a declaration. It also holds each
-//! public type of this crate that the signatures of these traits and registry types name. An
-//! override of a provided function then needs no other import from this crate. A type of
-//! another crate is not here, for example `Par` or the constructor qualifier of `models`.
+//! public type of this crate that the signatures of these traits and registry types name. It
+//! holds [`ParDatum`] too: a step of the query window reads such records from a [`StoreView`]
+//! and puts them into a [`ListFire`]. The signature of a step or of an override of a provided
+//! function then needs no other import from this crate. A type of another crate is not here,
+//! for example `Par` or the constructor qualifier of `models`.
 //!
 //! The module names no built-in store and no built-in discipline (decision 126).
 
@@ -33,8 +38,9 @@ pub use super::agent::{
     QueryParams, SettleOp, SpaceEnv, SpaceOp, SpaceOutcome, SpaceReissue,
 };
 pub use super::disciplines::lanes::{Lane, Level};
-pub use super::disciplines::similarity::{
-    Eligible, EligibleOrder, Flight, ListFire, SimilarityConfig, SimilarityQuery,
+pub use super::disciplines::query::{
+    Eligible, EligibleOrder, Flight, ListFire, Mode, NoQueryWindow, QueryWindow,
+    POSITIONAL_QUERY_KEY,
 };
 pub use super::errors::SpaceError;
 pub use super::factory::defaults::{ParamCheck, ParamRule};
@@ -54,5 +60,3 @@ pub use crate::rust::interpreter::reified::system_processes::{
     KindHandler, PlainHandler, RecordedService, ServiceFailure, SpaceProcess,
 };
 pub use crate::rust::interpreter::system_processes::{Arity, BodyRef};
-pub use crate::rust::interpreter::tensor::exact::Score;
-pub use crate::rust::interpreter::tensor::num::ExactVector;

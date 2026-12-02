@@ -18,6 +18,8 @@ use std::cmp::Ordering;
 
 use serde::Serialize;
 
+// Added by decision 138: the window of a discipline without the query window.
+use crate::rust::interpreter::spaces::disciplines::query::NoQueryWindow;
 use crate::rust::interpreter::spaces::errors::SpaceError;
 use crate::rust::interpreter::spaces::generic::{Discipline, Ordered, Side};
 
@@ -29,6 +31,8 @@ impl Discipline for QueueDiscipline {
     const NAME: &'static str = "queue";
     const USES_COUNTER: bool = true;
     const SEND_PARAMS: &'static [&'static str] = &[];
+    /// Added by decision 138: a queue has no query window.
+    type Window = NoQueryWindow;
 
     /// The entry with the least `(ord, bincode bytes)`, on both sides.
     fn head<T: Serialize>(

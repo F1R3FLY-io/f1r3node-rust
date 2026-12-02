@@ -910,7 +910,7 @@ pub enum WaiterPolicy {
     /// The waiter queue of the level `p` of a priority queue (P5b, decision 38): the exact image
     /// of [`pq_policy`] with `p ≥ 0`.
     Level(i64),
-    /// The query of a waiter of the similarity window (P6): one value for each present policy key
+    /// The query of a waiter of the query window (P6): one value for each present policy key
     /// (`families::is_policy_key`), as the agent checked it. Changed by decision 128 (kind
     /// routing): the registry gives the keys. The text before: "The query of a VectorDB waiter
     /// (P6): one value for each present key of `VDB_QUERY_KEYS`".

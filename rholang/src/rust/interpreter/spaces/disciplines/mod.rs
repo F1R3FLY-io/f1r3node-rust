@@ -6,6 +6,9 @@ pub mod cell;
 // gives through `Discipline`.
 pub mod lanes;
 pub mod priority_queue;
+// Added by decision 138: the query window of the join engine, whose steps a discipline gives
+// through `Discipline::Window`.
+pub mod query;
 pub mod queue;
 pub mod scan;
 pub mod set;

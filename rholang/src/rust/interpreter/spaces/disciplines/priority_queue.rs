@@ -97,6 +97,8 @@ use crate::rust::interpreter::spaces::agent::{
 // (`disciplines::lanes`). The priority queue is the one discipline of that window, and it keeps
 // their names here.
 pub use crate::rust::interpreter::spaces::disciplines::lanes::{Lane, Level};
+// Added by decision 138: the window of a discipline without the query window.
+use crate::rust::interpreter::spaces::disciplines::query::NoQueryWindow;
 use crate::rust::interpreter::spaces::disciplines::queue::QueueDiscipline;
 use crate::rust::interpreter::spaces::errors::SpaceError;
 // Changed by decision 145 (registry seams): the discipline brings the value rule of
@@ -177,6 +179,8 @@ impl Discipline for PriorityQueueDiscipline {
     /// Added by decision 124 (plan v4 C7.11, ruling RADD2 1.4): the priority queue settles
     /// (P5b).
     const SETTLES: bool = true;
+    /// Added by decision 138: a priority queue has the lanes window and no query window.
+    type Window = NoQueryWindow;
 
     /// Added by decision 145 (registry seams): the priority queue brings the value rule of its
     /// param `priorities` (I-10). The shared constructor then names no param of the discipline.

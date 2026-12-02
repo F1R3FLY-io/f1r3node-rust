@@ -630,7 +630,7 @@ struct SourceState {
     changed: bool,
 }
 
-/// The error of a PathMap source whose discipline has the similarity window: no PathMap space
+/// The error of a PathMap source whose discipline has the query window: no PathMap space
 /// has a query window (P6, design v3 4.2), so the source fails closed. Changed by decision 138:
 /// the constant and its text name no other space kind.
 const NO_PATHMAP_QUERY: &str = "a PathMap space has no query window";
@@ -750,7 +750,7 @@ impl<'a, D: Discipline> PrefixSource<'a, D> {
     /// The source of `op` over the scope `scope`, with the names of the token, of the root and of
     /// the data channel of each scoped prefix.
     fn new(discipline: &'a D, scope: &JoinScope, op: &SpaceOp) -> Result<Self, SpaceError> {
-        if D::JOIN_WINDOW == JoinWindow::Similarity {
+        if D::JOIN_WINDOW == JoinWindow::Query {
             return Err(SpaceError::Inconsistent(NO_PATHMAP_QUERY));
         }
         let space = scope.space;
@@ -786,7 +786,7 @@ impl<'a, D: Discipline> PrefixSource<'a, D> {
     /// The lane of the slot `slot` in this discipline.
     fn lane_of(&self, slot: &JoinSlot) -> Option<Lane> {
         match D::JOIN_WINDOW {
-            JoinWindow::Similarity => None,
+            JoinWindow::Query => None,
             JoinWindow::Lanes => Some(Lane::of_slot(slot.policy.level())),
             JoinWindow::Head | JoinWindow::Scan | JoinWindow::Classes => None,
         }
@@ -970,7 +970,7 @@ impl<'a, D: Discipline> PrefixSource<'a, D> {
         payload: &ListParWithRandom,
     ) -> Result<Claim, SpaceError> {
         match D::JOIN_WINDOW {
-            JoinWindow::Similarity => Err(SpaceError::Inconsistent(NO_PATHMAP_QUERY)),
+            JoinWindow::Query => Err(SpaceError::Inconsistent(NO_PATHMAP_QUERY)),
             JoinWindow::Classes => match self.discipline.join_class_key(&payload.pars)? {
                 Some(key) => {
                     let hash = bincode_digest(&key)?;
@@ -1156,7 +1156,7 @@ impl<'a, D: Discipline> PrefixSource<'a, D> {
             None => Vec::new(),
         };
         match D::JOIN_WINDOW {
-            JoinWindow::Similarity => Err(SpaceError::Inconsistent(NO_PATHMAP_QUERY)),
+            JoinWindow::Query => Err(SpaceError::Inconsistent(NO_PATHMAP_QUERY)),
             JoinWindow::Scan | JoinWindow::Classes => {
                 if path.is_some() {
                     // Added by decision 102 (plan v4 C5.7): kept DR-75, because it is the DR-75
@@ -1612,7 +1612,7 @@ impl<'a, D: Discipline> PrefixSource<'a, D> {
         level: Option<Level>,
     ) -> Result<Vec<WaiterRef>, SpaceError> {
         match D::JOIN_WINDOW {
-            JoinWindow::Similarity => Err(SpaceError::Inconsistent(NO_PATHMAP_QUERY)),
+            JoinWindow::Query => Err(SpaceError::Inconsistent(NO_PATHMAP_QUERY)),
             JoinWindow::Head => {
                 let seats = self.seats(cx, scope, coll)?;
                 match self.head_seat(&seats.seats, None)? {
@@ -2253,7 +2253,7 @@ impl<D: Discipline> JoinSource for PrefixSource<'_, D> {
 
     fn record_slots(&self, record: &ListParWithRandom) -> Result<(i64, Option<Level>), SpaceError> {
         match D::JOIN_WINDOW {
-            JoinWindow::Similarity => Err(SpaceError::Inconsistent(NO_PATHMAP_QUERY)),
+            JoinWindow::Query => Err(SpaceError::Inconsistent(NO_PATHMAP_QUERY)),
             JoinWindow::Lanes => {
                 let (ord, slot) = record::pq_datum_slots(record)?;
                 Ok((ord, Some(Level::of_slot(slot))))
@@ -2266,7 +2266,7 @@ impl<D: Discipline> JoinSource for PrefixSource<'_, D> {
 
     fn payload_of(&self, record: &ListParWithRandom) -> Result<ListParWithRandom, SpaceError> {
         match D::JOIN_WINDOW {
-            JoinWindow::Similarity => Err(SpaceError::Inconsistent(NO_PATHMAP_QUERY)),
+            JoinWindow::Query => Err(SpaceError::Inconsistent(NO_PATHMAP_QUERY)),
             JoinWindow::Lanes => Ok(record::unwrap_pq_datum(record)?.datum),
             JoinWindow::Head | JoinWindow::Scan | JoinWindow::Classes => {
                 Ok(record::unwrap_datum(record)?.datum)
@@ -2278,9 +2278,7 @@ impl<D: Discipline> JoinSource for PrefixSource<'_, D> {
         match width {
             1 => {
                 let slot = match D::JOIN_WINDOW {
-                    JoinWindow::Similarity => {
-                        return Err(SpaceError::Inconsistent(NO_PATHMAP_QUERY))
-                    }
+                    JoinWindow::Query => return Err(SpaceError::Inconsistent(NO_PATHMAP_QUERY)),
                     JoinWindow::Lanes => {
                         let (ord, priority) = record::pq_continuation_slots(&waiter.continuation)?;
                         JoinSlot {
@@ -2302,9 +2300,7 @@ impl<D: Discipline> JoinSource for PrefixSource<'_, D> {
             _ => {
                 let slots = record::join_continuation_slots(&waiter.continuation)?;
                 let lanes_fit = match D::JOIN_WINDOW {
-                    JoinWindow::Similarity => {
-                        return Err(SpaceError::Inconsistent(NO_PATHMAP_QUERY))
-                    }
+                    JoinWindow::Query => return Err(SpaceError::Inconsistent(NO_PATHMAP_QUERY)),
                     JoinWindow::Lanes => true,
                     JoinWindow::Head | JoinWindow::Scan | JoinWindow::Classes => {
                         slots.iter().all(|slot| slot.policy == WaiterPolicy::None)
@@ -2495,7 +2491,7 @@ impl<D: Discipline> JoinSource for PrefixSource<'_, D> {
         coll: usize,
     ) -> Result<Vec<WaiterRef>, SpaceError> {
         match D::JOIN_WINDOW {
-            JoinWindow::Similarity => Err(SpaceError::Inconsistent(NO_PATHMAP_QUERY)),
+            JoinWindow::Query => Err(SpaceError::Inconsistent(NO_PATHMAP_QUERY)),
             JoinWindow::Head => {
                 let seats = self.seats(view, scope, coll)?;
                 match self.head_seat(&seats.seats, None)? {
@@ -2538,13 +2534,13 @@ impl<D: Discipline> JoinSource for PrefixSource<'_, D> {
         coll: usize,
     ) -> Result<bool, SpaceError> {
         match D::JOIN_WINDOW {
-            JoinWindow::Similarity => Err(SpaceError::Inconsistent(NO_PATHMAP_QUERY)),
+            JoinWindow::Query => Err(SpaceError::Inconsistent(NO_PATHMAP_QUERY)),
             JoinWindow::Scan | JoinWindow::Classes => Ok(true),
             JoinWindow::Head | JoinWindow::Lanes => {
                 let seats = self.seats(view, scope, coll)?;
                 for lane in self.lanes_on(slots, colls, coll) {
                     let filter = match D::JOIN_WINDOW {
-                        JoinWindow::Similarity => None,
+                        JoinWindow::Query => None,
                         JoinWindow::Lanes => lane,
                         JoinWindow::Head | JoinWindow::Scan | JoinWindow::Classes => None,
                     };
@@ -2574,13 +2570,13 @@ impl<D: Discipline> JoinSource for PrefixSource<'_, D> {
         carried: Option<i64>,
     ) -> Result<bool, SpaceError> {
         match D::JOIN_WINDOW {
-            JoinWindow::Similarity => Err(SpaceError::Inconsistent(NO_PATHMAP_QUERY)),
+            JoinWindow::Query => Err(SpaceError::Inconsistent(NO_PATHMAP_QUERY)),
             JoinWindow::Scan | JoinWindow::Classes => Ok(true),
             JoinWindow::Head | JoinWindow::Lanes => {
                 let seats = self.seats(cx, scope, coll)?;
                 for lane in self.lanes_on(slots, colls, coll) {
                     let filter = match D::JOIN_WINDOW {
-                        JoinWindow::Similarity => None,
+                        JoinWindow::Query => None,
                         JoinWindow::Lanes => lane,
                         JoinWindow::Head | JoinWindow::Scan | JoinWindow::Classes => None,
                     };
@@ -3087,7 +3083,7 @@ impl<D: Discipline> JoinSource for PrefixSource<'_, D> {
     fn row_search(
         &self,
         cx: &mut Cx<'_, '_>,
-        row: JoinRow,
+        row: JoinRow<D>,
         spent: Option<&Self::Spent>,
     ) -> Result<ParRowSearch, SpaceError> {
         let staged = spent.cloned();
@@ -3181,8 +3177,8 @@ fn owed_prefix(owed: &[Owed], len: Option<usize>) -> Result<Vec<Owed>, SpaceErro
 /// the state, the read handle of the claims of the job (CR-24 bullet 3), what c0's fire spends,
 /// the count of the retires that the staging stages after c0's fire (CR-33), and what the fire
 /// of the last tuple owes and retires.
-struct PrefixRowSearch<D> {
-    row: JoinRow,
+struct PrefixRowSearch<D: Discipline> {
+    row: JoinRow<D>,
     discipline: D,
     /// The owed second sends when the search of c0's fire ran: the source of the commit search.
     owed: Vec<Owed>,
@@ -3340,7 +3336,7 @@ impl<D: Discipline> RowSearch<Par, BindPattern, ListParWithRandom, TaggedContinu
         tuple: &[ParCandidate],
     ) -> ActualFire<Par, BindPattern, ListParWithRandom, TaggedContinuation> {
         let retires = std::mem::take(&mut self.retires);
-        self.row.fire::<D>(request, tuple, retires)
+        self.row.fire(request, tuple, retires)
     }
 
     /// Added by decision 124 (plan v4 C7.9 and C7.11, rulings RADD 1.8 and RADD2 1.2, J-STORE): the

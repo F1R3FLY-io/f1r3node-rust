@@ -53,6 +53,8 @@ use rspace_plus_plus::rspace::space_store_handle::TailRead;
 use serde::Serialize;
 
 use crate::rust::interpreter::spaces::agent::{SettleOp, SpaceReissue};
+// Added by decision 138: the window of a discipline without the query window.
+use crate::rust::interpreter::spaces::disciplines::query::NoQueryWindow;
 use crate::rust::interpreter::spaces::errors::SpaceError;
 use crate::rust::interpreter::spaces::generic::{
     datum_ord, head_waiter_of, Cx, Discipline, Held, OpView, Ordered, Side, StoreView, StoredMatch,
@@ -72,6 +74,8 @@ impl Discipline for StackDiscipline {
     const SEND_PARAMS: &'static [&'static str] = &[];
     /// Added by decision 124 (plan v4 C7.11, ruling RADD2 1.4): the stack settles (P5b).
     const SETTLES: bool = true;
+    /// Added by decision 138: a stack has no query window.
+    type Window = NoQueryWindow;
 
     /// The entry with the greatest `(ord, bincode bytes)`, on both sides.
     fn head<T: Serialize>(

@@ -2080,6 +2080,8 @@ mod tests {
     use crate::rust::interpreter::spaces::agent::{
         run_op, SpaceAgent, SpaceCreation, SpaceEnv, SpaceOutcome,
     };
+    // Added by decision 138: the window of a discipline without the query window.
+    use crate::rust::interpreter::spaces::disciplines::query::NoQueryWindow;
     use crate::rust::interpreter::spaces::disciplines::queue::QueueDiscipline;
     use crate::rust::interpreter::spaces::generic::{
         begin_collection, prepare_collection_op, CollectionTxn, GenericSpace, Ordered, OuterStore,
@@ -2126,6 +2128,8 @@ mod tests {
         const NAME: &'static str = "classed";
         const USES_COUNTER: bool = false;
         const SEND_PARAMS: &'static [&'static str] = &[];
+        /// Added by decision 138: the test discipline has no query window.
+        type Window = NoQueryWindow;
 
         fn head<T: Serialize>(
             &self,
@@ -2185,6 +2189,8 @@ mod tests {
         const NAME: &'static str = "restorer";
         const USES_COUNTER: bool = false;
         const SEND_PARAMS: &'static [&'static str] = &[];
+        /// Added by decision 138: the test discipline has no query window.
+        type Window = NoQueryWindow;
 
         fn head<T: Serialize>(
             &self,

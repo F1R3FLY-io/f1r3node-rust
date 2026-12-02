@@ -40,10 +40,11 @@ use super::agent::{
 use super::disciplines::bag::BagDiscipline;
 use super::disciplines::cell::CellDiscipline;
 use super::disciplines::priority_queue::PriorityQueueDiscipline;
+// Added by decision 128 (kind routing). Changed by decision 138: the key comes from the query
+// window, so the import names no space kind.
+use super::disciplines::query::POSITIONAL_QUERY_KEY;
 use super::disciplines::queue::QueueDiscipline;
 use super::disciplines::set::SetDiscipline;
-// Added by decision 128 (kind routing).
-use super::disciplines::similarity::QUERY_VECTOR_KEY;
 use super::disciplines::stack::StackDiscipline;
 use super::disciplines::vectordb::VectorDbDiscipline;
 use super::errors::SpaceError;
@@ -676,12 +677,13 @@ pub fn install_space_services(is_validator: bool) {
 }
 
 /// Added by decision 128 (kind routing): true for a key that the query map of a parked waiter
-/// may hold: the query vector `q` or a query param of a registered family with the similarity
-/// window. Without a plug-in these are the 8 keys of the VectorDB families.
+/// may hold: the positional key `q` or a query param of a registered family with the query
+/// window. Without a plug-in these are the 8 keys of the built-in families with that window.
+/// Changed by decision 138: the key and the window name no space kind.
 pub fn is_policy_key(key: &str) -> bool {
-    key == QUERY_VECTOR_KEY
+    key == POSITIONAL_QUERY_KEY
         || Family::registered().any(|family| match family.window() {
-            JoinWindow::Similarity => family.query_params().contains(&key),
+            JoinWindow::Query => family.query_params().contains(&key),
             _ => false,
         })
 }
@@ -907,9 +909,13 @@ mod tests {
     // steps.
     use std::collections::BTreeMap;
 
+    // Added by decision 138: the stored record of the fail-closed steps of the query window.
+    use models::rhoapi::ListParWithRandom;
     use models::rust::utils::{new_gbool_par, new_gint_par, new_gstring_par};
 
     use super::*;
+    // Added by decision 138: the steps of the query window, read through `Discipline::Window`.
+    use crate::rust::interpreter::spaces::disciplines::query::QueryWindow;
     // Added by decision 145 (registry seams): the oracle of the built-in param rules.
     use crate::rust::interpreter::spaces::factory::defaults::ParamRule;
     use crate::rust::interpreter::spaces::namespace::{Durability, SID_LEN};
@@ -1244,7 +1250,7 @@ mod tests {
                 "{family:?}"
             );
             assert_eq!(
-                matches!(family.window(), JoinWindow::Similarity),
+                matches!(family.window(), JoinWindow::Query),
                 family.urn().inner.as_str() == "vectordb",
                 "{family:?}"
             );
@@ -1511,13 +1517,15 @@ mod tests {
     }
 
     /// Added by decision 128 (kind routing): a discipline without a window keeps the defaults of
-    /// the window steps, and they fail closed.
+    /// the window steps, and they fail closed. Changed by decision 138: the steps of the query
+    /// window are those of `NoQueryWindow`, read through `Discipline::Window`. A stored record
+    /// fails closed in `payload` and in `record_ord`.
     #[test]
     fn space_window_steps_fail_closed_by_default() {
         assert_eq!(
-            QueueDiscipline::similarity_config(&config("hashmap", "queue")),
+            <QueueDiscipline as Discipline>::Window::config(&config("hashmap", "queue")),
             Err(SpaceError::Inconsistent(
-                "the discipline has no similarity window"
+                "the discipline has no query window"
             ))
         );
         assert_eq!(
@@ -1532,11 +1540,20 @@ mod tests {
                 "the discipline has no lanes window"
             ))
         );
-        assert_eq!(QueueDiscipline::policy_of_query(None), WaiterPolicy::None);
         assert_eq!(
-            QueueDiscipline::list_pairs(&[], None),
+            <QueueDiscipline as Discipline>::Window::policy_of_query(None),
+            WaiterPolicy::None
+        );
+        assert_eq!(
+            <QueueDiscipline as Discipline>::Window::payload(&ListParWithRandom::default()),
             Err(SpaceError::Inconsistent(
-                "the discipline has no similarity window"
+                "the discipline has no query window"
+            ))
+        );
+        assert_eq!(
+            <QueueDiscipline as Discipline>::Window::record_ord(&ListParWithRandom::default()),
+            Err(SpaceError::Inconsistent(
+                "the discipline has no query window"
             ))
         );
     }

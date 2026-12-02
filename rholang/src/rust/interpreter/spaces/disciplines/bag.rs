@@ -21,6 +21,8 @@
 use models::rhoapi::ListParWithRandom;
 use serde::Serialize;
 
+// Added by decision 138: the window of a discipline without the query window.
+use super::query::NoQueryWindow;
 use super::queue::QueueDiscipline;
 use super::scan::{self, ScanDiscipline};
 use crate::rust::interpreter::spaces::agent::{ConsumeOp, ProduceOp, SpaceReissue};
@@ -39,6 +41,8 @@ impl Discipline for BagDiscipline {
     const JOIN_WINDOW: JoinWindow = JoinWindow::Scan;
     /// Added by decision 102 (plan v4 C4.3, rule CR-1): a bag picks at random in play.
     const RANDOM_PICKS: bool = true;
+    /// Added by decision 138: a bag has no query window.
+    type Window = NoQueryWindow;
 
     /// The entry with the least `(ord, bincode bytes)`, as for the queue. Every entry of a bag
     /// has the `ord` 0, so it is the entry with the least bytes. Only the head driver uses a

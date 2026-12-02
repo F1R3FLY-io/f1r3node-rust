@@ -41,6 +41,8 @@
 
 use serde::Serialize;
 
+// Added by decision 138: the window of a discipline without the query window.
+use crate::rust::interpreter::spaces::disciplines::query::NoQueryWindow;
 use crate::rust::interpreter::spaces::disciplines::queue::QueueDiscipline;
 use crate::rust::interpreter::spaces::errors::SpaceError;
 use crate::rust::interpreter::spaces::generic::{Discipline, Ordered, Side};
@@ -54,6 +56,8 @@ impl Discipline for CellDiscipline {
     const USES_COUNTER: bool = true;
     const SEND_PARAMS: &'static [&'static str] = &[];
     const CAPACITY: Option<usize> = Some(1);
+    /// Added by decision 138: a cell has no query window.
+    type Window = NoQueryWindow;
 
     /// The entry with the least `(ord, bincode bytes)`, on both sides. The rule is the rule of
     /// the queue ([`QueueDiscipline::head`]). A well-formed cell holds at most one entry on each

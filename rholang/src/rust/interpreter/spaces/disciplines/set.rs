@@ -80,6 +80,8 @@ use models::rust::rholang::sorter::par_sort_matcher::ParSortMatcher;
 use models::rust::rholang::sorter::sortable::Sortable;
 use serde::Serialize;
 
+// Added by decision 138: the window of a discipline without the query window.
+use super::query::NoQueryWindow;
 use super::queue::QueueDiscipline;
 use super::scan::{self, ScanDiscipline};
 use crate::rust::interpreter::spaces::agent::{ConsumeOp, ProduceOp, SpaceReissue};
@@ -101,6 +103,8 @@ impl Discipline for SetDiscipline {
     const JOIN_WINDOW: JoinWindow = JoinWindow::Classes;
     /// Added by decision 102 (plan v4 C4.3, rule CR-1): a set picks at random in play.
     const RANDOM_PICKS: bool = true;
+    /// Added by decision 138: a set has no query window.
+    type Window = NoQueryWindow;
 
     /// The entry with the least `(ord, bincode bytes)`, as for the queue and the bag. Every
     /// entry of a set has the `ord` 0. Only the head driver uses a head. A set does not use the
