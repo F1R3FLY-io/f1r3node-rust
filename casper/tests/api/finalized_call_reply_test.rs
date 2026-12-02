@@ -19,6 +19,8 @@ use models::rust::utils::new_gint_par;
 use crate::helper::test_node::{ShardOverrides, TestNode};
 use crate::util::genesis_builder::GenesisBuilder;
 
+const SETUP_STEP: i64 = 1;
+
 fn install_term(step: i64) -> String {
     format!(
         r#"new insertArbitrary(`rho:registry:insertArbitrary`), deployId(`rho:system:deployId`),
@@ -111,7 +113,7 @@ async fn finalized_calls_keep_their_deploy_id_replies_after_parallel_registry_in
         .set(Arc::new(EngineWithCasper::new(reader.casper.clone())))
         .await;
 
-    let install = signed_deploy(install_term(1), 1, &left_key, &shard);
+    let install = signed_deploy(install_term(SETUP_STEP), 1, &left_key, &shard);
     let setup = TestNode::propagate_block_at_index(&mut nodes, 2, std::slice::from_ref(&install))
         .await
         .expect("install and propagate the contract");
@@ -138,7 +140,7 @@ async fn finalized_calls_keep_their_deploy_id_replies_after_parallel_registry_in
         let mut deploys = vec![signed_deploy(install_term(step), inputs[0], key, &shard)];
         for input in inputs {
             let call = signed_deploy(call_term(uri, input), input + 100, key, &shard);
-            calls.push((call.sig.clone(), input + 1));
+            calls.push((call.sig.clone(), input + SETUP_STEP));
             deploys.push(call);
         }
         deploys
@@ -189,7 +191,7 @@ async fn finalized_calls_keep_their_deploy_id_replies_after_parallel_registry_in
         );
     }
 
-    let mut contracts = vec![(uri.clone(), 1)];
+    let mut contracts = vec![(uri.clone(), SETUP_STEP)];
     for (index, fork) in forks.iter().enumerate() {
         let reply = deploy_reply(&engine, &fork_deploys[index][0].sig, &fork.block_hash).await;
         let Some(ExprInstance::GUri(fork_uri)) = reply
@@ -255,7 +257,9 @@ async fn finalized_calls_keep_their_deploy_id_replies_after_parallel_registry_in
             || dag
                 .is_dag_ancestor(&child.block_hash, &finalized)
                 .expect("finalized ancestry"),
-        "the read-only node must finalize the calls after the merge"
+        "the read-only node must finalize the calls after the merge: last finalized {}, child {}",
+        hex::encode(&finalized),
+        hex::encode(&child.block_hash)
     );
 
     for (sig, expected) in calls {
