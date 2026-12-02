@@ -11,6 +11,8 @@ Claim:
 
 ```json
 {
+  "schema": "cbc-claim/v1",
+  "claim_id": "PR299-REJECTION-ORDER",
   "artifact": {
     "path": "casper/src/rust/merging/conflict_set_merger.rs",
     "commit": "fd72f2aae",
