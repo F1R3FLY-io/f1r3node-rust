@@ -595,6 +595,19 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn test_mixed_join_bind_kinds_reports_source_range() {
+        let code = "Nil |\nfor (_ <- @\"a\" & _ <= @\"b\") { Nil }";
+        let diagnostics = validate_and_get_diagnostics(code).await;
+
+        assert_eq!(diagnostics.len(), 1);
+        assert_eq!(diagnostics[0].message, "A join must use one bind operator");
+        let range = diagnostics[0].range.as_ref().unwrap();
+        assert_eq!(range.start, Some(Position { line: 1, column: 0 }));
+        assert_eq!(range.end.as_ref().unwrap().line, 1);
+        assert!(range.end.as_ref().unwrap().column > 0);
+    }
+
+    #[tokio::test]
     async fn test_detect_lexer_error() {
         let code = "@invalid&token";
         let diagnostics = validate_and_get_diagnostics(code).await;
