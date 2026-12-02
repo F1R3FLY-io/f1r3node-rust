@@ -13,7 +13,7 @@ while [ "$#" -gt 0 ]; do
     esac
 done
 fail() { printf '%s\n' "$1" >&2; exit 4; }
-required='["cbc.sh","lib/cbc-identify.sh","lib/cbc-verify.sh","lib/cbc-gate.sh","lib/cbc-ledger.sh","lib/cbc-acceptance.py","lib/cbc-attributes.py","lib/cbc-adapters/mock.sh","lib/cbc-adapters/embedded.sh","lib/cbc-adapters/agentic.sh","lib/llm-client.sh","lib/providers/abacusai.sh","lib/providers/anthropic.sh","lib/providers/bedrock.sh","lib/providers/gemini.sh","lib/providers/local.sh","lib/providers/nano-banana.sh","lib/providers/openai.sh","lib/providers/openrouter.sh","lib/providers/xai.sh"]'
+required='["cbc.sh","lib/cbc-identify.sh","lib/cbc-verify.sh","lib/cbc-gate.sh","lib/cbc-ledger.sh","lib/cbc-set-acceptance.sh","lib/cbc-acceptance.py","lib/cbc-attributes.py","lib/cbc-adapters/mock.sh","lib/cbc-adapters/embedded.sh","lib/cbc-adapters/agentic.sh","lib/llm-client.sh","lib/providers/abacusai.sh","lib/providers/anthropic.sh","lib/providers/bedrock.sh","lib/providers/gemini.sh","lib/providers/local.sh","lib/providers/nano-banana.sh","lib/providers/openai.sh","lib/providers/openrouter.sh","lib/providers/xai.sh"]'
 jq -e --argjson required "$required" '
     .schema=="cbc-runtime/v1" and
     .repository=="https://gitlab.com/smart-assets.io/gitlab-profile.git" and
