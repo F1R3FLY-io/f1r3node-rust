@@ -336,6 +336,13 @@ impl LspGrpcServiceImpl {
                     format!("Syntax error: Syntax error in code: {}", source.trim());
                 self.default_validation(source, formatted_message)
             }
+            InterpreterError::MixedJoinBindKinds { source_span } => self.validation(
+                source_span.start.line,
+                source_span.start.col,
+                source_span.end.line,
+                source_span.end.col,
+                error.to_string(),
+            ),
             InterpreterError::LexerError(_message) => {
                 // Format as "Syntax error in code: {source}"
                 let formatted_message = format!("Syntax error in code: {}", source.trim());

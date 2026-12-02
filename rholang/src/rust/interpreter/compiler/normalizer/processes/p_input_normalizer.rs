@@ -27,6 +27,7 @@ use crate::rust::interpreter::util::filter_and_adjust_bitset;
 pub fn normalize_p_input<'ast>(
     receipts: &'ast Receipts<'ast>,
     body: &'ast AnnProc<'ast>,
+    source_span: SourceSpan,
     input: ProcVisitInputs,
     env: &HashMap<String, Par>,
     parser: &'ast rholang_parser::RholangParser<'ast>,
@@ -51,9 +52,7 @@ pub fn normalize_p_input<'ast>(
             .skip(1)
             .any(|bind| std::mem::discriminant(bind) != first_kind)
         {
-            return Err(InterpreterError::ParserError(
-                "A join must use one bind operator".to_string(),
-            ));
+            return Err(InterpreterError::MixedJoinBindKinds { source_span });
         }
     }
 
