@@ -587,6 +587,7 @@ fn classify_interpreter_error(ie: &InterpreterError) -> (StatusCode, &'static st
         SyntaxError(_)
         | LexerError(_)
         | ParserError(_)
+        | MixedJoinBindKinds { .. }
         | NormalizerError(_)
         | UnrecognizedNormalizerError(_)
         | TopLevelWildcardsNotAllowedError(_)
