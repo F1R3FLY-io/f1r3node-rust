@@ -153,8 +153,8 @@ use crate::rust::interpreter::reified::costs::{
     FireRounds, FireStep, ReissueCause, FIRE_ROUND_CAP,
 };
 use crate::rust::interpreter::spaces::agent::{
-    CascadeState, ConsumeOp, PendingProduce, ProduceOp, QueryParams, SettleOp, SpaceOp,
-    SpaceReissue,
+    CascadeState, CommitCapture, ConsumeOp, PendingProduce, ProduceOp, QueryParams, SettleOp,
+    SpaceOp, SpaceReissue,
 };
 // Added by decision 124 (plan v4 C7.11, ruling RADD 1.2): the snapshot of the book that the
 // tail read of a VectorDB row reads.
@@ -176,6 +176,8 @@ use crate::rust::interpreter::spaces::generic::{
 // join row, which the VectorDB rows follow.
 use crate::rust::interpreter::spaces::join::{finish_read, join_commit_error, round_cap, TailStep};
 use crate::rust::interpreter::spaces::matching::may_veto;
+// Added by decision 138: the commit capture of a space with a mirror.
+use crate::rust::interpreter::spaces::mirror::MirrorCapture;
 use crate::rust::interpreter::spaces::namespace::RandomPurpose;
 use crate::rust::interpreter::spaces::record::{self, sole_expr, Introduction, WaiterPolicy};
 // Added by decision 124 (plan v2 C7.10): the reader skips inert machinery waiters.
@@ -314,6 +316,16 @@ impl Discipline for VectorDbDiscipline {
             Some(_) => Err(SpaceError::Inconsistent(
                 "a restore outside a receive cannot re-issue its record",
             )),
+        }
+    }
+
+    /// Added by decision 138: the mirror capture of a space with the param `mirror` and a metric
+    /// that the mirror supports (`MirrorCapture::of`). Every other space has no capture.
+    fn commit_capture(config: &SpaceConfig) -> Option<Box<dyn CommitCapture>> {
+        let capture = MirrorCapture::of(config);
+        match capture.is_active() {
+            true => Some(Box::new(capture)),
+            false => None,
         }
     }
 

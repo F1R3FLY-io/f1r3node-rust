@@ -631,8 +631,9 @@ struct SourceState {
 }
 
 /// The error of a PathMap source whose discipline has the similarity window: no PathMap space
-/// has a VectorDB collection (P6, design v3 4.2), so the source fails closed.
-const NO_VECTORDB: &str = "a PathMap space has no VectorDB collection";
+/// has a query window (P6, design v3 4.2), so the source fails closed. Changed by decision 138:
+/// the constant and its text name no other space kind.
+const NO_PATHMAP_QUERY: &str = "a PathMap space has no query window";
 
 /// The store seam of a PathMap space with the discipline `D` (joins plan section 9).
 pub(crate) struct PrefixSource<'a, D> {
@@ -750,7 +751,7 @@ impl<'a, D: Discipline> PrefixSource<'a, D> {
     /// the data channel of each scoped prefix.
     fn new(discipline: &'a D, scope: &JoinScope, op: &SpaceOp) -> Result<Self, SpaceError> {
         if D::JOIN_WINDOW == JoinWindow::Similarity {
-            return Err(SpaceError::Inconsistent(NO_VECTORDB));
+            return Err(SpaceError::Inconsistent(NO_PATHMAP_QUERY));
         }
         let space = scope.space;
         let token = PathMapOuter::token(space);
@@ -969,7 +970,7 @@ impl<'a, D: Discipline> PrefixSource<'a, D> {
         payload: &ListParWithRandom,
     ) -> Result<Claim, SpaceError> {
         match D::JOIN_WINDOW {
-            JoinWindow::Similarity => Err(SpaceError::Inconsistent(NO_VECTORDB)),
+            JoinWindow::Similarity => Err(SpaceError::Inconsistent(NO_PATHMAP_QUERY)),
             JoinWindow::Classes => match self.discipline.join_class_key(&payload.pars)? {
                 Some(key) => {
                     let hash = bincode_digest(&key)?;
@@ -1155,7 +1156,7 @@ impl<'a, D: Discipline> PrefixSource<'a, D> {
             None => Vec::new(),
         };
         match D::JOIN_WINDOW {
-            JoinWindow::Similarity => Err(SpaceError::Inconsistent(NO_VECTORDB)),
+            JoinWindow::Similarity => Err(SpaceError::Inconsistent(NO_PATHMAP_QUERY)),
             JoinWindow::Scan | JoinWindow::Classes => {
                 if path.is_some() {
                     // Added by decision 102 (plan v4 C5.7): kept DR-75, because it is the DR-75
@@ -1611,7 +1612,7 @@ impl<'a, D: Discipline> PrefixSource<'a, D> {
         level: Option<Level>,
     ) -> Result<Vec<WaiterRef>, SpaceError> {
         match D::JOIN_WINDOW {
-            JoinWindow::Similarity => Err(SpaceError::Inconsistent(NO_VECTORDB)),
+            JoinWindow::Similarity => Err(SpaceError::Inconsistent(NO_PATHMAP_QUERY)),
             JoinWindow::Head => {
                 let seats = self.seats(cx, scope, coll)?;
                 match self.head_seat(&seats.seats, None)? {
@@ -2252,7 +2253,7 @@ impl<D: Discipline> JoinSource for PrefixSource<'_, D> {
 
     fn record_slots(&self, record: &ListParWithRandom) -> Result<(i64, Option<Level>), SpaceError> {
         match D::JOIN_WINDOW {
-            JoinWindow::Similarity => Err(SpaceError::Inconsistent(NO_VECTORDB)),
+            JoinWindow::Similarity => Err(SpaceError::Inconsistent(NO_PATHMAP_QUERY)),
             JoinWindow::Lanes => {
                 let (ord, slot) = record::pq_datum_slots(record)?;
                 Ok((ord, Some(Level::of_slot(slot))))
@@ -2265,7 +2266,7 @@ impl<D: Discipline> JoinSource for PrefixSource<'_, D> {
 
     fn payload_of(&self, record: &ListParWithRandom) -> Result<ListParWithRandom, SpaceError> {
         match D::JOIN_WINDOW {
-            JoinWindow::Similarity => Err(SpaceError::Inconsistent(NO_VECTORDB)),
+            JoinWindow::Similarity => Err(SpaceError::Inconsistent(NO_PATHMAP_QUERY)),
             JoinWindow::Lanes => Ok(record::unwrap_pq_datum(record)?.datum),
             JoinWindow::Head | JoinWindow::Scan | JoinWindow::Classes => {
                 Ok(record::unwrap_datum(record)?.datum)
@@ -2277,7 +2278,9 @@ impl<D: Discipline> JoinSource for PrefixSource<'_, D> {
         match width {
             1 => {
                 let slot = match D::JOIN_WINDOW {
-                    JoinWindow::Similarity => return Err(SpaceError::Inconsistent(NO_VECTORDB)),
+                    JoinWindow::Similarity => {
+                        return Err(SpaceError::Inconsistent(NO_PATHMAP_QUERY))
+                    }
                     JoinWindow::Lanes => {
                         let (ord, priority) = record::pq_continuation_slots(&waiter.continuation)?;
                         JoinSlot {
@@ -2299,7 +2302,9 @@ impl<D: Discipline> JoinSource for PrefixSource<'_, D> {
             _ => {
                 let slots = record::join_continuation_slots(&waiter.continuation)?;
                 let lanes_fit = match D::JOIN_WINDOW {
-                    JoinWindow::Similarity => return Err(SpaceError::Inconsistent(NO_VECTORDB)),
+                    JoinWindow::Similarity => {
+                        return Err(SpaceError::Inconsistent(NO_PATHMAP_QUERY))
+                    }
                     JoinWindow::Lanes => true,
                     JoinWindow::Head | JoinWindow::Scan | JoinWindow::Classes => {
                         slots.iter().all(|slot| slot.policy == WaiterPolicy::None)
@@ -2490,7 +2495,7 @@ impl<D: Discipline> JoinSource for PrefixSource<'_, D> {
         coll: usize,
     ) -> Result<Vec<WaiterRef>, SpaceError> {
         match D::JOIN_WINDOW {
-            JoinWindow::Similarity => Err(SpaceError::Inconsistent(NO_VECTORDB)),
+            JoinWindow::Similarity => Err(SpaceError::Inconsistent(NO_PATHMAP_QUERY)),
             JoinWindow::Head => {
                 let seats = self.seats(view, scope, coll)?;
                 match self.head_seat(&seats.seats, None)? {
@@ -2533,7 +2538,7 @@ impl<D: Discipline> JoinSource for PrefixSource<'_, D> {
         coll: usize,
     ) -> Result<bool, SpaceError> {
         match D::JOIN_WINDOW {
-            JoinWindow::Similarity => Err(SpaceError::Inconsistent(NO_VECTORDB)),
+            JoinWindow::Similarity => Err(SpaceError::Inconsistent(NO_PATHMAP_QUERY)),
             JoinWindow::Scan | JoinWindow::Classes => Ok(true),
             JoinWindow::Head | JoinWindow::Lanes => {
                 let seats = self.seats(view, scope, coll)?;
@@ -2569,7 +2574,7 @@ impl<D: Discipline> JoinSource for PrefixSource<'_, D> {
         carried: Option<i64>,
     ) -> Result<bool, SpaceError> {
         match D::JOIN_WINDOW {
-            JoinWindow::Similarity => Err(SpaceError::Inconsistent(NO_VECTORDB)),
+            JoinWindow::Similarity => Err(SpaceError::Inconsistent(NO_PATHMAP_QUERY)),
             JoinWindow::Scan | JoinWindow::Classes => Ok(true),
             JoinWindow::Head | JoinWindow::Lanes => {
                 let seats = self.seats(cx, scope, coll)?;
@@ -4063,6 +4068,7 @@ mod tests {
             admission,
             job,
             false,
+            None,
             |cx| {
                 stage(cx, &scope)?;
                 staged.extend(ops.try_iter());
@@ -4834,6 +4840,7 @@ mod tests {
             admission,
             &job,
             false,
+            None,
             |cx| {
                 let probe = probe.take().expect("the carrier stages once");
                 let sender = sender.clone();

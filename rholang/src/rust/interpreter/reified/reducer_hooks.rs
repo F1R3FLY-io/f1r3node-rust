@@ -4375,7 +4375,7 @@ mod tests {
                 SpaceOutcome {
                     fires: vec![fire_to(&out, 1), fire_to(&out, 2)],
                     reissue: None,
-                    mirror: None,
+                    effect: None,
                 },
                 None,
             )
@@ -4391,7 +4391,7 @@ mod tests {
                     SpaceOutcome {
                         fires: failing_fires(),
                         reissue: None,
-                        mirror: None,
+                        effect: None,
                     },
                     None,
                 )
@@ -4404,7 +4404,7 @@ mod tests {
                 SpaceOutcome {
                     fires: vec![fire_to(&single, 3)],
                     reissue: None,
-                    mirror: None,
+                    effect: None,
                 },
                 None,
             )
@@ -4426,7 +4426,7 @@ mod tests {
                 SpaceOutcome {
                     fires: vec![fire_to(&after, 10), fire_to(&after, 11)],
                     reissue: None,
-                    mirror: None,
+                    effect: None,
                 },
                 Some(observing_then(&fixture.host, &after, &seen)),
             )
@@ -4456,7 +4456,7 @@ mod tests {
                     SpaceOutcome {
                         fires: vec![fire_to(&out, 4), fire_to(&out, 5)],
                         reissue: None,
-                        mirror: None,
+                        effect: None,
                     },
                     None,
                 )
@@ -4472,7 +4472,7 @@ mod tests {
                 SpaceOutcome {
                     fires: failing_fires(),
                     reissue: None,
-                    mirror: None,
+                    effect: None,
                 },
                 None,
             ))
@@ -4504,7 +4504,7 @@ mod tests {
                     SpaceOutcome {
                         fires,
                         reissue: None,
-                        mirror: None,
+                        effect: None,
                     },
                     Some(sending_then(&core, &out, 15 + count as i64)),
                 ),
@@ -4566,7 +4566,7 @@ mod tests {
                             SpaceOutcome {
                                 fires,
                                 reissue: Some(reissue.clone()),
-                                mirror: None,
+                                effect: None,
                             },
                             None,
                         )

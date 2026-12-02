@@ -221,6 +221,13 @@ pub struct SpaceProcess {
     pub definition: fn(&Arc<ReifiedRuntime>) -> Definition,
 }
 
+impl SpaceProcess {
+    /// Added by decision 138: true for a process whose handler records its reply in play and
+    /// replays it (DR-114). The base table of the recorded processes reads it
+    /// (`non_deterministic_ops`), so that table names no field of a kind process.
+    pub fn is_recorded(&self) -> bool { self.recorded }
+}
+
 /// A Reified system process.
 enum ReifiedProcess {
     Factory(FactoryProcess),

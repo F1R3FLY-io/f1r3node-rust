@@ -624,6 +624,8 @@ pub(crate) fn run_join_with<Src: JoinSource>(
         admission,
         &job,
         may_restage,
+        // Added by decision 138: the discipline of the source gives the commit capture.
+        <Src::Discipline as Discipline>::commit_capture(&config),
         |cx| {
             let op = match first.take() {
                 Some(op) => op,
@@ -10051,6 +10053,7 @@ mod tests {
             admission,
             &job,
             false,
+            None,
             |cx| {
                 stage(cx, &scope)?;
                 staged.extend(ops.try_iter());
@@ -10203,14 +10206,14 @@ mod tests {
         let (_host, env) = mirrored_vectordb_space().await;
         let (s, t) = (string("s"), string("t"));
         let stored = run(&env, vector_send(&t, [1.0, 1.0], 2, true)).await;
-        let Some(_) = stored.mirror else {
+        let Some(_) = stored.effect else {
             panic!("a store of a mirrored space writes to the mirror");
         };
         let parked = run(&env, join(&[(&s, any()), (&t, any())], "k", false)).await;
         assert!(parked.fires.is_empty(), "the join parks on the empty s");
         let outcome = run(&env, vector_send(&s, [1.0, 0.0], 1, false)).await;
         assert_eq!(outcome.fires.len(), 1, "the send fires the join");
-        match outcome.mirror {
+        match outcome.effect {
             None => {}
             Some(writes) => panic!("the fire of the join writes to the mirror: {writes:?}"),
         }
@@ -11187,6 +11190,7 @@ mod tests {
             admission,
             &job,
             false,
+            None,
             |cx| {
                 let probe = probe.take().expect("the carrier stages once");
                 let sender = sender.clone();

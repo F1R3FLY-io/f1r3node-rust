@@ -109,9 +109,9 @@ use rspace_plus_plus::rspace::trace::event::{Consume, Produce, COMM};
 use serde::Serialize;
 
 use super::agent::{
-    AllocOp, Allocation, ConsumeOp, JoinOp, OpOrigin, ParSpaceReceipt, ParSpaceTxn, Prepared,
-    ProduceOp, QueryParams, SettleOp, SpaceAgent, SpaceCreation, SpaceEnv, SpaceFire, SpaceOp,
-    SpaceOutcome, SpaceReissue,
+    AllocOp, Allocation, CommitCapture, ConsumeOp, JoinOp, OpOrigin, ParSpaceReceipt, ParSpaceTxn,
+    Prepared, ProduceOp, QueryParams, SettleOp, SpaceAgent, SpaceCreation, SpaceEnv, SpaceFire,
+    SpaceOp, SpaceOutcome, SpaceReissue,
 };
 use super::anchor::{self, SpaceJob};
 use super::counter::{self, BumpContext, CounterChannels, CounterOp};
@@ -126,7 +126,6 @@ use super::errors::SpaceError;
 use super::factory::defaults::suggestion;
 use super::join::{self, JoinRoute, JoinScope};
 use super::matching::SpaceMatcher;
-use super::mirror::MirrorCapture;
 use super::namespace::{self, CollectionKey, NativeSpace, RandomPurpose, ReifiedId};
 use super::record::{self, Introduction, OperationAuthority};
 use super::settle::{
@@ -864,8 +863,7 @@ pub enum JoinWindow {
 pub enum SideBound {
     /// The bound of a cell (F15): a store or a park beyond it fails with `CellOccupied`.
     Cell(usize),
-    /// The record bound of a VectorDB space (P6): a store beyond it fails with
-    /// `CapacityExceeded`.
+    /// The record bound of a collection (P6): a store beyond it fails with `CapacityExceeded`.
     Records(usize),
 }
 
@@ -1059,6 +1057,13 @@ pub trait Discipline: Default + Send + Sync + 'static {
     /// class of its own, as every discipline but the set does. The set gives its F5 class key.
     /// The default does no work.
     fn join_class_key(&self, _payload: &[Par]) -> Result<Option<Vec<u8>>, SpaceError> { Ok(None) }
+
+    /// Added by decision 138: the commit capture of a plan over the space of `config`, or `None`
+    /// for a space without one ([`CommitCapture`]). The plan records its staged stores in it, and
+    /// the finish takes the effect of the commit from it. A discipline whose kind derives a value
+    /// from its commits overrides it, so the shared code names no space kind (decision 126). The
+    /// default has no capture and reads nothing.
+    fn commit_capture(_config: &SpaceConfig) -> Option<Box<dyn CommitCapture>> { None }
 
     // Added by decision 128 (kind routing): the steps of the lanes window (decision 38) and of
     // the similarity window (P6, design v3 4.4). The join engine calls a step only for a
@@ -1458,10 +1463,10 @@ struct Plan<'a> {
     /// The fires of this transaction, its settles included (I-21). Every fire loop of the
     /// transaction counts on it, so one transaction makes at most `FIRE_ROUND_CAP` fires.
     rounds: FireRounds,
-    /// The mirror capture of the transaction (P6 step 7b): active for a VectorDB space with a
-    /// mirror. It records the staged stores, and after the commit it gives the net writes of
-    /// the transaction, with no error path.
-    mirror: MirrorCapture,
+    /// Changed by decision 138: the commit capture of the transaction, or `None` for a space
+    /// whose discipline has none (`Discipline::commit_capture`). It records the staged stores,
+    /// and after the commit it gives the effect of the transaction, with no error path.
+    capture: Option<Box<dyn CommitCapture>>,
     /// The claims of a program job on a `seq` space (P7, SQ-3), or `None`. Every staging
     /// primitive of [`Cx`] claims the channels that it uses, and the job stores the claims
     /// after its commit succeeded (SQ-4).
@@ -1519,7 +1524,7 @@ impl Plan<'_> {
 
     /// Added by decision 102 (plan v4 C4.3, rule CR-14): resets the plan for the restage of
     /// R-A after the transaction discarded its staged operations (steps 2, 3, 4 and 6). The
-    /// staged list with its classes, the prefixes, the bump, the fire count, the mirror
+    /// staged list with its classes, the prefixes, the bump, the fire count, the commit
     /// capture, the lifts and the pick flag start again. The leases and the seq claims go back
     /// to `restart`. The pick helpers then keep the DR-75 order. The copy of the operation
     /// stays, because the restage runs the same operation (decision 124, ruling RADD 1.3).
@@ -1529,7 +1534,9 @@ impl Plan<'_> {
         self.prefixes.clear();
         self.bumped = None;
         self.rounds = FireRounds::new();
-        self.mirror = MirrorCapture::of(self.config);
+        if let Some(capture) = self.capture.as_mut() {
+            capture.restart();
+        }
         self.leases.truncate(restart.leases);
         self.lifts.clear();
         self.picked = false;
@@ -2353,12 +2360,12 @@ impl<'p> Cx<'_, 'p> {
         search: Option<ParRowSearch>,
     ) -> Result<(), SpaceError> {
         self.claim(channel, ClaimRole::Data)?;
-        // Added by decision 92: the anchor goes first, so the mirror index below counts it.
+        // Added by decision 92: the anchor goes first, so the capture index below counts it.
         let own = self.plan.job.owns(&record.random_state);
         self.anchor_before(own)?;
-        if self.plan.mirror.is_active() {
-            let index = self.plan.staged.len();
-            self.plan.mirror.store(index, channel, &record, persist);
+        let index = self.plan.staged.len();
+        if let Some(capture) = self.plan.capture.as_mut() {
+            capture.store(index, channel, &record, persist);
         }
         let op = SpaceProduce {
             search,
@@ -2560,16 +2567,12 @@ impl<'p> Cx<'_, 'p> {
             .owns_first_reoffer(&data.random_state, fire.offered);
         self.anchor_before(own)?;
         // Added by decision 124 (plan v2 C7.13, F7): a fire whose row deviates can store its
-        // datum, so the mirror captures the datum at the staged index of the fire. A capture
-        // of a row that commits as a fire writes nothing (`MirrorCapture::writes`).
-        match self.plan.mirror.is_active() {
-            false => {}
-            true => {
-                let index = self.plan.staged.len();
-                self.plan
-                    .mirror
-                    .store(index, channel, &data, fire.persistent);
-            }
+        // datum, so the commit capture records the datum at the staged index of the fire. The
+        // capture reads the receipt for its effect, so it counts the recorded datum only for a
+        // row that commits as a store (`CommitCapture::effect`).
+        let index = self.plan.staged.len();
+        if let Some(capture) = self.plan.capture.as_mut() {
+            capture.store(index, channel, &data, fire.persistent);
         }
         let channels = self.channel_list(channel);
         let mut candidates = Vec::<ParCandidate>::with_capacity(1);
@@ -3013,14 +3016,12 @@ impl<'p> Cx<'_, 'p> {
             .owns_first_reoffer(&data.random_state, offered);
         self.anchor_before(own)?;
         // Added by decision 124 (plan v2 C7.13, F7): a join fire whose row deviates can store its
-        // datum, so the mirror captures the datum at the staged index of the fire. A capture of a
-        // row that commits as a fire writes nothing (`MirrorCapture::writes`).
-        match self.plan.mirror.is_active() {
-            false => {}
-            true => {
-                let index = self.plan.staged.len();
-                self.plan.mirror.store(index, channel, &data, persist);
-            }
+        // datum, so the commit capture records the datum at the staged index of the fire. The
+        // capture reads the receipt for its effect, so it counts the recorded datum only for a
+        // row that commits as a store (`CommitCapture::effect`).
+        let index = self.plan.staged.len();
+        if let Some(capture) = self.plan.capture.as_mut() {
+            capture.store(index, channel, &data, persist);
         }
         let op = SpaceProduce {
             channel: channel.clone(),
@@ -3894,7 +3895,7 @@ fn outcome(
         (None, None) => Ok(SpaceOutcome {
             fires,
             reissue,
-            mirror: None,
+            effect: None,
         }),
         (None, Some(_)) => Err(SpaceError::Inconsistent(
             "a dispatched count has no prefix fire",
@@ -3907,7 +3908,7 @@ fn outcome(
             Ok(SpaceOutcome {
                 fires,
                 reissue,
-                mirror: None,
+                effect: None,
             })
         }
     }
@@ -4657,6 +4658,10 @@ fn stage_anchored<T>(
 /// holds, R-A calls it once more after a failure that followed a random pick
 /// ([`restage_after_pick`]), and the caller gives it the operation again. A staging that the
 /// record of native replay ends keeps its prefix ([`record_end`]).
+///
+/// Changed by decision 138: the plan takes its commit capture `capture` from the caller, which
+/// knows the discipline of the space (`Discipline::commit_capture`). The finish puts the effect
+/// of the commit into the outcome.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn run_plan(
     env: &SpaceEnv,
@@ -4669,6 +4674,8 @@ pub(crate) fn run_plan(
     job: &SpaceJob,
     // Added by decision 102 (plan v4 C4.3).
     may_restage: bool,
+    // Added by decision 138.
+    capture: Option<Box<dyn CommitCapture>>,
     mut stage: impl FnMut(&mut Cx<'_, '_>) -> Result<Option<SpaceReissue>, SpaceError>,
 ) -> Result<Prepared<SpaceOutcome>, SpaceError> {
     // Added by decision 124 (plan v4 C7.19, rule CR-24): the claims before the staging, the own
@@ -4692,7 +4699,7 @@ pub(crate) fn run_plan(
         prefixes: Vec::new(),
         bumped: None,
         rounds: FireRounds::new(),
-        mirror: MirrorCapture::of(config),
+        capture,
         seq,
         theory: admission.theory,
         leases: admission.leases,
@@ -4735,7 +4742,7 @@ pub(crate) fn run_plan(
     let Plan {
         staged,
         prefixes,
-        mirror,
+        capture,
         seq,
         // Added by decision 124 (plan v2 C7.8, rule CR-16, ruling OP-LIFTS): the finish books
         // the settle pair of a refused lift.
@@ -4746,7 +4753,9 @@ pub(crate) fn run_plan(
     // receipt.
     let volatile = Arc::clone(&env.volatile);
     Ok(Prepared::new(txn, move |mut receipt| {
-        let writes = mirror.writes(&receipt);
+        let effect = capture
+            .as_ref()
+            .and_then(|capture| capture.effect(&receipt));
         // Added by decision 124 (plan v4 C7.19, rule CR-24, ruling RADD 1.8): the count of the
         // committed staged rows, and the claims of the actual unit of row d. A deviating receipt
         // holds rows 0 to d, then the retire group of row d (L12) and the finish rows of its
@@ -4766,7 +4775,7 @@ pub(crate) fn run_plan(
         // row d too (CR-20 item 2).
         let (reissue, stop) = finish_reissue(searched_end(&receipt)?, reissue);
         let pairs = finish_pairs(&mut receipt, lifts, stop);
-        let outcome = outcome(receipt, staged, prefixes, reissue)?.with_mirror(writes);
+        let outcome = outcome(receipt, staged, prefixes, reissue)?.with_effect(effect);
         volatile.book_pairs(pairs);
         // SQ-4: the claims of the job hold from its successful commit on.
         if let Some(seq) = seq {
@@ -5113,7 +5122,8 @@ impl<S: OuterStore, D: Discipline> FamilySpace for GenericSpace<S, D> {
             prefixes: Vec::new(),
             bumped: None,
             rounds: FireRounds::new(),
-            mirror: MirrorCapture::of(&config),
+            // Changed by decision 138: the discipline of the family gives the commit capture.
+            capture: D::commit_capture(&config),
             seq,
             theory: admission.theory,
             leases: admission.leases,
@@ -5162,7 +5172,7 @@ impl<S: OuterStore, D: Discipline> FamilySpace for GenericSpace<S, D> {
         let Plan {
             staged,
             prefixes,
-            mirror,
+            capture,
             seq,
             // Added by decision 124 (plan v2 C7.8, rule CR-16, ruling OP-LIFTS): the finish
             // books the settle pair of a refused lift.
@@ -5178,7 +5188,9 @@ impl<S: OuterStore, D: Discipline> FamilySpace for GenericSpace<S, D> {
         // the receipt.
         let volatile = Arc::clone(&env.volatile);
         Ok(Prepared::new(txn, move |mut receipt| {
-            let writes = mirror.writes(&receipt);
+            let effect = capture
+                .as_ref()
+                .and_then(|capture| capture.effect(&receipt));
             // Added by decision 124 (plan v4 C7.19, rule CR-24, ruling RADD 1.8): the count of the
             // committed staged rows, and the claims of the actual unit of row d. A deviating
             // receipt holds rows 0 to d, then the retire group of row d (L12) and the finish rows
@@ -5207,7 +5219,7 @@ impl<S: OuterStore, D: Discipline> FamilySpace for GenericSpace<S, D> {
             )?;
             let (reissue, stop) = finish_reissue(tail, reissue);
             let pairs = finish_pairs(&mut receipt, lifts, stop);
-            let outcome = outcome(receipt, staged, prefixes, reissue)?.with_mirror(writes);
+            let outcome = outcome(receipt, staged, prefixes, reissue)?.with_effect(effect);
             volatile.book_pairs(pairs);
             // SQ-4: the claims of the job hold from its successful commit on.
             if let Some(seq) = seq {
@@ -7777,7 +7789,7 @@ mod tests {
                     results: Vec::new(),
                 }],
                 reissue: None,
-                mirror: None,
+                effect: None,
             })
         );
         let differs = Err(SpaceError::Inconsistent(
@@ -8259,7 +8271,7 @@ mod tests {
             prefixes: Vec::new(),
             bumped: None,
             rounds: FireRounds::new(),
-            mirror: MirrorCapture::inactive(),
+            capture: None,
             seq: None,
             theory,
             leases: Vec::new(),
@@ -8589,6 +8601,7 @@ mod tests {
             admission,
             job,
             false,
+            None,
             stage,
         )?
         .commit()
@@ -9293,7 +9306,7 @@ mod tests {
             prefixes: Vec::new(),
             bumped: None,
             rounds: FireRounds::new(),
-            mirror: MirrorCapture::inactive(),
+            capture: None,
             seq: None,
             theory: None,
             leases: Vec::new(),
@@ -10440,6 +10453,7 @@ mod tests {
             &plan_job(),
             // Added by decision 102 (plan v4 C4.3): no restage.
             false,
+            None,
             |_| Ok(None),
         )
         .expect("the empty plan prepares")
@@ -10484,6 +10498,7 @@ mod tests {
                 &plan_job(),
                 // Added by decision 102 (plan v4 C4.3): no restage.
                 false,
+                None,
                 |cx| {
                     cx.store(record_of(&plan_job(), 1), false)?;
                     Err(error.clone())
@@ -10539,6 +10554,7 @@ mod tests {
             admission,
             &plan_job(),
             may_restage,
+            None,
             stage,
         )?
         .commit()
@@ -13521,6 +13537,7 @@ mod tests {
                 admission,
                 &job,
                 false,
+                None,
                 |cx| {
                     // Each staged row takes the claims since the row before it.
                     for (value, row) in (1..).zip(rows.iter()) {

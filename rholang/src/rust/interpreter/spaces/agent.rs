@@ -44,7 +44,9 @@
 //! [`SpaceAgent::allocate`]). Joins add [`JoinOp`], [`SpaceAgent::prepare_join`] and the
 //! cascade state of a settle ([`SettleOp::cascade`]) in P5c.
 
+use std::any::Any;
 use std::collections::BTreeMap;
+use std::fmt;
 use std::sync::Arc;
 
 use async_trait::async_trait;
@@ -60,7 +62,6 @@ use rspace_plus_plus::rspace::space_store_handle::{
 
 use super::ephemeral::VolatileRegistry;
 use super::errors::SpaceError;
-use super::mirror::MirrorWrites;
 use super::namespace::{self, CollectionKey, NativeSpace, ReifiedId};
 use crate::rust::interpreter::accounting::RuntimeBudget;
 use crate::rust::interpreter::reified::costs::ReissueCause;
@@ -429,20 +430,65 @@ pub struct SpaceReissue {
     pub cause: ReissueCause,
 }
 
+/// Added by decision 138: the commit capture of a plan. Shared code names no space kind
+/// (decision 126), so a kind that derives a value from its commits gives a capture through
+/// `Discipline::commit_capture`.
+///
+/// A capture records each store that its plan stages. After the commit, it turns the receipt of
+/// the transaction into the effect of the commit. No method of a capture can fail, so a capture
+/// never changes the outcome of its transaction.
+pub trait CommitCapture: Send + 'static {
+    /// Records the store of `record` on `channel` that the plan stages at the staged index
+    /// `index`. `persistent` is true for a persistent record. A plan also records the datum of a
+    /// fire, because a fire whose row deviates can store its datum.
+    fn store(&mut self, index: usize, channel: &Par, record: &ListParWithRandom, persistent: bool);
+
+    /// Forgets the recorded stores. The plan calls it when it stages its operation again (rule
+    /// R-A), because the transaction discarded the staged operations.
+    fn restart(&mut self);
+
+    /// The effect of the committed transaction of `receipt`, or `None` for a transaction
+    /// without an effect. It has no error path. The receipt tells what each recorded row did.
+    fn effect(&self, receipt: &ParSpaceReceipt) -> Option<Arc<dyn CommitEffect>>;
+}
+
+/// Added by decision 138: the effect of one committed transaction, which a [`CommitCapture`]
+/// derives from the receipt. An effect is a derived value outside consensus, so it never
+/// changes a plan.
+pub trait CommitEffect: Any + fmt::Debug + Send + Sync {
+    /// Publishes the effect. Play calls it one time after the commit, before the commit
+    /// releases its stripes, so the effects of one space leave in commit order. Native replay
+    /// never calls it.
+    fn publish(self: Arc<Self>);
+
+    /// True when `other` is an effect of the same type with an equal value. It gives the
+    /// equality of `dyn CommitEffect`.
+    fn same(&self, other: &dyn CommitEffect) -> bool;
+}
+
+/// Added by decision 138: the equality of two effects, through [`CommitEffect::same`]. With it,
+/// [`SpaceOutcome`] keeps its derived `PartialEq`.
+impl PartialEq for dyn CommitEffect {
+    fn eq(&self, other: &Self) -> bool { self.same(other) }
+}
+
 /// The result of a committed collection operation. The fires are in staging order. A counter
 /// fire is never a [`SpaceFire`].
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct SpaceOutcome {
     pub fires: Vec<SpaceFire>,
     pub reissue: Option<SpaceReissue>,
-    /// The net writes of the transaction to the mirror of a VectorDB space with a mirror (P6
-    /// step 7b). Changed by decision 98: the runtime publishes them in play before the hold drops.
-    pub mirror: Option<MirrorWrites>,
+    /// The effect of the commit, or `None` for a transaction without an effect. The commit
+    /// capture of the plan derives it from the receipt ([`CommitCapture::effect`], decision 138).
+    /// Changed by decision 98: the runtime publishes it in play before the hold drops.
+    pub effect: Option<Arc<dyn CommitEffect>>,
 }
 
 impl SpaceOutcome {
-    /// The outcome with the mirror writes `mirror`.
-    pub fn with_mirror(self, mirror: Option<MirrorWrites>) -> Self { Self { mirror, ..self } }
+    /// The outcome with the commit effect `effect`.
+    pub fn with_effect(self, effect: Option<Arc<dyn CommitEffect>>) -> Self {
+        Self { effect, ..self }
+    }
 }
 
 /// The records of a new space (P4 design C.7, steps 5 to 7). The factory makes this value and
@@ -506,9 +552,9 @@ impl<T> Prepared<T> {
 
     /// Added by decision 90 (item 3.10, and decision 91 SQ-4): commits the transaction once,
     /// runs the finish under its stripes, and returns the result with the hold of the stripes.
-    /// The caller does what must follow the commit in commit order, such as the publication of
-    /// the mirror writes of play (decision 98), before it drops the hold. A failed commit or
-    /// finish releases the stripes at once.
+    /// The caller does what must follow the commit in commit order before it drops the hold. An
+    /// example is the publication of the commit effect in play (decisions 98 and 138). A failed
+    /// commit or finish releases the stripes at once.
     pub async fn commit_holding(self) -> Result<(T, TxnHold), SpaceError> {
         let Prepared { mut txn, finish } = self;
         let (receipt, hold) = txn.commit_holding().await?;

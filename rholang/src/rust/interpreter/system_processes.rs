@@ -601,7 +601,7 @@ impl BodyRefs {
 }
 
 pub fn non_deterministic_ops() -> HashSet<i64> {
-    HashSet::from([
+    let mut ops = HashSet::from([
         BodyRefs::GPT4,
         BodyRefs::DALLE3,
         BodyRefs::TEXT_TO_AUDIO,
@@ -612,7 +612,17 @@ pub fn non_deterministic_ops() -> HashSet<i64> {
         BodyRefs::CHROMA_QUERY,
         crate::rust::interpreter::reified::system_channels::EMBED_BODY_REF,
         crate::rust::interpreter::reified::system_channels::ANN_BODY_REF,
-    ])
+    ]);
+    // Added by Reified RSpaces decision 138: the recorded processes of the
+    // registered kinds (decision 127), as `is_recorded_process` counts them.
+    // Without a plug-in, no registered kind has a process, so the set holds
+    // the rows above alone.
+    ops.extend(
+        crate::rust::interpreter::spaces::families::kind_processes()
+            .filter(|process| process.is_recorded())
+            .map(|process| process.channel.body_ref()),
+    );
+    ops
 }
 
 /// Added by DR-114: the processes that native funded execution records and

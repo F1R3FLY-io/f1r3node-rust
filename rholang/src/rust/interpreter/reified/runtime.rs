@@ -30,7 +30,6 @@ use rspace_plus_plus::rspace::space_store_handle::{
 };
 
 use super::seq::{self, SeqHistory};
-use super::vectordb_services;
 use crate::rust::interpreter::accounting::RuntimeBudget;
 use crate::rust::interpreter::errors::InterpreterError;
 use crate::rust::interpreter::spaces::agent::{
@@ -39,7 +38,6 @@ use crate::rust::interpreter::spaces::agent::{
 };
 use crate::rust::interpreter::spaces::ephemeral::{ephemeral_space, VolatileRegistry};
 use crate::rust::interpreter::spaces::errors::SpaceError;
-use crate::rust::interpreter::spaces::mirror::MirrorBatch;
 use crate::rust::interpreter::spaces::namespace::{self, NativeSpace, ReifiedId};
 use crate::rust::interpreter::spaces::types::qualifier::SpaceQualifier;
 
@@ -282,6 +280,9 @@ impl ReifiedRuntime {
     ///
     /// Changed by decision 98: in play it publishes the writes of the commit before the hold
     /// drops.
+    ///
+    /// Changed by decision 138: the writes come as the effect of the outcome, and the effect
+    /// publishes itself (`CommitEffect::publish`). The runtime names no space kind for it.
     pub async fn run_op(
         &self,
         agent: Arc<dyn SpaceAgent>,
@@ -300,10 +301,8 @@ impl ReifiedRuntime {
             agent::run_op_holding(agent.as_ref(), &env, op)
         })
         .await?;
-        match (store.mode(), outcome.mirror.take()) {
-            (SpaceMode::Play, Some(writes)) => {
-                vectordb_services::current().publish(vec![MirrorBatch::from(writes)])
-            }
+        match (store.mode(), outcome.effect.take()) {
+            (SpaceMode::Play, Some(effect)) => effect.publish(),
             (SpaceMode::Play, None) | (SpaceMode::NativeReplay, _) => {}
         }
         drop(hold);

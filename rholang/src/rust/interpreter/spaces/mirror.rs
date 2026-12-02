@@ -12,6 +12,12 @@
 //!   net writes. Capture has no error path and no await, so it never changes the outcome of the
 //!   transaction.
 //!
+//! Added by decision 138: the shared code of the spaces names no mirror (decision 126). The
+//! VectorDB discipline gives the capture of a mirrored space to each plan through
+//! `Discipline::commit_capture`, as a [`CommitCapture`]. The plan records its stores in it, and
+//! the finish of the commit puts the net writes into the outcome as a [`CommitEffect`]. In
+//! play, `ReifiedRuntime::run_op` calls [`CommitEffect::publish`], which publishes the batch.
+//!
 //! Changed by decision 98 (DR-114 oracle mode): a play publishes the net writes of each commit
 //! as one [`MirrorBatch`]. It publishes them before the commit releases its stripes
 //! (`agent::run_op_holding`), so the batches of one space leave in commit order. Replay
@@ -28,7 +34,9 @@
 //! | remove | remove | a record leaves the collection | delete |
 //! | store | remove | a new record leaves in the same transaction | none |
 
+use std::any::Any;
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use models::rhoapi::expr::ExprInstance;
 use models::rhoapi::{ListParWithRandom, Par};
@@ -37,14 +45,14 @@ use rspace_plus_plus::rspace::hashing::blake2b256_hash::Blake2b256Hash;
 use rspace_plus_plus::rspace::hashing::stable_hash_provider;
 use rspace_plus_plus::rspace::space_store_handle::SpaceOpReceipt;
 
-use super::agent::ParSpaceReceipt;
+use super::agent::{CommitCapture, CommitEffect, ParSpaceReceipt};
 use super::disciplines::vectordb::{vdb_config, ID_LEN};
 use super::factory::constructor::family_of;
 use super::factory::defaults::MIRROR_PARAM;
 use super::namespace::{self, CollectionKey, ReifiedId, SpaceId};
 use super::record::{self, sole_expr};
 use super::types::config::SpaceConfig;
-use crate::rust::interpreter::reified::vectordb_services::{channel_digest, collection_name};
+use crate::rust::interpreter::reified::vectordb_services::{self, channel_digest, collection_name};
 use crate::rust::interpreter::tensor::exact::Metric;
 use crate::rust::interpreter::tensor::num;
 
@@ -156,6 +164,25 @@ impl From<MirrorWrites> for MirrorBatch {
             metric: writes.metric,
             upserts,
             deletes,
+        }
+    }
+}
+
+/// Added by decision 138: the net writes of a commit are the effect of that commit. The
+/// runtime publishes them through this trait, so it names no mirror.
+impl CommitEffect for MirrorWrites {
+    /// Publishes the writes as one [`MirrorBatch`] to the VectorDB services of the node
+    /// (decision 98).
+    fn publish(self: Arc<Self>) {
+        vectordb_services::current().publish(vec![MirrorBatch::from(Arc::unwrap_or_clone(self))])
+    }
+
+    /// True when `other` holds mirror writes that are equal to these writes.
+    fn same(&self, other: &dyn CommitEffect) -> bool {
+        let other: &dyn Any = other;
+        match other.downcast_ref::<MirrorWrites>() {
+            Some(other) => self == other,
+            None => false,
         }
     }
 }
@@ -328,6 +355,31 @@ impl MirrorCapture {
                 writes,
             }),
         }
+    }
+}
+
+/// Added by decision 138: the mirror capture is the commit capture of a VectorDB space with a
+/// mirror. A plan holds it as a [`CommitCapture`], so the shared code of the spaces names no
+/// mirror.
+impl CommitCapture for MirrorCapture {
+    /// Records the store with the inherent method `MirrorCapture::store`, which skips a channel
+    /// that is not a data channel of the space.
+    fn store(&mut self, index: usize, channel: &Par, record: &ListParWithRandom, persistent: bool) {
+        MirrorCapture::store(self, index, channel, record, persistent)
+    }
+
+    /// Clears the captured stores of an active capture. The config of a plan does not change, so
+    /// the capture is then equal to a new capture of that config.
+    fn restart(&mut self) {
+        if let Some(active) = self.active.as_mut() {
+            active.stores.clear();
+        }
+    }
+
+    /// The net writes of the transaction as its effect ([`MirrorCapture::writes`]).
+    fn effect(&self, receipt: &ParSpaceReceipt) -> Option<Arc<dyn CommitEffect>> {
+        let writes = self.writes(receipt)?;
+        Some(Arc::new(writes))
     }
 }
 
