@@ -565,3 +565,56 @@ fn heatmap_cells_give_their_full_date_and_run_id_on_hover() {
         "2026-08-03, run 46000000002, 2 of 26 iterations failed",
     ]);
 }
+
+#[test]
+fn heatmap_keeps_two_runs_on_one_date_apart() {
+    let test_dir = TestDir::new("heatmap-shared-date");
+    let output = run_renderer(
+        &test_dir,
+        r#"[
+          { "run": { "date": "2026-08-01T01:00:00Z", "run_id": "101" },
+            "passive": { "iterations": 26, "failures": 1 } },
+          { "run": { "date": "2026-08-01T13:00:00Z", "run_id": "102" },
+            "passive": { "iterations": 26, "failures": 2 } },
+          { "run": { "date": "2026-08-02T01:00:00Z", "run_id": "103" },
+            "passive": { "iterations": 26, "failures": 3 } }
+        ]"#,
+        "daily",
+    );
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let svg = fs::read_to_string(
+        test_dir
+            .path()
+            .join("output")
+            .join("failure-heatmap-daily-light.svg"),
+    )
+    .expect("light heatmap should exist");
+
+    let mut titled: Vec<(f64, String)> = svg
+        .split("<rect")
+        .skip(1)
+        .filter_map(|rest| {
+            let (tag, after) = rest.split_once('>')?;
+            let title = after.strip_prefix("<title>")?.split("</title>").next()?;
+            Some((attr(tag, "x")?.parse().ok()?, title.to_string()))
+        })
+        .collect();
+    titled.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let titles: Vec<String> = titled.into_iter().map(|(_, t)| t).collect();
+    assert_eq!(titles, vec![
+        "2026-08-01, run 101, 1 of 26 iterations failed",
+        "2026-08-01, run 102, 2 of 26 iterations failed",
+        "2026-08-02, run 103, 3 of 26 iterations failed",
+    ]);
+
+    let labels: Vec<String> = svg_texts(&svg)
+        .into_iter()
+        .map(|t| t.content)
+        .filter(|c| is_date_label(c))
+        .collect();
+    assert_eq!(labels, vec!["2026-08-01", "2026-08-01", "2026-08-02"]);
+}

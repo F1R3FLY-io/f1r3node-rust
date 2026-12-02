@@ -1040,6 +1040,7 @@ fn esc_xml(s: &str) -> String {
 
 struct HeatCell {
     date: String,
+    column: String,
     run_id: Option<String>,
     category: &'static str,
     rate: f64,
@@ -1049,6 +1050,8 @@ struct HeatCell {
 
 fn collect_heat_cells(history: &[Entry]) -> Vec<HeatCell> {
     let mut cells = Vec::new();
+    let mut runs_on_date: std::collections::HashMap<String, usize> =
+        std::collections::HashMap::new();
     for e in history {
         let date = match e.run.as_ref().and_then(|r| r.date.as_ref()) {
             Some(d) if d.len() >= 10 => d[..10].to_string(),
@@ -1062,6 +1065,9 @@ fn collect_heat_cells(history: &[Entry]) -> Vec<HeatCell> {
         let Some(p) = e.passive.as_ref() else {
             continue;
         };
+        let run_on_date = runs_on_date.entry(date.clone()).or_insert(0);
+        *run_on_date += 1;
+        let column = heat_column(&date, *run_on_date);
         let mut push = |category: &'static str, iters: Option<f64>, fails: Option<f64>| {
             let (Some(i), Some(f)) = (iters, fails) else {
                 return;
@@ -1071,6 +1077,7 @@ fn collect_heat_cells(history: &[Entry]) -> Vec<HeatCell> {
             }
             cells.push(HeatCell {
                 date: date.clone(),
+                column: column.clone(),
                 run_id: run_id.clone(),
                 category,
                 rate: f / i,
@@ -1110,7 +1117,7 @@ fn render_heatmap(cells: &[HeatCell], theme: &Theme, out: &str) -> Result<(), Bo
 
     let all: Vec<&HeatCell> = cells.iter().collect();
     let ds = Dataset::new()
-        .with_column("date", col(&all, &|c| c.date.clone()))?
+        .with_column("date", col(&all, &|c| c.column.clone()))?
         .with_column("category", col(&all, &|c| c.category.to_string()))?
         .with_column("rate", cells.iter().map(|c| c.rate).collect::<Vec<f64>>())?;
     let mut layers: Vec<LayeredChart> = vec![Chart::build(ds)?
@@ -1146,7 +1153,7 @@ fn render_heatmap(cells: &[HeatCell], theme: &Theme, out: &str) -> Result<(), Bo
             continue;
         }
         let ds = Dataset::new()
-            .with_column("date", col(&sel, &|c| c.date.clone()))?
+            .with_column("date", col(&sel, &|c| c.column.clone()))?
             .with_column("category", col(&sel, &|c| c.category.to_string()))?
             .with_column("label", col(&sel, &|c| label(c)))?;
         layers.push(
@@ -1160,7 +1167,7 @@ fn render_heatmap(cells: &[HeatCell], theme: &Theme, out: &str) -> Result<(), Bo
 
     let columns = cells
         .iter()
-        .map(|c| c.date.as_str())
+        .map(|c| c.column.as_str())
         .collect::<std::collections::BTreeSet<_>>()
         .len();
     let widest = cells
@@ -1176,7 +1183,10 @@ fn render_heatmap(cells: &[HeatCell], theme: &Theme, out: &str) -> Result<(), Bo
         Some(heatmap_size(columns, widest)),
     )?;
     let svg = fs::read_to_string(out)?;
-    fs::write(out, title_heat_cells(&svg, cells))?;
+    fs::write(
+        out,
+        label_heat_columns(&title_heat_cells(&svg, cells), cells),
+    )?;
     if max_rate == 0.0 {
         let svg = fs::read_to_string(out)?;
         fs::write(
@@ -1207,6 +1217,27 @@ fn heatmap_size(columns: usize, widest_cell_text: usize) -> (u32, u32) {
 /// Charton has no hook for SVG titles. The rect layer emits one cell rect for
 /// each heat cell, in dataset order, with a white stroke that no other rect in
 /// the heatmap has. If the counts differ, the SVG stays unchanged.
+/// A date with several runs gets one column for each run. The column key of a
+/// later run carries a `#n` suffix that the axis label does not show.
+fn heat_column(date: &str, run_on_date: usize) -> String {
+    if run_on_date == 1 {
+        date.to_string()
+    } else {
+        format!("{date}#{run_on_date}")
+    }
+}
+
+fn label_heat_columns(svg: &str, cells: &[HeatCell]) -> String {
+    let mut out = svg.to_string();
+    for c in cells.iter().filter(|c| c.column != c.date) {
+        out = out.replace(
+            &format!(">{}</text>", c.column),
+            &format!(">{}</text>", c.date),
+        );
+    }
+    out
+}
+
 fn title_heat_cells(svg: &str, cells: &[HeatCell]) -> String {
     const CELL_RECT: &str = "stroke=\"rgba(255,255,255,1.000)\"";
     let parts: Vec<&str> = svg.split("<rect").collect();
