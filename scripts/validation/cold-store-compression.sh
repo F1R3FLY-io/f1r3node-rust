@@ -3,6 +3,7 @@ set -euo pipefail
 umask 077
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$ROOT"
+source scripts/validation/cold-store-compression-helpers.sh
 BASE="${COLD_COMPRESSION_BASE_IMAGE:?Set COLD_COMPRESSION_BASE_IMAGE to a local node runtime image}"
 RUN="$(mktemp -d "$ROOT/target/cold-store-validation/shard.XXXXXX")"
 NAME="cold-compression-$(basename "$RUN" | tr '[:upper:].' '[:lower:]-')"
@@ -21,13 +22,10 @@ mkdir -p "$RUN/image/runtime-libs" "$RUN/config" "$RUN/state"
 "$CLIENT" prepare "$RUN/keys"
 cp target/release/node "$RUN/image/node"
 cp node/docker-entrypoint-rust.sh "$RUN/image/docker-entrypoint.sh"
-while IFS= read -r library; do
-    [[ "$library" == /* && -f "$library" ]] || exit 2
-    cp -L "$library" "$RUN/image/runtime-libs/"
-done < <(ldd target/release/node | awk '$1 == "libssl.so.1.1" || $1 == "libcrypto.so.1.1" {print $3}')
+copy_openssl_libraries target/release/node "$RUN/image/runtime-libs"
 docker build --build-arg "BASE=$BASE" -f scripts/validation/cold-store-compression.Dockerfile -t "$NAME:validation" "$RUN/image" >"$RUN/image-build.log" 2>&1
 sha256sum target/release/node "$CLIENT" "$INVENTORY" >"$RUN/binaries.sha256"
-sha256sum Cargo.lock rspace++/src/rspace/history/cold_store_codec.rs rspace++/src/rspace/history/history_repository.rs rspace++/src/rspace/rspace.rs rspace++/examples/cold_store_inventory.rs node/src/rust/runtime/setup.rs node/examples/cold_store_validation.rs node/docker-entrypoint-rust.sh scripts/validation/cold-store-compression.sh scripts/validation/cold-store-compression.Dockerfile >"$RUN/sources.sha256"
+sha256sum Cargo.lock rspace++/src/rspace/history/cold_store_codec.rs rspace++/src/rspace/history/history_repository.rs rspace++/src/rspace/history/history_repository_impl.rs rspace++/src/rspace/rspace.rs rspace++/examples/cold_store_inventory.rs node/src/rust/runtime/setup.rs node/examples/cold_store_validation.rs node/docker-entrypoint-rust.sh scripts/validation/cold-store-compression.sh scripts/validation/cold-store-compression-helpers.sh scripts/validation/cold-store-compression.Dockerfile >"$RUN/sources.sha256"
 configure() {
     local role="$1" compressed="$2"
     {
@@ -145,4 +143,4 @@ for role in validator1 validator2 validator3 observer; do
 done
 jq -e '.compressed_rows==0 and .rows>0' "$RUN/validator1-cold-inventory.json" >/dev/null
 for role in validator2 validator3 observer; do jq -e '.compressed_rows>0' "$RUN/$role-cold-inventory.json" >/dev/null; done
-jq -n --arg run "$RUN" --arg image "$(docker image inspect -f '{{.Id}}' "$NAME:validation")" '{schema:"cold-store-live-validation/v1",run:$run,image:$image,genesis:true,counter_finalized:100,locks_finalized:100,common_finalized_state:true,restart_write_disabled:true,late_joiner:true,continued_finalization:true,oom:false,automatic_restarts:0,physical_inventory_verified:true}' >"$RUN/report.json"
+write_cold_validation_report "$RUN" "$(docker image inspect -f '{{.Id}}' "$NAME:validation")" >"$RUN/report.json"

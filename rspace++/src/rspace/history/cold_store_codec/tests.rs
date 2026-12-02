@@ -748,6 +748,87 @@ struct ReplacementStore {
 }
 
 #[test]
+fn size_failure_is_not_reported_as_empty_storage() {
+    let dir = tempfile::tempdir().unwrap();
+    let env = Arc::new(unsafe {
+        heed::EnvOpenOptions::new()
+            .map_size(1024 * 1024)
+            .max_dbs(1)
+            .max_readers(1)
+            .open(dir.path())
+            .unwrap()
+    });
+    let mut txn = env.write_txn().unwrap();
+    let db = env.create_database(&mut txn, Some("cold")).unwrap();
+    txn.commit().unwrap();
+    let reader = env.read_txn().unwrap();
+    let store = ColdStoreCodec::new(Arc::new(LmdbKeyValueStore::new(env.clone(), db)), false);
+    std::thread::spawn(move || {
+        assert!(store.try_size_bytes().is_err());
+        assert_eq!(store.size_bytes(), usize::MAX);
+    })
+    .join()
+    .unwrap();
+    drop(reader);
+}
+
+#[test]
+fn conditional_batch_preserves_a_row_inserted_after_the_presence_probe() {
+    let (key, canonical) = fixture(2, vec![8; 8192], false);
+    for enabled in [false, true] {
+        let first = if enabled {
+            canonical.clone()
+        } else {
+            frame(&canonical)
+        };
+        let underlying = Arc::new(ReplacementStore {
+            inner: MemoryKeyValueStore::new(),
+            replacements: Mutex::new(vec![first.clone()]),
+        });
+        let store = ColdStoreCodec::new(underlying.clone(), enabled);
+        store
+            .put_if_absent(vec![(key.clone(), canonical.clone())])
+            .unwrap();
+        assert_eq!(underlying.get_one(&key).unwrap(), Some(first));
+        assert_eq!(store.get_one(&key).unwrap(), Some(canonical.clone()));
+    }
+}
+
+#[test]
+fn lmdb_conditional_batch_preserves_the_first_duplicate_key() {
+    let dir = tempfile::tempdir().unwrap();
+    let env = Arc::new(unsafe {
+        heed::EnvOpenOptions::new()
+            .map_size(1024 * 1024)
+            .max_dbs(1)
+            .open(dir.path())
+            .unwrap()
+    });
+    let mut txn = env.write_txn().unwrap();
+    let db = env.create_database(&mut txn, Some("cold")).unwrap();
+    txn.commit().unwrap();
+    let underlying = Arc::new(LmdbKeyValueStore::new(env, db));
+    for enabled in [false, true] {
+        let store = ColdStoreCodec::new(underlying.clone(), enabled);
+        let (key, first) = fixture(2, vec![17; 8192], false);
+        let (_, second) = fixture(1, vec![17; 8192], false);
+        store
+            .put_if_absent(vec![(key.clone(), first.clone()), (key.clone(), second)])
+            .unwrap();
+        assert_eq!(store.get_one(&key).unwrap(), Some(first));
+        assert_eq!(
+            underlying
+                .get_one(&key)
+                .unwrap()
+                .unwrap()
+                .starts_with(&MAGIC),
+            enabled
+        );
+        store.delete(vec![key]).unwrap();
+    }
+}
+
+#[test]
 fn lmdb_adapter_preserves_batches_pages_sizes_and_conditional_operations() {
     let dir = tempfile::tempdir().unwrap();
     let env = Arc::new(unsafe {
@@ -825,6 +906,15 @@ fn lmdb_adapter_preserves_batches_pages_sizes_and_conditional_operations() {
 
 impl KeyValueStore for ReplacementStore {
     fn as_any(&self) -> &dyn std::any::Any { self }
+    fn contains(&self, keys: &Vec<ByteBuffer>) -> Result<Vec<bool>, KvStoreError> {
+        let present = self.inner.contains(keys)?;
+        if let (Some(key), Some(replacement)) =
+            (keys.first(), self.replacements.lock().unwrap().pop())
+        {
+            self.inner.put_one(key.clone(), replacement)?;
+        }
+        Ok(present)
+    }
     fn get(&self, keys: &Vec<ByteBuffer>) -> Result<Vec<Option<ByteBuffer>>, KvStoreError> {
         self.inner.get(keys)
     }

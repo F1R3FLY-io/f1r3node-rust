@@ -58,6 +58,8 @@ tasks:
       - "On 2026-11-27, the user requested removal of redundant hashing on improvement-proposal/storage-only-compression. Raw reads retain structural checks; typed checkpoint leaves reuse their generated hashes. Generic writes and compressed reads retain hash validation."
       - "On 2026-11-29, the user requested PR #1195 review fixes. Work covers backend presence checks, physical GC scans, the fuzz lockfile, and missing evidence links."
       - "Review fixes and regressions pass locally. RSpace tests, Clippy, the node build check, dependency scans, and local links pass. Formal acceptance remains pending."
+      - "On 2026-11-30, the user requested the latest PR #1195 review fixes. Work covers conditional insertion, size-error reporting, formal gates, validation reports, and concurrent performance evidence."
+      - "Current evidence and remaining approval decisions are recorded in docs/cbc-evidence/cold-store-compression-review-2026-11-30.md. The shard remains stopped."
 ```
 
 - **Heartbeat H1 coordination (2026-10-19).** `pi-session-heartbeat-h1-cbc` owns H1 implementation and TASK-021-28 after the runtime handoff. `claude-session-f1r3node-rust-71` runs the outside-sandbox checks. F1/F2 are the baseline at `ed9b3c996`. The [design](designs/deploy-heartbeat-wake.md) records the H1 prototype. Local coordination uses `docs/handoffs/channel-deploy-heartbeat-wake-2026-10-18.md`, not a published reference.

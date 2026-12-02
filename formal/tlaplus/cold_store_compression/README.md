@@ -18,6 +18,8 @@ For raw rows, it abstracts the envelope and key-encoding checks only.
 After the 2026-11-27 correction, ordinary raw reads trust stored payloads without recomputing their hash.
 The model does not establish detection of structurally valid raw payload corruption.
 `FinishDelete` abstracts one atomic backend compare-and-delete attempt.
+`BeginDelete` selects either canonical value and retains it as `expected` until the attempt finishes.
+Deletion checks therefore cover both values, including replacement between the snapshot and commit.
 The model does not establish scheduler fairness, retry termination, decoder progress, or process memory bounds.
 
 ## Implementation Correspondence
@@ -61,4 +63,4 @@ TLA_TOOLS_JAR=/absolute/path/tla2tools.jar \
 The script checks the pinned TLC checksum, six model outcomes, the Coq kernel results, and theorem assumptions.
 It writes logs and a source manifest below `target/cold-store-validation/formal`.
 Rust binding tests must also pass; the formal script does not substitute for them.
-The [validation record](../../../docs/cbc-evidence/cold-store-compression-2026-11-26.md) records the executed checks and remaining limits.
+The [current review record](../../../docs/cbc-evidence/cold-store-compression-review-2026-11-30.md) records the executed checks and remaining limits.

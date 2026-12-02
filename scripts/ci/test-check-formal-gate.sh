@@ -7,6 +7,9 @@ GATE="$ROOT/scripts/ci/check-formal-gate.sh"
 mkdir -p "$WORK/bin" "$WORK/repo/.github/workflows" "$WORK/repo/scripts/ci"
 cp "$ROOT/.github/workflows/slashing-tests.yml" "$WORK/repo/.github/workflows/"
 cp "$GATE" "$ROOT/scripts/ci/test-check-formal-gate.sh" "$WORK/repo/scripts/ci/"
+mkdir -p "$WORK/repo/formal/rocq/cold_store_compression/theories"
+printf 'proof fixture\n' > "$WORK/repo/formal/rocq/cold_store_compression/theories/MainTheorem.v"
+printf 'project fixture\n' > "$WORK/repo/formal/rocq/cold_store_compression/_CoqProject"
 printf 'fixture\n' > "$WORK/repo/Cargo.toml"
 cp "$WORK/repo/.github/workflows/slashing-tests.yml" "$WORK/workflow.yml"
 cat > "$WORK/bin/git" <<'SH'
@@ -22,7 +25,10 @@ case "$1" in
             --error-unmatch) test -f scripts/ci/check-formal-gate.sh && test -f scripts/ci/test-check-formal-gate.sh ;;
             *)
                 if [[ "${TEST_GIT_FAILURE:-}" == inventory ]]; then printf '%s\n' Cargo.toml; exit 2; fi
-                printf '%s\n' .github/workflows/slashing-tests.yml scripts/ci/check-formal-gate.sh scripts/ci/test-check-formal-gate.sh Cargo.toml ;;
+                printf '%s\n' .github/workflows/slashing-tests.yml scripts/ci/check-formal-gate.sh scripts/ci/test-check-formal-gate.sh Cargo.toml
+                if [[ " $* " == *' formal/rocq/cold_store_compression '* ]]; then
+                    printf '%s\n' formal/rocq/cold_store_compression/_CoqProject formal/rocq/cold_store_compression/theories/MainTheorem.v
+                fi ;;
         esac ;;
     *) exit 2 ;;
 esac
@@ -56,6 +62,16 @@ for job in tla-model-check rocq-build; do
     bash "$GATE" complete "$job" "receipts/$job"
 done
 bash "$GATE" verify receipts
+for file in formal/rocq/cold_store_compression/_CoqProject formal/rocq/cold_store_compression/theories/MainTheorem.v; do
+    jq -e --arg path "$file" 'any(.sources[]; .path == $path)' receipts/rocq-build/receipt.json >/dev/null
+    cp "$file" "$WORK/original-proof"
+    record="drift-$(basename "$file")"
+    bash "$GATE" record rocq-build "$record"
+    printf 'changed\n' >> "$file"
+    reject bash "$GATE" complete rocq-build "$record"
+    reject bash "$GATE" verify receipts
+    cp "$WORK/original-proof" "$file"
+done
 reject env GITHUB_RUN_ATTEMPT=2 bash "$GATE" verify receipts
 reject env GITHUB_RUN_ID=124 bash "$GATE" verify receipts
 reject env GITHUB_EVENT_NAME=push bash "$GATE" verify receipts

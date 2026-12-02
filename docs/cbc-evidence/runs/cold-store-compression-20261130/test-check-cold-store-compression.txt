@@ -1,0 +1,1 @@
+Cold-store formal runners: positive fixture, producer binding, and 16 refusal controls passed.

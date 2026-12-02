@@ -708,6 +708,12 @@ jobs:
         shell: bash -euo pipefail {0}
         run: .github/scripts/test-check-commit-trailers.sh
 
+      - name: Verify cold-store compression scripts
+        shell: bash -euo pipefail {0}
+        run: |
+          bash scripts/ci/test-check-cold-store-compression.sh
+          bash scripts/validation/test-cold-store-compression-helpers.sh
+
       - name: Verify fork cleanup trust configuration
         shell: bash -euo pipefail {0}
         run: bash .github/scripts/test-cbc-fork-trust.sh

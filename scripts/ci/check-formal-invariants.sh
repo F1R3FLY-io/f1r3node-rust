@@ -156,6 +156,7 @@ run_rocq_checks() {
     reject_rocq_declarations node_authority
     reject_rocq_declarations heartbeat_wake
     reject_rocq_declarations node_observation/b11
+    reject_rocq_declarations cold_store_compression
 
     build_rocq_project heartbeat_wake HeartbeatWake
     check_assumptions heartbeat_wake HeartbeatWake 7 \
@@ -256,8 +257,6 @@ run_rocq_checks() {
         rholang_scope_trapped_invariant \
         rholang_scope_trapped_sweep_safe
 
-    ! grep -rnE "^[[:space:]]*(Axioms?|Admitted|Parameters?|Conjectures?)\b" \
-        "$REPO_ROOT/formal/rocq/cold_store_compression/theories/"
     build_rocq_project cold_store_compression ColdStoreCompression
     check_assumptions cold_store_compression ColdStoreCompression 16 \
         canonical_roundtrip corrupt_frame_refused unknown_format_refused \

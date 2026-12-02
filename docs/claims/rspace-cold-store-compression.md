@@ -12,7 +12,7 @@ artifacts:
 status: pending
 task: TASK-032-1
 mechanization: partial
-evidence: docs/cbc-evidence/cold-store-compression-2026-11-26.md
+evidence: docs/cbc-evidence/cold-store-compression-review-2026-11-30.md
 ```
 
 ## Scope
@@ -51,7 +51,9 @@ Checkpoint writes accept a private owned value from the same producer that compu
 The producer's correspondence between the key and bytes is trusted and covered by regression tests, not a Rust construction proof.
 This does not provide authenticity against an attacker who can rewrite both values and their trusted references.
 
-The adapter does not make batch conditional insertion atomic.
+Conditional insertion preserves the first physical representation for each key, including concurrent arrivals after the presence check.
+LMDB commits a conditional batch in one transaction.
+Other backends do not receive a new atomic multi-key guarantee.
 Its conditional-delete retry limit can produce a contention error under persistent replacement.
 The adapter does not alter root retention or guarantee that external direct-store tools understand the new physical format.
 
@@ -84,6 +86,8 @@ These tests do not prove the complete retention algorithm or crash safety.
 | 8. Oversized legacy compatibility | Production oversized-raw regression | No construction proof of the Rust size checks |
 
 These checks are not a complete Rust refinement proof.
+The [current review record](../cbc-evidence/cold-store-compression-review-2026-11-30.md) binds fresh checks to the current source files, including the trusted checkpoint producer.
+It also records concurrent replay and export measurements, disabled-mode costs, and the remaining unbounded decoder-wait risk.
 The new format and concurrency properties still require named maintainer review and resolution of applicable proof gaps.
 No new waiver or completed verification status is claimed.
 Existing guard-parity evidence does not automatically cover this new codec.

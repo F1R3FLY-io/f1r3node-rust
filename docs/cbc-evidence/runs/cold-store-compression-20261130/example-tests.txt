@@ -1,0 +1,27 @@
+   Compiling rspace_plus_plus v0.1.0 (/workspace/f1r3node-rust/rspace++)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 5.37s
+     Running unittests examples/cold_store_compression.rs (target/debug/examples/cold_store_compression-22cd3e444cd1f2be)
+
+running 4 tests
+test tests::empty_distribution_reports_zero_samples ... ok
+test tests::invalid_corpus_and_expired_time_budget_fail_closed ... ok
+test tests::corpus_row_budget_is_enforced_before_loading_values ... ok
+test tests::canonical_corpus_reports_exact_sizes_and_savings ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.31s
+
+     Running unittests examples/cold_store_inventory.rs (target/debug/examples/cold_store_inventory-c78bbb007e091fd8)
+
+running 1 test
+test tests::read_only_reopen_counts_mixed_rows_without_changing_the_database ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+
+     Running unittests examples/cold_store_workloads.rs (target/debug/examples/cold_store_workloads-4c94b80c533d28af)
+
+running 2 tests
+test tests::empty_distribution_is_defined ... ok
+test tests::modes_preserve_roots_and_exported_values ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 28.01s
+

@@ -1,7 +1,7 @@
 # Cold-Store Compression Implementation
 
 Status: experimental implementation. Production rollout and formal acceptance remain pending.
-Updated: 2026-11-29.
+Updated: 2026-11-30.
 
 ## Scope
 
@@ -128,14 +128,18 @@ Page cursors and backend ordering remain unchanged.
 For LMDB, it uses this database's branch, leaf, and overflow pages.
 It excludes environment metadata, free pages, and other databases.
 The fallible `try_size_bytes` method reports statistics failures.
-The infallible trait method returns zero with a warning and failure metric when statistics are unavailable.
+The infallible trait method returns `usize::MAX` with a warning and failure metric when statistics are unavailable.
+This sentinel prevents an unknown size from passing an upper-limit check as an empty store.
+Callers that need an exact size must use `try_size_bytes`.
 Diagnostic printing reports counts and sizes without exposing contract bytes.
 
 Generic writes validate and encode the complete batch before the existing backend transaction.
 Checkpoint writes reuse the validation established by their private producer.
 `put_one_if_absent` retains the backend's atomic insertion operation.
-Batch `put_if_absent` retains its existing read-then-write semantics.
-This change does not claim atomic conditional insertion for an entire batch.
+Batch `put_if_absent` first filters existing keys, then inserts without replacing concurrent arrivals.
+LMDB uses `NO_OVERWRITE` in one write transaction for the complete encoded batch.
+Other backends use their atomic single-key insertion operation.
+This does not claim an atomic multi-key transaction for those other backends.
 
 Conditional deletion first decodes the physical row and compares canonical bytes.
 It then uses the backend's atomic compare-and-delete against that exact physical row.
@@ -163,7 +167,8 @@ The metric names start with `rspace.cold-codec`.
 | Suffix | Meaning |
 | --- | --- |
 | `encode.seconds` | Encoding latency after input validation; excludes checkpoint hash construction |
-| `decode.seconds` | Decoding latency, including the applicable read checks |
+| `decode.seconds` | Compressed-record decoding latency, including permit waits and integrity checks |
+| `wait.seconds`, `waits` | Duration and count of contended scratch acquisitions |
 | `raw` | Raw selections, with a bounded `reason` label |
 | `encoded.canonical-bytes` | Canonical bytes from successful compression attempts |
 | `encoded.physical-bytes` | Complete selected compressed records, including headers |
@@ -174,6 +179,8 @@ The metric names start with `rspace.cold-codec`.
 | `scratch.bytes`, `active` | Current shared reservations and operation count |
 
 Encoding metrics count attempts, not committed disk savings.
+Ordinary raw reads no longer read the clock or record a decode histogram.
+Permit-wait metrics include only acquisitions that had to wait.
 A later storage error or conditional-insert conflict can prevent publication.
 These metrics exclude LMDB page allocation and file fragmentation.
 They contain no leaf hashes, signatures, or contract contents.
@@ -233,7 +240,8 @@ The initial run reached finalized height 79 without an automatic restart or OOM 
 Offline inspection of its stopped databases passed after a diagnostic-tool fix.
 A second fresh-genesis run completed the corrected combined harness with exit code zero, including final state verification at height 68 and stopped-store inspection.
 See the validation record for the source-bound results, recorded failure, and scope limits.
-The existing CbC gate still reports missing evidence for the changed history-repository factory.
+The current review record includes source-bound evidence and pending ledgers for both changed history-repository files.
+These records do not supply maintainer acceptance or close the documented refinement gaps.
 No existing verification policy or waiver is changed by this implementation.
 
 ### PR 1195 Review Checks
@@ -352,6 +360,10 @@ The unchanged positive TLA+ model passed, and all five negative controls returne
 Coq and live-shard validation were not rerun for this correction; earlier source-bound reports do not certify the changed Rust implementation.
 
 ## Rollback and Remaining Gates
+
+The [2026-11-30 review record](../cbc-evidence/cold-store-compression-review-2026-11-30.md) contains current evidence and disabled-mode performance comparisons.
+Its concurrent replay and export measurements cover 1, 2, 4, and 8 workers on memory and LMDB stores.
+The same record maps all 13 review findings to changes, tests, or remaining approval decisions.
 
 There is no automatic migration, startup rewrite, or in-place rollback command.
 The existing store interface has no atomic compare-and-replace operation for online migration.

@@ -1,0 +1,69 @@
+{
+  "schema": "cold-store-review-evidence/v1",
+  "base_revision": "412d4a3de4039fd81e1694b4884694c3469abdbb",
+  "working_tree": true,
+  "verified_at": "2026-11-30T23:40:12Z",
+  "source_manifest_sha256": "412c1eed0b8e70cac34384f79d8be8487cffbe5d7f9d56a26c17d40e16cf7b44",
+  "evidence_files": {
+    "docs/cbc-evidence/runs/cold-store-compression-20261130/codec-1.json": "bde2abfa4c516d414da7be58a8c8c812935fdb6a49493570518a975de638d996",
+    "docs/cbc-evidence/runs/cold-store-compression-20261130/codec-2.json": "775f84fa2baae2ed7c9a4bbb25c6cd21f3d2bdc741eda686116be3b9c52e0337",
+    "docs/cbc-evidence/runs/cold-store-compression-20261130/codec-3.json": "283c9bf7244542273ff40e6bb00fe1420b6c4b8e7ea2e044dd497530666e3c6d",
+    "docs/cbc-evidence/runs/cold-store-compression-20261130/workloads.json": "83be5119543e123fb0c70560c49c9ea8af7646162a07724659148d74aea904db",
+    "docs/cbc-evidence/runs/cold-store-compression-20261130/example-tests.txt": "237e4f78660e205f0cd234ffd9dcc453d71aedfd21c13d08f0a633eee59cbf05",
+    "docs/cbc-evidence/runs/cold-store-compression-20261130/rust-tests.txt": "9cff6cdb63da47ddcce252c651b09a3ad419e4bec3d8f907e25e881c6e9418d0",
+    "docs/cbc-evidence/runs/cold-store-compression-20261130/rust-version.txt": "1a4106a0c58343f17636a761cbc213e8d3e8021bf587a09d377f6af5aeb36591",
+    "docs/cbc-evidence/runs/cold-store-compression-20261130/test-check-cold-store-compression.txt": "e46fa999a770a1c5fb33b3a267b9e077e568ed0c9692150bbad403947055dff1",
+    "docs/cbc-evidence/runs/cold-store-compression-20261130/test-check-formal-gate.txt": "6fee78c8456c6da742905f6fe76d9dd09724175008c314e1921308b01fe8c461",
+    "docs/cbc-evidence/runs/cold-store-compression-20261130/test-cold-store-compression-helpers.txt": "13322ca195b39342666730ecd45f0a1263204a5b73ec8c1c8d205801fc5823e5",
+    "docs/cbc-evidence/runs/cold-store-compression-20261130/benchmark-binaries.sha256": "3b68892c83252a09f8739c68f2a9617fbcb9e918741d668e0f39103d6e3b4019",
+    "docs/cbc-evidence/runs/cold-store-compression-20261130/sources.sha256": "412c1eed0b8e70cac34384f79d8be8487cffbe5d7f9d56a26c17d40e16cf7b44",
+    "docs/cbc-evidence/runs/cold-store-compression-20261130/formal/MC_ColdStoreCompression.txt": "a82c6f4bf4ad9f027070b14b4258cf55a6690bfd18451d3254c4b90835cf52b1",
+    "docs/cbc-evidence/runs/cold-store-compression-20261130/formal/MC_ColdStoreCompression_budget_unsafe.txt": "343944571cb881a393313d3046fe7a1a4cb062a66a7565fb3b590a2da4968654",
+    "docs/cbc-evidence/runs/cold-store-compression-20261130/formal/MC_ColdStoreCompression_delete_unsafe.txt": "d56a618ed34356b36d7a98e4e16b50380167d772d5ffa8bd4bffab9a77d461f3",
+    "docs/cbc-evidence/runs/cold-store-compression-20261130/formal/MC_ColdStoreCompression_export_unsafe.txt": "041dcd31170d582ea6b5d4a8ab3dbe36dfe6b50a2b662f10c04943ef00d7360d",
+    "docs/cbc-evidence/runs/cold-store-compression-20261130/formal/MC_ColdStoreCompression_integrity_unsafe.txt": "536b5cc2fe4d56eb79a5e063f8ca6414e5eea4bb718eb0da583a552e04f28d96",
+    "docs/cbc-evidence/runs/cold-store-compression-20261130/formal/MC_ColdStoreCompression_release_unsafe.txt": "152a314ec1dee7a9962fb9871d491d6e0bba0134960046c3b3fbbfc177ecd620",
+    "docs/cbc-evidence/runs/cold-store-compression-20261130/formal/assumptions.txt": "b36f3ee7b0d653aec94c680bb8ed02afe2ec998c70d1489545bac5473ca1f102",
+    "docs/cbc-evidence/runs/cold-store-compression-20261130/formal/coqc.txt": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "docs/cbc-evidence/runs/cold-store-compression-20261130/formal/coqchk.txt.gz": "6f7de836a7dc3ac48b7207569f42b6444ea9fd9dd42a42613897c0148b4816a4",
+    "docs/cbc-evidence/runs/cold-store-compression-20261130/formal/report.json": "35543faf3e3c43a38026e66545c629c858e504eead5a64c94964a37211f11c10",
+    "docs/cbc-evidence/runs/cold-store-compression-20261130/formal/sources.sha256": "5ad6d1a3fc0d2453d2c6a769165896b9456c0a6db0e4b49aa2e930571910d393"
+  },
+  "formal": {
+    "schema": "cold-store-formal-evidence/v1",
+    "timestamp": "2026-11-30T23:36:32Z",
+    "source_manifest_sha256": "5ad6d1a3fc0d2453d2c6a769165896b9456c0a6db0e4b49aa2e930571910d393",
+    "tlc": {
+      "positive": 1,
+      "negative_controls": 5
+    },
+    "construction": {
+      "theorems": 16,
+      "axioms": 0,
+      "kernel_checked": true
+    },
+    "rust_binding": "run separately",
+    "maintainer_acceptance": "pending"
+  },
+  "checks": {
+    "rspace": {
+      "passed": 548,
+      "ignored": 7,
+      "compact_copy_executed": false
+    },
+    "examples": {
+      "passed": 7
+    },
+    "receipt_refusal_controls": 55,
+    "focused_runner_refusal_controls": 16,
+    "validation_helpers": true,
+    "clippy_all_targets": true,
+    "node_library_check": true
+  },
+  "benchmark_cases": 72,
+  "live_shard_executed": false,
+  "full_repository_formal_gate_executed": false,
+  "maintainer_acceptance": "pending",
+  "rust_refinement": "pending",
+  "production_performance_acceptance": "pending"
+}

@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::error::Error;
 use std::fs::File;
 use std::io::Read;
@@ -17,7 +18,7 @@ use shared::rust::store::memory_key_value_store::MemoryKeyValueStore;
 
 const MAX_ROWS: usize = 256;
 const MAX_INPUT_BYTES: usize = 64 * 1024 * 1024;
-const ITERATIONS: usize = 8;
+const ITERATIONS: usize = 64;
 
 #[derive(Default, Serialize)]
 struct Distribution {
@@ -27,6 +28,9 @@ struct Distribution {
 }
 
 fn distribution(mut values: Vec<u64>) -> Distribution {
+    if values.is_empty() {
+        return Distribution::default();
+    }
     values.sort_unstable();
     let percentile = |p: usize| values[(values.len() * p).div_ceil(100).saturating_sub(1)];
     Distribution {
@@ -75,7 +79,7 @@ fn measure(
     };
     let mut put = Vec::with_capacity(ITERATIONS);
     let mut get = Vec::with_capacity(ITERATIONS);
-    for _ in 0..ITERATIONS {
+    for iteration in 0..ITERATIONS + 4 {
         if Instant::now() >= deadline {
             return Err("benchmark time budget exceeded".into());
         }
@@ -83,13 +87,17 @@ fn measure(
         let owned_value = value.to_vec();
         let start = Instant::now();
         store.put_one(owned_key, owned_value)?;
-        put.push(start.elapsed().as_nanos().try_into()?);
+        let put_ns = start.elapsed().as_nanos().try_into()?;
         let owned_key = key.to_vec();
         let start = Instant::now();
         let decoded = store
             .get_one(&owned_key)?
             .ok_or("missing benchmark value")?;
-        get.push(start.elapsed().as_nanos().try_into()?);
+        let get_ns = start.elapsed().as_nanos().try_into()?;
+        if iteration >= 4 {
+            put.push(put_ns);
+            get.push(get_ns);
+        }
         if decoded != value {
             return Err("canonical round trip mismatch".into());
         }
@@ -115,13 +123,15 @@ fn add_row(
     if rows.len() >= MAX_ROWS {
         return Err("benchmark row budget exceeded".into());
     }
-    let legacy = measure(key, value, None, deadline)?;
-    let (raw, compression) = if rows.len().is_multiple_of(2) {
-        (measure(key, value, Some(false), deadline)?, measure(key, value, Some(true), deadline)?)
-    } else {
-        let compression = measure(key, value, Some(true), deadline)?;
-        (measure(key, value, Some(false), deadline)?, compression)
-    };
+    let order = [None, Some(false), Some(true)];
+    let mut measurements = BTreeMap::new();
+    for offset in 0..3 {
+        let mode = (rows.len() + offset) % 3;
+        measurements.insert(mode, measure(key, value, order[mode], deadline)?);
+    }
+    let legacy = measurements.remove(&0).unwrap();
+    let raw = measurements.remove(&1).unwrap();
+    let compression = measurements.remove(&2).unwrap();
     rows.push(Row {
         workload: label,
         legacy,
@@ -243,6 +253,14 @@ fn main() -> Result<(), Box<dyn Error>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn empty_distribution_reports_zero_samples() {
+        let empty = distribution(vec![]);
+        assert_eq!((empty.p50_ns, empty.p95_ns, empty.p99_ns), (0, 0, 0));
+        let single = distribution(vec![7]);
+        assert_eq!((single.p50_ns, single.p95_ns, single.p99_ns), (7, 7, 7));
+    }
 
     #[test]
     fn canonical_corpus_reports_exact_sizes_and_savings() {

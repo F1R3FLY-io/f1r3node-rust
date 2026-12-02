@@ -164,14 +164,21 @@ impl CodecBudget {
             .state
             .lock()
             .map_err(|_| KvStoreError::LockError("Cold-store codec budget poisoned".into()))?;
+        let mut waiting_since = None;
         while state.active >= self.max_active || bytes > self.max_bytes - state.bytes {
             if !wait {
                 return Ok(None);
             }
+            waiting_since.get_or_insert_with(Instant::now);
             state = self
                 .available
                 .wait(state)
                 .map_err(|_| KvStoreError::LockError("Cold-store codec budget poisoned".into()))?;
+        }
+        if let Some(start) = waiting_since {
+            metrics::histogram!("rspace.cold-codec.wait.seconds")
+                .record(start.elapsed().as_secs_f64());
+            metrics::counter!("rspace.cold-codec.waits").increment(1);
         }
         state.active += 1;
         state.bytes += bytes;
@@ -330,10 +337,12 @@ impl ColdStoreCodec {
     }
 
     fn decode(&self, key: &[u8], value: ByteBuffer) -> Result<ByteBuffer, KvStoreError> {
-        let start = Instant::now();
+        let start = value.starts_with(&MAGIC).then(Instant::now);
         let result = self.decode_inner(key, value);
-        metrics::histogram!("rspace.cold-codec.decode.seconds")
-            .record(start.elapsed().as_secs_f64());
+        if let Some(start) = start {
+            metrics::histogram!("rspace.cold-codec.decode.seconds")
+                .record(start.elapsed().as_secs_f64());
+        }
         if result.is_err() {
             metrics::counter!("rspace.cold-codec.failures", "operation" => "decode").increment(1);
         }
@@ -416,7 +425,31 @@ impl ColdStoreCodec {
                     .map(|value| (leaf.key, value))
             })
             .collect::<Result<Vec<_>, _>>()?;
-        self.inner.put(encoded)
+        if encoded.is_empty() {
+            return Ok(());
+        }
+        if let Some(store) = self.inner.as_any().downcast_ref::<LmdbKeyValueStore>() {
+            return shared::rust::blocking::in_blocking(|| {
+                let mut txn = store.env.write_txn()?;
+                for (key, value) in encoded {
+                    match store.db.put_with_flags(
+                        &mut txn,
+                        heed::PutFlags::NO_OVERWRITE,
+                        &key,
+                        &value,
+                    ) {
+                        Ok(()) | Err(heed::Error::Mdb(heed::MdbError::KeyExist)) => {}
+                        Err(error) => return Err(error.into()),
+                    }
+                }
+                txn.commit()?;
+                Ok(())
+            });
+        }
+        for (key, value) in encoded {
+            self.inner.put_one_if_absent(key, value)?;
+        }
+        Ok(())
     }
 }
 
@@ -553,7 +586,7 @@ impl KeyValueStore for ColdStoreCodec {
         self.try_size_bytes().unwrap_or_else(|_| {
             metrics::counter!("rspace.cold-codec.failures", "operation" => "size").increment(1);
             tracing::warn!("Cold-store physical size is unavailable");
-            0
+            usize::MAX
         })
     }
 }
