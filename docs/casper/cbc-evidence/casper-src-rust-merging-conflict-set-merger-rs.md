@@ -70,3 +70,38 @@ Claim:
   "verified_at": "2026-11-26T05:09:03Z"
 }
 ```
+
+---
+
+## 2026-12-02 — LATE-DEPENDENTS (late-dependent split)
+
+- **Status:** discharged
+- **Adapter:** manual
+- **Commit:** fdcf6cdb7
+- **Verified:** 2026-12-02T02:07:32Z
+
+Claim:
+
+> LATE-DEPENDENTS: split_late_dependents puts each actual item that depends on a late item into the rejected set and every other actual item into the merge set; resolve_conflicts uses it in place of its former inline loop, so its result is unchanged, and ResolvedConflicts keeps its shape.
+
+```json
+{
+  "schema": "cbc-claim/v1",
+  "claim_id": "LATE-DEPENDENTS",
+  "artifact": {
+    "path": "casper/src/rust/merging/conflict_set_merger.rs",
+    "commit": "fdcf6cdb7",
+    "id": "casper-src-rust-merging-conflict-set-merger-rs"
+  },
+  "claim": "LATE-DEPENDENTS: split_late_dependents puts each actual item that depends on a late item into the rejected set and every other actual item into the merge set; resolve_conflicts uses it in place of its former inline loop, so its result is unchanged, and ResolvedConflicts keeps its shape.",
+  "adapter": "manual",
+  "status": "discharged",
+  "evidence": {
+    "kind": "test",
+    "ref": "casper merging unit tests (56) and merging integration specs (34); casper merging::merge_sample_spec",
+    "counterexample": null,
+    "detail": "The function is the former inline loop of resolve_conflicts, moved without change, and the merge sample calls the same function. The merging unit tests, including the R-BOUND tests, and the merging integration specs pass. The merge sample tests show n equal to the user deploys of the merge set."
+  },
+  "verified_at": "2026-12-02T02:07:32Z"
+}
+```

@@ -105,3 +105,38 @@ Claim:
   "verified_at": "2026-11-25T16:00:19Z"
 }
 ```
+
+---
+
+## 2026-12-02 — MERGE-SAMPLE (merge sample line)
+
+- **Status:** discharged
+- **Adapter:** manual
+- **Commit:** fdcf6cdb7
+- **Verified:** 2026-12-02T02:07:32Z
+
+Claim:
+
+> MERGE-SAMPLE: when the f1r3fly.merge.sample target is enabled, each successful resolver pass in merge writes one line with n (user deploys in the resolver merge set), the scope anchor, the number of merged blocks, and the three stage times; the line does not change the merge result.
+
+```json
+{
+  "schema": "cbc-claim/v1",
+  "claim_id": "MERGE-SAMPLE",
+  "artifact": {
+    "path": "casper/src/rust/merging/dag_merger.rs",
+    "commit": "fdcf6cdb7",
+    "id": "casper-src-rust-merging-dag-merger-rs"
+  },
+  "claim": "MERGE-SAMPLE: when the f1r3fly.merge.sample target is enabled, each successful resolver pass in merge writes one line with n (user deploys in the resolver merge set), the scope anchor, the number of merged blocks, and the three stage times; the line does not change the merge result.",
+  "adapter": "manual",
+  "status": "discharged",
+  "evidence": {
+    "kind": "test",
+    "ref": "casper merging::merge_sample_spec (a_merge_writes_one_sample_with_the_user_deploys_it_resolves; each_resolver_pass_of_a_retried_merge_writes_its_own_sample)",
+    "counterexample": null,
+    "detail": "Two sibling blocks with 2 and 3 user deploys give one sample with n = 5 and two merged blocks. The R-CREATOR unavailable-creator merge gives one sample for each resolver pass, n = 1 and then n = 0. The count and the anchor encoding run only when the target is enabled. The sample reads the resolver result and changes no merge input: the merging integration specs (34) and merging unit tests (56) pass unchanged, including number_cell_creator_spec, which R-CREATOR and R-CREATOR-SAME-BLOCK cite."
+  },
+  "verified_at": "2026-12-02T02:07:32Z"
+}
+```
