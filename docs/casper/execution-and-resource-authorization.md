@@ -13,7 +13,14 @@ Casper has two protocol paths:
 | Protocol 1 | `dev` and `master` | Current production protocol. |
 | Protocol 7 | `ca-canary`, through the cost-accounted executor that PR #1032 integrated on 2026-11-14 | [D-01](./design/decision-ledger/01-protocol-version-authority.md) ratified the number and the activation rule. The protocol 7 FIP is under review (FIPS PR #23). Production activation needs FIP approval and a fresh genesis. |
 
-On `ca-canary` before PR #1118, the code names the cost-accounted protocol `PROTOCOL_V6 = 6`. PR #1118 changes the constant to protocol 7, adds accounting authority version 8, and makes protocol 7 the new-genesis default for development and test shards. Accounting authority version 8 is independent of the protocol version, as D-01 records.
+Protocol 7 identifies the shard's Casper consensus protocol. Each block carries the protocol version that the shard adopted at genesis.
+[Accounting authority version 8](./GLOSSARY.md#accounting-authority-version-8) identifies the reusable node-level accounting module, which records charges and settlement.
+D-01 assigns these versions independently.
+
+Before PR #1118, `ca-canary` calls the cost-accounted protocol `PROTOCOL_V6 = 6`.
+[PR #1118](https://github.com/F1R3FLY-io/f1r3node-rust/pull/1118) changes the protocol constant to `PROTOCOL_V7 = 7` and defines `ACCOUNTING_AUTHORITY_VERSION = 8`.
+The status API reports the shard's adopted protocol as `casperProtocolVersion` and the node's accounting module version as `accountingAuthorityVersion`.
+PR #1118 also makes protocol 7 the default for a new genesis on development and test shards.
 
 The [cost-accounting plan](../plans/cost-accounting-direction.md#source-record) records the sources and authority states that this document cites. Design decision numbers, such as D101, refer to f1r3lang Cost Accounting 1.0.
 

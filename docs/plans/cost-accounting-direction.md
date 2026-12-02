@@ -12,14 +12,14 @@ Each source has one authority state. A later state does not silently replace an 
 
 | Authority state | Source | Scope |
 |---|---|---|
-| Ratified | [D-01](../casper/design/decision-ledger/01-protocol-version-authority.md), 2026-09-16 | Protocol 7 is the cost-accounted Casper protocol. Accounting authority version 8 is a separate number. Protocol 7 activates only through a fresh genesis after FIP approval. |
+| Ratified | [D-01](../casper/design/decision-ledger/01-protocol-version-authority.md), 2026-09-16 | Protocol 7 identifies the cost-accounted Casper protocol. [Accounting authority version 8](../casper/GLOSSARY.md#accounting-authority-version-8) identifies the reusable node-level accounting module. Protocol 7 activates only through a fresh genesis after FIP approval. |
 | Ratified | [D-12](../casper/design/decision-ledger/12-deploy-cost-limits.md#decision-2026-09-16), 2026-09-16 | The signed `phloLimit` and `phloPrice` fields and their protections stay. |
 | Ratified | [D-09](../casper/design/decision-ledger/09-slashing-authorization.md), 2026-09-16, with the decision of 2026-11-30 and its amendments 1 and 2, ratified 2026-12-01 | Slashing authorization and evidence identity. The 2026-11-30 decision is a protocol 1 conformance rule. |
 | FIP under review | Casper Protocol 7 FIP (record [R1](#cross-repository-records)), merged into `under-review` by FIPS PR #23 on 2026-11-25 | Production activation of protocol 7 still requires FIP approval and a fresh genesis under D-01. |
 | Current design reference | f1r3lang Cost Accounting, version 1.0 (record [R2](#cross-repository-records)), dated 2026-11-06, publications `003fd75d885e152915735110a5787dfd643f920c` | Normative design of the cost calculus, settlement, stored code, blocks, and finality. Its numbered decisions are design decisions. A Casper rule from it still needs a ledger disposition. |
 | Implemented on `dev` | Protocol 1 play, replay, and charges | See [Release-train state](#release-train-state). |
 | Implemented on `ca-canary` | PR #1032, merged 2026-11-14 at `4c0274917791ebbbe81f185ec849f5e472c8c609`, and later syncs | The cost-accounted executor, sealed cost accounting, and design decisions 119 to 136. |
-| Open pull request | PR #1118 into `ca-canary` | The protocol 7 and accounting authority version 8 identifiers, and protocol 7 as the new-genesis default for development and test shards. |
+| Open pull request | PR #1118 into `ca-canary` | Reports both versions in the node status API. The [Casper binding](../casper/execution-and-resource-authorization.md#scope-and-authority) names the fields. Sets protocol 7 as the new-genesis default for development and test shards. |
 | Draft evidence | PR #216, branch `feature/cost-accounted-rho` at `1b5a92f13ca7e23605150aa66fd795a36a7ae8f1` (2026-10-27) | Decision records DR-1 to DR-135 of the draft branch. DR-133 to DR-135 postdate the earlier pin. |
 | Historical evidence | Stall-loop design, revision 2, and its finalizer response (records [R3 and R4](#cross-repository-records)) | The outcome of the Zoom discussion of 2026-10-16. f1r3lang version 1.0 supersedes the stall-loop note as the design reference. |
 
@@ -94,7 +94,7 @@ D-12 requires a separate normative mapping for multi-wallet funding. Compound se
 |---|---|---|---|
 | `dev` and `master` | Protocol 1. The proposer plays deploys in sequence, and validators replay them. Phlo charges and limits of the [cost model](../rholang/13-cost-model.md). | Casper finalization of the last finalized block. | D-09, with the equivocation changes of PR #936, PR #963, and PR #1028. |
 | `ca-canary` | The cost-accounted executor of PR #1032 orders, gates, runs, merges, and settles envelopes for each block. | An order floor, and a state floor that needs an attested post-state. The A-LIN check halts the finalizer on a violation. | Void records for blocks found invalid at execution. |
-| PR #1118, open | The same executor, with protocol 7 and accounting authority version 8 as numbers, and protocol 7 as the new-genesis default for development and test shards. | No change. | No change. |
+| PR #1118, open | Uses protocol 7 for the cost-accounted shard and version 8 for the node accounting module. Sets protocol 7 as the new-genesis default for development and test shards. | No change. | No change. |
 
 The [Casper binding](../casper/execution-and-resource-authorization.md) describes the protocol 1 and protocol 7 paths.
 
