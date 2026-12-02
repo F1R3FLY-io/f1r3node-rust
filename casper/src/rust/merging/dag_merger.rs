@@ -1885,8 +1885,10 @@ pub fn merge(
             branches
         };
 
+    let sample_anchor = hex::encode(base);
+    let sample_scope_blocks = scope.as_ref().map_or(0, |s| s.len());
     let resolve_once = |actual_seq: Vec<DeployChainIndex>, late_seq: Vec<DeployChainIndex>| {
-        conflict_set_merger::resolve_conflicts(
+        let resolved = conflict_set_merger::resolve_conflicts(
             actual_seq,
             late_seq,
             &depends_fn,
@@ -1898,7 +1900,25 @@ pub fn merge(
             &compute_conflict_map_fn,
             &pinned,
         )
-        .map_err(CasperError::HistoryError)
+        .map_err(CasperError::HistoryError)?;
+        let n = resolved
+            .merge_set
+            .0
+            .iter()
+            .flat_map(|chain| chain.deploys_with_cost.0.iter())
+            .filter(|deploy| !is_system_deploy_id(&deploy.deploy_id))
+            .count();
+        tracing::info!(
+            target: "f1r3fly.merge.sample",
+            n,
+            scope_anchor = %sample_anchor,
+            scope_blocks = sample_scope_blocks,
+            branches_seconds = resolved.branches_time.as_secs_f64(),
+            conflicts_map_seconds = resolved.conflicts_map_time.as_secs_f64(),
+            rejection_options_seconds = resolved.rejection_options_time.as_secs_f64(),
+            "merge sample"
+        );
+        Ok::<_, CasperError>(resolved)
     };
 
     // A seed-dropped chain's effect is absent from the base, as a rejected
@@ -2663,6 +2683,7 @@ mod tests {
             rejection_options_count: 0,
             branches_time: std::time::Duration::ZERO,
             conflicts_map_time: std::time::Duration::ZERO,
+            merge_set: HashableSet(HashSet::new()),
             rejection_options_time: std::time::Duration::ZERO,
         };
 

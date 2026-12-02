@@ -100,6 +100,7 @@ pub struct ResolvedConflicts<R: Clone + Eq + std::hash::Hash> {
     pub branches_time: Duration,
     pub conflicts_map_time: Duration,
     pub rejection_options_time: Duration,
+    pub merge_set: HashableSet<R>,
 }
 
 /// Conflict detection and optimal rejection selection. Returns the set of
@@ -374,6 +375,7 @@ pub fn resolve_conflicts<R: Clone + Eq + std::hash::Hash + PartialOrd + Ord>(
         branches_time,
         conflicts_map_time,
         rejection_options_time,
+        merge_set,
     })
 }
 

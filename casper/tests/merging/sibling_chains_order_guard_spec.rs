@@ -167,6 +167,7 @@ async fn concurrent_pos_calls_in_one_block_do_not_trip_order_guard() {
             branches_time: Duration::ZERO,
             conflicts_map_time: Duration::ZERO,
             rejection_options_time: Duration::ZERO,
+            merge_set: HashableSet(Default::default()),
         };
 
         let recorder = DebuggingRecorder::new();
