@@ -5103,8 +5103,8 @@ tasks:
     branch: "A new branch from dev"
     pr_base_branch: dev
     acceptance:
-      - "Each merge computation writes one log line with n (deploys in the merge scope, summed over its deploy chains), the branches, conflicts_map, and rejection_options times, and the merged parent hashes."
-      - "Tests show one line for each computation, also for a repeated scope, and n equal to the deploys of the scope."
+      - "Each resolver pass of a merge computation writes one f1r3fly.merge.sample line with n (user deploys in the resolver merge set, without the dependents of late chains), the branches, conflicts_map, and rejection_options times, the scope anchor hash, and the number of merged blocks."
+      - "Tests show one line for each resolver pass, also for a retried merge, and n equal to the user deploys of the merge set."
       - "The change reaches master through promotion before TASK-032-4 runs."
   - id: TASK-032-4
     title: "Run the issue #1213 comparison and post the scaling verdict"

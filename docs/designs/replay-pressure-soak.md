@@ -230,15 +230,21 @@ The timer goes in the same `ca/` pull request as the A-LIN counter registration.
 
 The baseline has no paired sample now.
 On `master`, the three stage times are histograms, and the merge debug lines count deploy chains, not deploys.
-A separate pull request into `dev` adds one log line for each merge computation.
-The line gives n, the time of each of the three stages, and the hashes of the merged parents.
-Here n is the number of deploys in the merge scope, summed over its deploy chains.
+A separate pull request into `dev` ([PR #1236](https://github.com/F1R3FLY-io/f1r3node-rust/pull/1236)) adds one log line for each resolver pass of a merge computation.
+The line has the target `f1r3fly.merge.sample`.
+It gives n, the time of each of the three stages, the scope anchor hash, and the number of merged blocks.
+
+Here n is the number of user deploys in the merge set that the resolver times.
+That set is the merge scope without the chains that depend on late chains.
+System deploys are not counted.
 
 The change reaches `master` through promotion before the paired runs.
 Until then, the baseline scaling verdict is `incomplete`.
 
-Each merge computation is one sample, also when the node computes the same scope again.
+Each resolver pass is one sample, also when the node computes the same scope again or retries the resolver in one merge.
 The node does that work each time, so a repeated computation is not removed.
+Different merges can have the same scope anchor and block count.
+The collector therefore identifies a sample by its node and its position in the log.
 A resubmitted deploy counts once in each merge scope that includes it.
 
 A missing sample is unknown.
