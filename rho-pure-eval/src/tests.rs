@@ -58,8 +58,7 @@ fn ground_int_passes_through() {
 
 #[test]
 fn evar_resolves_from_env() {
-    let mut env = Env::<Par>::new();
-    let env = env.put(gint(7));
+    let env = Env::<Par>::new().put(gint(7));
     let result = eval(&evar(0), &env).unwrap();
     assert_int(&result, 7);
 }
@@ -282,8 +281,7 @@ fn nested_expressions_resolve() {
 #[test]
 fn evar_in_arithmetic() {
     // x + 1 where x = 41 → 42
-    let mut env = Env::<Par>::new();
-    let env = env.put(gint(41));
+    let env = Env::<Par>::new().put(gint(41));
     let expr = par_of(ExprInstance::EPlusBody(EPlus {
         p1: Some(evar(0)),
         p2: Some(gint(1)),
@@ -484,4 +482,69 @@ fn determinism_same_input_same_output() {
     let r1 = eval(&expr, &env).unwrap();
     let r2 = eval(&expr, &env).unwrap();
     assert_eq!(r1, r2);
+}
+
+#[test]
+fn extended_matches_sequential_puts() {
+    let seed: Env<Par> = Env::new().put(gint(100)).put(gint(200));
+    let bindings = vec![gint(1), gint(2), gint(3), gint(4), gint(5)];
+
+    let via_put = bindings
+        .clone()
+        .into_iter()
+        .fold(seed.clone(), |env, b| env.put(b));
+    let via_extended = seed.extended(bindings.clone());
+
+    for k in 0..(via_put.level()) {
+        assert_eq!(via_put.get(&k), via_extended.get(&k));
+    }
+    assert_eq!(via_put.level(), via_extended.level());
+    assert_eq!(via_put.shift, via_extended.shift);
+}
+
+#[test]
+fn extended_preserves_shift() {
+    let seed: Env<Par> = Env::new().put(gint(1)).shift(7);
+    let out = seed.extended([gint(2), gint(3)]);
+    assert_eq!(out.shift, 7);
+    assert_eq!(out.level(), 3);
+}
+
+#[test]
+fn variable_references_counts_every_reference_evaluation_resolves() {
+    use models::rhoapi::EMethod;
+
+    use crate::eval::variable_references;
+
+    let x_ne_0 = par_of(ExprInstance::ENeqBody(ENeq {
+        p1: Some(evar(0)),
+        p2: Some(gint(0)),
+    }));
+    let y_plus_x = par_of(ExprInstance::EPlusBody(EPlus {
+        p1: Some(evar(1)),
+        p2: Some(evar(0)),
+    }));
+    let guard = par_of(ExprInstance::EAndBody(EAnd {
+        p1: Some(par_of(ExprInstance::ENotBody(ENot { p: Some(x_ne_0) }))),
+        p2: Some(par_of(ExprInstance::EGtBody(EGt {
+            p1: Some(y_plus_x),
+            p2: Some(par_of(ExprInstance::ENegBody(ENeg { p: Some(evar(1)) }))),
+        }))),
+    }));
+    assert_eq!(variable_references(&guard), 4);
+    let env = Env::<Par>::new().put(gint(5)).put(gint(0));
+    assert!(eval(&guard, &env).is_ok());
+
+    let method = par_of(ExprInstance::EMethodBody(EMethod {
+        method_name: "length".to_string(),
+        target: Some(evar(0)),
+        arguments: vec![evar(0)],
+        ..EMethod::default()
+    }));
+    assert_eq!(
+        variable_references(&method),
+        0,
+        "evaluation refuses a method before resolving"
+    );
+    assert_eq!(variable_references(&gint(1)), 0);
 }

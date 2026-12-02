@@ -4,6 +4,7 @@
 use std::collections::HashMap;
 use std::fmt::Debug;
 use std::hash::Hash;
+use std::sync::Arc;
 use std::time::Instant;
 
 use rand::seq::SliceRandom;
@@ -18,6 +19,7 @@ use crate::rspace::metrics_constants::{
 use crate::rspace::rspace_interface::{
     MaybeConsumeResult, MaybeProduceCandidate, MaybeProduceResult,
 };
+use crate::rspace::search_charge::{self, SearchWork};
 use crate::rspace::space_matcher::SpaceMatcher;
 use crate::rspace::trace::event::{COMM, Produce};
 
@@ -47,11 +49,13 @@ where
         self.log_produce(produce_ref, persist);
 
         let t1 = Instant::now();
-        let extracted = self.extract_produce_candidate(grouped_channels, channel.clone(), Datum {
-            a: data.clone(),
+        let datum = Arc::new(Datum {
+            size: self.matcher.data_size(&data),
+            a: data,
             persist,
             source: produce_ref.clone(),
         });
+        let extracted = self.extract_produce_candidate(grouped_channels, &channel, &datum)?;
         metrics::counter!("rspace.produce.extract_candidate_ns", "source" => RSPACE_METRICS_SOURCE)
             .increment(t1.elapsed().as_nanos() as u64);
 
@@ -71,7 +75,8 @@ where
             }
             None => {
                 let t2 = Instant::now();
-                let result = Ok(self.store_data(channel, data, persist, produce_ref.clone()));
+                let datum = Arc::try_unwrap(datum).unwrap_or_else(|shared| (*shared).clone());
+                let result = Ok(self.store_data(&channel, datum));
                 metrics::counter!("rspace.produce.store_data_ns", "source" => RSPACE_METRICS_SOURCE)
                     .increment(t2.elapsed().as_nanos() as u64);
                 tracing::trace!(target: "f1r3fly.rspace.ops", mark = "finished-locked-produce", "locked_produce");
@@ -90,9 +95,9 @@ where
     fn extract_produce_candidate(
         &self,
         grouped_channels: Vec<Vec<C>>,
-        bat_channel: C,
-        data: Datum<A>,
-    ) -> MaybeProduceCandidate<C, P, A, K> {
+        bat_channel: &C,
+        data: &Arc<Datum<A>>,
+    ) -> Result<MaybeProduceCandidate<C, P, A, K>, RSpaceError> {
         let fetch_matching_continuations =
             |channels: Vec<C>| -> Vec<(std::sync::Arc<WaitingContinuation<P, K>>, i32)> {
                 // Arc-shared fetch: probing continuations no longer deep-clones
@@ -112,10 +117,10 @@ where
          *
          * In this version, we also add the produced data directly to this cache.
          */
-        let fetch_matching_data = |channel| -> (C, Vec<(Datum<A>, i32)>) {
-            let data_vec = self.get_store().get_data(&channel);
+        let fetch_matching_data = |channel| -> (C, IndexedData<A>) {
+            let data_vec = self.get_store().get_data_arc(&channel);
             let mut shuffled_data = self.shuffle_with_index(data_vec);
-            if channel == bat_channel {
+            if &channel == bat_channel {
                 shuffled_data.insert(0, (data.clone(), -1));
             }
             (channel, shuffled_data)
@@ -123,9 +128,41 @@ where
 
         self.run_matcher_for_channels(
             grouped_channels,
+            bat_channel,
+            data,
             fetch_matching_continuations,
             fetch_matching_data,
         )
+    }
+
+    /// The work a send's search of one join group could do: each waiting
+    /// receive tried against the data on every channel of the group, whose
+    /// counts and summed sizes are `totals` in the group's order.
+    fn join_work<'k>(
+        receives: impl Iterator<Item = &'k WaitingContinuation<P, K>>,
+        totals: &[(usize, usize)],
+    ) -> SearchWork
+    where
+        P: 'k,
+        K: 'k,
+    {
+        let mut work = SearchWork::default();
+        for receive in receives {
+            for (pattern_size, (count, size)) in receive.pattern_sizes.iter().zip(totals) {
+                work += SearchWork::of(*count, *size, *pattern_size, 1);
+            }
+            if let Some(guard) = receive.guard_size {
+                // A `where`-guarded receive's DFS evaluates the guard once
+                // per combination of per-channel data in the worst case,
+                // so price for the product, not the sum (plan §7.12 /
+                // fix for #1049). Saturating u64 math guards against
+                // overflow on pathological joins.
+                let combinations = SearchWork::combinations_of(totals.iter().map(|(c, _)| c));
+                let total_size = SearchWork::total_size_of(totals.iter().map(|(_, s)| s));
+                work += SearchWork::of_guard(combinations, total_size, guard, 1);
+            }
+        }
+        work
     }
 
     fn process_match_found(
@@ -140,11 +177,10 @@ where
         } = pc;
 
         let WaitingContinuation {
-            patterns: _patterns,
-            continuation: _cont,
             persist,
             peeks,
             source: consume_ref,
+            ..
         } = &continuation;
 
         let produce_counters_closure = |produces: &[Produce]| self.produce_counters(produces);
@@ -168,19 +204,8 @@ where
         self.wrap_result(&channels, &continuation, &data_candidates)
     }
 
-    fn store_data(
-        &self,
-        channel: C,
-        data: A,
-        persist: bool,
-        produce_ref: Produce,
-    ) -> MaybeProduceResult<C, P, A, K> {
-        self.get_store().put_datum(&channel, Datum {
-            a: data,
-            persist,
-            source: produce_ref,
-        });
-
+    fn store_data(&self, channel: &C, datum: Datum<A>) -> MaybeProduceResult<C, P, A, K> {
+        self.get_store().put_datum(channel, datum);
         None
     }
 
@@ -206,16 +231,22 @@ where
         }
     }
 
+    /// Searches each join group on the sent datum's channel for a waiting
+    /// receive. Every distinct group is charged, those after a match included,
+    /// so what a send pays does not depend on which group it matched.
     fn run_matcher_for_channels(
         &self,
         grouped_channels: Vec<Vec<C>>,
+        bat_channel: &C,
+        sent: &Datum<A>,
         fetch_matching_continuations: impl Fn(
             Vec<C>,
         )
             -> Vec<(std::sync::Arc<WaitingContinuation<P, K>>, i32)>,
-        fetch_matching_data: impl Fn(C) -> (C, Vec<(Datum<A>, i32)>),
-    ) -> MaybeProduceCandidate<C, P, A, K> {
-        for channels in &grouped_channels {
+        fetch_matching_data: impl Fn(C) -> (C, IndexedData<A>),
+    ) -> Result<MaybeProduceCandidate<C, P, A, K>, RSpaceError> {
+        let mut charged: Vec<&Vec<C>> = Vec::with_capacity(grouped_channels.len());
+        for (position, channels) in grouped_channels.iter().enumerate() {
             let t_cont = Instant::now();
             let match_candidates = fetch_matching_continuations(channels.to_vec());
             metrics::counter!("rspace.matcher.fetch_continuations_ns", "source" => RSPACE_METRICS_SOURCE)
@@ -224,12 +255,32 @@ where
                 .increment(match_candidates.len() as u64);
 
             let t_data = Instant::now();
-            let channel_to_indexed_data: HashMap<C, Vec<(Datum<A>, i32)>> = channels
+            let channel_to_indexed_data: HashMap<C, IndexedData<A>> = channels
                 .iter()
                 .map(|c| fetch_matching_data(c.clone()))
                 .collect();
             metrics::counter!("rspace.matcher.fetch_data_ns", "source" => RSPACE_METRICS_SOURCE)
                 .increment(t_data.elapsed().as_nanos() as u64);
+
+            if !charged.contains(&channels) {
+                charged.push(channels);
+                let totals: Vec<(usize, usize)> = channels
+                    .iter()
+                    .map(|channel| {
+                        let data = &channel_to_indexed_data[channel];
+                        (data.len(), data.iter().map(|(datum, _)| datum.size).sum())
+                    })
+                    .collect();
+                search_charge::charge(
+                    Self::join_work(
+                        match_candidates
+                            .iter()
+                            .map(|(continuation, _)| &**continuation),
+                        &totals,
+                    ),
+                    self.search_charging_required(),
+                )?;
+            }
 
             let t_match = Instant::now();
             let first_match = self.extract_first_match(
@@ -242,10 +293,37 @@ where
                 .increment(t_match.elapsed().as_nanos() as u64);
 
             if let Some(produce_candidate) = first_match {
-                return Some(produce_candidate);
+                let store = self.get_store();
+                for rest in &grouped_channels[position + 1..] {
+                    if charged.contains(&rest) {
+                        continue;
+                    }
+                    charged.push(rest);
+                    let totals: Vec<(usize, usize)> = rest
+                        .iter()
+                        .map(|channel| {
+                            let data = store.get_data_arc(channel);
+                            let size: usize = data.iter().map(|datum| datum.size).sum();
+                            if channel == bat_channel {
+                                (data.len() + 1, size + sent.size)
+                            } else {
+                                (data.len(), size)
+                            }
+                        })
+                        .collect();
+                    let waiting = store.get_continuations_arc(rest);
+                    search_charge::charge(
+                        Self::join_work(
+                            waiting.iter().map(|continuation| &**continuation),
+                            &totals,
+                        ),
+                        self.search_charging_required(),
+                    )?;
+                }
+                return Ok(Some(produce_candidate));
             }
         }
-        None
+        Ok(None)
     }
 
     pub(super) fn shuffle_with_index<D>(&self, t: Vec<D>) -> Vec<(D, i32)> {

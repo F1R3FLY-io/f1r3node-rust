@@ -7,7 +7,7 @@ See [Execution and Resource Authorization](../execution-and-resource-authorizati
 Token accounting requires separate approval and does not replace those fields under the recorded decision.
 Economic cost units alone do not establish CPU-time, memory, or elapsed-time bounds.
 
-Every Rholang operation consumes phlogiston (gas). Deploys specify a `phlo_limit` and `phlo_price`. The runtime charges costs as it executes. If the limit is exhausted, execution halts with `OutOfPhlogistonsError`.
+Every Rholang operation consumes phlogiston (gas). Deploys specify a `phlo_limit` and `phlo_price`. The runtime charges costs as it executes. If the limit is exhausted, execution halts with `OutOfPhlogistonsError`. The shard caps `phlo_limit` at `max-phlo-limit`, a genesis parameter: admission refuses a deploy above it, and a block carrying one is invalid.
 
 ## Charging Mechanism
 

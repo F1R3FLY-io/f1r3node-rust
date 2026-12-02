@@ -4,7 +4,7 @@
 
 **Recorded.** 2026-10-14.
 
-**Tracking.** [EPIC-028](../ToDos.md#epic-028-cost-accounting-direction-and-reference-authority) and [US-013](../UserStories.md#us-013-traceable-cost-accounting-direction).
+**Tracking.** [EPIC-028](../ToDos.md#epic-028-cost-accounting-direction-and-reference-authority) and [US-017](../UserStories.md#us-017-traceable-cost-accounting-direction).
 
 ## Provisional conclusion
 

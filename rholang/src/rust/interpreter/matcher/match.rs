@@ -3,12 +3,20 @@ use std::marker::{Send, Sync};
 use models::rhoapi::expr::ExprInstance;
 use models::rust::rholang::implicits::vector_par;
 use models::rust::utils::{new_elist_expr, to_vec};
+use prost::Message;
 use rho_pure_eval::Env as PureEnv;
 use rspace_plus_plus::rspace::r#match::Match;
+use rspace_plus_plus::rspace::search_charge::GuardSize;
 
 use super::exports::*;
 use super::fold_match::FoldMatch;
 use super::spatial_matcher::SpatialMatcherContext;
+
+/// The size of a datum as a search is priced: its terms only, since matching
+/// never walks its random state.
+pub fn data_size(data: &ListParWithRandom) -> usize {
+    data.pars.iter().map(|par| par.encoded_len()).sum()
+}
 
 #[derive(Clone, Default)]
 pub struct Matcher;
@@ -20,7 +28,8 @@ unsafe impl Sync for Matcher {}
 // See rholang/src/main/scala/coop/rchain/rholang/interpreter/storage/package.scala - matchListPar
 impl Match<BindPattern, ListParWithRandom, TaggedContinuation> for Matcher {
     fn get(&self, pattern: &BindPattern, data: &ListParWithRandom) -> Option<ListParWithRandom> {
-        let mut spatial_matcher = SpatialMatcherContext::new();
+        let mut spatial_matcher =
+            SpatialMatcherContext::new(data.encoded_len() + pattern.encoded_len());
 
         // Match against borrowed pattern/data — fold_match clones only the
         // per-element head pairs it actually walks, not the whole vectors.
@@ -62,6 +71,18 @@ impl Match<BindPattern, ListParWithRandom, TaggedContinuation> for Matcher {
             }
             None => None,
         }
+    }
+
+    fn pattern_size(&self, pattern: &BindPattern) -> usize { pattern.encoded_len() }
+
+    fn data_size(&self, data: &ListParWithRandom) -> usize { data_size(data) }
+
+    fn guard_size(&self, k: &TaggedContinuation) -> Option<GuardSize> {
+        let guard = k.guard.as_ref().filter(|guard| !is_empty_par(guard))?;
+        Some(GuardSize {
+            size: guard.encoded_len(),
+            references: rho_pure_eval::variable_references(guard),
+        })
     }
 
     /// Cross-channel `where`-clause guard. Called by the matcher

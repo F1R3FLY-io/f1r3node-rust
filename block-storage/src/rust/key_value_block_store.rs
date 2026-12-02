@@ -2,16 +2,21 @@
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock, Weak};
 
 use models::casper::{ApprovedBlockProto, BlockMessageProto};
 use models::rust::block_hash::BlockHash;
 use models::rust::casper::pretty_printer::PrettyPrinter;
 use models::rust::casper::protocol::casper_message::{ApprovedBlock, BlockMessage};
+use prost::bytes::Bytes;
 use prost::Message;
 use rspace_plus_plus::rspace::shared::key_value_store_manager::KeyValueStoreManager;
 use shared::rust::store::key_value_store::{KeyValueStore, KvStoreError};
 use shared::rust::store::soak_snapshot::SnapshotError;
+
+use crate::rust::pending_blocks::{
+    PendingBlockLimits, PendingBlocks, PendingClass, PendingInsert, PendingUsage,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BlockDecodeLimits {
@@ -50,6 +55,7 @@ pub struct KeyValueBlockStore {
     store: Arc<dyn KeyValueStore>,
     store_approved_block: Arc<dyn KeyValueStore>,
     approved_block_key: [u8; 1],
+    pending: Arc<PendingBlocks>,
 }
 
 thread_local! {
@@ -68,10 +74,19 @@ impl KeyValueBlockStore {
         store: Arc<dyn KeyValueStore>,
         store_approved_block: Arc<dyn KeyValueStore>,
     ) -> Self {
+        Self::with_pending_limits(store, store_approved_block, PendingBlockLimits::default())
+    }
+
+    pub fn with_pending_limits(
+        store: Arc<dyn KeyValueStore>,
+        store_approved_block: Arc<dyn KeyValueStore>,
+        pending_limits: PendingBlockLimits,
+    ) -> Self {
         Self {
             store,
             store_approved_block,
             approved_block_key: [42],
+            pending: Arc::new(PendingBlocks::new(pending_limits)),
         }
     }
 
@@ -92,7 +107,7 @@ impl KeyValueBlockStore {
     pub fn get(&self, block_hash: &BlockHash) -> Result<Option<BlockMessage>, KvStoreError> {
         let bytes = self.store.get_one(&block_hash.to_vec())?;
         if bytes.is_none() {
-            return Ok(None);
+            return Ok(self.pending.get(block_hash));
         }
         let bytes = bytes.unwrap();
         let block_proto = Self::bytes_to_block_proto(&bytes)?;
@@ -103,6 +118,18 @@ impl KeyValueBlockStore {
                 block_hash.clone(),
                 err.to_string(),
             ))),
+        }
+    }
+
+    /// The protobuf encoding of a block, read from the stored bytes without
+    /// decoding the block.
+    pub fn get_encoded(&self, block_hash: &BlockHash) -> Result<Option<Vec<u8>>, KvStoreError> {
+        match self.store.get_one(&block_hash.to_vec())? {
+            Some(bytes) => Self::decompress_block_bytes(&bytes).map(Some),
+            None => Ok(self
+                .pending
+                .get_encoded(block_hash)
+                .map(|encoded| encoded.to_vec())),
         }
     }
 
@@ -161,40 +188,11 @@ impl KeyValueBlockStore {
         if deploy_sigs.is_empty() {
             return Ok(Some(false));
         }
-        let key = block_hash.to_vec();
-        if let Some(has_any) = Self::cached_has_any_deploy_sig(&key, deploy_sigs) {
-            return Ok(Some(has_any));
-        }
-
-        let bytes = match self.store.get_one(&key)? {
-            Some(bytes) => bytes,
-            None => return Ok(None),
-        };
-
-        let body = Self::decode_block_deploy_sigs(&bytes)?;
-        let mut block_deploy_sigs = Vec::with_capacity(body.deploys.len());
-        let mut has_any = false;
-        for processed_deploy in body.deploys {
-            let deploy = processed_deploy.deploy.ok_or_else(|| {
-                KvStoreError::SerializationError(Self::error_block(
-                    block_hash.clone(),
-                    "Missing deploy field".to_string(),
-                ))
-            })?;
-            let sig = deploy.sig;
-            if sig.len() < Self::MIN_DEPLOY_SIG_BYTES {
-                return Err(KvStoreError::SerializationError(Self::error_block(
-                    block_hash.clone(),
-                    format!("Invalid deploy signature length: {}", sig.len()),
-                )));
-            }
-            if deploy_sigs.contains(&sig) {
-                has_any = true;
-            }
-            block_deploy_sigs.push(sig);
-        }
-        Self::cache_deploy_sigs(key, block_deploy_sigs);
-        Ok(Some(has_any))
+        Ok(self.deploy_identities(block_hash)?.map(|identities| {
+            identities
+                .iter()
+                .any(|identity| deploy_sigs.contains(&identity.sig))
+        }))
     }
 
     /// Fetch KEPT rejected deploy signatures for a block without decoding a
@@ -207,19 +205,18 @@ impl KeyValueBlockStore {
         &self,
         block_hash: &BlockHash,
     ) -> Result<Option<Vec<Vec<u8>>>, KvStoreError> {
-        let key = block_hash.to_vec();
-        let bytes = match self.store.get_one(&key)? {
-            Some(bytes) => bytes,
-            None => return Ok(None),
-        };
-        let body = Self::decode_block_deploy_sigs(&bytes)?;
-        let sigs = body
-            .rejected_deploys
-            .into_iter()
-            .filter(|r| !r.duplicate)
-            .map(|r| r.sig)
-            .collect();
-        Ok(Some(sigs))
+        self.with_deploy_sig_entry(block_hash, |entry| {
+            if let Some(sigs) = entry.rejected.get() {
+                return Ok(self.disk_contains(block_hash)?.then(|| (**sigs).clone()));
+            }
+            let Some(bytes) = self.store.get_one(&block_hash.to_vec())? else {
+                return Ok(None);
+            };
+            let body = Self::decode_block_deploy_sigs(&bytes)?;
+            Ok(Some(Arc::unwrap_or_clone(
+                entry.kept_rejections(body.rejected_deploys),
+            )))
+        })
     }
 
     /// Fetch deploy signatures for a block without decoding a full BlockMessage.
@@ -228,46 +225,204 @@ impl KeyValueBlockStore {
         &self,
         block_hash: &BlockHash,
     ) -> Result<Option<Vec<Vec<u8>>>, KvStoreError> {
-        let key = block_hash.to_vec();
-        if let Some(cached) = Self::cached_deploy_sigs(&key) {
-            return Ok(Some(cached));
-        }
+        Ok(self.deploy_identities(block_hash)?.map(|identities| {
+            identities
+                .iter()
+                .map(|identity| identity.sig.clone())
+                .collect()
+        }))
+    }
 
-        let bytes = match self.store.get_one(&key)? {
-            Some(bytes) => bytes,
-            None => return Ok(None),
-        };
-
-        let body = Self::decode_block_deploy_sigs(&bytes)?;
-        let mut block_deploy_sigs = Vec::with_capacity(body.deploys.len());
-        for processed_deploy in body.deploys {
-            let deploy = processed_deploy.deploy.ok_or_else(|| {
-                KvStoreError::SerializationError(Self::error_block(
-                    block_hash.clone(),
-                    "Missing deploy field".to_string(),
-                ))
-            })?;
-            if deploy.sig.len() < Self::MIN_DEPLOY_SIG_BYTES {
-                return Err(KvStoreError::SerializationError(Self::error_block(
-                    block_hash.clone(),
-                    format!("Invalid deploy signature length: {}", deploy.sig.len()),
-                )));
+    /// Each deploy's signature, unforgeable-name seed and valid-after block,
+    /// without decoding a full BlockMessage. Served from a bounded shared
+    /// cache.
+    pub fn deploy_identities(
+        &self,
+        block_hash: &BlockHash,
+    ) -> Result<Option<Arc<Vec<DeployIdentity>>>, KvStoreError> {
+        self.with_deploy_sig_entry(block_hash, |entry| {
+            if let Some(identities) = entry.identities.get() {
+                return Ok(Some(identities.clone()));
             }
-            block_deploy_sigs.push(deploy.sig);
-        }
+            Ok(self
+                .read_deploy_scope(block_hash, entry)?
+                .map(|scope| scope.identities))
+        })
+    }
 
-        Self::cache_deploy_sigs(key, block_deploy_sigs.clone());
-        Ok(Some(block_deploy_sigs))
+    pub fn deploys_for_scope(
+        &self,
+        block_hash: &BlockHash,
+    ) -> Result<Option<BlockDeployScope>, KvStoreError> {
+        self.with_deploy_sig_entry(block_hash, |entry| {
+            if let (Some(identities), Some(rejected)) =
+                (entry.identities.get(), entry.rejected.get())
+            {
+                return Ok(Some(BlockDeployScope {
+                    identities: identities.clone(),
+                    rejected: self.disk_contains(block_hash)?.then(|| rejected.clone()),
+                }));
+            }
+            self.read_deploy_scope(block_hash, entry)
+        })
+    }
+
+    fn read_deploy_scope(
+        &self,
+        block_hash: &BlockHash,
+        entry: &DeploySigEntry,
+    ) -> Result<Option<BlockDeployScope>, KvStoreError> {
+        let bytes = match self.store.get_one(&block_hash.to_vec())? {
+            Some(bytes) => bytes,
+            None => {
+                return Ok(entry.identities.get().map(|identities| BlockDeployScope {
+                    identities: identities.clone(),
+                    rejected: None,
+                }))
+            }
+        };
+        let body = Self::decode_block_deploy_sigs(&bytes)?;
+        let identities = match entry.identities.get() {
+            Some(identities) => identities.clone(),
+            None => {
+                let decoded = Arc::new(Self::decode_deploy_identities(block_hash, body.deploys)?);
+                entry.identities.get_or_init(|| decoded).clone()
+            }
+        };
+        let rejected = entry.kept_rejections(body.rejected_deploys);
+        Ok(Some(BlockDeployScope {
+            identities,
+            rejected: Some(rejected),
+        }))
+    }
+
+    fn decode_deploy_identities(
+        block_hash: &BlockHash,
+        deploys: Vec<BlockDeploySigsProcessedDeploy>,
+    ) -> Result<Vec<DeployIdentity>, KvStoreError> {
+        deploys
+            .into_iter()
+            .map(|processed_deploy| {
+                let deploy = processed_deploy.deploy.ok_or_else(|| {
+                    KvStoreError::SerializationError(Self::error_block(
+                        block_hash.clone(),
+                        "Missing deploy field".to_string(),
+                    ))
+                })?;
+                if deploy.sig.len() < Self::MIN_DEPLOY_SIG_BYTES {
+                    return Err(KvStoreError::SerializationError(Self::error_block(
+                        block_hash.clone(),
+                        format!("Invalid deploy signature length: {}", deploy.sig.len()),
+                    )));
+                }
+                let seed = models::rust::deploy_seed::name_seed(
+                    &deploy.deployer,
+                    deploy.timestamp,
+                    deploy.valid_after_block_number,
+                );
+                Ok(DeployIdentity {
+                    sig: deploy.sig,
+                    seed,
+                    valid_after_block_number: deploy.valid_after_block_number,
+                })
+            })
+            .collect()
     }
 
     pub fn put(&self, block_hash: BlockHash, block: &BlockMessage) -> Result<(), KvStoreError> {
         let block_proto = block.to_proto();
         let bytes = Self::block_proto_to_bytes(&block_proto);
-        self.store.put_one(block_hash.to_vec(), bytes)
+        self.store.put_one(block_hash.to_vec(), bytes)?;
+        Self::forget_deploy_sigs(&block_hash);
+        self.pending.remove(&block_hash);
+        Ok(())
     }
 
     pub fn put_block_message(&self, block: &BlockMessage) -> Result<(), KvStoreError> {
         self.put(block.block_hash.clone(), block)
+    }
+
+    pub fn remove_if_matches(&self, expected: &BlockMessage) -> Result<bool, KvStoreError> {
+        let key = expected.block_hash.to_vec();
+        let Some(bytes) = self.store.get_one(&key)? else {
+            return Ok(false);
+        };
+        let actual = BlockMessage::from_proto(Self::bytes_to_block_proto(&bytes)?)
+            .map_err(KvStoreError::SerializationError)?;
+        if actual != *expected || !self.store.delete_if_value(&key, &bytes)? {
+            return Ok(false);
+        }
+        Self::forget_deploy_sigs(&expected.block_hash);
+        Ok(true)
+    }
+
+    /// Hold `block` in the pending area as `encoded`, its encoding.
+    pub fn put_pending(
+        &self,
+        block: &BlockMessage,
+        encoded: Bytes,
+        class: PendingClass,
+    ) -> Result<PendingInsert, KvStoreError> {
+        let outcome = self.pending.insert(block, encoded, class);
+        // `put` writes the body before it removes the pending copy, so whichever
+        // of the two runs second removes it.
+        if self.disk_contains(&block.block_hash)? {
+            self.pending.remove(&block.block_hash);
+            return Ok(PendingInsert::Accepted);
+        }
+        Ok(outcome)
+    }
+
+    pub fn persist_block(&self, block: &BlockMessage) -> Result<(), KvStoreError> {
+        if self.disk_contains(&block.block_hash)? {
+            self.pending.remove(&block.block_hash);
+            return Ok(());
+        }
+        self.put(block.block_hash.clone(), block)
+    }
+
+    pub fn discard_pending(&self, block_hash: &BlockHash) -> bool {
+        self.pending.remove(block_hash)
+    }
+
+    pub fn discard_copy(&self, block: &BlockMessage) -> Result<bool, KvStoreError> {
+        let key = block.block_hash.to_vec();
+        let Some(bytes) = self.store.get_one(&key)? else {
+            return Ok(self.pending.remove_if(&block.block_hash, block));
+        };
+        let stored = BlockMessage::from_proto(Self::bytes_to_block_proto(&bytes)?).ok();
+        if stored.as_ref() != Some(block) {
+            return Ok(false);
+        }
+        self.store.delete_if_value(&key, &bytes)
+    }
+
+    /// Delete the body stored on disk for `block_hash`, if there is one. The
+    /// delete compares against the bytes just read, so a body rewritten in
+    /// between stays.
+    pub fn discard_stored(&self, block_hash: &BlockHash) -> Result<bool, KvStoreError> {
+        let key = block_hash.to_vec();
+        let Some(bytes) = self.store.get_one(&key)? else {
+            return Ok(false);
+        };
+        self.store.delete_if_value(&key, &bytes)
+    }
+
+    pub fn is_pending(&self, block_hash: &BlockHash) -> bool { self.pending.contains(block_hash) }
+
+    pub fn pending_blocks(&self) -> &PendingBlocks { &self.pending }
+
+    pub fn set_pending_limits(&self, limits: PendingBlockLimits) { self.pending.set_limits(limits) }
+
+    pub fn pending_usage(&self) -> PendingUsage { self.pending.usage() }
+
+    fn disk_contains(&self, block_hash: &BlockHash) -> Result<bool, KvStoreError> {
+        Ok(self
+            .store
+            .contains(&vec![block_hash.to_vec()])?
+            .first()
+            .copied()
+            .unwrap_or(false))
     }
 
     pub fn contains(&self, block_hash: &BlockHash) -> Result<bool, KvStoreError> {
@@ -283,12 +438,7 @@ impl KeyValueBlockStore {
     /// The cheap availability probe for callers revalidating cached
     /// per-block facts against THIS store.
     pub fn contains_key(&self, block_hash: &BlockHash) -> Result<bool, KvStoreError> {
-        Ok(self
-            .store
-            .contains(&vec![block_hash.to_vec()])?
-            .first()
-            .copied()
-            .unwrap_or(false))
+        Ok(self.disk_contains(block_hash)? || self.pending.contains(block_hash))
     }
 
     fn error_approved_block(cause: String) -> String {
@@ -416,6 +566,30 @@ impl KeyValueBlockStore {
         })
     }
 
+    fn decompress_block_bytes(bytes: &[u8]) -> Result<Vec<u8>, KvStoreError> {
+        use std::io::Cursor;
+
+        use prost::encoding::decode_varint;
+
+        let mut cursor = Cursor::new(bytes);
+        let decompressed_length = decode_varint(&mut cursor).map_err(|err| {
+            KvStoreError::SerializationError(format!(
+                "Failed to decode varint length prefix: {err}"
+            ))
+        })? as usize;
+        let mut output = vec![0u8; decompressed_length];
+        let written = lz4_flex::decompress_into(&bytes[cursor.position() as usize..], &mut output)
+            .map_err(|err| {
+                KvStoreError::SerializationError(format!("Decompress of block failed: {err}"))
+            })?;
+        if written != decompressed_length {
+            return Err(KvStoreError::SerializationError(format!(
+                "Decompressed block is {written} bytes, its prefix declares {decompressed_length}"
+            )));
+        }
+        Ok(output)
+    }
+
     fn decode_block_deploy_sigs(bytes: &[u8]) -> Result<BlockDeploySigsBody, KvStoreError> {
         use std::io::Cursor;
 
@@ -462,37 +636,41 @@ impl KeyValueBlockStore {
         Self::compress_bytes(&block_proto.encode_to_vec())
     }
 
-    fn cached_has_any_deploy_sig(
-        block_hash: &[u8],
-        deploy_sigs: &HashSet<Vec<u8>>,
-    ) -> Option<bool> {
-        let cache = Self::deploy_sig_cache().lock().ok()?;
-        cache
+    fn with_deploy_sig_entry<T>(
+        &self,
+        hash: &BlockHash,
+        read: impl FnOnce(&DeploySigEntry) -> Result<T, KvStoreError>,
+    ) -> Result<T, KvStoreError> {
+        let mut cache = Self::deploy_sig_cache()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let owner = Arc::downgrade(&self.store);
+        if let Some(entry) = cache
             .entries
-            .get(block_hash)
-            .map(|cached_sigs| cached_sigs.iter().any(|sig| deploy_sigs.contains(sig)))
-    }
-
-    fn cached_deploy_sigs(block_hash: &[u8]) -> Option<Vec<Vec<u8>>> {
-        let cache = Self::deploy_sig_cache().lock().ok()?;
-        cache.entries.get(block_hash).cloned()
-    }
-
-    fn cache_deploy_sigs(block_hash: Vec<u8>, deploy_sigs: Vec<Vec<u8>>) {
-        let max_entries = Self::max_deploy_sig_cache_entries();
-        if max_entries == 0 {
-            return;
+            .get(hash)
+            .filter(|e| e.store.ptr_eq(&owner))
+            .cloned()
+        {
+            drop(cache);
+            return read(&entry);
         }
-        if let Ok(mut cache) = Self::deploy_sig_cache().lock() {
-            if !cache.entries.contains_key(&block_hash) {
-                cache.order.push_back(block_hash.clone());
-                while cache.order.len() > max_entries {
-                    if let Some(oldest) = cache.order.pop_front() {
-                        cache.entries.remove(&oldest);
-                    }
-                }
-            }
-            cache.entries.insert(block_hash, deploy_sigs);
+        let entry = cache.begin_read(hash, owner);
+        drop(cache);
+        let result = read(&entry);
+        Self::deploy_sig_cache()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .finish_read(hash, &entry);
+        result
+    }
+
+    fn forget_deploy_sigs(hash: &BlockHash) {
+        let mut cache = Self::deploy_sig_cache()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        cache.loading.remove(hash);
+        if cache.entries.remove(hash).is_some() {
+            cache.order.retain(|key| key != hash);
         }
     }
 
@@ -502,8 +680,6 @@ impl KeyValueBlockStore {
     }
 
     fn decode_buffer_retain_bytes() -> usize { Self::DECOMPRESS_BUFFER_RETAIN_BYTES }
-
-    fn max_deploy_sig_cache_entries() -> usize { Self::DEPLOY_SIG_CACHE_MAX_ENTRIES }
 
     #[cfg(test)]
     fn block_proto_decode_buffer_capacity_for_test() -> usize {
@@ -524,10 +700,96 @@ impl KeyValueBlockStore {
     }
 }
 
+/// What identifies a deploy carried in a block: its signature, and the
+/// unforgeable-name seed it shares with any deploy creating the same names.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DeployIdentity {
+    pub sig: Vec<u8>,
+    pub seed: Vec<u8>,
+    pub valid_after_block_number: i64,
+}
+
 #[derive(Default)]
 struct DeploySigCache {
-    entries: HashMap<Vec<u8>, Vec<Vec<u8>>>,
-    order: VecDeque<Vec<u8>>,
+    entries: HashMap<BlockHash, Arc<DeploySigEntry>>,
+    order: VecDeque<BlockHash>,
+    loading: HashMap<BlockHash, (Arc<DeploySigEntry>, usize)>,
+}
+
+pub struct BlockDeployScope {
+    pub identities: Arc<Vec<DeployIdentity>>,
+    pub rejected: Option<Arc<Vec<Vec<u8>>>>,
+}
+
+impl DeploySigCache {
+    fn begin_read(
+        &mut self,
+        hash: &BlockHash,
+        owner: Weak<dyn KeyValueStore>,
+    ) -> Arc<DeploySigEntry> {
+        if let Some((entry, readers)) = self.loading.get_mut(hash) {
+            if entry.store.ptr_eq(&owner) {
+                *readers += 1;
+                return entry.clone();
+            }
+        }
+        let entry = Arc::new(DeploySigEntry {
+            store: owner,
+            identities: OnceLock::new(),
+            rejected: OnceLock::new(),
+        });
+        self.loading.insert(hash.clone(), (entry.clone(), 1));
+        entry
+    }
+
+    fn finish_read(&mut self, hash: &BlockHash, entry: &Arc<DeploySigEntry>) {
+        let Some((slot, readers)) = self.loading.get_mut(hash) else {
+            return;
+        };
+        if !Arc::ptr_eq(slot, entry) {
+            return;
+        }
+        if entry.identities.get().is_none() && entry.rejected.get().is_none() {
+            *readers -= 1;
+            if *readers == 0 {
+                self.loading.remove(hash);
+            }
+            return;
+        }
+        self.loading.remove(hash);
+        if self.entries.insert(hash.clone(), entry.clone()).is_none() {
+            self.order.push_back(hash.clone());
+            if self.order.len() > KeyValueBlockStore::DEPLOY_SIG_CACHE_MAX_ENTRIES {
+                if let Some(oldest) = self.order.pop_front() {
+                    self.entries.remove(&oldest);
+                }
+            }
+        }
+    }
+}
+
+struct DeploySigEntry {
+    store: Weak<dyn KeyValueStore>,
+    identities: OnceLock<Arc<Vec<DeployIdentity>>>,
+    rejected: OnceLock<Arc<Vec<Vec<u8>>>>,
+}
+
+impl DeploySigEntry {
+    fn kept_rejections(&self, records: Vec<BlockDeploySigsRejectedDeploy>) -> Arc<Vec<Vec<u8>>> {
+        let mut sigs: Vec<_> = records
+            .into_iter()
+            .filter(|r| !r.duplicate)
+            .map(|r| r.sig)
+            .collect();
+        sigs.shrink_to_fit();
+        let size =
+            sigs.capacity() * size_of::<Vec<u8>>() + sigs.iter().map(Vec::capacity).sum::<usize>();
+        let sigs = Arc::new(sigs);
+        if size <= 16 * 1024 {
+            let _ = self.rejected.set(sigs.clone());
+        }
+        sigs
+    }
 }
 
 #[derive(Clone, PartialEq, ::prost::Message)]
@@ -552,8 +814,14 @@ struct BlockDeploySigsProcessedDeploy {
 
 #[derive(Clone, PartialEq, ::prost::Message)]
 struct BlockDeploySigsDeploy {
+    #[prost(bytes = "vec", tag = "1")]
+    deployer: Vec<u8>,
+    #[prost(int64, tag = "3")]
+    timestamp: i64,
     #[prost(bytes = "vec", tag = "4")]
     sig: Vec<u8>,
+    #[prost(int64, tag = "10")]
+    valid_after_block_number: i64,
 }
 
 #[derive(Clone, PartialEq, ::prost::Message)]
@@ -579,10 +847,14 @@ mod tests {
 
     use super::*;
 
+    fn encoded(block: &BlockMessage) -> Bytes { Bytes::from(block.to_proto().encode_to_vec()) }
+
     struct MockKeyValueStore {
         get_result: Option<ByteString>,
         input_keys: Arc<Mutex<Vec<ByteString>>>,
         input_puts: Arc<Mutex<Vec<ByteString>>>,
+        presence_probes: std::sync::atomic::AtomicUsize,
+        fail_reads: std::sync::atomic::AtomicBool,
     }
 
     impl MockKeyValueStore {
@@ -591,6 +863,8 @@ mod tests {
                 get_result,
                 input_keys: Arc::new(Mutex::new(Vec::new())),
                 input_puts: Arc::new(Mutex::new(Vec::new())),
+                presence_probes: Default::default(),
+                fail_reads: Default::default(),
             }
         }
 
@@ -602,7 +876,23 @@ mod tests {
     impl KeyValueStore for MockKeyValueStore {
         fn as_any(&self) -> &dyn std::any::Any { self }
 
+        fn contains(&self, keys: &Vec<ByteBuffer>) -> Result<Vec<bool>, KvStoreError> {
+            if self.fail_reads.load(std::sync::atomic::Ordering::Relaxed) {
+                return Err(KvStoreError::InvalidArgument(
+                    "test store unavailable".into(),
+                ));
+            }
+            self.presence_probes
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            Ok(vec![self.get_result.is_some(); keys.len()])
+        }
+
         fn get(&self, keys: &Vec<ByteBuffer>) -> Result<Vec<Option<ByteBuffer>>, KvStoreError> {
+            if self.fail_reads.load(std::sync::atomic::Ordering::Relaxed) {
+                return Err(KvStoreError::InvalidArgument(
+                    "test store unavailable".into(),
+                ));
+            }
             self.update_input_keys(keys.to_vec());
             Ok(vec![self.get_result.clone()])
         }
@@ -632,6 +922,13 @@ mod tests {
             }
             self.put(vec![(key, value)])?;
             Ok(true)
+        }
+
+        fn delete_if_value(&self, key: &Vec<u8>, expected: &Vec<u8>) -> Result<bool, KvStoreError> {
+            let _ = (key, expected);
+            Err(KvStoreError::InvalidArgument(
+                "conditional deletion is not supported by this test store".to_string(),
+            ))
         }
 
         fn delete(&self, _keys: Vec<shared::rust::ByteBuffer>) -> Result<usize, KvStoreError> {
@@ -692,6 +989,13 @@ mod tests {
             _value: ByteBuffer,
         ) -> Result<bool, KvStoreError> {
             todo!()
+        }
+
+        fn delete_if_value(&self, key: &Vec<u8>, expected: &Vec<u8>) -> Result<bool, KvStoreError> {
+            let _ = (key, expected);
+            Err(KvStoreError::InvalidArgument(
+                "conditional deletion is not supported by this test store".to_string(),
+            ))
         }
 
         fn delete(&self, _keys: Vec<ByteBuffer>) -> Result<usize, KvStoreError> { todo!() }
@@ -1106,6 +1410,60 @@ mod tests {
     }
 
     #[test]
+    fn deploy_identities_pair_each_sig_with_its_name_seed() {
+        let deploy = processed_deploy_gen()
+            .new_tree(&mut TestRunner::default())
+            .unwrap()
+            .current();
+        let block = block_element_gen(
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            Some(vec![deploy.clone()]),
+            None,
+            None,
+            None,
+            None,
+        )
+        .new_tree(&mut TestRunner::default())
+        .unwrap()
+        .current();
+        let block_bytes = KeyValueBlockStore::block_proto_to_bytes(&block.to_proto());
+        let bs = KeyValueBlockStore::new(
+            Arc::new(MockKeyValueStore::new(Some(block_bytes))),
+            Arc::new(NotImplementedKV),
+        );
+
+        assert_eq!(
+            bs.deploy_identities(&block.block_hash)
+                .unwrap()
+                .map(|identities| identities.as_ref().clone()),
+            Some(vec![DeployIdentity {
+                sig: deploy.deploy.sig.to_vec(),
+                seed: models::rust::deploy_seed::deploy_name_seed(&deploy.deploy),
+                valid_after_block_number: deploy.deploy.data.valid_after_block_number,
+            }])
+        );
+
+        let missing_store = KeyValueBlockStore::new(
+            Arc::new(MockKeyValueStore::new(None)),
+            Arc::new(NotImplementedKV),
+        );
+        assert_eq!(
+            missing_store
+                .deploy_identities(&BlockHash::from(vec![0xD6; 32]))
+                .unwrap(),
+            None
+        );
+    }
+
+    #[test]
     fn rejected_deploy_sigs_keeps_only_non_duplicate_records() {
         use models::rust::casper::protocol::casper_message::RejectedDeploy;
 
@@ -1145,6 +1503,268 @@ mod tests {
                 .unwrap(),
             None
         );
+    }
+
+    #[test]
+    fn scope_readers_share_one_body_read_and_cache_empty_rejections() {
+        let mut block = random_block();
+        block.body.rejected_deploys.clear();
+        let bytes = KeyValueBlockStore::block_proto_to_bytes(&block.to_proto());
+        let disk = Arc::new(MockKeyValueStore::new(Some(bytes)));
+        let store = KeyValueBlockStore::new(disk.clone(), Arc::new(NotImplementedKV));
+
+        let first = store.deploys_for_scope(&block.block_hash).unwrap().unwrap();
+        assert!(first.rejected.unwrap().is_empty());
+        for _ in 0..2 {
+            let warm = store.deploys_for_scope(&block.block_hash).unwrap().unwrap();
+            assert_eq!(warm.identities, first.identities);
+            assert!(warm.rejected.unwrap().is_empty());
+        }
+        assert_eq!(disk.input_keys.lock().unwrap().len(), 1);
+        assert_eq!(
+            disk.presence_probes
+                .load(std::sync::atomic::Ordering::Relaxed),
+            2
+        );
+        assert_eq!(
+            store.rejected_deploy_sigs(&block.block_hash).unwrap(),
+            Some(Vec::new())
+        );
+        assert_eq!(disk.input_keys.lock().unwrap().len(), 1);
+        disk.fail_reads
+            .store(true, std::sync::atomic::Ordering::Relaxed);
+        assert!(matches!(
+            store.deploys_for_scope(&block.block_hash),
+            Err(KvStoreError::InvalidArgument(_))
+        ));
+        assert!(matches!(
+            store.rejected_deploy_sigs(&block.block_hash),
+            Err(KvStoreError::InvalidArgument(_))
+        ));
+        assert!(matches!(
+            store.deploys_for_scope(&BlockHash::from(vec![2; 32])),
+            Err(KvStoreError::InvalidArgument(_))
+        ));
+    }
+
+    #[test]
+    fn cached_rejections_follow_the_disk_copy_across_removal_and_replacement() {
+        use models::rust::casper::protocol::casper_message::RejectedDeploy;
+
+        let (store, disk) = in_mem_store();
+        let other_handle = KeyValueBlockStore::new(disk.clone(), Arc::new(NotImplementedKV));
+        let mut block = random_block();
+        let hash = block.block_hash.clone();
+        block.body.rejected_deploys.clear();
+        assert_eq!(store.rejected_deploy_sigs(&hash).unwrap(), None);
+        store.put_block_message(&block).unwrap();
+        let old_entry = KeyValueBlockStore::deploy_sig_cache()
+            .lock()
+            .unwrap()
+            .begin_read(&hash, Arc::downgrade(&disk));
+        let sig = vec![0xA2; 64];
+        let mut replacement = block.clone();
+        replacement.body.rejected_deploys.push(RejectedDeploy {
+            sig: sig.clone().into(),
+            duplicate: false,
+            carrier: hash.clone(),
+        });
+        other_handle.put_block_message(&replacement).unwrap();
+        old_entry.kept_rejections(Vec::new());
+        KeyValueBlockStore::deploy_sig_cache()
+            .lock()
+            .unwrap()
+            .finish_read(&hash, &old_entry);
+        assert_eq!(
+            store.rejected_deploy_sigs(&hash).unwrap(),
+            Some(vec![sig.clone()])
+        );
+        assert!(!store.discard_copy(&block).unwrap());
+        assert_eq!(
+            store.rejected_deploy_sigs(&hash).unwrap(),
+            Some(vec![sig.clone()])
+        );
+        assert!(store.discard_stored(&hash).unwrap());
+        assert_eq!(store.rejected_deploy_sigs(&hash).unwrap(), None);
+        assert!(store.deploys_for_scope(&hash).unwrap().is_none());
+        store.put_block_message(&block).unwrap();
+        assert_eq!(store.rejected_deploy_sigs(&hash).unwrap(), Some(Vec::new()));
+        assert!(other_handle.remove_if_matches(&block).unwrap());
+        assert_eq!(store.rejected_deploy_sigs(&hash).unwrap(), None);
+        store.put_block_message(&replacement).unwrap();
+        assert_eq!(store.rejected_deploy_sigs(&hash).unwrap(), Some(vec![sig]));
+        assert!(other_handle.discard_copy(&replacement).unwrap());
+        assert_eq!(store.rejected_deploy_sigs(&hash).unwrap(), None);
+    }
+
+    #[test]
+    fn rejections_are_scoped_to_the_store_and_visibility_of_the_persisted_body() {
+        let (first, disk) = in_mem_store();
+        let (second, _) = in_mem_store();
+        let mut block = random_block();
+        block.body.rejected_deploys.clear();
+        let hash = &block.block_hash;
+        first.put_block_message(&block).unwrap();
+        assert!(first
+            .deploys_for_scope(hash)
+            .unwrap()
+            .unwrap()
+            .rejected
+            .unwrap()
+            .is_empty());
+        assert_eq!(first.rejected_deploy_sigs(hash).unwrap(), Some(Vec::new()));
+        assert_eq!(second.rejected_deploy_sigs(hash).unwrap(), None);
+        assert_eq!(first.rejected_deploy_sigs(hash).unwrap(), Some(Vec::new()));
+        assert_eq!(disk.delete(vec![hash.to_vec()]).unwrap(), 1);
+        assert_eq!(first.rejected_deploy_sigs(hash).unwrap(), None);
+        let pruned = first.deploys_for_scope(hash).unwrap().unwrap();
+        assert!(pruned.rejected.is_none());
+        first
+            .put_pending(&block, encoded(&block), PendingClass::Solicited)
+            .unwrap();
+        assert!(first.is_pending(hash));
+        assert_eq!(first.rejected_deploy_sigs(hash).unwrap(), None);
+    }
+
+    #[test]
+    fn scope_preserves_known_identities_when_gc_or_discard_removes_the_body() {
+        let (store, _) = in_mem_store();
+        let block = random_block();
+        let hash = &block.block_hash;
+        for discard_copy in [false, true] {
+            store.put_block_message(&block).unwrap();
+            let kept = store.deploys_for_scope(hash).unwrap().unwrap();
+            assert!(kept.rejected.is_some());
+            if discard_copy {
+                assert!(store.discard_copy(&block).unwrap());
+            } else {
+                assert!(store.discard_stored(hash).unwrap());
+            }
+            let pruned = store.deploys_for_scope(hash).unwrap().unwrap();
+            assert_eq!(pruned.identities, kept.identities);
+            assert_eq!(pruned.rejected, None);
+            assert_eq!(store.rejected_deploy_sigs(hash).unwrap(), None);
+        }
+        store.put_block_message(&block).unwrap();
+        store.deploys_for_scope(hash).unwrap().unwrap();
+        assert!(store.remove_if_matches(&block).unwrap());
+        assert!(store.deploys_for_scope(hash).unwrap().is_none());
+    }
+
+    #[test]
+    fn deploy_sig_cache_bounds_entries_and_skips_large_rejection_lists() {
+        let (_, disk) = in_mem_store();
+        let mut cache = DeploySigCache::default();
+        let first_hash = BlockHash::from(vec![0xff; 32]);
+        let entry = cache.begin_read(&first_hash, Arc::downgrade(&disk));
+        let oversized = vec![42; 16 * 1024];
+        assert_eq!(
+            entry.kept_rejections(vec![BlockDeploySigsRejectedDeploy {
+                sig: oversized.clone(),
+                duplicate: false,
+            }]),
+            Arc::new(vec![oversized])
+        );
+        assert!(entry.rejected.get().is_none());
+        let mut reserved = Vec::with_capacity(16 * 1024);
+        reserved.push(42);
+        let sigs = entry.kept_rejections(vec![BlockDeploySigsRejectedDeploy {
+            sig: reserved,
+            duplicate: false,
+        }]);
+        assert_eq!(sigs.as_slice(), &[vec![42]]);
+        assert!(entry.rejected.get().is_none());
+        let duplicate = BlockDeploySigsRejectedDeploy {
+            sig: vec![1; 64],
+            duplicate: true,
+        };
+        let compact = entry.kept_rejections(vec![duplicate; 1024]);
+        assert!(compact.is_empty());
+        assert_eq!(compact.capacity(), 0);
+        cache.finish_read(&first_hash, &entry);
+        for n in 1..KeyValueBlockStore::DEPLOY_SIG_CACHE_MAX_ENTRIES {
+            let hash = BlockHash::from(n.to_le_bytes().to_vec());
+            let entry = cache.begin_read(&hash, Arc::downgrade(&disk));
+            entry.kept_rejections(vec![]);
+            cache.finish_read(&hash, &entry);
+        }
+        let missing = BlockHash::from(vec![0xAA; 32]);
+        let read1 = cache.begin_read(&missing, Arc::downgrade(&disk));
+        let read2 = cache.begin_read(&missing, Arc::downgrade(&disk));
+        cache.finish_read(&missing, &read1);
+        cache.finish_read(&missing, &read2);
+        assert!(cache.loading.is_empty());
+        assert!(cache.entries.contains_key(&first_hash));
+        let entry = cache.begin_read(&missing, Arc::downgrade(&disk));
+        entry.kept_rejections(vec![]);
+        cache.finish_read(&missing, &entry);
+        assert_eq!(
+            cache.entries.len(),
+            KeyValueBlockStore::DEPLOY_SIG_CACHE_MAX_ENTRIES
+        );
+        assert!(!cache.entries.contains_key(&first_hash));
+    }
+
+    #[test]
+    fn missing_and_failed_lookups_leave_pruned_identities_available() {
+        let (store, _) = in_mem_store();
+        let block = random_block();
+        store.put_block_message(&block).unwrap();
+        let ids = store.deploy_identities(&block.block_hash).unwrap().unwrap();
+        assert!(store.discard_stored(&block.block_hash).unwrap());
+        let disk = Arc::new(MockKeyValueStore::new(None));
+        let failing = KeyValueBlockStore::new(disk.clone(), Arc::new(NotImplementedKV));
+        disk.fail_reads
+            .store(true, std::sync::atomic::Ordering::Relaxed);
+        for i in 0..KeyValueBlockStore::DEPLOY_SIG_CACHE_MAX_ENTRIES {
+            let hash = BlockHash::from([b"absent".as_slice(), &i.to_le_bytes()].concat());
+            assert!(store.deploys_for_scope(&hash).unwrap().is_none());
+            assert!(failing.deploys_for_scope(&hash).is_err());
+        }
+        let scope = store.deploys_for_scope(&block.block_hash).unwrap().unwrap();
+        assert!(Arc::ptr_eq(&scope.identities, &ids));
+        assert!(scope.rejected.is_none());
+    }
+
+    #[test]
+    fn oversized_rejections_reread_the_body_and_reuse_cached_identities() {
+        use models::rust::casper::protocol::casper_message::RejectedDeploy;
+
+        let mut block = random_block();
+        let sig = vec![7; 16 * 1024];
+        block.body.rejected_deploys = vec![RejectedDeploy {
+            sig: sig.clone().into(),
+            duplicate: false,
+            carrier: block.block_hash.clone(),
+        }];
+        let disk = Arc::new(MockKeyValueStore::new(Some(
+            KeyValueBlockStore::block_proto_to_bytes(&block.to_proto()),
+        )));
+        let store = KeyValueBlockStore::new(disk.clone(), Arc::new(NotImplementedKV));
+        let identities = store.deploy_identities(&block.block_hash).unwrap().unwrap();
+        for _ in 0..2 {
+            let scope = store.deploys_for_scope(&block.block_hash).unwrap().unwrap();
+            assert!(Arc::ptr_eq(&identities, &scope.identities));
+            assert_eq!(
+                scope.rejected.unwrap().as_slice(),
+                std::slice::from_ref(&sig)
+            );
+        }
+        assert_eq!(disk.input_keys.lock().unwrap().len(), 3);
+    }
+
+    #[test]
+    fn pending_body_survives_a_failed_disk_presence_check() {
+        let block = random_block();
+        let disk = Arc::new(MockKeyValueStore::new(None));
+        let store = KeyValueBlockStore::new(disk.clone(), Arc::new(NotImplementedKV));
+        store
+            .put_pending(&block, encoded(&block), PendingClass::Solicited)
+            .unwrap();
+        disk.fail_reads
+            .store(true, std::sync::atomic::Ordering::Relaxed);
+        assert!(store.persist_block(&block).is_err());
+        assert!(store.is_pending(&block.block_hash));
     }
 
     #[test]
@@ -1193,6 +1813,208 @@ mod tests {
             bs.deploy_sigs(&block.block_hash),
             Err(KvStoreError::SerializationError(_))
         ));
+    }
+
+    fn in_mem_store() -> (KeyValueBlockStore, Arc<dyn KeyValueStore>) {
+        let disk: Arc<dyn KeyValueStore> = Arc::new(
+            rspace_plus_plus::rspace::shared::in_mem_key_value_store::InMemoryKeyValueStore::new(),
+        );
+        let approved: Arc<dyn KeyValueStore> = Arc::new(
+            rspace_plus_plus::rspace::shared::in_mem_key_value_store::InMemoryKeyValueStore::new(),
+        );
+        (KeyValueBlockStore::new(disk.clone(), approved), disk)
+    }
+
+    #[test]
+    fn remove_if_matches_preserves_a_replacement_and_removes_the_expected_copy() {
+        let (store, disk) = in_mem_store();
+        let original = models::rust::block_implicits::get_random_block_default();
+        let mut damaged = original.clone();
+        damaged.extra_bytes = prost::bytes::Bytes::from_static(b"corrupt copy");
+
+        assert!(!store.remove_if_matches(&damaged).unwrap());
+        store.put_block_message(&original).unwrap();
+        assert!(!store.remove_if_matches(&damaged).unwrap());
+        assert_eq!(
+            store.get(&original.block_hash).unwrap(),
+            Some(original.clone())
+        );
+        store.put_block_message(&damaged).unwrap();
+        assert!(store.remove_if_matches(&damaged).unwrap());
+        assert!(disk
+            .get_one(&original.block_hash.to_vec())
+            .unwrap()
+            .is_none());
+        assert!(store.get(&original.block_hash).unwrap().is_none());
+    }
+
+    #[test]
+    fn get_encoded_returns_the_encoding_of_a_stored_or_pending_block() {
+        let (bs, _) = in_mem_store();
+        let stored = models::rust::block_implicits::get_random_block_default();
+        let pending = models::rust::block_implicits::get_random_block_default();
+        bs.put_block_message(&stored).unwrap();
+        bs.put_pending(&pending, encoded(&pending), PendingClass::Unsolicited)
+            .unwrap();
+
+        for block in [&stored, &pending] {
+            let encoded = bs
+                .get_encoded(&block.block_hash)
+                .unwrap()
+                .expect("block present");
+            assert_eq!(encoded, block.to_proto().encode_to_vec());
+        }
+        assert_eq!(bs.get_encoded(&BlockHash::from(vec![1; 32])).unwrap(), None);
+    }
+
+    #[test]
+    fn get_encoded_reports_a_serialization_error_for_corrupt_stored_bytes() {
+        let mut bytes = Vec::new();
+        prost::encoding::encode_varint(100, &mut bytes);
+        bytes.extend_from_slice(&[0xFF, 0x00, 0xAB]);
+        let kv = MockKeyValueStore::new(Some(bytes));
+        let bs = KeyValueBlockStore::new(Arc::new(kv), Arc::new(NotImplementedKV));
+
+        assert!(matches!(
+            bs.get_encoded(&BlockHash::from(vec![0xD1; 32])),
+            Err(KvStoreError::SerializationError(_))
+        ));
+    }
+
+    #[test]
+    fn pending_block_is_readable_but_not_written_to_disk() {
+        let (bs, disk) = in_mem_store();
+        let block = models::rust::block_implicits::get_random_block_default();
+        let hash = block.block_hash.clone();
+
+        assert_eq!(
+            bs.put_pending(&block, encoded(&block), PendingClass::Unsolicited)
+                .unwrap(),
+            PendingInsert::Accepted
+        );
+
+        assert!(disk.get_one(&hash.to_vec()).unwrap().is_none());
+        assert_eq!(bs.get(&hash).unwrap(), Some(block.clone()));
+        assert!(bs.contains(&hash).unwrap());
+        assert!(bs.contains_key(&hash).unwrap());
+        assert!(bs.is_pending(&hash));
+        assert!(bs.clone().is_pending(&hash));
+    }
+
+    #[test]
+    fn persist_block_moves_a_pending_block_to_disk() {
+        let (bs, disk) = in_mem_store();
+        let block = models::rust::block_implicits::get_random_block_default();
+        let hash = block.block_hash.clone();
+        bs.put_pending(&block, encoded(&block), PendingClass::Solicited)
+            .unwrap();
+
+        bs.persist_block(&block).unwrap();
+
+        assert!(disk.get_one(&hash.to_vec()).unwrap().is_some());
+        assert!(!bs.is_pending(&hash));
+        assert_eq!(bs.get(&hash).unwrap(), Some(block.clone()));
+        bs.persist_block(&block).unwrap();
+        assert_eq!(bs.get(&hash).unwrap(), Some(block));
+    }
+
+    #[test]
+    fn persist_block_writes_a_block_that_the_pending_area_no_longer_holds() {
+        let (bs, disk) = in_mem_store();
+        let discarded = models::rust::block_implicits::get_random_block_default();
+        bs.put_pending(&discarded, encoded(&discarded), PendingClass::Unsolicited)
+            .unwrap();
+        assert!(bs.discard_pending(&discarded.block_hash));
+        assert!(bs.get(&discarded.block_hash).unwrap().is_none());
+
+        bs.persist_block(&discarded).unwrap();
+
+        assert!(disk
+            .get_one(&discarded.block_hash.to_vec())
+            .unwrap()
+            .is_some());
+        assert_eq!(bs.get(&discarded.block_hash).unwrap(), Some(discarded));
+    }
+
+    #[test]
+    fn pending_usage_reports_the_area_totals() {
+        let (bs, _disk) = in_mem_store();
+        let block = models::rust::block_implicits::get_random_block_default();
+        bs.put_pending(&block, encoded(&block), PendingClass::Unsolicited)
+            .unwrap();
+        let usage = bs.pending_usage();
+        assert_eq!(usage.blocks, 1);
+        assert_eq!(usage.bytes, bs.pending_blocks().bytes());
+        assert_eq!(usage.by_sender.get(&block.sender), Some(&1));
+    }
+
+    #[test]
+    fn put_and_discard_clear_the_pending_entry() {
+        let (bs, disk) = in_mem_store();
+        let stored = models::rust::block_implicits::get_random_block_default();
+        bs.put_pending(&stored, encoded(&stored), PendingClass::Unsolicited)
+            .unwrap();
+        bs.put_block_message(&stored).unwrap();
+        assert!(!bs.is_pending(&stored.block_hash));
+        assert!(disk.get_one(&stored.block_hash.to_vec()).unwrap().is_some());
+
+        let dropped = models::rust::block_implicits::get_random_block_default();
+        bs.put_pending(&dropped, encoded(&dropped), PendingClass::Unsolicited)
+            .unwrap();
+        assert!(bs.discard_pending(&dropped.block_hash));
+        assert!(bs.get(&dropped.block_hash).unwrap().is_none());
+        assert!(!bs.contains_key(&dropped.block_hash).unwrap());
+    }
+
+    #[test]
+    fn a_block_already_on_disk_is_not_held_as_pending() {
+        let (bs, _disk) = in_mem_store();
+        let block = models::rust::block_implicits::get_random_block_default();
+        bs.put_block_message(&block).unwrap();
+        assert_eq!(
+            bs.put_pending(&block, encoded(&block), PendingClass::Unsolicited)
+                .unwrap(),
+            PendingInsert::Accepted
+        );
+        assert!(!bs.is_pending(&block.block_hash));
+    }
+
+    #[test]
+    fn a_block_already_on_disk_is_accepted_when_the_pending_area_is_full() {
+        let (bs, _disk) = in_mem_store();
+        let block = models::rust::block_implicits::get_random_block_default();
+        bs.put_block_message(&block).unwrap();
+        bs.set_pending_limits(PendingBlockLimits {
+            max_blocks: 0,
+            max_bytes: 0,
+            max_per_sender: 0,
+        });
+        assert_eq!(
+            bs.put_pending(&block, encoded(&block), PendingClass::Solicited)
+                .unwrap(),
+            PendingInsert::Accepted
+        );
+        assert!(!bs.is_pending(&block.block_hash));
+        assert_eq!(bs.pending_usage().blocks, 0);
+    }
+
+    #[test]
+    fn discard_copy_removes_only_the_matching_body() {
+        let (bs, _disk) = in_mem_store();
+        let stored = models::rust::block_implicits::get_random_block_default();
+        bs.put_block_message(&stored).unwrap();
+        let mut other = stored.clone();
+        other.seq_num += 1;
+        assert!(!bs.discard_copy(&other).unwrap());
+        assert_eq!(bs.get(&stored.block_hash).unwrap(), Some(stored.clone()));
+        assert!(bs.discard_copy(&stored).unwrap());
+        assert_eq!(bs.get(&stored.block_hash).unwrap(), None);
+
+        let pending = models::rust::block_implicits::get_random_block_default();
+        bs.put_pending(&pending, encoded(&pending), PendingClass::Unsolicited)
+            .unwrap();
+        assert!(bs.discard_copy(&pending).unwrap());
+        assert!(!bs.is_pending(&pending.block_hash));
     }
 }
 

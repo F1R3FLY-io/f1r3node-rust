@@ -12,13 +12,14 @@ replication.
 
 | Area | Documents |
 |---|---|
-| Protocol | [Consensus Protocol](./CONSENSUS_PROTOCOL.md) (11-stage walkthrough) · [Execution and Resource Authorization](./execution-and-resource-authorization.md) · the implementation walkthrough below |
+| Protocol | [Consensus Protocol](./CONSENSUS_PROTOCOL.md) (11-stage walkthrough) · [Block ingest](./BLOCK_INGEST.md) · [Execution and Resource Authorization](./execution-and-resource-authorization.md) · the implementation walkthrough below |
 | Safety | [Byzantine Fault Tolerance](./BYZANTINE_FAULT_TOLERANCE.md) · [Synchrony Constraint](./SYNC_CONSTRAINT.md) |
 | Philosophy | [Consensus Philosophy](./CONSENSUS_PHILOSOPHY.md) (principles P1–P6, remedy ladder, CBC relation) |
 | Vocabulary | [Casper Glossary](./GLOSSARY.md) (canonical casper-domain terms; repo-wide terms stay in [docs/Glossary.md](../Glossary.md)) |
 | Theory dossiers | [theory/](./theory/README.md) — fork choice, finalized floor, merge algebra, slashing |
 | Validation | [validation/](./validation/) — FV campaign gap analysis, merge-recovery validation plan, PR-280 FV review |
 | Design analyses | [Casper CbC repair plan](./design/cbc-repair-plan.md) · [LFS Block Requester analysis](./design/lfs-block-requester-analysis.md) · [Cost-accounting CbC and FV reconciliation](./design/cost-accounting-cbc-fv-reconciliation.md) · [Decision ledger](./design/decision-ledger/README.md) (decided 2026-09-16) |
+| Shard parameters | [Shard parameter governance](../designs/shard-parameter-governance.md) (proposed 2026-11-20) · [Replication boundary](../designs/replication-boundary.md) section 17 · [Consensus Protocol](./CONSENSUS_PROTOCOL.md) section 10 |
 | CbC claims | [Soak harness claim index](../claims/casper-soak-harness.md) · [Repeat-deploy carrier-index equivalence](../claims/repeat-deploy-carrier-index-equivalence.md) · [Replay liveness bound](../claims/replay-liveness-bound.md) |
 | CbC evidence | [Casper evidence records](./cbc-evidence/) |
 | Economic layer | `casper/src/main/resources/PoS.rhox` — the Rholang bond/slash/reward contract (see [Rholang macro docs](../rholang/16-rhox-macros.md)) |
@@ -138,10 +139,10 @@ pub struct CasperSnapshot {
 
 ## Block Validation
 
-**`BlockProcessor` pipeline**:
+**[Block ingest](./BLOCK_INGEST.md)**:
 1. Check interest (shard match, version, not old)
 2. Format and signature validation
-3. Dependency resolution (fetch missing parents)
+3. Dependency resolution (hold the block, fetch missing dependencies)
 4. Full validation with CasperSnapshot:
    - Block number progression
    - Sender weight verification

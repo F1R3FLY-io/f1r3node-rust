@@ -1,12 +1,19 @@
 #!/usr/bin/env bash
-# Opens a dev -> master promotion pull request from a temporary promote/*
-# branch at the current origin/dev commit.
+# Opens a promotion pull request from a temporary promote/* branch at the
+# current commit of the source branch. Two promotions exist:
 #
-# Do not promote from dev itself. The repository deletes the head branch of a
-# merged pull request, and GitHub then retargets every open pull request based
-# on that branch to the merged pull request's base. A promotion with head dev
-# moved all open dev pull requests to master (2026-10-04 and 2026-10-09). The
-# Promotion Source check in ci.yml rejects a pull request from dev to master.
+#   dev -> master            `just promote`, branch promote/<stamp>
+#   ca-canary -> ca-release  `just ca-promote`, branch promote/ca-release-<stamp>
+#
+# PROMOTE_SOURCE and PROMOTE_TARGET select the promotion. They default to dev
+# and master, and any other pair is refused.
+#
+# Do not promote from the source branch itself. The repository deletes the
+# head branch of a merged pull request, and GitHub then retargets every open
+# pull request based on that branch to the merged pull request's base. A
+# promotion with head dev moved all open dev pull requests to master
+# (2026-10-04 and 2026-10-09). The Promotion Source check in ci.yml rejects a
+# pull request with a protected head.
 #
 # The branch is created through the GitHub API, so no local checkout or push
 # (and no pre-push hook) is needed. The pull request is opened with the
@@ -18,8 +25,25 @@
 # names that user and asks a different ci-maintainer to approve.
 set -euo pipefail
 
+source_branch="${PROMOTE_SOURCE:-dev}"
+target_branch="${PROMOTE_TARGET:-master}"
+case "$source_branch:$target_branch" in
+	dev:master)
+		recipe="just promote"
+		prefix="promote/"
+		;;
+	ca-canary:ca-release)
+		recipe="just ca-promote"
+		prefix="promote/ca-release-"
+		;;
+	*)
+		echo "ERROR: no promotion from '$source_branch' to '$target_branch'. Use dev to master or ca-canary to ca-release." >&2
+		exit 2
+		;;
+esac
+
 # Check the login first, before any git or gh call.
-creator="created by \`just promote\`"
+creator="created by \`$recipe\`"
 review=""
 if [ -n "${PROMOTE_TRIGGERED_BY:-}" ]; then
 	login="${PROMOTE_TRIGGERED_BY%"[bot]"}"
@@ -31,29 +55,99 @@ if [ -n "${PROMOTE_TRIGGERED_BY:-}" ]; then
 @$PROMOTE_TRIGGERED_BY started this promotion. A different member of @F1R3FLY-io/ci-maintainers approves it."
 fi
 
+visible_text() {
+	awk -v RS='\001' '{
+		n = split($0, line, "\n")
+		text = ""
+		fence = ""
+		for (i = 1; i <= n; i++) {
+			if (fence == "") {
+				if (match(line[i], /^(   |  | )?(```+|~~~+)/)) {
+					fence = substr(line[i], RSTART, RLENGTH)
+					sub(/^ +/, "", fence)
+					continue
+				}
+				text = text line[i] "\n"
+			} else if (match(line[i], /^(   |  | )?(```+|~~~+)[ \t]*$/)) {
+				closer = substr(line[i], RSTART, RLENGTH)
+				gsub(/[ \t]/, "", closer)
+				if (substr(closer, 1, 1) == substr(fence, 1, 1) && length(closer) >= length(fence)) fence = ""
+			}
+		}
+		while ((start = index(text, "<!--")) > 0) {
+			rest = substr(text, start + 4)
+			stop = index(rest, "-->")
+			if (stop == 0) {
+				text = substr(text, 1, start - 1)
+				break
+			}
+			text = substr(text, 1, start - 1) " " substr(rest, stop + 3)
+		}
+		gsub(/``[^`]*``/, " ", text)
+		gsub(/`[^`]*`/, " ", text)
+		printf "%s", text
+	}'
+}
+
 remote="${PROMOTE_REMOTE:-origin}"
 repo="${PROMOTE_REPOSITORY:-$(gh repo view --json nameWithOwner -q .nameWithOwner)}"
 stamp="${PROMOTE_TIMESTAMP:-$(date -u +%Y%m%d-%H%M%S)}"
 
-git fetch --quiet "$remote" dev master
-sha="$(git rev-parse "$remote/dev")"
-[[ "$sha" =~ ^[0-9a-f]{40}$ ]] || { echo "ERROR: $remote/dev does not resolve to a commit." >&2; exit 2; }
+git fetch --quiet "$remote" "$source_branch" "$target_branch"
+sha="$(git rev-parse "$remote/$source_branch")"
+[[ "$sha" =~ ^[0-9a-f]{40}$ ]] || { echo "ERROR: $remote/$source_branch does not resolve to a commit." >&2; exit 2; }
 
-if git merge-base --is-ancestor "$sha" "$remote/master"; then
-	echo "Nothing to promote: $remote/master already contains $remote/dev (${sha:0:9})."
+if git merge-base --is-ancestor "$sha" "$remote/$target_branch"; then
+	echo "Nothing to promote: $remote/$target_branch already contains $remote/$source_branch (${sha:0:9})."
 	exit 0
 fi
 
-count="$(git rev-list --count "$remote/master..$sha")"
-branch="promote/$stamp"
+count="$(git rev-list --count "$remote/$target_branch..$sha")"
+
+links=""
+if [ "$target_branch" = master ]; then
+	issue_url="https://github[.]com/$(printf '%s' "$repo" | sed 's/[.]/[.]/g')/issues/"
+	issues=""
+	unread=""
+	for pr in $(git log --merges --format=%s "$remote/$target_branch..$sha" |
+		sed -nE 's/^Merge pull request #([0-9]+) from .*/\1/p' | sort -un); do
+		if body="$(gh pr view "$pr" --repo "$repo" --json body --jq .body)"; then
+			found="$(printf '%s\n' "$body" | visible_text |
+				grep -oiE "(^|[^[:alnum:]_])(close[sd]?|fix(e[sd])?|resolve[sd]?):?[[:space:]]+(#|$issue_url)[0-9]+" |
+				grep -oE '[0-9]+$' || true)"
+			issues="$issues
+$found"
+		else
+			unread="$unread, PR #$pr"
+		fi
+	done
+	issues="$(printf '%s\n' "$issues" | grep -E '^[1-9][0-9]*$' | sort -un || true)"
+	if [ -n "$issues" ]; then
+		links="
+
+The descriptions of the promoted pull requests close these issues. GitHub closes them when this pull request merges into \`master\`. Remove a line before the merge if its issue must stay open:
+
+$(printf '%s\n' "$issues" | sed 's/^/Closes #/')"
+	fi
+	if [ -n "$unread" ]; then
+		echo "WARNING: the closing issues of${unread#,} could not be read. Close their issues by hand." >&2
+		links="$links
+
+The closing issues of these pull requests could not be read. Close their issues by hand after the merge:${unread#,}."
+	fi
+fi
+
+branch="$prefix$stamp"
 gh api "repos/$repo/git/refs" -f ref="refs/heads/$branch" -f sha="$sha" >/dev/null
-echo "Created $branch at ${sha:0:9} ($remote/dev, $count commits not on master)."
+echo "Created $branch at ${sha:0:9} ($remote/$source_branch, $count commits not on $target_branch)."
 
-if ! gh pr create --repo "$repo" --base master --head "$branch" \
-	--title "Promote dev to master ($stamp)" \
-	--body "Promotes \`dev\` at \`${sha:0:9}\` to \`master\` ($count commits).
+if ! gh pr create --repo "$repo" --base "$target_branch" --head "$branch" \
+	--title "Promote $source_branch to $target_branch ($stamp)" \
+	--body "Promotes \`$source_branch\` at \`${sha:0:9}\` to \`$target_branch\` ($count commits).$links
 
-This pull request comes from the temporary branch \`$branch\`, $creator. GitHub deletes \`$branch\` after the merge. No open pull request targets it, so no pull request is retargeted.$review"; then
+This pull request comes from the temporary branch \`$branch\`, $creator. GitHub deletes \`$branch\` after the merge. No open pull request targets it, so no pull request is retargeted.$review
+
+After the required reviews and checks, tick the Mergify queue checkbox or comment \`@Mergifyio queue\`."; then
 	echo "ERROR: the pull request was not opened. Deleting $branch." >&2
 	gh api -X DELETE "repos/$repo/git/refs/heads/$branch" >/dev/null ||
 		echo "WARNING: delete $branch by hand." >&2
