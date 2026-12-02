@@ -319,10 +319,14 @@ pub async fn hash_set_casper(
     // configs derive the same floor. Absent/out-of-range now FAILS the node
     // (see `read_on_chain_fault_tolerance_threshold_ppm`) rather than silently
     // reopening node-local floor divergence.
+    let consensus_state = crate::rust::util::token_metadata_check::consensus_state_hash(
+        &block_dag_storage,
+        &block_store,
+    )?;
     let onchain_ppm =
         crate::rust::util::token_metadata_check::read_on_chain_fault_tolerance_threshold_ppm(
             &runtime_manager,
-            &approved_block.body.state.post_state_hash,
+            &consensus_state,
         )
         .await?;
     if onchain_ppm != casper_shard_conf.fault_tolerance_threshold_ppm {
@@ -348,7 +352,7 @@ pub async fn hash_set_casper(
     // `read_on_chain_consensus_parameters`).
     let onchain = crate::rust::util::token_metadata_check::read_on_chain_consensus_parameters(
         &runtime_manager,
-        &approved_block.body.state.post_state_hash,
+        &consensus_state,
     )
     .await?;
     let local = crate::rust::rholang::runtime::ConsensusParameters {

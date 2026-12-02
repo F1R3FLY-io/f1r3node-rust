@@ -12,6 +12,8 @@
 // would fail to sign the UnapprovedBlock and the ceremony would stall without
 // a clear reason.
 
+use block_storage::rust::dag::block_dag_key_value_storage::BlockDagKeyValueStorage;
+use block_storage::rust::key_value_block_store::KeyValueBlockStore;
 use models::rhoapi::Par;
 use models::rust::block::state_hash::StateHash;
 use rholang::rust::interpreter::rho_type::{RhoNumber, RhoString};
@@ -28,6 +30,31 @@ const TOKEN_METADATA_QUERY: &str = r#"
       }
     }
 "#;
+
+/// The post-state a starting node reads its on-chain configuration from: its
+/// last finalized block's. History pruning always retains that state, while
+/// the stored approved block's state may already be swept.
+pub fn consensus_state_hash(
+    block_dag_storage: &BlockDagKeyValueStorage,
+    block_store: &KeyValueBlockStore,
+) -> Result<StateHash, CasperError> {
+    let lfb_hash = block_dag_storage
+        .last_finalized_block()
+        .filter(|hash| !hash.is_empty())
+        .ok_or_else(|| {
+            CasperError::RuntimeError(
+                "the DAG records no last finalized block to read on-chain configuration from"
+                    .to_string(),
+            )
+        })?;
+    let lfb = block_store.get(&lfb_hash)?.ok_or_else(|| {
+        CasperError::RuntimeError(format!(
+            "last finalized block {} is absent from the block store",
+            hex::encode(&lfb_hash)
+        ))
+    })?;
+    Ok(lfb.body.state.post_state_hash)
+}
 
 /// Queries the on-chain TokenMetadata contract and returns
 /// `(name, symbol, decimals)` read from the `rho:system:tokenMetadata`

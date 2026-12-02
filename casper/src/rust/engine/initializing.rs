@@ -1805,7 +1805,6 @@ impl<T: TransportLayer + Send + Sync + Clone> Initializing<T> {
         >,
     ) -> Result<(), CasperError> {
         let ab = approved_block.candidate.block.clone();
-        let genesis_post_state_hash = ab.body.state.post_state_hash.clone();
 
         // RuntimeManager is lock-free Arc<RuntimeManager>; clone the Arc.
         let runtime_manager = self.runtime_manager.clone();
@@ -1985,7 +1984,10 @@ impl<T: TransportLayer + Send + Sync + Clone> Initializing<T> {
         // genesis. See casper/src/rust/util/token_metadata_check.rs for details.
         crate::rust::util::token_metadata_check::verify_token_metadata_matches_config(
             &self.runtime_manager,
-            &genesis_post_state_hash,
+            &crate::rust::util::token_metadata_check::consensus_state_hash(
+                &self.block_dag_storage,
+                &self.block_store,
+            )?,
             &self.casper_shard_conf.native_token_name,
             &self.casper_shard_conf.native_token_symbol,
             self.casper_shard_conf.native_token_decimals,
