@@ -56,7 +56,6 @@ use super::factory::ContractArgs;
 use super::runtime::ReifiedRuntime;
 use super::system_channels::{handle_of, HANDLE_OP_PROCESS};
 use super::user_agent::{matcher_state_of, MatcherState};
-use super::vectordb_services::collection_name;
 use crate::rust::interpreter::contract_call::ContractCall;
 use crate::rust::interpreter::dispatch::{DispatchType, RhoDispatch};
 use crate::rust::interpreter::errors::{illegal_argument_error, InterpreterError};
@@ -66,8 +65,10 @@ use crate::rust::interpreter::spaces::agent::{
 };
 use crate::rust::interpreter::spaces::errors::{SpaceError, SpaceReplyCode, SPACE_ERROR_REPLY_TAG};
 use crate::rust::interpreter::spaces::factory::constructor::family_of;
-use crate::rust::interpreter::spaces::factory::defaults::{suggestion, MIRROR_PARAM};
-use crate::rust::interpreter::spaces::families::send_params;
+use crate::rust::interpreter::spaces::factory::defaults::suggestion;
+// Changed by decision 145 (registry seams): the family of a config gives the derived entries of
+// the `config` reply.
+use crate::rust::interpreter::spaces::families::{send_params, Family};
 use crate::rust::interpreter::spaces::namespace::{
     self, CollectionKey, NameTail, NativeSpace, ReifiedId,
 };
@@ -668,28 +669,30 @@ fn reducer(dispatcher: &RhoDispatch) -> Result<Arc<ReducerCore>, InterpreterErro
         .ok_or_else(|| InterpreterError::BugFoundError("Reducer not initialized".to_string()))
 }
 
-/// The key of the derived entry of the `config` reply of a space with a mirror.
-pub const MIRROR_ENTRY: &str = "mirror";
-
-/// The reply of `config` (P6 step 7, design v3 4.9, decision 74): the stored config map, with
-/// the theory slot shown as the identity map of TH-2 instead of the bytes that the record holds,
-/// and for a space with a mirror one more entry `"mirror"`, the map
-/// `{"backend": b, "collection": "rrs-…"}`, where `b` is the value of the factory param `mirror`
-/// and the collection is [`collection_name`] of the space. The stored config record does not
-/// change.
+/// The reply of `config` (P6 step 7, design v3 4.9, decision 74): the stored config map with two
+/// changes. The theory slot shows the identity map of TH-2 instead of the bytes that the record
+/// holds. The derived entries of the space come after the stored entries. The stored config
+/// record does not change.
+///
+/// Changed by decision 145 (registry seams): the family of the config gives the derived entries
+/// (`Family::config_entries`), so this function names no space kind (decision 126). A config
+/// without a registered family has no derived entry.
 fn config_reply(
     space: NativeSpace,
     config_map: &Par,
     config: &SpaceConfig,
 ) -> Result<Par, InterpreterError> {
-    let backend = config.params.get(MIRROR_PARAM);
-    if backend.is_none() && config.theory.is_none() {
+    let derived = match Family::of_config(config) {
+        Some(family) => family.config_entries(space, config),
+        None => Vec::new(),
+    };
+    if derived.is_empty() && config.theory.is_none() {
         return Ok(config_map.clone());
     }
     let entries = map_entries(config_map).ok_or(SpaceError::Inconsistent(
         "the config record is not a map with string keys",
     ))?;
-    let mut pairs = Vec::with_capacity(entries.len() + 1);
+    let mut pairs = Vec::with_capacity(entries.len() + derived.len());
     pairs.extend(entries.into_iter().map(|(key, value)| {
         let shown = match (key, &config.theory) {
             (THEORY_KEY, Some(identity)) => identity.to_par(),
@@ -697,16 +700,11 @@ fn config_reply(
         };
         (string_par(key), shown)
     }));
-    if let Some(backend) = backend {
-        let mirror = map_par(vec![
-            (string_par("backend"), backend.clone()),
-            (
-                string_par("collection"),
-                string_par(&collection_name(&space.sid)),
-            ),
-        ]);
-        pairs.push((string_par(MIRROR_ENTRY), mirror));
-    }
+    pairs.extend(
+        derived
+            .into_iter()
+            .map(|(key, value)| (string_par(key), value)),
+    );
     Ok(map_par(pairs))
 }
 
@@ -1125,6 +1123,8 @@ mod tests {
     };
     use crate::rust::interpreter::reified::system_processes::native_agent;
     use crate::rust::interpreter::spaces::factory::constructor::FactoryConstructor;
+    // Changed by decision 145 (registry seams): the key of the derived entry is with the mirror.
+    use crate::rust::interpreter::spaces::mirror::MIRROR_ENTRY;
     use crate::rust::interpreter::spaces::namespace::{NameTail, HANDLE_OP, REIFIED_TAG};
 
     fn params(params: Vec<SendParam>) -> Par {

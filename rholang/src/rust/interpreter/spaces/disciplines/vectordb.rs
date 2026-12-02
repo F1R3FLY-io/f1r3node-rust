@@ -120,6 +120,9 @@ use models::rhoapi::{
 use models::rust::reified::validation::{
     K_KEY, METRIC_KEY, RADIUS_KEY, RESULTS_ALL, RESULTS_KEY, THRESHOLD_KEY,
 };
+// Added by decision 145 (registry seams): the constructor qualifier that the creation rule
+// checks.
+use models::rust::space_factory_urn::SpaceQualifier;
 use models::rust::utils::union;
 use num_traits::{One, Signed};
 use rspace_plus_plus::rspace::hashing::blake2b256_hash::Blake2b256Hash;
@@ -160,8 +163,11 @@ use crate::rust::interpreter::spaces::agent::{
 // tail read of a VectorDB row reads.
 use crate::rust::interpreter::spaces::ephemeral::BookPairs;
 use crate::rust::interpreter::spaces::errors::SpaceError;
+// Changed by decision 145 (registry seams): the discipline brings the value rules of its params
+// and the creation rule of a mirror.
 use crate::rust::interpreter::spaces::factory::defaults::{
-    CAPACITY_PARAM, DIMENSIONS_PARAM, MAX_CAPACITY, MAX_DIMENSIONS, METRIC_PARAM,
+    ParamCheck, ParamRule, CAPACITY_PARAM, DIMENSIONS_PARAM, MAX_CAPACITY, MAX_DIMENSIONS,
+    METRIC_PARAM, MIRROR_PARAM,
 };
 // Changed by decision 102 (plan v4 C7.22): a fire names the datum that it offers.
 use crate::rust::interpreter::spaces::generic::{
@@ -176,9 +182,12 @@ use crate::rust::interpreter::spaces::generic::{
 // join row, which the VectorDB rows follow.
 use crate::rust::interpreter::spaces::join::{finish_read, join_commit_error, round_cap, TailStep};
 use crate::rust::interpreter::spaces::matching::may_veto;
+// Added by decision 145 (registry seams): the derived `mirror` entry of the `config` reply.
+use crate::rust::interpreter::spaces::mirror;
 // Added by decision 138: the commit capture of a space with a mirror.
 use crate::rust::interpreter::spaces::mirror::MirrorCapture;
-use crate::rust::interpreter::spaces::namespace::RandomPurpose;
+// Changed by decision 145 (registry seams): the derived config entries name the space.
+use crate::rust::interpreter::spaces::namespace::{NativeSpace, RandomPurpose};
 use crate::rust::interpreter::spaces::record::{self, sole_expr, Introduction, WaiterPolicy};
 // Added by decision 124 (plan v2 C7.10): the reader skips inert machinery waiters.
 use crate::rust::interpreter::spaces::settle::machinery_shape;
@@ -211,6 +220,59 @@ static LIFT_PATTERN: LazyLock<BindPattern> = LazyLock::new(lift_pattern);
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct VectorDbDiscipline;
 
+/// Added by decision 145 (registry seams): the value rule of the constructor param `capacity`,
+/// from the rule table (`ParamRule::Capacity`).
+fn capacity_rule(value: &Par) -> Option<Par> { ParamRule::Capacity.canonical(value) }
+
+/// Added by decision 145 (registry seams): the value rule of the constructor param
+/// `dimensions`, from the rule table (`ParamRule::Dimensions`).
+fn dimensions_rule(value: &Par) -> Option<Par> { ParamRule::Dimensions.canonical(value) }
+
+/// Added by decision 145 (registry seams): the value rule of the constructor param `metric`,
+/// from the rule table (`ParamRule::Metric`).
+fn metric_rule(value: &Par) -> Option<Par> { ParamRule::Metric.canonical(value) }
+
+/// Added by decision 145 (registry seams): the value rule of the constructor param `mirror`,
+/// from the rule table (`ParamRule::Mirror`).
+fn mirror_rule(value: &Par) -> Option<Par> { ParamRule::Mirror.canonical(value) }
+
+/// Gate 9 (P6, design v3 4.2): a `mirror` needs the `default` qualifier and a metric that
+/// ChromaDB indexes. The params are canonical, so `metric` is one of the six names.
+/// Changed by decision 145 (registry seams): the gate is with the VectorDB discipline, whose
+/// creation rule calls it (`Discipline::check_creation`).
+fn check_mirror(
+    qualifier: SpaceQualifier,
+    params: &BTreeMap<String, Par>,
+) -> Result<(), SpaceError> {
+    if !params.contains_key(MIRROR_PARAM) {
+        return Ok(());
+    }
+    let metric = match params.get(METRIC_PARAM) {
+        Some(value) => match sole_expr(value) {
+            Some(ExprInstance::GString(name)) => Metric::parse(name),
+            _ => None,
+        },
+        None => Some(Metric::Cosine),
+    };
+    match (qualifier, metric) {
+        (SpaceQualifier::Default, Some(Metric::Cosine | Metric::Dot | Metric::Euclidean)) => Ok(()),
+        (
+            SpaceQualifier::Default | SpaceQualifier::Temp | SpaceQualifier::Seq,
+            Some(
+                Metric::Cosine
+                | Metric::Dot
+                | Metric::Euclidean
+                | Metric::Manhattan
+                | Metric::Hamming
+                | Metric::Jaccard,
+            )
+            | None,
+        ) => Err(SpaceError::InvalidParam {
+            key: MIRROR_PARAM.to_string(),
+        }),
+    }
+}
+
 impl Discipline for VectorDbDiscipline {
     const NAME: &'static str = "vectordb";
     const USES_COUNTER: bool = false;
@@ -228,6 +290,19 @@ impl Discipline for VectorDbDiscipline {
     /// Added by decision 102 (plan v4 C4.3, rule CR-1): a VectorDB picks at random in play:
     /// a tie of equal best scores, a read without a query and some waiters.
     const RANDOM_PICKS: bool = true;
+
+    /// Added by decision 145 (registry seams): the VectorDB discipline brings the value rules of
+    /// its params `capacity`, `dimensions`, `metric` and `mirror` (P6). The shared constructor
+    /// then names no param of the discipline.
+    fn param_rule(key: &str) -> Option<ParamCheck> {
+        match key {
+            CAPACITY_PARAM => Some(capacity_rule),
+            DIMENSIONS_PARAM => Some(dimensions_rule),
+            METRIC_PARAM => Some(metric_rule),
+            MIRROR_PARAM => Some(mirror_rule),
+            _ => None,
+        }
+    }
 
     /// The `capacity` of the space bounds the records of each collection (design v3 4.3), with
     /// `CapacityExceeded`. Nothing bounds the waiters.
@@ -327,6 +402,23 @@ impl Discipline for VectorDbDiscipline {
             true => Some(Box::new(capture)),
             false => None,
         }
+    }
+
+    /// Added by decision 145 (registry seams): the creation rule of the VectorDB discipline is
+    /// gate 9 of the constructor, the rule of a mirror (`check_mirror`). So the shared
+    /// constructor names no mirror (decision 126).
+    fn check_creation(
+        qualifier: SpaceQualifier,
+        params: &BTreeMap<String, Par>,
+    ) -> Result<(), SpaceError> {
+        check_mirror(qualifier, params)
+    }
+
+    /// Added by decision 145 (registry seams): the derived entry `mirror` of the `config` reply
+    /// of a space with a mirror (`mirror::config_entry`, decision 74). A space without a mirror
+    /// has no derived entry.
+    fn config_entries(space: NativeSpace, config: &SpaceConfig) -> Vec<(&'static str, Par)> {
+        mirror::config_entry(space, config).into_iter().collect()
     }
 
     // Added by decision 128 (kind routing): the steps of the similarity window. Each one calls

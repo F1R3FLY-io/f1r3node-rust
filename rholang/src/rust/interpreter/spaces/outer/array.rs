@@ -31,6 +31,8 @@ use super::hashmap::HashMapOuter;
 use crate::rust::interpreter::spaces::agent::AllocOp;
 use crate::rust::interpreter::spaces::allocator::{self, AllocationRule};
 use crate::rust::interpreter::spaces::errors::SpaceError;
+// Added by decision 145 (registry seams): the value rules of the two params.
+use crate::rust::interpreter::spaces::factory::defaults::{ParamCheck, ParamRule};
 /// The config params of an Array space (F7): `size` holds its number of names, and `cyclic`
 /// makes it wrap around (default `false`). The constructor schema of the factory owns the names.
 pub use crate::rust::interpreter::spaces::factory::defaults::{CYCLIC_PARAM, SIZE_PARAM};
@@ -105,9 +107,27 @@ fn cyclic_flag(value: &Par) -> Result<bool, SpaceError> {
     }
 }
 
+/// Added by decision 145 (registry seams): the value rule of the constructor param `size`, from
+/// the rule table (`ParamRule::Size`).
+fn size_rule(value: &Par) -> Option<Par> { ParamRule::Size.canonical(value) }
+
+/// Added by decision 145 (registry seams): the value rule of the constructor param `cyclic`,
+/// from the rule table (`ParamRule::Cyclic`).
+fn cyclic_rule(value: &Par) -> Option<Par> { ParamRule::Cyclic.canonical(value) }
+
 impl OuterStore for ArrayOuter {
     const NAME: &'static str = "array";
     const ALLOCATOR: bool = true;
+
+    /// Added by decision 145 (registry seams): the Array store brings the value rules of its
+    /// params `size` and `cyclic` (F7). The shared constructor then names no param of the store.
+    fn param_rule(key: &str) -> Option<ParamCheck> {
+        match key {
+            SIZE_PARAM => Some(size_rule),
+            CYCLIC_PARAM => Some(cyclic_rule),
+            _ => None,
+        }
+    }
 
     /// The key of the HashMap store (A5).
     fn key(&self, channel: &Par) -> Result<CollectionKey, SpaceError> { HashMapOuter.key(channel) }

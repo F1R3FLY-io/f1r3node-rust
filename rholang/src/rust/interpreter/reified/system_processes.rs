@@ -47,7 +47,14 @@
 //!
 //! Changed by decision 113: only a build with the feature `chromadb` registers `embed` and `ann`.
 //! The VectorDB space type exists in every build.
+//!
+//! Added by decision 145 (registry seams): a registered kind gives each of its processes as a
+//! handler ([`SpaceProcess`], [`KindHandler`]). This module builds the definition of the process
+//! and makes every step around the handler (`kind_definition`). For a recorded process these are
+//! the steps of the recorded process contract, so a kind writes none of them.
 
+use std::future::Future;
+use std::pin::Pin;
 use std::sync::Arc;
 
 use models::rhoapi::expr::ExprInstance;
@@ -110,6 +117,10 @@ pub fn native_agent() -> Arc<dyn SpaceAgent> { Arc::new(FamilyAgent) }
 /// matcher process and the sink of user agents (`P8_PROCESSES`) after the factories of P7.
 /// Added by decision 127 (kind registry): the factories of the registered kinds come last, then
 /// their system processes, each in op order.
+/// Added by decision 145 (registry seams): the factory of each alias of a kind family comes
+/// after the kind factories (`urn::registered_kind_aliases`). The kind processes come after
+/// these aliases. An alias of a kind family is installed as a FIPS alias is. The definition of
+/// a kind process comes from its handler (`kind_definition`).
 pub fn definitions(runtime: &Arc<ReifiedRuntime>) -> Vec<Definition> {
     let agent = native_agent();
     let families: Vec<_> = urn::registered_p5_families().collect();
@@ -119,6 +130,9 @@ pub fn definitions(runtime: &Arc<ReifiedRuntime>) -> Vec<Definition> {
     // Added by decision 127 (kind registry): the factories and the processes of the registered
     // kinds, in op order.
     let kind_families: Vec<_> = urn::registered_kind_families().collect();
+    // Added by decision 145 (registry seams): the aliases of the families of the registered
+    // kinds, in the op order of their families.
+    let kind_aliases: Vec<_> = urn::registered_kind_aliases().collect();
     let mut kind_processes: Vec<&SpaceProcess> =
         crate::rust::interpreter::spaces::families::kind_processes().collect();
     kind_processes.sort_by_key(|process| process.channel.op);
@@ -132,7 +146,8 @@ pub fn definitions(runtime: &Arc<ReifiedRuntime>) -> Vec<Definition> {
             + P8_PROCESSES.len(),
     );
     // Added by decision 127 (kind registry): room for the definitions of the registered kinds.
-    definitions.reserve(kind_families.len() + kind_processes.len());
+    // Changed by decision 145 (registry seams): the room counts their aliases too.
+    definitions.reserve(kind_families.len() + kind_aliases.len() + kind_processes.len());
     let factory = |family, channel| {
         definition(
             channel,
@@ -197,8 +212,13 @@ pub fn definitions(runtime: &Arc<ReifiedRuntime>) -> Vec<Definition> {
     for (family, channel) in kind_families {
         definitions.push(factory(family, channel));
     }
+    // Added by decision 145 (registry seams): the aliases of the kind families come between the
+    // two. An alias has the factory of its family.
+    for (channel, family) in kind_aliases {
+        definitions.push(factory(family, channel));
+    }
     for process in kind_processes {
-        definitions.push((process.definition)(runtime));
+        definitions.push(kind_definition(process, runtime));
     }
     definitions
 }
@@ -208,24 +228,70 @@ pub fn register(processes: &mut Vec<Definition>, runtime: &Arc<ReifiedRuntime>) 
     processes.extend(definitions(runtime));
 }
 
-/// Added by decision 127 (kind registry): a system process of a registered kind: its channel,
-/// whether its handler records and replays its replies (DR-114), and its definition.
+/// Added by decision 127 (kind registry): a system process of a registered kind: its channel and
+/// its handler. Changed by decision 145 (registry seams): the kind gives the handler alone. The
+/// shared code builds the definition and makes every step around the handler
+/// (`kind_definition`).
 pub struct SpaceProcess {
     /// The URN, the op and the arity of the process.
     pub channel: SystemChannel,
-    /// True for a process whose handler records its reply in play and replays it, as the
-    /// recorded built-in processes do. Base rule P2 then fails a persistent send to it at its
-    /// fire.
-    pub recorded: bool,
-    /// The definition of the process for the runtime `runtime`.
-    pub definition: fn(&Arc<ReifiedRuntime>) -> Definition,
+    /// The handler of the process. Its form tells whether the process is recorded.
+    pub handler: KindHandler,
 }
 
 impl SpaceProcess {
     /// Added by decision 138: true for a process whose handler records its reply in play and
     /// replays it (DR-114). The base table of the recorded processes reads it
     /// (`non_deterministic_ops`), so that table names no field of a kind process.
-    pub fn is_recorded(&self) -> bool { self.recorded }
+    /// Changed by decision 145 (registry seams): the form of the handler tells it.
+    pub fn is_recorded(&self) -> bool {
+        match self.handler {
+            KindHandler::Plain(_) => false,
+            KindHandler::Recorded(_) => true,
+        }
+    }
+}
+
+/// Added by decision 145 (registry seams): the handler of a kind process. The shared code
+/// unapplies the call, checks the arity of the channel and produces the reply on the reply
+/// channel. So a handler sees only the arguments after the reply channel.
+pub enum KindHandler {
+    /// A deterministic handler. Play and replay both run it.
+    Plain(PlainHandler),
+    /// A service whose reply play records and replay delivers, as the recorded built-in
+    /// processes do (DR-114). Base rule P2 fails a persistent send to the process at its fire.
+    Recorded(RecordedService),
+}
+
+/// Added by decision 145 (registry seams): the handler of a plain kind process. It takes the
+/// runtime and the call arguments after the reply channel, and it gives the reply. An error
+/// fails the call, as an error of a built-in handler does.
+pub type PlainHandler =
+    fn(
+        Arc<ReifiedRuntime>,
+        Vec<Par>,
+    ) -> Pin<Box<dyn Future<Output = Result<Vec<Par>, InterpreterError>> + Send>>;
+
+/// Added by decision 145 (registry seams): the service of a recorded kind process. It takes the
+/// runtime and the call arguments after the reply channel, and it gives the reply of play or
+/// its failure. Replay never calls it. It gets no `RuntimeBudget`, so it cannot charge (rule
+/// K5): a non-deterministic service answers only through a recorded process.
+pub type RecordedService =
+    fn(
+        Arc<ReifiedRuntime>,
+        Vec<Par>,
+    ) -> Pin<Box<dyn Future<Output = Result<Vec<Par>, ServiceFailure>> + Send>>;
+
+/// Added by decision 145 (registry seams): the failure of a recorded service. The shared code
+/// turns it into the failure reply of the recorded process contract, with a base code and a
+/// fixed text. So a failure never carries the text of a provider.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ServiceFailure {
+    /// The call is well shaped, but an argument has the wrong content. The reply has the code
+    /// `EXT_BAD_ARG`.
+    BadArgument,
+    /// The service failed or is not available. The reply has the code `EXT_FAILED`.
+    Failed,
 }
 
 /// A Reified system process.
@@ -250,12 +316,18 @@ enum ReifiedProcess {
     Matcher(MatcherProcess),
     /// The sink of the calls of a translation (P8, design v2 SK-1).
     Sink,
+    /// Added by decision 145 (registry seams): the system process `process` of a registered
+    /// kind, with the runtime that its handler takes.
+    Kind {
+        process: &'static SpaceProcess,
+        runtime: Arc<ReifiedRuntime>,
+    },
 }
 
 impl ReifiedProcess {
     /// Runs the process on the call `contract_args`. `cost` is the budget of the deploy: the
     /// recorded processes `embed` and `ann` take the record room of their replies from it
-    /// (decision 68).
+    /// (decision 68). A recorded kind process takes its record room from it too (decision 145).
     async fn call(
         &self,
         contract: &ContractCall,
@@ -276,6 +348,22 @@ impl ReifiedProcess {
             }
             ReifiedProcess::Matcher(matcher) => matcher.call(contract, contract_args).await,
             ReifiedProcess::Sink => user_agent::sink(contract_args).await,
+            ReifiedProcess::Kind { process, runtime } => match process.handler {
+                KindHandler::Plain(handler) => {
+                    plain_call(process.channel, handler, runtime, contract, contract_args).await
+                }
+                KindHandler::Recorded(service) => {
+                    recorded_call(
+                        process.channel,
+                        service,
+                        runtime,
+                        contract,
+                        contract_args,
+                        cost,
+                    )
+                    .await
+                }
+            },
         }
     }
 }
@@ -314,6 +402,20 @@ fn definition_with_remainder(
             })
         }),
         remainder,
+    )
+}
+
+/// Added by decision 145 (registry seams): the definition of the kind process `process` for
+/// `runtime`. It has the channel of the process and no remainder, as every built-in process but
+/// the sink has. So a kind builds no `Definition` by hand.
+fn kind_definition(process: &'static SpaceProcess, runtime: &Arc<ReifiedRuntime>) -> Definition {
+    definition_with_remainder(
+        process.channel,
+        ReifiedProcess::Kind {
+            process,
+            runtime: Arc::clone(runtime),
+        },
+        None,
     )
 }
 
@@ -748,6 +850,79 @@ async fn produce_recorded(
             output_not_produced: output.iter().map(|par| par.encode_to_vec()).collect(),
         }),
     }
+}
+
+/// Added by decision 145 (registry seams): the reply channel of a call of the kind process on
+/// `channel`, and the arguments after it. It gives `None` for a call whose argument count is
+/// not the arity of the channel, and for an arity without a reply channel.
+fn kind_arguments(channel: SystemChannel, args: Vec<Par>) -> Option<(Par, Vec<Par>)> {
+    match usize::try_from(channel.arity) {
+        Ok(arity) if arity == args.len() => {
+            let mut args = args.into_iter();
+            let ret = args.next()?;
+            Some((ret, args.collect()))
+        }
+        Ok(_) | Err(_) => None,
+    }
+}
+
+/// Added by decision 145 (registry seams): a call of the plain kind process on `channel`. It
+/// unapplies the call, checks the arity, runs `handler` and produces the reply on the reply
+/// channel, as the built-in handler `vector` does.
+async fn plain_call(
+    channel: SystemChannel,
+    handler: PlainHandler,
+    runtime: &Arc<ReifiedRuntime>,
+    contract: &ContractCall,
+    contract_args: ContractArgs,
+) -> Result<Vec<Par>, InterpreterError> {
+    let Some((produce, _, _, args)) = contract.unapply(contract_args) else {
+        return Err(illegal_argument_error(channel.urn));
+    };
+    let Some((ret, arguments)) = kind_arguments(channel, args) else {
+        return Err(illegal_argument_error(channel.urn));
+    };
+    let reply = handler(Arc::clone(runtime), arguments).await?;
+    produce(&reply, &ret).await?;
+    Ok(reply)
+}
+
+/// Added by decision 145 (registry seams): a call of the recorded kind process on `channel`, in
+/// the step order of the built-in handler `embed` (DR-114). Replay delivers the record through
+/// `native_replayed_reply` and never calls `service`. Play calls `service`. A reply of the
+/// service takes its bytes from the record room through `native_played_reply`, and it is
+/// recorded as it is. A failure of the service gives the failure reply of its base code. The
+/// URN of the channel is the process name of these replies.
+async fn recorded_call(
+    channel: SystemChannel,
+    service: RecordedService,
+    runtime: &Arc<ReifiedRuntime>,
+    contract: &ContractCall,
+    contract_args: ContractArgs,
+    cost: &RuntimeBudget,
+) -> Result<Vec<Par>, InterpreterError> {
+    let Some((produce, is_replay, previous_output, args)) = contract.unapply(contract_args) else {
+        return Err(illegal_argument_error(channel.urn));
+    };
+    let Some((ret, arguments)) = kind_arguments(channel, args) else {
+        return Err(illegal_argument_error(channel.urn));
+    };
+    let name = channel.urn;
+    let reply = match is_replay {
+        true => native_replayed_reply(name, previous_output)?,
+        false => match service(Arc::clone(runtime), arguments).await {
+            Ok(reply) => native_played_reply(name, reply, cost),
+            Err(ServiceFailure::BadArgument) => {
+                vec![native_failure_reply(name, EXT_BAD_ARG, "invalid argument")]
+            }
+            Err(ServiceFailure::Failed) => vec![native_failure_reply(
+                name,
+                EXT_FAILED,
+                "external service failed",
+            )],
+        },
+    };
+    produce_recorded(produce, reply, &ret).await
 }
 
 #[cfg(test)]

@@ -49,9 +49,11 @@ use super::agent::{CommitCapture, CommitEffect, ParSpaceReceipt};
 use super::disciplines::vectordb::{vdb_config, ID_LEN};
 use super::factory::constructor::family_of;
 use super::factory::defaults::MIRROR_PARAM;
-use super::namespace::{self, CollectionKey, ReifiedId, SpaceId};
+// Changed by decision 145 (registry seams): the derived config entry names the space.
+use super::namespace::{self, CollectionKey, NativeSpace, ReifiedId, SpaceId};
 use super::record::{self, sole_expr};
-use super::types::config::SpaceConfig;
+// Changed by decision 145 (registry seams): the derived config entry is a map with string keys.
+use super::types::config::{map_par, string_par, SpaceConfig};
 use crate::rust::interpreter::reified::vectordb_services::{self, channel_digest, collection_name};
 use crate::rust::interpreter::tensor::exact::Metric;
 use crate::rust::interpreter::tensor::num;
@@ -84,6 +86,27 @@ impl MirrorMetric {
             MirrorMetric::L2 => "l2",
         }
     }
+}
+
+/// The key of the derived entry of the `config` reply of a space with a mirror.
+pub const MIRROR_ENTRY: &str = "mirror";
+
+/// Added by decision 145 (registry seams): the derived entry of the `config` reply of the space
+/// `space` with the config `config`. A config without the param `mirror` gives `None` (P6 step
+/// 7, design v3 4.9, decision 74). The entry has the key [`MIRROR_ENTRY`] and the map
+/// `{"backend": b, "collection": "rrs-…"}`. `b` is the value of the factory param `mirror`, and
+/// the collection is [`collection_name`] of the space. The VectorDB discipline gives the entry
+/// (`Discipline::config_entries`), so the handle names no mirror (decision 126).
+pub fn config_entry(space: NativeSpace, config: &SpaceConfig) -> Option<(&'static str, Par)> {
+    let backend = config.params.get(MIRROR_PARAM)?;
+    let mirror = map_par(vec![
+        (string_par("backend"), backend.clone()),
+        (
+            string_par("collection"),
+            string_par(&collection_name(&space.sid)),
+        ),
+    ]);
+    Some((MIRROR_ENTRY, mirror))
 }
 
 /// One record of the mirror.

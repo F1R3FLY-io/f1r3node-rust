@@ -16,16 +16,22 @@
 //! The dispatch asks the registry for the family that the config names (`Family::of_config`).
 //! The registration order keeps the dispatch of every earlier family unchanged.
 
+// Added by decision 145 (registry seams).
+use std::collections::BTreeMap;
 // Added by decision 127 (kind registry).
 use std::fmt;
 use std::hash::{Hash, Hasher};
+// Added by decision 145 (registry seams).
+use std::marker::PhantomData;
 
 use async_trait::async_trait;
 use crypto::rust::hash::blake2b512_random::Blake2b512Random;
 // Added by decision 127 (kind registry).
 use linkme::distributed_slice;
 use models::rhoapi::Par;
-use models::rust::space_factory_urn::{SpaceFactoryUrn, SpaceInner, SpaceOuter, SpaceQualifier};
+use models::rust::space_factory_urn::{
+    SpaceFactoryUrn, SpaceInner, SpaceOuter, SpaceQualifier, SPACE_URN_PREFIX,
+};
 
 use super::agent::{
     AllocOp, Allocation, ConsumeOp, JoinOp, Prepared, ProduceOp, SettleOp, SpaceAgent,
@@ -215,6 +221,14 @@ pub struct Family {
     param_rule: fn(&str) -> Option<ParamCheck>,
     /// Added by decision 128 (kind routing): the join window of the discipline of the family.
     window: JoinWindow,
+    /// Added by decision 145 (registry seams): the creation rule of the discipline of the family
+    /// (`Discipline::check_creation`).
+    creation_rule: fn(SpaceQualifier, &BTreeMap<String, Par>) -> Result<(), SpaceError>,
+    /// Added by decision 145 (registry seams): the derived entries of the `config` reply, from
+    /// the discipline of the family (`Discipline::config_entries`).
+    config_entries: fn(NativeSpace, &SpaceConfig) -> Vec<(&'static str, Par)>,
+    /// Added by decision 145 (registry seams): the alias URNs of the factory of the family.
+    aliases: &'static [&'static str],
 }
 
 // Added by decision 127 (kind registry): a family is its URN, as the variant was.
@@ -415,6 +429,8 @@ impl Family {
     /// the constructor schema `constructor` and the required params `required`. The names, the
     /// send and query params, the qualifiers, the param rules and the join window come from `S`
     /// and `D`.
+    /// Changed by decision 145 (registry seams): the creation rule and the derived config entries
+    /// come from `D` too. The family starts with no alias ([`Family::aliased`]).
     pub const fn new<S: OuterStore, D: Discipline>(
         agent: &'static GenericSpace<S, D>,
         factory: SystemChannel,
@@ -436,6 +452,32 @@ impl Family {
             param_rule: family_param_rule::<S, D>,
             // Added by decision 128 (kind routing): the window of the discipline.
             window: D::JOIN_WINDOW,
+            // Added by decision 145 (registry seams): the creation rule and the derived config
+            // entries of the discipline, and no alias.
+            creation_rule: D::check_creation,
+            config_entries: D::config_entries,
+            aliases: &[],
+        }
+    }
+
+    /// Added by decision 145 (registry seams): this family with the alias URNs `aliases` of its
+    /// factory. The registration gives each alias the factory of the family, as a FIPS alias has
+    /// the factory of its family (`urn::registered_kind_aliases`). An alias must start with the
+    /// prefix of the space URNs, and it must repeat no URN (`check_space_kinds`).
+    pub const fn aliased(self, aliases: &'static [&'static str]) -> Family {
+        Family { aliases, ..self }
+    }
+
+    /// Added by decision 145 (registry seams): the factory channel of the kind family of `S` and
+    /// `D` with the op `op`. Its URN is `rho:space:<S::NAME>:<D::NAME>`, the text of the URN of
+    /// the family, so a kind writes no URN literal. Its arity is 2, for `(ret, ctor)`. The text
+    /// is built at compile time. Names that do not fit its buffer of `FAMILY_URN_ROOM` bytes fail
+    /// the const evaluation, so the build of the kind stops.
+    pub const fn channel<S: OuterStore, D: Discipline>(op: u8) -> SystemChannel {
+        SystemChannel {
+            urn: FamilyUrn::<S, D>::TEXT,
+            op,
+            arity: 2,
         }
     }
 
@@ -483,12 +525,40 @@ impl Family {
         self.qualifiers.contains(&qualifier)
     }
 
-    /// Added by decision 127 (kind registry): the value rule of the constructor param `key` that
-    /// this family brings, or `None` when the built-in table holds the rule of the param.
+    /// Added by decision 127 (kind registry): the value rule of the constructor param `key` of
+    /// this family, or `None` for a key without a rule. Changed by decision 145 (registry seams):
+    /// the discipline and the store of the family hold each rule, and no built-in table stands
+    /// behind them.
     pub fn param_rule(&self, key: &str) -> Option<ParamCheck> { (self.param_rule)(key) }
 
     /// Added by decision 128 (kind routing): the join window of the discipline of the family.
     pub fn window(&self) -> JoinWindow { self.window }
+
+    /// Added by decision 145 (registry seams): the creation rule of this family, which is gate 9
+    /// of the constructor. The discipline of the family checks the qualifier `qualifier` with the
+    /// canonical params `params` (`Discipline::check_creation`).
+    pub fn check_creation(
+        &self,
+        qualifier: SpaceQualifier,
+        params: &BTreeMap<String, Par>,
+    ) -> Result<(), SpaceError> {
+        (self.creation_rule)(qualifier, params)
+    }
+
+    /// Added by decision 145 (registry seams): the derived entries of the `config` reply of the
+    /// space `space` of this family with the config `config` (`Discipline::config_entries`).
+    pub fn config_entries(
+        &self,
+        space: NativeSpace,
+        config: &SpaceConfig,
+    ) -> Vec<(&'static str, Par)> {
+        (self.config_entries)(space, config)
+    }
+
+    /// Added by decision 145 (registry seams): the alias URNs of the factory of this family, in
+    /// their declared order. A built-in family has none, because the FIPS aliases keep their rows
+    /// (`urn::P5_ALIAS_ROWS`).
+    pub fn aliases(&self) -> &'static [&'static str] { self.aliases }
 
     /// Added by decision 127 (kind registry, ruling D3): the built-in families in the order of
     /// `WIRED`, then the families of the registered kinds.
@@ -513,6 +583,54 @@ pub fn query_params(urn: SpaceFactoryUrn) -> Option<&'static [&'static str]> {
 /// family of `S` and `D`: the rule of the discipline, then the rule of the store.
 fn family_param_rule<S: OuterStore, D: Discipline>(key: &str) -> Option<ParamCheck> {
     D::param_rule(key).or_else(|| S::param_rule(key))
+}
+
+/// Added by decision 145 (registry seams): the room of the URN text of a kind family, in bytes.
+/// The longest built-in URN takes 31 bytes.
+const FAMILY_URN_ROOM: usize = 64;
+
+/// Added by decision 145 (registry seams): the bytes of the URN `rho:space:<outer>:<inner>` and
+/// their count, for const evaluation. It copies the prefix of the space URNs, `outer`, a colon
+/// and `inner` into a buffer of `FAMILY_URN_ROOM` bytes. A text that does not fit indexes the
+/// buffer after its end. That fails the const evaluation, so the build of the kind stops.
+const fn family_urn_bytes(outer: &str, inner: &str) -> ([u8; FAMILY_URN_ROOM], usize) {
+    let parts: [&[u8]; 4] = [
+        SPACE_URN_PREFIX.as_bytes(),
+        outer.as_bytes(),
+        b":",
+        inner.as_bytes(),
+    ];
+    let mut bytes = [0_u8; FAMILY_URN_ROOM];
+    let mut count = 0;
+    let mut part = 0;
+    while part < parts.len() {
+        let mut index = 0;
+        while index < parts[part].len() {
+            bytes[count] = parts[part][index];
+            count += 1;
+            index += 1;
+        }
+        part += 1;
+    }
+    (bytes, count)
+}
+
+/// Added by decision 145 (registry seams): the URN text of the family of `S` and `D`, as
+/// associated consts. A generic type holds them, because a const fn cannot keep a text that it
+/// builds from its type params. The type has no value.
+struct FamilyUrn<S, D>(PhantomData<(S, D)>);
+
+impl<S: OuterStore, D: Discipline> FamilyUrn<S, D> {
+    /// The buffer with the bytes of the URN, and the count of the filled bytes.
+    const BYTES: &'static ([u8; FAMILY_URN_ROOM], usize) = &family_urn_bytes(S::NAME, D::NAME);
+
+    /// The URN text: the filled part of the buffer. The parts of the URN are texts, so the
+    /// bytes are UTF-8 and the second arm never runs. That arm gives the empty text, which
+    /// `check_space_kinds` refuses as the factory URN of a family.
+    const TEXT: &'static str = match core::str::from_utf8(Self::BYTES.0.split_at(Self::BYTES.1).0) {
+        Ok(text) => text,
+        Err(_) => "",
+    };
 }
 
 /// Added by decision 127 (kind registry): a kind of reified space: its families, its system
@@ -574,10 +692,25 @@ pub fn is_policy_key(key: &str) -> bool {
 /// and free (ruling D4), so their body refs are unique too. Each family has the factory of its
 /// URN. The node runs it once at start (`setup_node_program`), and a broken registry stops the
 /// start.
-pub fn check_space_kinds() -> Result<(), String> {
-    let mut channels: Vec<SystemChannel> = kind_families()
+/// Changed by decision 145 (registry seams): the alias URNs of the kind families are among the
+/// unique URNs. Each alias starts with the prefix of the space URNs. Each key of the constructor
+/// schema of a registered family has a value rule.
+pub fn check_space_kinds() -> Result<(), String> { check_kinds(&SPACE_KINDS) }
+
+/// Added by decision 145 (registry seams): the check of `check_space_kinds` over the kinds
+/// `kinds` and the built-in families. The kinds come as a slice, so a unit test checks a kind
+/// that it does not register.
+fn check_kinds(kinds: &[SpaceKind]) -> Result<(), String> {
+    let families = || kinds.iter().flat_map(|kind| kind.families.iter());
+    let registered = || BUILT_IN_FAMILIES.iter().chain(families());
+    let mut channels: Vec<SystemChannel> = families()
         .map(Family::factory)
-        .chain(kind_processes().map(|process| process.channel))
+        .chain(
+            kinds
+                .iter()
+                .flat_map(|kind| kind.processes.iter())
+                .map(|process| process.channel),
+        )
         .collect();
     channels.sort_by_key(|channel| channel.op);
     let mut urns: Vec<&'static str> = P4_SYSTEM_CHANNELS
@@ -589,10 +722,12 @@ pub fn check_space_kinds() -> Result<(), String> {
         .chain(&P8_PROCESSES)
         .chain(&channels)
         .map(|channel| channel.urn)
+        // Added by decision 145 (registry seams): the alias URNs of the kind families.
+        .chain(families().flat_map(|family| family.aliases().iter().copied()))
         .collect();
     urns.sort_unstable();
     let mut broken = Vec::<String>::new();
-    broken.extend(Family::registered().filter_map(|family| {
+    broken.extend(registered().filter_map(|family| {
         let urn = family.urn().to_string();
         match urn == family.factory().urn {
             true => None,
@@ -623,6 +758,34 @@ pub fn check_space_kinds() -> Result<(), String> {
     broken.extend(urns.windows(2).filter_map(|pair| match pair {
         [first, second] if first == second => Some(format!("two channels have the URN {first}")),
         _ => None,
+    }));
+    // Added by decision 145 (registry seams): an alias of a kind family is a space URN. So a
+    // kind binds no URN outside the namespace of the spaces.
+    broken.extend(families().flat_map(|family| {
+        family
+            .aliases()
+            .iter()
+            .filter_map(move |alias| match alias.starts_with(SPACE_URN_PREFIX) {
+                true => None,
+                false => Some(format!(
+                    "the alias {alias} of the family {} does not start with {SPACE_URN_PREFIX}",
+                    family.urn()
+                )),
+            })
+    }));
+    // Added by decision 145 (registry seams): each key of a constructor schema has a value
+    // rule. So no constructor of a registered family fails for a missing rule.
+    broken.extend(registered().flat_map(|family| {
+        family
+            .constructor_schema()
+            .iter()
+            .filter_map(move |key| match family.param_rule(key) {
+                Some(_) => None,
+                None => Some(format!(
+                    "the family {} has no value rule for the param {key}",
+                    family.urn()
+                )),
+            })
     }));
     match broken.is_empty() {
         true => Ok(()),
@@ -744,15 +907,45 @@ mod tests {
     // steps.
     use std::collections::BTreeMap;
 
-    use models::rust::utils::new_gstring_par;
+    use models::rust::utils::{new_gbool_par, new_gint_par, new_gstring_par};
 
     use super::*;
+    // Added by decision 145 (registry seams): the oracle of the built-in param rules.
+    use crate::rust::interpreter::spaces::factory::defaults::ParamRule;
     use crate::rust::interpreter::spaces::namespace::{Durability, SID_LEN};
     use crate::rust::interpreter::spaces::record::WaiterPolicy;
     use crate::rust::interpreter::spaces::types::qualifier::SpaceQualifier;
 
     fn config(outer: &str, inner: &str) -> SpaceConfig {
         SpaceConfig::new([3; SID_LEN], outer, inner, SpaceQualifier::Default)
+    }
+
+    /// Added by decision 145 (registry seams): a store that only the tests of the registry check
+    /// use. It has the defaults of `OuterStore`, and no built-in family has it.
+    #[derive(Clone, Copy, Debug, Default)]
+    struct SeamStore;
+
+    impl OuterStore for SeamStore {
+        const NAME: &'static str = "seamstore";
+    }
+
+    /// The agent of the test family `seamstore:queue`.
+    static SEAM_QUEUE: GenericSpace<SeamStore, QueueDiscipline> =
+        GenericSpace::new(SeamStore, QueueDiscipline);
+
+    /// The derived factory channel of the test family, on a free op of the kinds.
+    const SEAM_QUEUE_FACTORY: SystemChannel = Family::channel::<SeamStore, QueueDiscipline>(0x40);
+
+    /// The test family, without a param and without an alias.
+    const SEAM_FAMILY: Family = Family::new(&SEAM_QUEUE, SEAM_QUEUE_FACTORY, NO_PARAMS, NO_PARAMS);
+
+    /// The result of the registry check over one kind that has the families `families` alone.
+    fn check_families(families: &'static [Family]) -> Result<(), String> {
+        check_kinds(&[SpaceKind {
+            families,
+            processes: &[],
+            services: None,
+        }])
     }
 
     /// The URN of the family `outer:inner`.
@@ -1062,10 +1255,200 @@ mod tests {
                     "{family:?} {qualifier}"
                 );
             }
+            // Changed by decision 145 (registry seams): the store or the discipline of a built-in
+            // family holds the rule of each key of its schema.
             for key in family.constructor_schema() {
-                assert!(family.param_rule(key).is_none(), "{family:?} {key}");
+                assert!(family.param_rule(key).is_some(), "{family:?} {key}");
             }
         }
+    }
+
+    /// Added by decision 145 (registry seams): a registered family gives the rule of the built-in
+    /// table for each key of its constructor schema. `ParamRule::of` with `ParamRule::canonical`
+    /// is the oracle, on accepted and on refused values.
+    #[test]
+    fn space_family_param_rules_agree_with_the_built_in_table() {
+        let counts = [
+            i64::MIN,
+            -1,
+            0,
+            1,
+            2,
+            4096,
+            4097,
+            1_000_000,
+            1_000_001,
+            i64::MAX,
+        ];
+        let flags = [true, false];
+        let texts = ["cosine", "chroma", "Cosine", "nope", ""];
+        // The samples also hold the empty value and three values with the connective flag.
+        let mut samples: Vec<Par> =
+            Vec::with_capacity(counts.len() + flags.len() + texts.len() + 4);
+        samples.extend(counts.map(|count| new_gint_par(count, Vec::new(), false)));
+        samples.extend(flags.map(|flag| new_gbool_par(flag, Vec::new(), false)));
+        samples.extend(texts.map(|text| new_gstring_par(text.to_string(), Vec::new(), false)));
+        samples.push(Par::default());
+        samples.push(Par {
+            connective_used: true,
+            ..new_gint_par(1, Vec::new(), false)
+        });
+        samples.push(Par {
+            connective_used: true,
+            ..new_gbool_par(true, Vec::new(), false)
+        });
+        samples.push(Par {
+            connective_used: true,
+            ..new_gstring_par("cosine".to_string(), Vec::new(), false)
+        });
+        let mut checked = std::collections::BTreeSet::new();
+        for family in Family::registered() {
+            for key in family.constructor_schema() {
+                let rule = family
+                    .param_rule(key)
+                    .expect("a schema key of a registered family has a rule");
+                let oracle = ParamRule::of(key).expect("a param of the built-in table");
+                let mut accepted = 0;
+                for sample in &samples {
+                    let canonical = rule(sample);
+                    assert_eq!(canonical, oracle.canonical(sample), "{family:?} {key}");
+                    accepted += usize::from(canonical.is_some());
+                }
+                assert!(
+                    0 < accepted && accepted < samples.len(),
+                    "{family:?} {key}: the samples hold accepted and refused values"
+                );
+                checked.insert(*key);
+            }
+        }
+        assert_eq!(checked.into_iter().collect::<Vec<_>>(), [
+            "capacity",
+            "cyclic",
+            "dimensions",
+            "metric",
+            "mirror",
+            "priorities",
+            "size",
+        ]);
+    }
+
+    /// Added by decision 145 (registry seams): the derived factory channel of a store and a
+    /// discipline is the channel constant of their built-in family. The families of the priority
+    /// queue on `hashmap`, `pathmap` and `hashset` have the longest names. A family with a
+    /// derived channel passes the registry check, with an alias in the namespace of the spaces.
+    #[test]
+    fn space_family_channel_derives_the_urn_of_the_family() {
+        assert_eq!(
+            Family::channel::<HashMapOuter, QueueDiscipline>(HASHMAP_QUEUE_FACTORY.op),
+            HASHMAP_QUEUE_FACTORY
+        );
+        assert_eq!(
+            Family::channel::<HashMapOuter, PriorityQueueDiscipline>(
+                HASHMAP_PRIORITY_QUEUE_FACTORY.op
+            ),
+            HASHMAP_PRIORITY_QUEUE_FACTORY
+        );
+        assert_eq!(
+            Family::channel::<PathMapOuter, PriorityQueueDiscipline>(
+                PATHMAP_PRIORITY_QUEUE_FACTORY.op
+            ),
+            PATHMAP_PRIORITY_QUEUE_FACTORY
+        );
+        assert_eq!(
+            Family::channel::<HashSetOuter, PriorityQueueDiscipline>(
+                HASHSET_PRIORITY_QUEUE_FACTORY.op
+            ),
+            HASHSET_PRIORITY_QUEUE_FACTORY
+        );
+        assert_eq!(
+            Family::channel::<ArrayOuter, BagDiscipline>(ARRAY_BAG_FACTORY.op),
+            ARRAY_BAG_FACTORY
+        );
+        assert_eq!(
+            Family::channel::<VectorOuter, VectorDbDiscipline>(VECTOR_VECTORDB_FACTORY.op),
+            VECTOR_VECTORDB_FACTORY
+        );
+        let longest = Family::registered()
+            .map(|family| family.factory().urn.len())
+            .max();
+        assert_eq!(longest, Some(HASHMAP_PRIORITY_QUEUE_FACTORY.urn.len()));
+        assert!(longest < Some(FAMILY_URN_ROOM));
+        assert_eq!(SEAM_QUEUE_FACTORY, SystemChannel {
+            urn: "rho:space:seamstore:queue",
+            op: 0x40,
+            arity: 2,
+        });
+        assert_eq!(SEAM_QUEUE_FACTORY.urn, SEAM_FAMILY.urn().to_string());
+        assert!(SEAM_FAMILY.aliases().is_empty());
+        assert!(Family::WIRED
+            .iter()
+            .all(|family| family.aliases().is_empty()));
+        const ALIASED: &[Family] = &[SEAM_FAMILY.aliased(&["rho:space:SeamSpace"])];
+        assert_eq!(ALIASED[0].aliases(), ["rho:space:SeamSpace"]);
+        assert_eq!(ALIASED[0], SEAM_FAMILY);
+        assert_eq!(check_families(&[SEAM_FAMILY]), Ok(()));
+        assert_eq!(check_families(ALIASED), Ok(()));
+    }
+
+    /// Added by decision 145 (registry seams): the registry check names an alias of a kind
+    /// family that repeats a URN. The repeated URN is a factory URN, a FIPS alias or another
+    /// alias.
+    #[test]
+    fn space_kind_check_names_an_alias_that_repeats_a_urn() {
+        const REPEATS_A_FACTORY: &[Family] = &[SEAM_FAMILY.aliased(&["rho:space:hashmap:queue"])];
+        const REPEATS_ITS_FAMILY: &[Family] =
+            &[SEAM_FAMILY.aliased(&["rho:space:seamstore:queue"])];
+        const REPEATS_A_FIPS_ALIAS: &[Family] =
+            &[SEAM_FAMILY.aliased(&["rho:space:HashMapBagSpace"])];
+        const REPEATS_AN_ALIAS: &[Family] =
+            &[SEAM_FAMILY.aliased(&["rho:space:SeamSpace", "rho:space:SeamSpace"])];
+        for (families, urn) in [
+            (REPEATS_A_FACTORY, "rho:space:hashmap:queue"),
+            (REPEATS_ITS_FAMILY, "rho:space:seamstore:queue"),
+            (REPEATS_A_FIPS_ALIAS, "rho:space:HashMapBagSpace"),
+            (REPEATS_AN_ALIAS, "rho:space:SeamSpace"),
+        ] {
+            assert_eq!(
+                check_families(families),
+                Err(format!("two channels have the URN {urn}")),
+                "{urn}"
+            );
+        }
+    }
+
+    /// Added by decision 145 (registry seams): the registry check names an alias of a kind
+    /// family outside the namespace of the spaces. Such an alias does not start with the prefix
+    /// of the space URNs.
+    #[test]
+    fn space_kind_check_names_an_alias_outside_the_space_urns() {
+        const OUTSIDE: &[Family] = &[SEAM_FAMILY.aliased(&["rho:io:seam", "rho:space:SeamSpace"])];
+        assert_eq!(
+            check_families(OUTSIDE),
+            Err(
+                "the alias rho:io:seam of the family rho:space:seamstore:queue does not start \
+                 with rho:space:"
+                    .to_string()
+            )
+        );
+    }
+
+    /// Added by decision 145 (registry seams): the registry check names a family whose
+    /// constructor schema holds a key without a value rule.
+    #[test]
+    fn space_kind_check_names_a_schema_key_without_a_rule() {
+        const UNRULED: &[Family] = &[Family::new(
+            &SEAM_QUEUE,
+            SEAM_QUEUE_FACTORY,
+            &["depth"],
+            NO_PARAMS,
+        )];
+        assert_eq!(
+            check_families(UNRULED),
+            Err(
+                "the family rho:space:seamstore:queue has no value rule for the param depth"
+                    .to_string()
+            )
+        );
     }
 
     /// Added by decision 128 (kind routing): the policy keys of the registry are the 8 keys that

@@ -17,6 +17,7 @@ pub mod factory;
 pub mod families;
 pub mod generic;
 pub mod join;
+pub mod kind;
 pub mod matching;
 pub mod mirror;
 pub mod namespace;

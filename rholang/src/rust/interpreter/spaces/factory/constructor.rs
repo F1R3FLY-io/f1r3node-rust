@@ -19,12 +19,15 @@
 //!    The keys are checked in bytewise order.
 //! 7. Each param that the family requires is present, else `MissingParam` (the `size` of an
 //!    Array space, F7). The required keys are checked in bytewise order.
-//! 8. The rule of each named param accepts its value, else `InvalidParam` (`defaults::ParamRule`:
-//!    `size` and `cyclic` of F7, `priorities` of I-10, and the VectorDB params of P6). The values
-//!    are checked in bytewise key order.
-//! 9. A VectorDB space with a `mirror` has the `default` qualifier and a metric that ChromaDB
-//!    indexes (`cosine`, `dot` or `euclidean`), else `InvalidParam` on `mirror` (P6, design v3
-//!    4.2). The metric is the `metric` param, or `cosine` without it.
+//! 8. The rule of each named param accepts its value, else `InvalidParam`. The registered family
+//!    gives the rule (`Family::param_rule`, decision 145): `size` and `cyclic` of F7, `priorities`
+//!    of I-10, and the VectorDB params of P6. The values are checked in bytewise key order.
+//! 9. The creation rule of the registered family accepts the qualifier with the canonical params
+//!    (`Family::check_creation`, decision 145). The VectorDB discipline has the one rule of the
+//!    built-in families. A VectorDB space with a `mirror` has the `default` qualifier and a metric
+//!    that ChromaDB indexes: `cosine`, `dot` or `euclidean`. Another pair fails with
+//!    `InvalidParam` on `mirror` (P6, design v3 4.2). The metric is the `metric` param, or
+//!    `cosine` without it.
 //!
 //! The keys come before the values, as in the check of the send params of the agent (P5 design
 //! v3, A.3.4). Every gate runs before the space exists, so a rejected call creates nothing.
@@ -37,22 +40,19 @@
 
 use std::collections::BTreeMap;
 
-use models::rhoapi::expr::ExprInstance;
 use models::rhoapi::Par;
 use models::rust::reified::encoding::SendParams;
 use models::rust::space_factory_urn::{SpaceFactoryConstructor, SpaceFactoryUrn, SpaceQualifier};
 
-use super::defaults::{required_params, suggestion, ParamRule, METRIC_PARAM, MIRROR_PARAM};
+use super::defaults::{required_params, suggestion};
 use crate::rust::interpreter::spaces::errors::SpaceError;
 // Added by decision 127 (kind registry).
 use crate::rust::interpreter::spaces::families::Family;
 use crate::rust::interpreter::spaces::namespace::{Durability, NativeSpace};
-use crate::rust::interpreter::spaces::record::sole_expr;
 use crate::rust::interpreter::spaces::theory::builtin::{BuiltinKind, BUILTIN_NAMES};
 use crate::rust::interpreter::spaces::theory::identity::TheoryIdentity;
 use crate::rust::interpreter::spaces::types::config::SpaceConfig;
 use crate::rust::interpreter::spaces::types::qualifier::SpaceQualifier as ConfigQualifier;
-use crate::rust::interpreter::tensor::exact::Metric;
 
 /// The validated constructor of a factory call.
 #[derive(Clone, Debug, PartialEq)]
@@ -113,7 +113,8 @@ impl FactoryConstructor {
             });
         }
         let params = canonical_params(registered, named)?;
-        check_mirror(qualifier, &params)?;
+        // Changed by decision 145 (registry seams): gate 9 is the creation rule of the family.
+        registered.check_creation(qualifier, &params)?;
         Ok(FactoryConstructor {
             family,
             qualifier,
@@ -169,61 +170,22 @@ const fn config_qualifier(qualifier: SpaceQualifier) -> ConfigQualifier {
     }
 }
 
-/// Gate 9 (P6, design v3 4.2): a `mirror` needs the `default` qualifier and a metric that
-/// ChromaDB indexes. The params are canonical, so `metric` is one of the six names.
-fn check_mirror(
-    qualifier: SpaceQualifier,
-    params: &BTreeMap<String, Par>,
-) -> Result<(), SpaceError> {
-    if !params.contains_key(MIRROR_PARAM) {
-        return Ok(());
-    }
-    let metric = match params.get(METRIC_PARAM) {
-        Some(value) => match sole_expr(value) {
-            Some(ExprInstance::GString(name)) => Metric::parse(name),
-            _ => None,
-        },
-        None => Some(Metric::Cosine),
-    };
-    match (qualifier, metric) {
-        (SpaceQualifier::Default, Some(Metric::Cosine | Metric::Dot | Metric::Euclidean)) => Ok(()),
-        (
-            SpaceQualifier::Default | SpaceQualifier::Temp | SpaceQualifier::Seq,
-            Some(
-                Metric::Cosine
-                | Metric::Dot
-                | Metric::Euclidean
-                | Metric::Manhattan
-                | Metric::Hamming
-                | Metric::Jaccard,
-            )
-            | None,
-        ) => Err(SpaceError::InvalidParam {
-            key: MIRROR_PARAM.to_string(),
-        }),
-    }
-}
-
 /// Gate 8: each named param in the canonical form of its rule, in bytewise key order. The first
 /// value that its rule refuses fails with `InvalidParam`. Gate 6 has checked every key against
 /// the schema, and every schema key has a rule, so a key without a rule is inconsistent.
-/// Changed by decision 127 (kind registry): the rule of the registered family comes first
-/// (`Family::param_rule`), and the built-in table second.
+/// Changed by decision 145 (registry seams): the registered family gives each rule
+/// (`Family::param_rule`), and no built-in table stands behind it. The registry check refuses a
+/// schema key without a rule (`check_space_kinds`).
 fn canonical_params(
     family: &Family,
     named: BTreeMap<String, Par>,
 ) -> Result<BTreeMap<String, Par>, SpaceError> {
     let mut params = BTreeMap::new();
     for (key, value) in named {
-        let canonical = match family.param_rule(&key) {
-            Some(check) => check(&value),
-            None => ParamRule::of(&key)
-                .ok_or(SpaceError::Inconsistent(
-                    "a constructor param has no value rule",
-                ))?
-                .canonical(&value),
-        };
-        match canonical {
+        let check = family.param_rule(&key).ok_or(SpaceError::Inconsistent(
+            "a constructor param has no value rule",
+        ))?;
+        match check(&value) {
             Some(canonical) => {
                 params.insert(key, canonical);
             }
@@ -265,6 +227,9 @@ mod tests {
     // Added by decision 127 (kind registry): the tests name the built-in stores and the schema
     // table.
     use crate::rust::interpreter::spaces::factory::defaults::constructor_schema;
+    // Added by decision 145 (registry seams): the test of gate 9 names the two params of its
+    // rule, which the constructor names no more.
+    use crate::rust::interpreter::spaces::factory::defaults::{METRIC_PARAM, MIRROR_PARAM};
     use crate::rust::interpreter::spaces::namespace::SID_LEN;
 
     fn list(ps: Vec<Par>) -> Par { new_elist_par(ps, Vec::new(), false, None, Vec::new(), false) }
@@ -787,6 +752,10 @@ mod tests {
     /// `mirror` with these qualifiers before P7.
     #[test]
     fn reified_factory_gate_9_needs_the_default_qualifier_and_an_indexed_metric() {
+        // Changed by decision 145 (registry seams): gate 9 is the creation rule of the registered
+        // family, and the VectorDB discipline has the rule of `mirror`.
+        let vectordb = Family::of_urn(family(SpaceOuter::HashMap, SpaceInner::VectorDb))
+            .expect("the family hashmap:vectordb is registered");
         let refused = Err(SpaceError::InvalidParam {
             key: MIRROR_PARAM.to_string(),
         });
@@ -810,7 +779,7 @@ mod tests {
                     params.insert(METRIC_PARAM.to_string(), string(metric));
                 }
                 assert_eq!(
-                    check_mirror(qualifier, &params),
+                    vectordb.check_creation(qualifier, &params),
                     Ok(()),
                     "{qualifier:?} {metric:?} without a mirror"
                 );
@@ -822,7 +791,7 @@ mod tests {
                     _ => refused.clone(),
                 };
                 assert_eq!(
-                    check_mirror(qualifier, &params),
+                    vectordb.check_creation(qualifier, &params),
                     expected,
                     "{qualifier:?} {metric:?} with a mirror"
                 );

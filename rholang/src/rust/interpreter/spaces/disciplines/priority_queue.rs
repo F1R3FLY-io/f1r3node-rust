@@ -99,7 +99,11 @@ use crate::rust::interpreter::spaces::agent::{
 pub use crate::rust::interpreter::spaces::disciplines::lanes::{Lane, Level};
 use crate::rust::interpreter::spaces::disciplines::queue::QueueDiscipline;
 use crate::rust::interpreter::spaces::errors::SpaceError;
-use crate::rust::interpreter::spaces::factory::defaults::PRIORITIES_PARAM;
+// Changed by decision 145 (registry seams): the discipline brings the value rule of
+// `priorities`.
+use crate::rust::interpreter::spaces::factory::defaults::{
+    ParamCheck, ParamRule, PRIORITIES_PARAM,
+};
 // Changed by decision 124 (plan v4 C7.11, ruling RADD 1.4): the view of the priority queue
 // reads the store through `StoreView`.
 use crate::rust::interpreter::spaces::generic::{
@@ -158,6 +162,10 @@ struct RecordHead {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct PriorityQueueDiscipline;
 
+/// Added by decision 145 (registry seams): the value rule of the constructor param
+/// `priorities`, from the rule table (`ParamRule::Priorities`).
+fn priorities_rule(value: &Par) -> Option<Par> { ParamRule::Priorities.canonical(value) }
+
 impl Discipline for PriorityQueueDiscipline {
     const NAME: &'static str = "priorityqueue";
     const USES_COUNTER: bool = true;
@@ -169,6 +177,15 @@ impl Discipline for PriorityQueueDiscipline {
     /// Added by decision 124 (plan v4 C7.11, ruling RADD2 1.4): the priority queue settles
     /// (P5b).
     const SETTLES: bool = true;
+
+    /// Added by decision 145 (registry seams): the priority queue brings the value rule of its
+    /// param `priorities` (I-10). The shared constructor then names no param of the discipline.
+    fn param_rule(key: &str) -> Option<ParamCheck> {
+        match key {
+            PRIORITIES_PARAM => Some(priorities_rule),
+            _ => None,
+        }
+    }
 
     /// The head of one lane: the entry with the least `(ord, bincode bytes)`, the rule of the
     /// queue discipline. The plans of the priority queue apply it to each lane.

@@ -14,6 +14,10 @@
 //! An alias row is registered exactly when its family is registered. [`registered_families`] and
 //! [`registered_aliases`] give the registration. A family or an alias without a registration has
 //! no URN binding and no installed process, so it fails closed.
+//!
+//! Added by decision 145 (registry seams): a family of a registered kind brings its aliases
+//! itself (`Family::aliased`), and [`registered_kind_aliases`] gives their registration. The two
+//! FIPS aliases keep their rows.
 
 use models::rhoapi::Par;
 use models::rust::space_factory_urn::{SpaceFactoryUrn, SpaceInner, SpaceOuter};
@@ -233,6 +237,27 @@ pub fn registered_kind_families() -> impl Iterator<Item = (SpaceFactoryUrn, Syst
         .collect();
     rows.sort_by_key(|(_, channel)| channel.op);
     rows.into_iter()
+}
+
+/// Added by decision 145 (registry seams): the aliases of the families of the registered kinds.
+/// Each item is the system channel of an alias, with the family that the alias names. An alias
+/// channel has the alias text as its URN, and the op and the arity of the factory of its family.
+/// So the urn map binds the alias to the capability of its family, as it does for a FIPS alias.
+/// The families are in op order, and the aliases of one family are in their declared order.
+pub fn registered_kind_aliases() -> impl Iterator<Item = (SystemChannel, SpaceFactoryUrn)> {
+    let mut families: Vec<&'static Family> = kind_families().collect();
+    families.sort_by_key(|family| family.factory().op);
+    families.into_iter().flat_map(|family| {
+        let factory = family.factory();
+        family.aliases().iter().map(move |alias| {
+            let channel = SystemChannel {
+                urn: *alias,
+                op: factory.op,
+                arity: factory.arity,
+            };
+            (channel, family.urn())
+        })
+    })
 }
 
 /// Every registered family with its factory system channel: the families of P4, then the

@@ -730,8 +730,8 @@ pub trait OuterStore: Default + Send + Sync + 'static {
         &models::rust::space_factory_urn::SpaceQualifier::ALL;
 
     /// Added by decision 127 (kind registry): the value rule of the constructor param `key` that
-    /// this store brings, or `None`. A key without a rule of its family takes the rule of the
-    /// built-in table (`defaults::ParamRule`).
+    /// this store brings, or `None`. Changed by decision 145 (registry seams): no built-in table
+    /// stands behind it, so a key without a rule of its family fails the constructor.
     fn param_rule(_key: &str) -> Option<super::factory::defaults::ParamCheck> { None }
 
     /// The key of the collection that `channel` names. Routing computes the same key.
@@ -913,7 +913,8 @@ pub trait Discipline: Default + Send + Sync + 'static {
     const QUERY_PARAMS: &'static [&'static str] = &[];
 
     /// Added by decision 127 (kind registry): the value rule of the constructor param `key` that
-    /// this discipline brings, or `None`. It comes before the rule of the outer store.
+    /// this discipline brings, or `None`. It comes before the rule of the outer store. Changed by
+    /// decision 145 (registry seams): no built-in table stands behind the two rules.
     fn param_rule(_key: &str) -> Option<super::factory::defaults::ParamCheck> { None }
 
     /// The most entries of each side of a collection, or `None` for no bound. A cell holds one
@@ -1064,6 +1065,27 @@ pub trait Discipline: Default + Send + Sync + 'static {
     /// from its commits overrides it, so the shared code names no space kind (decision 126). The
     /// default has no capture and reads nothing.
     fn commit_capture(_config: &SpaceConfig) -> Option<Box<dyn CommitCapture>> { None }
+
+    /// Added by decision 145 (registry seams): the creation rule of the discipline, which is gate
+    /// 9 of `FactoryConstructor::validate`. It checks the qualifier `qualifier` with the canonical
+    /// params `params` of a new space, after each param passed its value rule. A discipline whose
+    /// kind limits a combination overrides it, so the constructor names no space kind (decision
+    /// 126). The default accepts every creation.
+    fn check_creation(
+        _qualifier: models::rust::space_factory_urn::SpaceQualifier,
+        _params: &BTreeMap<String, Par>,
+    ) -> Result<(), SpaceError> {
+        Ok(())
+    }
+
+    /// Added by decision 145 (registry seams): the derived entries of the `config` reply of the
+    /// space `space` with the config `config`. Each entry is a key with its value. The handle
+    /// method `config` appends them after the stored entries. A discipline whose kind shows a
+    /// derived value overrides it, so the handle names no space kind (decision 126). The default
+    /// gives no entry.
+    fn config_entries(_space: NativeSpace, _config: &SpaceConfig) -> Vec<(&'static str, Par)> {
+        Vec::new()
+    }
 
     // Added by decision 128 (kind routing): the steps of the lanes window (decision 38) and of
     // the similarity window (P6, design v3 4.4). The join engine calls a step only for a

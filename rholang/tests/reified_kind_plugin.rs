@@ -10,22 +10,24 @@
 mod support;
 
 use std::collections::BTreeSet;
+use std::future::Future;
+use std::pin::Pin;
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::Arc;
 
 use linkme::distributed_slice;
-use models::rhoapi::{ListParWithRandom, Par};
+use models::rhoapi::Par;
 use models::rust::space_factory_urn::{SpaceFactoryUrn, SpaceInner, SpaceOuter, SpaceQualifier};
 use models::rust::utils::{new_gbool_par, new_gint_par};
-use rholang::rust::interpreter::contract_call::ContractCall;
-use rholang::rust::interpreter::errors::{illegal_argument_error, InterpreterError};
 use rholang::rust::interpreter::reified::errors::ReifiedReduceError;
 use rholang::rust::interpreter::reified::runtime::{unavailable, ReifiedRuntime};
 use rholang::rust::interpreter::reified::system_channels::{
     check_persistent_send, is_call_op, is_factory_op, is_recorded_process, packs_arguments,
     SystemChannel,
 };
-use rholang::rust::interpreter::reified::system_processes::{definitions, SpaceProcess};
+use rholang::rust::interpreter::reified::system_processes::{
+    definitions, KindHandler, ServiceFailure, SpaceProcess,
+};
 use rholang::rust::interpreter::reified::vectordb_services::{uninstall, EmbedFailure};
 use rholang::rust::interpreter::spaces::disciplines::queue::QueueDiscipline;
 use rholang::rust::interpreter::spaces::errors::SpaceError;
@@ -37,9 +39,7 @@ use rholang::rust::interpreter::spaces::generic::{
     Discipline, GenericSpace, Ordered, OuterStore, Side,
 };
 use rholang::rust::interpreter::spaces::outer::hashmap::HashMapOuter;
-use rholang::rust::interpreter::system_processes::{
-    is_native_recorded_op, Definition, ProcessContext,
-};
+use rholang::rust::interpreter::system_processes::is_native_recorded_op;
 use serde::Serialize;
 use support::session::{Injections, Session};
 
@@ -117,47 +117,19 @@ fn install_plug_services(is_validator: bool) {
     INSTALLED.store(1 + u8::from(is_validator), Ordering::SeqCst);
 }
 
-/// The definition of `rho:plug:echo`, a recorded process, in the form of the reified handlers
-/// (`definition_with_remainder` of `reified::system_processes`). The DR-114 reply helpers are
-/// pub(crate), so the test replies with `produce` directly.
-fn plug_echo(_runtime: &Arc<ReifiedRuntime>) -> Definition {
-    Definition {
-        urn: PLUG_ECHO.urn.to_string(),
-        fixed_channel: PLUG_ECHO.channel(),
-        arity: PLUG_ECHO.arity,
-        body_ref: PLUG_ECHO.body_ref(),
-        handler: Box::new(|context: ProcessContext| {
-            let space = context.space;
-            let dispatcher = context.dispatcher;
-            Box::new(move |contract_args| {
-                let contract = ContractCall {
-                    space: space.clone(),
-                    dispatcher: dispatcher.clone(),
-                };
-                Box::pin(async move { echo(&contract, contract_args).await })
-            })
-        }),
-        remainder: None,
-    }
-}
-
-/// `echo!(ret, value)`: play replies `[value]`, and replay replies the recorded output.
-async fn echo(
-    contract: &ContractCall,
-    contract_args: (Vec<ListParWithRandom>, bool, Vec<Par>),
-) -> Result<Vec<Par>, InterpreterError> {
-    let Some((produce, is_replay, previous_output, args)) = contract.unapply(contract_args) else {
-        return Err(illegal_argument_error(PLUG_ECHO.urn));
-    };
-    let [ret, value] = args.as_slice() else {
-        return Err(illegal_argument_error(PLUG_ECHO.urn));
-    };
-    let reply = match is_replay {
-        true => previous_output,
-        false => vec![value.clone()],
-    };
-    produce(&reply, ret).await?;
-    Ok(reply)
+/// Changed by decision 145 (registry seams): the service of `rho:plug:echo`, a recorded process.
+/// `echo!(ret, value)` replies `[value]` in play. The shared code of
+/// `reified::system_processes` records the reply, and replay replies the recorded output.
+fn plug_echo(
+    _runtime: Arc<ReifiedRuntime>,
+    args: Vec<Par>,
+) -> Pin<Box<dyn Future<Output = Result<Vec<Par>, ServiceFailure>> + Send>> {
+    Box::pin(async move {
+        match args.as_slice() {
+            [value] => Ok(vec![value.clone()]),
+            _ => Err(ServiceFailure::BadArgument),
+        }
+    })
 }
 
 #[distributed_slice(SPACE_KINDS)]
@@ -173,8 +145,7 @@ static PLUG_KIND: SpaceKind = SpaceKind {
     ],
     processes: &[SpaceProcess {
         channel: PLUG_ECHO,
-        recorded: true,
-        definition: plug_echo,
+        handler: KindHandler::Recorded(plug_echo),
     }],
     services: Some(install_plug_services),
 };

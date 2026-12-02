@@ -444,10 +444,13 @@ pub const ANN_BODY_REF: BodyRef = body_ref(ANN);
 /// to its driver of external services (`is_native_external_process`).
 /// Changed by decision 127 (kind registry): and the recorded processes of the registered kinds,
 /// whose handlers record and replay their replies in the same way.
+/// Changed by decision 145 (registry seams): the handler form of a kind process tells whether it
+/// is recorded (`SpaceProcess::is_recorded`).
 pub fn is_recorded_process(body: BodyRef) -> bool {
     body == EMBED_BODY_REF
         || body == ANN_BODY_REF
-        || kind_processes().any(|process| process.recorded && process.channel.body_ref() == body)
+        || kind_processes()
+            .any(|process| process.is_recorded() && process.channel.body_ref() == body)
 }
 
 /// `ann!(ret, space, channel, query, options)` (P6 step 7, decision 57): a recorded process.

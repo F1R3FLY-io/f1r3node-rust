@@ -76,11 +76,10 @@ use rholang::rust::interpreter::errors::InterpreterError;
 // Added by decision 105: the failure replies of `embed` and `ann` use the base codes.
 use rholang::rust::interpreter::io::errors::FserrCode;
 use rholang::rust::interpreter::io::response;
-use rholang::rust::interpreter::reified::handle::MIRROR_ENTRY;
 use rholang::rust::interpreter::reified::vectordb_services::{
     channel_digest, collection_name, Neighbour, MAX_TEXTS, MAX_TEXT_BYTES,
 };
-use rholang::rust::interpreter::spaces::mirror::{MirrorMetric, MirrorRecord};
+use rholang::rust::interpreter::spaces::mirror::{MirrorMetric, MirrorRecord, MIRROR_ENTRY};
 use rholang::rust::interpreter::spaces::namespace::NativeSpace;
 use rholang::rust::interpreter::spaces::record;
 use rholang::rust::interpreter::spaces::types::config::SpaceConfig;
