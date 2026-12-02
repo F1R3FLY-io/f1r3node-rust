@@ -11,6 +11,8 @@ Claim:
 
 ```json
 {
+  "schema": "cbc-claim/v1",
+  "claim_id": "PR299-ADJUDICATION",
   "artifact": {
     "path": "casper/src/rust/merging/dag_merger.rs",
     "commit": "fd72f2aae",
@@ -85,7 +87,7 @@ Claim:
 ```json
 {
   "schema": "cbc-claim/v1",
-  "claim_id": "R-CREATOR",
+  "claim_id": "R-CREATOR-SAME-BLOCK",
   "artifact": {
     "path": "casper/src/rust/merging/dag_merger.rs",
     "commit": "24cde6d68",
@@ -101,5 +103,40 @@ Claim:
     "detail": "D creates a TreeHashMap node and E inserts through it in one block; a sibling block makes the merge reject D. With plain depends, D and E are separate chains, E counts as the node's creator, and the merge keeps E. With depends_within_block, D and E are one chain and the merge rejects both. A 3-validator probe of this shape on the same tree without the link failed 33 of 33 proposals with 'pre-state values; single-value invariant violated' after D's recovery, and failed none with it. The link adds only cells the block's pre-state lacks, so writers of existing cells such as the PoS vault stay independent; the full casper suite passes."
   },
   "verified_at": "2026-11-25T16:00:19Z"
+}
+```
+
+---
+
+## 2026-12-02 — MERGE-SAMPLE (merge sample line)
+
+- **Status:** discharged
+- **Adapter:** manual
+- **Commit:** fdcf6cdb7
+- **Verified:** 2026-12-02T02:07:32Z
+
+Claim:
+
+> MERGE-SAMPLE: when the f1r3fly.merge.sample target is enabled, each successful resolver pass in merge writes one line with n (user deploys in the resolver merge set), the scope anchor, the number of merged blocks, and the three stage times; the line does not change the merge result.
+
+```json
+{
+  "schema": "cbc-claim/v1",
+  "claim_id": "MERGE-SAMPLE",
+  "artifact": {
+    "path": "casper/src/rust/merging/dag_merger.rs",
+    "commit": "fdcf6cdb7",
+    "id": "casper-src-rust-merging-dag-merger-rs"
+  },
+  "claim": "MERGE-SAMPLE: when the f1r3fly.merge.sample target is enabled, each successful resolver pass in merge writes one line with n (user deploys in the resolver merge set), the scope anchor, the number of merged blocks, and the three stage times; the line does not change the merge result.",
+  "adapter": "manual",
+  "status": "discharged",
+  "evidence": {
+    "kind": "test",
+    "ref": "casper merging::merge_sample_spec (a_merge_writes_one_sample_with_the_user_deploys_it_resolves; each_resolver_pass_of_a_retried_merge_writes_its_own_sample)",
+    "counterexample": null,
+    "detail": "Two sibling blocks with 2 and 3 user deploys give one sample with n = 5 and two merged blocks. The R-CREATOR unavailable-creator merge gives one sample for each resolver pass, n = 1 and then n = 0. The count and the anchor encoding run only when the target is enabled. The sample reads the resolver result and changes no merge input: the merging integration specs (34) and merging unit tests (56) pass unchanged, including number_cell_creator_spec, which R-CREATOR and R-CREATOR-SAME-BLOCK cite."
+  },
+  "verified_at": "2026-12-02T02:07:32Z"
 }
 ```
