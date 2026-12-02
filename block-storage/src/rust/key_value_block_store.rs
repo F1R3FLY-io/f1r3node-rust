@@ -1551,7 +1551,7 @@ mod tests {
 
     #[test]
     fn cached_rejections_follow_the_disk_copy_across_removal_and_replacement() {
-        use models::rust::casper::protocol::casper_message::RejectedDeploy;
+        use models::rust::casper::protocol::casper_message::{RejectedDeploy, RejectionReason};
 
         let (store, disk) = in_mem_store();
         let other_handle = KeyValueBlockStore::new(disk.clone(), Arc::new(NotImplementedKV));
@@ -1570,6 +1570,7 @@ mod tests {
             sig: sig.clone().into(),
             duplicate: false,
             carrier: hash.clone(),
+            reason: RejectionReason::Unspecified,
         });
         other_handle.put_block_message(&replacement).unwrap();
         old_entry.kept_rejections(Vec::new());
@@ -1730,7 +1731,7 @@ mod tests {
 
     #[test]
     fn oversized_rejections_reread_the_body_and_reuse_cached_identities() {
-        use models::rust::casper::protocol::casper_message::RejectedDeploy;
+        use models::rust::casper::protocol::casper_message::{RejectedDeploy, RejectionReason};
 
         let mut block = random_block();
         let sig = vec![7; 16 * 1024];
@@ -1738,6 +1739,7 @@ mod tests {
             sig: sig.clone().into(),
             duplicate: false,
             carrier: block.block_hash.clone(),
+            reason: RejectionReason::Unspecified,
         }];
         let disk = Arc::new(MockKeyValueStore::new(Some(
             KeyValueBlockStore::block_proto_to_bytes(&block.to_proto()),
