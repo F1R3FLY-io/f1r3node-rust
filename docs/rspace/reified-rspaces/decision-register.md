@@ -48,7 +48,7 @@ The minimal-footprint revision (M-1 to M-5) overrides the target architecture of
 - **C4 labels:** C4 is the work item of merge 2 for owner refusals inside a space transaction. Its design report asks the questions Q1 and Q2. Its arbitration gives the findings F1 to F13 and the classification B1, by which the machinery continuations are system work.
 - **Labels of decisions 117 to 121:** one design covers decisions 102 and 103 and the item C4. Its open points are Q-102-1 to Q-102-3, Q-103-1 to Q-103-4 and Q-C4-1. G1 to G10 name the defects and the gaps of its arbitration, and S1 to S6 name the reductions. R-A and R-B are the options of question Q-102-3. O-1 to O-5 are the open points of decision 112, and B-1 is an item of its plan. R0 and R1 are the captures of decision 120.
 - **Machinery continuation:** a continuation that the Reified agent synthesizes to keep the protocol state of a space. `K(v)` takes the counter record (`spaces/counter.rs`), and `K_anchor` consumes the config record (`spaces/anchor.rs`, [decision 92](#decision-92)). `K_lift` lifts a stored record for a settle (`spaces/settle.rs`), and `K_retire` retires one stored record (`spaces/disciplines/scan.rs`).
-- **Positional failure:** an error of a staging that depends on the state of the space at the place of its transaction. A later state can remove it. The errors are `CellOccupied`, `CapacityExceeded` and `NestedCommitGuard` (`spaces/errors.rs:350-354`). Such a transaction commits only its anchor ([decision 92](#decision-92)).
+- **Positional failure:** an error of a staging that depends on the state of the space at the place of its transaction. A later state can remove it. The errors are `CellOccupied`, `CapacityExceeded` and `NestedCommitGuard` (`spaces/errors.rs:315-319`). Such a transaction commits only its anchor ([decision 92](#decision-92)).
 - **Oracle mode:** the mode of the File I/O FIPS in which each node owns its external store. Play calls the service once for each call and records the reply, and replay delivers the record. Nothing undoes an external write (DR-114).
 - **Acronyms:** API is application programming interface, ABI is application binary interface, AST is abstract syntax tree, and CLI is command-line interface. TLA+ is the specification language of the TLA model checks.
 
@@ -866,7 +866,7 @@ The full encoding table after this decision:
 The plan keeps this technical background for the operations owners:
 
 - Replay executes each deploy again from its source text.
-- A pre-upgrade deploy that names a new URN passes admission, because the normalizer does not check URNs. It fails at run time (`util/mod.rs:278`), so an upgraded node would compute a different post-state for it.
+- A pre-upgrade deploy that names a new URN passes admission, because the normalizer does not check URNs. It fails at run time (`util/mod.rs:244`), so an upgraded node would compute a different post-state for it.
 - New nodes replay only above the LFS horizon (`initializing.rs:773-810`).
 - The `header.version` of a block must equal the genesis version (`block_processor.rs:399`).
 
@@ -966,7 +966,7 @@ A join into an ordered collection needs an envelope with several `ord` values an
 
 **Reason.** With a peek waiter at the head of a queue, a stored copy of the datum can match the next waiter.
 That pending match breaks the no-pending-match invariant of the space.
-The re-offer equals the re-produce of the baseline reducer (`reduce.rs:1627-1689`), so the events and the observer calls stay equal to those of the host.
+The re-offer equals the re-produce of the baseline reducer (`reduce.rs:1616-1678`), so the events and the observer calls stay equal to those of the host.
 
 ### <a id="decision-31"></a>Decision 31: Every operation on an ordered collection bumps its counter
 
@@ -1006,14 +1006,14 @@ With a counter step on every operation, both cases race on the counters, and mer
 **Statement.** The user approved four changes of the plan text, items A5, A6, A7, and A21 of the P4 design.
 
 - A5: `canonical_inner_channel_bytes` is the bincode of the sorted Par, which is the preimage of the store identity. Protocol Buffers encodes `locally_free`, so prost bytes would split one store channel into two keys.
-- A6: `HANDLE_OP` is bound to the URN `rho:reified:internal:handleOp`. The baseline binds every system definition to a URN (`rho_runtime.rs:1942-1948`), and `registry_lookup` serves any key.
+- A6: `HANDLE_OP` is bound to the URN `rho:reified:internal:handleOp`. The baseline binds every system definition to a URN (`rho_runtime.rs:1939-1945`), and `registry_lookup` serves any key.
 - A6, continued: the operation accepts a call only with the unforgeable `this`. It must be a `GPrivate` of exactly 34 bytes with KIND H or h, and its config record `C(sid)` must exist.
 - A6, continued: this replaces the `GByteArray(sid)` forwarder of I-2, which would leak the capability through `config` and `toByteArray`.
 - A7: P2 implements the send hook as the same-signature swap of `self.produce(` for `self.reified_produce(`. The function `reified_produce` splits the trailing params first, and it fails closed as decision 22 says.
 - A7, continued: the H2 arm is one line without a guard, of at most 100 columns, for example `eval_marker`. The reason is that H1 admits only marker tuples into process position.
 - A21: a persistent send (`!!`) to a two-byte `0xE0` operation channel, or to an H or h handle, aborts the deploy. The two-byte channels are the factories, `getSpaceAgent`, `assertEqual`, `vector`, and the internal operations.
   *Changed by [decision 106](#decision-106): a persistent send to `embed` or `ann` passes the send. It fails at its fire with `SystemProcessShapeError`, by rule P2 of DR-114. The abort at the send stays for the other operations.*
-- A21, continued: the baseline never cancels the re-produce sibling of a persistent send (`reduce.rs:1306-1392`, `1691-1741`). So the claim of I-19 that `SpaceAlreadyExists` stops the loop was wrong.
+- A21, continued: the baseline never cancels the re-produce sibling of a persistent send (`reduce.rs:1295-1381`, `1680-1730`). So the claim of I-19 that `SpaceAlreadyExists` stops the loop was wrong.
 
 **User's words.** "Approve all four (Recommended)"
 
@@ -1154,7 +1154,7 @@ An unpaired fire never logs, removes, or unbinds anything, so each recorded COMM
 **Statement.**
 
 - **Timing.** The rule below is the target semantics of spaces. The register records it now, and the pgmcp leaf `rrs-f1r3lang-space-where-semantics` holds the notes. The campaign implements it only after F1r3lang is finalized and becomes the frontend of F1r3node, in P12, which waits for SIG-F.
-- **Until then**, space receives use the current guard rule of this tree, as the host does. A consume takes the first spatial match of each bind and checks the guard once, and a refusal parks the waiter (`ops_consume.rs:250-301`). On the produce side, a guard refusal moves to the next waiter (`space_matcher.rs:351-360`). Head-only disciplines test only the head, so both rules agree for the queue, the stack, and the priority queue.
+- **Until then**, space receives use the current guard rule of this tree, as the host does. A consume takes the first spatial match of each bind and checks the guard once, and a refusal parks the waiter (`ops_consume.rs:149-191`). On the produce side, a guard refusal moves to the next waiter (`space_matcher.rs:351-360`). Head-only disciplines test only the head, so both rules agree for the queue, the stack, and the priority queue.
 - **The set discipline under the current rule** (readiness review S3, option (a)). A guarded waiter can park while a stored member passes its guard. A later send of an equal member then fires the waiter with the incoming member. The agent then retires the stored members of that class with single-channel `K_retire` COMMs, so the class leaves the set. Only a `where` guard reaches this case. Under the rule of F1r3lang it cannot arise, because the consume selects the passing member.
 - **The target rule (notes for P12).** F1r3lang records the guard rule of the host as its defect D1, and it fixes the rule. In the fixed rule, a `where` guard takes part in candidate selection, and a guard failure counts as a pattern non-match. A receive fires with the lexicographically least selection whose data match spatially and pass the guard, over the canonical candidate order. The repository `f1r3node-rust-f1r3lang` implements this search in lines 380 to 470 of `rspace++/src/rspace/space_matcher.rs`.
 - At P12, spaces adopt the rule in their own agents, with no host change. Single-bind receives take the first candidate, in discipline order, that matches and passes the guard. Head-only disciplines test only the head, so a head that fails the guard blocks ([decision 11](#decision-11)). Joins use the complete search of F1r3lang, with its second repair. In that repair, a spatial dead end at a later bind backtracks to the next datum of an earlier bind. The `K_retire` step of the set then becomes unreachable for single-bind receives.
@@ -1212,7 +1212,7 @@ A waiter queue for each level gives each queue one head, and the order rule deci
 - F8: a forged channel in an Array or Vector space aborts with `NotAnIndexName`.
 - F9: the PathMap depth cap is 64, with the abort `PathTooDeep`. The value is vetoable.
 - F10: at the round cap, the original operation is re-issued, as in P4.
-- F11: a `new` inside `use` of an Array or Vector space runs one allocation job. The hot line `reduce.rs:2655` gains `.await`.
+- F11: a `new` inside `use` of an Array or Vector space runs one allocation job. The hot line `reduce.rs:2588` gains `.await`.
 - F12: the tracker leaf `rrs-spaces-determinism-collision-ties` completes in P6.
 - F13: the legacy Rocq modules get the dispositions that the P5 design report lists, with the changes of its readiness review. The port drops the axiom `FunctionalExtensionality`.
 - F14: two set waiters are equal only when they are byte-identical.
@@ -2839,7 +2839,7 @@ The hypothesis to test is that the existing seq tests keep their verdicts.
 **Question and answer.** The user asked "what is the most Casper-faithful mechanism? I do not want to turn Casper into a new protocol, how does it handle similar replay semantics on dev and feature/cost-accounted-rho?".
 The answer was this:
 
-- Dev rigs the replay space with the event log of the block, so a COMM fires only as recorded (`replay_rspace.rs:413-490`).
+- Dev rigs the replay space with the event log of the block, so a COMM fires only as recorded (`replay_rspace.rs:407-484`).
 - Every order-dependent choice of a Rholang program is a COMM, and every read of shared state is a consume or a peek.
 - The base adds the operation journal of DR-132, with rows by source and predecessors by channel.
 - The base also adds native records for choices that are not RSpace events: G3 refusals, DR-114 calls and DR-113 grants.
@@ -3075,7 +3075,7 @@ A mechanism of the base needs no second design, and one rule on both sides keeps
 - `embed` and `ann` stay recorded processes (rule SP-5), and replay produces their recorded replies.
 - A failed deploy, a dry run and the play of a block that consensus does not keep leave their writes in the mirror. The mirror of a node gets only the writes of the deploys that the node plays. [Decision 114](#decision-114) decides that nothing repairs these effects.
 
-**Code.** `ReifiedRuntime::run_op` publishes the batch of a commit in play, before it drops the hold of the commit (`reified/runtime.rs:355-425`).
+**Code.** `ReifiedRuntime::run_op` publishes the batch of a commit in play, before it drops the hold of the commit (`reified/runtime.rs:285-311`).
 The journal, `settle_mirror_journal`, the clear of `begin_evaluation_scope` and the two settle calls of `interpreter.rs` and `rho_runtime.rs` stay as comments with their restore notes.
 
 **Model.** `ChromaMirror.tla` retires `PublishOnlyOnSuccess` with its controls `PublishFailedDeployUnsafe` and `BeginScopeKeepsJournalUnsafe`.
@@ -3146,7 +3146,7 @@ Ground patterns (option B) would change every machinery event and still need the
 **Base facts.**
 
 - The item test of an owner runs right after the pattern test of each datum (`space_matcher.rs:444-449`).
-- A refused tuple rolls back, and the search tries the next candidate (`space_matcher.rs:351-360`, `ops_consume.rs:228-240, 265-278`).
+- A refused tuple rolls back, and the search tries the next candidate (`space_matcher.rs:351-360`, `ops_consume.rs:127-139, 161-174`).
 
 **Statement.** A set class receive and a VectorDB list receive run the item test of each member during the search.
 A refused tuple keeps all its members stored, and the receive waits, as on a miss.
@@ -3168,8 +3168,8 @@ The same rule keeps every park of a collection at one bind, so the join groups o
 
 **Base facts.**
 
-- Play shuffles the candidates with `rand::rng()` (`ops_produce.rs:552-752`, `ops_consume.rs:313-325`).
-- Replay keeps the order of DR-75 as its internal order (`candidate_order.rs:132`, `native_candidate.rs:95, 153`).
+- Play shuffles the candidates with `rand::rng()` (`ops_produce.rs:401-585`, `ops_consume.rs:203-215`).
+- Replay keeps the order of DR-75 as its internal order (`candidate_order.rs:132`, `native_candidate.rs:69, 127`).
 - DR-129 says: "Every replay role follows the recorded pick" (DR file, lines 16143-16145).
 - DR-132 says: "The record decides every order-dependent choice" (DR file, lines 16833-16834).
 
@@ -3227,7 +3227,7 @@ The consume clause of the FIPS does not say this (`Reifying RSpaces.md:131-143`)
 | Replaces | [Decision 67](#decision-67) |
 | Related | [Decision 57](#decision-57), [decision 105](#decision-105), [recorded process](glossary.md#recorded-process), DR-114 and DR-135 item 10 of the base |
 
-**Base facts.** `native_recorded_call` checks the arity (`interpreter/system_processes.rs:1356-1435`).
+**Base facts.** `native_recorded_call` checks the arity (`interpreter/system_processes.rs:1341-1406`).
 Replay then rejects an empty record with `BugFoundError`, and a reply that is not plain data (DR-135 item 10), and it delivers the record.
 Replay makes no check against consensus state.
 
@@ -3252,9 +3252,9 @@ The base replays a recorded reply with no check, so two nodes with other service
 
 **Base facts.**
 
-- DR-114 item 4 gives the codes `EXT_BAD_ARG`, `EXT_FAILED` and `EXT_OUTPUT_TOO_LARGE` (DR file, lines 12840-12852, `interpreter/system_processes.rs:675-680`).
-- Their messages are fixed: "<process>: invalid argument", "<process>: external service failed" and "<process>: external output exceeds the record room" (`interpreter/system_processes.rs:722-728`).
-- DR-135 item 10 applies always (DR file, lines 17706-17715). Play replaces a reply that is not plain data with the paid `EXT_FAILED` reply (`native_played_reply`, `interpreter/system_processes.rs:736-758`).
+- DR-114 item 4 gives the codes `EXT_BAD_ARG`, `EXT_FAILED` and `EXT_OUTPUT_TOO_LARGE` (DR file, lines 12840-12852, `interpreter/system_processes.rs:663-668`).
+- Their messages are fixed: "<process>: invalid argument", "<process>: external service failed" and "<process>: external output exceeds the record room" (`interpreter/system_processes.rs:707-713`).
+- DR-135 item 10 applies always (DR file, lines 17706-17715). Play replaces a reply that is not plain data with the paid `EXT_FAILED` reply (`native_played_reply`, `interpreter/system_processes.rs:721-743`).
 
 **Statement.**
 
@@ -3266,7 +3266,7 @@ The base replays a recorded reply with no check, so two nodes with other service
 **Basis.** [Decision 97](#decision-97).
 
 **Reason.** One failure vocabulary serves every external service of the node.
-A fixed message never carries the text of the provider, because "provider errors can echo masked keys" (`interpreter/system_processes.rs:668-670`).
+A fixed message never carries the text of the provider, because "provider errors can echo masked keys" (`interpreter/system_processes.rs:660-662`).
 
 ### <a id="decision-106"></a>Decision 106: A persistent send to `embed` or `ann` fails at the fire, as rule P2 of the base does
 
@@ -3277,13 +3277,13 @@ A fixed message never carries the text of the provider, because "provider errors
 | Replaces | The clause A21 of [decision 32](#decision-32) and of rule SP-1 for the body references 236 and 237 |
 | Related | [Decision 104](#decision-104), DR-114 and DR-132 of the base |
 
-**Base facts.** Rule P2 raises `SystemProcessShapeError` for a persistent send to a recorded process (`interpreter/reduce.rs:1306-1322`, DR file, line 12892).
+**Base facts.** Rule P2 raises `SystemProcessShapeError` for a persistent send to a recorded process (`interpreter/reduce.rs:1295-1311`, DR file, line 12892).
 It runs at the fire in native execution, before any service call.
-`is_native_recorded_op` already holds the body references 236 and 237 (`interpreter/system_processes.rs:622-646`).
+`is_native_recorded_op` already holds the body references 236 and 237 (`interpreter/system_processes.rs:622-642`).
 
 **Statement.**
 
-- Rule A21 no longer judges `embed` and `ann`, so `check_persistent_send` lets a persistent send to them pass (`reified/system_channels.rs:152-170`).
+- Rule A21 no longer judges `embed` and `ann`, so `check_persistent_send` lets a persistent send to them pass (`reified/system_channels.rs:142-160`).
 - Rule A21 keeps its abort at the send for the other Reified operations. The base has no rule for a persistent send to a process that is not recorded.
 - DR-132 calls that loop a defect, and it leaves the loop as it is (DR file, lines 17156-17165).
 
@@ -3301,9 +3301,9 @@ A second rule for the same send would give two errors for one fault.
 | Amends | The re-store of a peeked record in the DR-101 adaptation of [decision 89](#decision-89) |
 | Related | [Decision 45](#decision-45), DR-101 and DR-135 R4 of the base |
 
-**Base facts.** `produce_peeks` resolves the residue seal with `.with_price(budget.region_price())` (`interpreter/reduce.rs:1652-1670`, DR file, lines 17648-17655).
+**Base facts.** `produce_peeks` resolves the residue seal with `.with_price(budget.region_price())` (`interpreter/reduce.rs:1641-1659`, DR file, lines 17648-17655).
 
-**Statement.** `Introduction::for_record` adds the same price (`spaces/record.rs:1630-1638`).
+**Statement.** `Introduction::for_record` adds the same price (`spaces/record.rs:1524-1538`).
 Its doc comment claims parity with `produce_peeks`, and the price makes the claim true.
 
 **Basis.** [Decision 97](#decision-97), with the words of decision 45: "Re-store as the host (Recommended)" and "Apply everywhere (Recommended)".
@@ -3348,7 +3348,7 @@ Decision 108 changes no Casper source file.
 `for_node_type` chooses by the validator key (`external_services.rs:74-86`, `node/src/rust/runtime/setup.rs:452, 474`).
 
 **Statement.** Only a validator installs `node_services()`.
-An observer installs the unavailable services, so it has no embedder, no mirror and no writer (`node/src/rust/runtime/setup.rs:1058-1061`).
+An observer installs the unavailable services, so it has no embedder, no mirror and no writer (`node/src/rust/runtime/setup.rs:1017-1020`).
 An observer never plays, so it never publishes ([decision 98](#decision-98)).
 The read-only node of `docker/shard.yml` keeps no mirror database.
 
@@ -3382,7 +3382,7 @@ The planned retirement of I-7 at the final parser pin is dropped.
 |---|---|
 | Date | 2026-10-27 |
 | Status | In force |
-| Amends | [Decision 93](#decision-93) (`RACING_WORKERS`, `rholang/tests/reified_native_spaces.rs:2120-2122`), and the restatements of the rules DT-3 and DT-5 and the row N9 |
+| Amends | [Decision 93](#decision-93) (`RACING_WORKERS`, `rholang/tests/reified_native_spaces.rs:1724-1726`), and the restatements of the rules DT-3 and DT-5 and the row N9 |
 | Related | DR-132 of the base |
 
 **Base facts.** The properties P-1 and P-6 run on a current-thread runtime and on runtimes with 2 and 8 workers.
@@ -3443,7 +3443,7 @@ These reasons do not justify a divergence from the base.
 
 **Statement.**
 
-- The registration of `embed` and `ann` and their channel rows depend on the feature (`P6_PROCESSES`, `reified/system_channels.rs:488-493`).
+- The registration of `embed` and `ann` and their channel rows depend on the feature (`P6_PROCESSES`, `reified/system_channels.rs:473-478`).
 - The VectorDB factory, its exact queries, the query param `ids=` and its config stay in every build.
 - The tests of `embed` and `ann` need `--features chromadb`.
 
@@ -3504,10 +3504,10 @@ The mirror is such a store, and only the query param `ids=` turns its advice int
 **Base facts.**
 
 - The user call form of File I/O puts the reply channel first.
-- The desugaring of a send-receive puts the temporary name first: "x <- name!(args) becomes new temp in { name!(temp, args) | x <- temp }" (`p_input_normalizer.rs:174`).
+- The desugaring of a send-receive puts the temporary name first: "x <- name!(args) becomes new temp in { name!(temp, args) | x <- temp }" (`p_input_normalizer.rs:170`).
 - A method send puts the temporary name first and the method literal second (the `SourceDesc::SM` form of the parser).
 - The native File I/O layer takes its acknowledgement last (`io/handler_trait/dispatch.rs`, `File.rho` and the signature table of DR-114).
-- Only genesis uses that layer, because `eval_new` filters the `rho:io:fs:native:` names from user deploys (`io/mod.rs:94-108`, `interpreter/reduce.rs:2606-2627`).
+- Only genesis uses that layer, because `eval_new` filters the `rho:io:fs:native:` names from user deploys (`io/mod.rs:94-108`, `interpreter/reduce.rs:2554-2575`).
 
 **Statement.** `embed` and `ann` are user processes, so rule SP-1 stays: the reply channel comes first.
 The reply shapes `[true, ...values]` and `[false, code, msg]` of the base stay (`io/response.rs:1-6`).
@@ -3532,7 +3532,7 @@ Those forms put the reply channel first.
 - The File I/O handlers keep state (`FsProcesses`), their own closures and their own dispatcher (`fs_handlers_to_definitions`, `interpreter/rho_runtime.rs:1637-1644`).
 - They are not in `is_native_external_process`.
 - `embed` and `ann` keep state in the same way.
-- The checks of `ann` in play need the Reified runtime and its agent, and `SystemProcesses` has no Reified runtime (`interpreter/system_processes.rs:1099-1114`).
+- The checks of `ann` in play need the Reified runtime and its agent, and `SystemProcesses` has no Reified runtime (`interpreter/system_processes.rs:1084-1099`).
 - So the driver `native_recorded_call` of the base cannot serve them.
 
 **Statement.** The two processes keep their closures and take the contract of DR-114:
@@ -3542,10 +3542,10 @@ Those forms put the reply channel first.
 - in replay, the delivery of any other record, with no check of consensus state
 - in play, the checks, the service call, `native_played_reply` and the codes of [decision 105](#decision-105).
 
-**Mechanism (option A1).** A new helper of the base, `native_replayed_reply`, holds the two checks of replay (`interpreter/system_processes.rs:763-781`).
+**Mechanism (option A1).** A new helper of the base, `native_replayed_reply`, holds the two checks of replay (`interpreter/system_processes.rs:748-766`).
 `native_recorded_call` and the two Reified handlers call it.
 The codes `EXT_BAD_ARG` and `EXT_FAILED` and the helper `native_failure_reply` become `pub(crate)`.
-`is_native_external_process` keeps its Reified exclusion, with a new reason (`interpreter/system_processes.rs:650-666`).
+`is_native_external_process` keeps its Reified exclusion, with a new reason (`interpreter/system_processes.rs:646-658`).
 
 **User's words.** The directive of [decision 115](#decision-115), with [decision 97](#decision-97).
 
@@ -3570,18 +3570,18 @@ One shared helper gives the two Reified handlers the exact replay checks of the 
 
 - An operation of the base pays its introduction before the search (`RejectedIntroduction`, `rspace++/src/rspace/replay_rspace/native_directive.rs:168, 262`).
 - A refused guard tries the next continuation (`space_matcher.rs:357-360`).
-- A store of the base has no bound and no later charge, so it cannot fail. Replay checks `Stored` with E3-a (`native_candidate.rs:86-89`).
+- A store of the base has no bound and no later charge, so it cannot fail. Replay checks `Stored` with E3-a (`native_candidate.rs:60-63`).
 - So the base has no positional failure.
 
 **Reified facts.**
 
 - Bounded collections (the VectorDB capacity and the cell) and theory leases (TH-9) can fail a staging.
-- [Decision 92](#decision-92) then commits only the anchor (`prepare_failure`, `spaces/generic.rs:4958-4983`).
+- [Decision 92](#decision-92) then commits only the anchor (`prepare_failure`, `spaces/generic.rs:4550-4575`).
 - In production, only a guarded join in a bounded VectorDB space can fail in this way, after a pick among tied scores.
 
 **Statement.**
 
-- A [positional failure](#terms-used-in-this-register) is `CellOccupied`, `CapacityExceeded` or `NestedCommitGuard` (`spaces/errors.rs:350-354`).
+- A [positional failure](#terms-used-in-this-register) is `CellOccupied`, `CapacityExceeded` or `NestedCommitGuard` (`spaces/errors.rs:315-319`).
 - When a staging after a random pick fails with a positional failure, play stages the operation again in DR-75 order.
 - That staging commits, or it fails with its own error through `prepare_failure`.
 - The replay already stages an operation without a recorded pick in DR-75 order. So the retry needs no new rule in replay (S5 of [decision 119](#decision-119)).
@@ -3630,7 +3630,7 @@ The base rule for persistent entries also adds fires.
 
 **Fix of the blocking defect G1.**
 
-- `class_candidates` puts the representative first (`join.rs:6223-6286`), and a fire of width 1 dispatches only the first result (`spaces/generic.rs:2854-2965`).
+- `class_candidates` puts the representative first (`join.rs`), and a fire of width 1 dispatches only the first result (`spaces/generic.rs:2635-2708`).
 - A COMM names its produces as a sorted set (`event.rs:56-61`), so replay cannot find a random representative.
 - Rule: every member, the representative included, takes its place in DR-75 order, and the fire dispatches the first.
 - The rule goes into `join.rs`, so the PathMap store gets it too. Rule ST-5 is restated.
@@ -3692,10 +3692,10 @@ The reductions remove parts of the design that the base already provides.
 - O-1, the transport of params: an `Expr` arm `e_params_body = 45` of the type `SendParams`. Only the reducer writes it, for factories and handles. An internal PARAMS tuple would keep marker code live.
 - O-2, Reified forms in patterns: the normalizer rejects them, as the base rejects its cost syntax in a pattern (`pattern_guard.rs:1-78`). No source of the 44 rows of the corpus has such a form in a pattern.
 - The forms of O-2 are a use block, a free theory, params on a send, a bind with a query and an annotated name declaration.
-- O-3, the estimate: params take the size rule of the datum (`estimate.rs:1716-1739`), and a query takes the rule of its bind (`estimate.rs:1856-1887`). The escape check runs on their names, and the present classes stay.
+- O-3, the estimate: params take the size rule of the datum (`estimate.rs:1707-1730`), and a query takes the rule of its bind (`estimate.rs:1847-1878`). The escape check runs on their names, and the present classes stay.
 - O-4: `Send` gets no `reserved 4;`. The statement changes no byte, and no rule asks for it.
 - O-5, the branch of `new`: `eval_new` runs the fs-native filter of the base on every `new`. Then it branches to `eval_new_space` for an annotated `new`.
-- The base filters every `new` "so user code cannot bypass Fs.rho's sandbox" (`interpreter/reduce.rs:2606-2627`). Today `eval_new_space` resolves URIs through `allocate_new_bindings` without the filter (`reducer_hooks.rs:1351-1360`). A test proves that an annotated `new` with an fs-native URN fails.
+- The base filters every `new` "so user code cannot bypass Fs.rho's sandbox" (`interpreter/reduce.rs:2554-2575`). Today `eval_new_space` resolves URIs through `allocate_new_bindings` without the filter (`reducer_hooks.rs:1046-1055`). A test proves that an annotated `new` with an fs-native URN fails.
 
 **Captures.** R0 is the merged working tree right before the edits of decision 112, and R1 is the same tree after them.
 No other edit comes between the two captures.
@@ -3745,10 +3745,10 @@ The literals of the test name every field, so the tests compile only with the ne
 
 **Base facts** at `702496775`. The snapshot S_r of a row r is the owner ledger at the budget start of r.
 
-- B1: a row tests its candidates in the random order of play. An item failure at S_r is a miss. A refused tuple is recorded, and the search tries the next continuation (`NativeOwnerRefusal.tla:46-62`, `rspace/accounting.rs:248-277` and `native_runtime/operations.rs:364-365`).
-- B2: a refused consume waits (`ops_consume.rs:272-274`).
-- B3: a COMM removes its matched data in the same locked operation (`ops_produce.rs:374-377`).
-- B4: replay is a function of the record. It follows the recorded pick (`ops_produce.rs:553`, DR-129), and it reads no live ledger (`NativeOwnerRefusal.tla:85`). Its Stored check skips the continuations that can veto (E3-a, `rspace/match.rs:26-33`).
+- B1: a row tests its candidates in the random order of play. An item failure at S_r is a miss. A refused tuple is recorded, and the search tries the next continuation (`NativeOwnerRefusal.tla:46-62`, `rspace/accounting.rs:243-272` and `native_runtime/operations.rs:364-365`).
+- B2: a refused consume waits (`ops_consume.rs:168-170`).
+- B3: a COMM removes its matched data in the same locked operation (`ops_produce.rs:330-333`).
+- B4: replay is a function of the record. It follows the recorded pick (`ops_produce.rs:402`, DR-129), and it reads no live ledger (`NativeOwnerRefusal.tla:85`). Its Stored check skips the continuations that can veto (E3-a, `rspace/match.rs:26-33`).
 
 **Statement.**
 
@@ -4621,8 +4621,8 @@ A second creation of the same `sid` aborts with `SpaceAlreadyExists`.
 **Reason.**
 
 - A P2 finding: the evaluation and the substitution of the baseline keep the flag `connective_used` of a tuple, a list, or a map. They keep it also when the children of the container change.
-- The evaluation keeps the flags at `rholang/src/rust/interpreter/reduce.rs:4130-4152`, `4154-4175`, and `4137-4157`.
-- The substitution keeps them at `rholang/src/rust/interpreter/substitute.rs:1573-1594`, `1596-1615`, and `1515-1538`.
+- The evaluation keeps the flags at `rholang/src/rust/interpreter/reduce.rs:4061-4083`, `4085-4106`, and `4137-4157`.
+- The substitution keeps them at `rholang/src/rust/interpreter/substitute.rs:1564-1585`, `1587-1606`, and `1515-1538`.
 - Ordinary data can use connectives, as in `x!(Int)`. Without the refresh, a legal `use` body could fail closed as `NonCanonical`.
 - Only the top level of a marker tuple can hold a stale flag, so the refresh costs time linear in the width of the tuple.
 - To ignore the flags instead would weaken the contract of the decoder.
@@ -4639,7 +4639,7 @@ A second creation of the same `sid` aborts with `SpaceAlreadyExists`.
 
 **Statement.**
 
-- One space transaction runs at most `FIRE_ROUND_CAP = 64` fire rounds (`rholang/src/rust/interpreter/reified/costs.rs:17`).
+- One space transaction runs at most `FIRE_ROUND_CAP = 64` fire rounds (`rholang/src/rust/interpreter/reified/costs.rs:15`).
 - At the cap, the agent commits the staged prefix and re-issues the rest of the operation as a new `Intent::Space`. This is the re-issue path of A10.
 - A re-issued persistent operation keeps the `ord` of its first round, and it re-enters at its place ([decision 43](#decision-43)).
 

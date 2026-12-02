@@ -47,7 +47,7 @@
                             stored) and FireSt (Cx::fire_receive_group: the
                             bound record leaves unless it is persistent,
                             space_store_handle.rs removed_records)
-   fits, offer_pass, offer  scan.rs:408-493 (offer_scan with
+   fits, offer_pass, offer  scan.rs:334-386 (offer_scan with
                             first_admitting_waiter at 497-528: one pass
                             over the waiters in canonical order, a guard
                             refusal moves on, after_fire of FireRounds)
@@ -59,7 +59,7 @@
                             persistent datum or of a peek waiter
                             (reduce.rs continue_produce_process,
                             produce_peeks)
-   peek_plan                scan.rs:229-321, 703-713 and 724-756 (receive
+   peek_plan                scan.rs:229-321, 573-583 and 594-626 (receive
                             with restore_in and restore_scan: the second
                             send of the removed record with
                             Introduction::for_record), and 723-744

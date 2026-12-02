@@ -172,15 +172,15 @@ Table S3.1 gives the play steps of `PlayBackend` in `rspace/space_play.rs`, over
 | Step | Produce | HEAD | Consume | HEAD |
 |---|---|---|---|---|
 | 1 | Run the callback `before_observe` of the agent with the produce identity. It takes the place of `register_introduction_authority` in the reducer. | `rholang/src/rust/interpreter/reduce.rs:548-552` | The same, with the consume identity. | `rholang/src/rust/interpreter/reduce.rs:660-664` |
-| 2 | `start_accounting_operation` with the channel and its join groups. | `rspace/ops_produce.rs:64-104` | `start_accounting_operation` with the channels and no joins. | `rspace/ops_consume.rs:81` |
-| 3 | `observe_produce`. | `rspace/ops_produce.rs:126` | `observe_consume`. | `rspace/ops_consume.rs:106-114` |
-| 4, Store or Park | `log_produce`, which logs the event and steps the counter of a non-persistent produce. Then `store_data`, which calls `put_datum`. | `rspace/ops_produce.rs:185-186`, `417-436`, `rspace/trace_log.rs:158-172` | `log_consume`, then `store_waiting_continuation`: `put_continuation`, and then `put_join` for each channel. | `rspace/ops_consume.rs:294-295`, `327-343` |
-| 5, Fire | `observe_comm` with the COMM whose counter closure counts the produce itself. | `rspace/ops_produce.rs:307-316` | `observe_comm` with the COMM of the plain counters. | `rspace/ops_consume.rs:259-278` |
-| 6, Fire | `log_produce`, then `log_comm` with `PRODUCE_COMM_LABEL`. | `rspace/ops_produce.rs:365-373` | `log_consume`, then `log_comm` with `CONSUME_COMM_LABEL`. | `rspace/ops_consume.rs:375-383` |
-| 7, Fire | Remove a non-persistent continuation at its live index. | `rspace/ops_produce.rs:374-376` | None. | |
-| 8, Fire | `remove_matched_datum_and_join`: in descending index order, remove each stored non-persistent record, and then the fired join of its channel. A peek fire does the same ([decision 45](decision-register.md#decision-45)). | `rspace/ops_produce.rs:377`, `729-753` | `store_persistent_data`: in descending index order, remove each stored non-persistent record. A peek fire does the same. | `rspace/ops_consume.rs:384`, `443-459` |
-| 9, Fire | The receipt from `wrap_result`. Each result keeps the persist flag of the host ([S5.8](#s58-peek-re-offer-fr-10)). | `rspace/ops_consume.rs:387-458` | The same. | `rspace/ops_consume.rs:387-458` |
-| 10 | `observe_operation_finish` with `Stored`, `Matched`, or `Rejected`. | `rspace/accounting.rs:71-85` | The same. | `rspace/accounting.rs:71-85` |
+| 2 | `start_accounting_operation` with the channel and its join groups. | `rspace/ops_produce.rs:57-73` | `start_accounting_operation` with the channels and no joins. | `rspace/ops_consume.rs:54` |
+| 3 | `observe_produce`. | `rspace/ops_produce.rs:95` | `observe_consume`. | `rspace/ops_consume.rs:79-87` |
+| 4, Store or Park | `log_produce`, which logs the event and steps the counter of a non-persistent produce. Then `store_data`, which calls `put_datum`. | `rspace/ops_produce.rs:154-155`, `357-368`, `rspace/trace_log.rs:158-172` | `log_consume`, then `store_waiting_continuation`: `put_continuation`, and then `put_join` for each channel. | `rspace/ops_consume.rs:184-185`, `217-225` |
+| 5, Fire | `observe_comm` with the COMM whose counter closure counts the produce itself. | `rspace/ops_produce.rs:276-285` | `observe_comm` with the COMM of the plain counters. | `rspace/ops_consume.rs:155-174` |
+| 6, Fire | `log_produce`, then `log_comm` with `PRODUCE_COMM_LABEL`. | `rspace/ops_produce.rs:321-329` | `log_consume`, then `log_comm` with `CONSUME_COMM_LABEL`. | `rspace/ops_consume.rs:240-248` |
+| 7, Fire | Remove a non-persistent continuation at its live index. | `rspace/ops_produce.rs:330-332` | None. | |
+| 8, Fire | `remove_matched_datum_and_join`: in descending index order, remove each stored non-persistent record, and then the fired join of its channel. A peek fire does the same ([decision 45](decision-register.md#decision-45)). | `rspace/ops_produce.rs:333`, `562-586` | `store_persistent_data`: in descending index order, remove each stored non-persistent record. A peek fire does the same. | `rspace/ops_consume.rs:249`, `308-324` |
+| 9, Fire | The receipt from `wrap_result`. Each result keeps the persist flag of the host ([S5.8](#s58-peek-re-offer-fr-10)). | `rspace/ops_consume.rs:252-323` | The same. | `rspace/ops_consume.rs:252-323` |
+| 10 | `observe_operation_finish` with `Stored`, `Matched`, or `Rejected`. | `rspace/accounting.rs:66-80` | The same. | `rspace/accounting.rs:66-80` |
 
 The play store steps `store_data`, `remove_matched_datum_and_join`, `store_waiting_continuation`, and `store_persistent_data` are private to their sibling modules.
 So `space_play.rs` restates them statement for statement over the public `HotStore` API (decision 19, D7).
@@ -208,8 +208,8 @@ Its HEAD columns cite `replay_rspace.rs`.
 | 14 | `observe_operation_finish`. | `1068-1071` | The same. | `771-774` |
 
 Host replay decides the outcome of an operation from the log.
-It fires only when the log holds a matching COMM, and otherwise it stores the datum or parks the continuation (`replay_rspace.rs:1113-1117`, `872-883`).
-It also asserts that the COMM it computes is in the recorded list, and it panics otherwise (`replay_rspace.rs:913-920`, `1294-1299`).
+It fires only when the log holds a matching COMM, and otherwise it stores the datum or parks the continuation (`replay_rspace.rs:1107-1111`, `866-877`).
+It also asserts that the COMM it computes is in the recorded list, and it panics otherwise (`replay_rspace.rs:907-914`, `1288-1293`).
 
 A space agent decides the outcome from the staged view, as in play, so it can stage a fire that the log does not hold.
 Staging then pairs nothing for the fire, and it reports no error ([S5.3](#s53-verify-fr-3)).
@@ -220,9 +220,9 @@ Table S3.3 gives the reporting steps.
 
 | Step | Reporting | HEAD |
 |---|---|---|
-| Host | `ReportingRspace` implements `SpaceTxnHost` with the mode `Reporting`. It delegates `begin`, `root_leaf_record_count`, and `sweep_volatile` to its inner replay space, the field `replay_rspace`. | `reporting_rspace.rs:121` |
+| Host | `ReportingRspace` implements `SpaceTxnHost` with the mode `Reporting`. It delegates `begin`, `root_leaf_record_count`, and `sweep_volatile` to its inner replay space, the field `replay_rspace`. | `reporting_rspace.rs:118` |
 | Calls | The steps of Table S3.2, through `ReplayBackend`. | `replay_rspace.rs`, as Table S3.2 cites it |
-| Report | The inner replay space carries the `ReportingLogger`. So the calls `log_produce`, `log_consume`, and `log_comm` of steps 6 and 8 add the events `ReportingProduce`, `ReportingConsume`, and `ReportingComm` to the report, in commit order. | `reporting_rspace.rs:162-185`, `477-565` |
+| Report | The inner replay space carries the `ReportingLogger`. So the calls `log_produce`, `log_consume`, and `log_comm` of steps 6 and 8 add the events `ReportingProduce`, `ReportingConsume`, and `ReportingComm` to the report, in commit order. | `reporting_rspace.rs:159-182`, `474-562` |
 
 **Differences by decision.** The substrate differs from the host in four places, and a decision covers each one.
 
@@ -244,8 +244,8 @@ Both remove the stored non-persistent records that a peek fire binds, and the re
 
 Replay must reproduce the times-repeated map of each COMM, so play and replay must count a fired produce at the same point.
 The host does this with two different rules.
-Play computes a produce-side COMM before `log_produce` steps the counter, so its closure adds one for the produce itself (`rspace/ops_produce.rs:215-221`).
-Replay steps the counter before it matches (`replay_rspace.rs:1092`), so its plain counters already count the produce.
+Play computes a produce-side COMM before `log_produce` steps the counter, so its closure adds one for the produce itself (`rspace/ops_produce.rs:184-190`).
+Replay steps the counter before it matches (`replay_rspace.rs:1086`), so its plain counters already count the produce.
 With the symbols of Table S2.3, both rules give the same value:
 
 ```math
@@ -657,9 +657,9 @@ Play has no recorded log, so it skips this step.
 Verification never fails: it returns the recorded COMM that the fire pairs, or none for an [unpaired fire](glossary.md#unpaired-fire) ([decision 36](decision-register.md#decision-36)).
 The lookup uses only the trigger key of the fire.
 The trigger key is `Produce(src)` for a produce-side fire and `Consume(src)` for a consume-side fire.
-Host replay reads the same key for a produce (`replay_rspace.rs:1100-1111`), and for a consume it also reads an index of all COMM events ([S10](#s10-limits)).
+Host replay reads the same key for a produce (`replay_rspace.rs:1094-1105`), and for a consume it also reads an index of all COMM events ([S10](#s10-limits)).
 
-Before replay, `rig` binds one recorded occurrence of a COMM under each IO event of the COMM that the log holds (`replay_rspace.rs:413-473`).
+Before replay, `rig` binds one recorded occurrence of a COMM under each IO event of the COMM that the log holds (`replay_rspace.rs:407-467`).
 A produce that occurs twice in the produce list of the COMM gives two bindings under its key.
 So a key holds $`\lfloor b / m \rfloor`$ recorded occurrences of the COMM, where $`m`$ is the [binding multiplicity](glossary.md#binding) of the key.
 An occurrence is free while the transaction has not paired it:
@@ -734,7 +734,7 @@ For a COMM that lists one produce twice, that rule pairs one recorded occurrence
 The Rocq lemma `design_verify_overpairs` (`EventCorrelation.v:5181`) proves this over-pairing.
 
 The commit removes all bindings of a paired COMM with `remove_bindings_for` (Table S3.2, step 11).
-A binding that no operation pairs fails the deploy at `check_replay_data` with `UnusedCommEvent`, as in host replay (`replay_rspace.rs:475-491`).
+A binding that no operation pairs fails the deploy at `check_replay_data` with `UnusedCommEvent`, as in host replay (`replay_rspace.rs:469-485`).
 So a park where the log recorded a fire is not an error at once, because the binding may belong to a later produce.
 
 **Unpaired fires.** A fire that does not pair stages as play stages it ([decision 36](decision-register.md#decision-36)).
@@ -757,7 +757,7 @@ The two lookups below let an agent follow the log before it stages, and no P4 ag
 Two lookups help an agent to choose the same outcome as play:
 
 - `recorded_comms(source)` returns the free occurrences of the COMM events under the key of `source`, one entry for each occurrence, sorted by bincode bytes. It returns `None` in play.
-- `admits(comm, datum, incoming)` tells whether replay accepts `datum` for `comm`. It is the host rule `matches` and `was_repeated_enough_times` (`replay_rspace.rs:1244-1259`), evaluated over the staged counters. It returns `true` in play.
+- `admits(comm, datum, incoming)` tells whether replay accepts `datum` for `comm`. It is the host rule `matches` and `was_repeated_enough_times` (`replay_rspace.rs:1238-1253`), evaluated over the staged counters. It returns `true` in play.
 
 The admission rule follows, where the flag $`\mathit{inc}`$ holds for the incoming datum of the produce that the agent matches:
 
@@ -1029,7 +1029,7 @@ A commit without an operation context is not tracked, because it emits no sub-or
 #### S5.8. Peek re-offer (FR-10)
 
 A peek reads a value and leaves it available to other receives.
-The host gets this effect in two steps: RSpace removes the peeked data, and the reducer produces each non-persistent result again (`produce_peeks`, `rholang/src/rust/interpreter/reduce.rs:1627-1689`).
+The host gets this effect in two steps: RSpace removes the peeked data, and the reducer produces each non-persistent result again (`produce_peeks`, `rholang/src/rust/interpreter/reduce.rs:1616-1678`).
 [Decision 30](decision-register.md#decision-30) gives spaces the same behavior for the incoming datum.
 [Decision 45](decision-register.md#decision-45) (Rule E) gives them the same behavior for the stored records that a peek binds.
 It replaces the [retention](glossary.md#retention) of [decision 19](decision-register.md#decision-19), under which the substrate kept these records in place.
@@ -1163,7 +1163,7 @@ No staging error comes from pairing: an unpaired fire stages with no error, and 
 
 ### S7. Locking and ordering
 
-A transaction takes its stripes in `begin`, through the host `consume_lock` (`rspace/locks.rs:24-29`, `replay_rspace.rs:112-114`).
+A transaction takes its stripes in `begin`, through the host `consume_lock` (`rspace/locks.rs:24-29`, `replay_rspace.rs:106-108`).
 It holds them until it commits, closes after a failed view change, or is dropped.
 An agent must keep three rules while a transaction is open:
 
@@ -1427,8 +1427,8 @@ Its staging copies and its commit serializations do not grow from 1 to 32 stored
 Its commit clones grow by exactly one read of the bound list.
 A mutant check that serializes the whole list fails this test.
 
-**Consume-side pairing is stricter than host replay.** Host replay finds the COMM of a consume also through `consume_replay_index` (`replay_rspace.rs:833-870`).
-`rig` fills that index from every COMM of the log, also from a COMM whose Consume event the log lacks (`replay_rspace.rs:433-443`).
+**Consume-side pairing is stricter than host replay.** Host replay finds the COMM of a consume also through `consume_replay_index` (`replay_rspace.rs:827-864`).
+`rig` fills that index from every COMM of the log, also from a COMM whose Consume event the log lacks (`replay_rspace.rs:427-437`).
 
 The substrate pairs a consume-side fire only under `Consume(src)`.
 So for a log without the Consume event, host replay pairs the fire, but the substrate stages it as an [unpaired fire](glossary.md#unpaired-fire).
@@ -1438,7 +1438,7 @@ An honest log always holds this event, because a consume-side fire logs its cons
 **A log that omits a COMM.** Casper compares only the failed flag and the cost of a replayed deploy (`casper/src/rust/rholang/replay_runtime.rs:556-569`).
 A proposer can omit the COMM of a space fire from its log, and replay then fails the deploy with `ReplayDivergence`.
 Validators accept such a block when the failed flag and the cost match, both before and after [decision 36](decision-register.md#decision-36).
-Host replay gives a proposer the same room for a host COMM, because it stores the datum or parks the continuation instead (`replay_rspace.rs:1112-1117`).
+Host replay gives a proposer the same room for a host COMM, because it stores the datum or parks the continuation instead (`replay_rspace.rs:1106-1111`).
 
 This observation is risk R1 of decision 36, and the campaign does not pursue it.
 Section 7.2 of the [finding](findings/space-replay-out-of-phlo.md#72-a-log-that-omits-a-comm) records it, with the related defect of host replay for a rejected COMM charge (pgmcp finding 9921).
@@ -1526,23 +1526,23 @@ The paths of the rows are relative to `rholang/src/rust/interpreter/`, except th
 
 | Hook | Lines | Effect |
 |---|---|---|
-| Fields of `ReducerCore` | `reduce.rs:490-491` | The use context `space_ctx` and the runtime `reified`. |
+| Fields of `ReducerCore` | `reduce.rs:487-488` | The use context `space_ctx` and the runtime `reified`. |
 | Evaluation scope | `reduce.rs`, `inj_with_observation` | `inj` runs through `inj_with_observation`, which calls `begin_root_evaluation`: a root evaluation calls `begin_evaluation_scope`, and it sweeps the volatile channels after the drain (P7, VR-3 and VR-4, [decision 90](decision-register.md#decision-90)). |
-| H2 | `reduce.rs:1885` | A use block in `Par.use_blocks` goes to `eval_use_block`. |
-| H3 | `reduce.rs:2144` | `eval_send` calls `reified_produce`. |
-| Receive | `reduce.rs:2376` | `eval_receive` calls `reified_consume`. |
-| `new` | `reduce.rs:2655` | `eval_new` calls `reified_new`, which allocates the names (`reified_allocate`) or runs the translation T_new in the context of a user agent (P8 step 4). |
-| H4 | `reduce.rs:2663` | `unbundle_receive` calls `reject_query_source` before its bundle check. |
-| Detached runtime | `reduce.rs:9231-9232` | `ReducerCore::new` starts without a use context and with a detached runtime. |
-| Hook module | `reduce.rs:9686-9687` | `reified/reducer_hooks.rs` is the child module `reified_hooks`. |
+| H2 | `reduce.rs:1874` | A use block in `Par.use_blocks` goes to `eval_use_block`. |
+| H3 | `reduce.rs:2125` | `eval_send` calls `reified_produce`. |
+| Receive | `reduce.rs:2327` | `eval_receive` calls `reified_consume`. |
+| `new` | `reduce.rs:2588` | `eval_new` calls `reified_new`, which allocates the names (`reified_allocate`) or runs the translation T_new in the context of a user agent (P8 step 4). |
+| H4 | `reduce.rs:2594` | `unbundle_receive` calls `reject_query_source` before its bundle check. |
+| Detached runtime | `reduce.rs:9162-9163` | `ReducerCore::new` starts without a use context and with a detached runtime. |
+| Hook module | `reduce.rs:9617-9618` | `reified/reducer_hooks.rs` is the child module `reified_hooks`. |
 | Scheduler module | None | Retired by [decision 90](decision-register.md#decision-90): `reified/schedule.rs` and the scheduler are gone, and a space job runs inline in the counted task of its caller. |
 | Space intents | None | Retired by [decision 90](decision-register.md#decision-90), with the scheduler. |
 | Footprint and execution | None | Retired by [decision 90](decision-register.md#decision-90). The footprint key `S(sid)` of each journal row orders the jobs of a space in replay ([decision 92](decision-register.md#decision-92)). |
 | Imports | `rho_runtime.rs:30`, `52` | `SpaceTxnHost` and the module `reified`. |
-| Reducer setup | `rho_runtime.rs:1846`, `1865`, `1900` | The runtime parameter, the R7 wrap of the dispatch space, and the runtime field. |
-| Native replay | `rho_runtime.rs:2348-2349`, `2399` | A runtime that fails closed, with the Reified definitions. |
-| Host runtime | `rho_runtime.rs:2441-2442`, `2518` | The runtime of the host space, with the Reified definitions. |
-| Host bounds | `rho_runtime.rs:2652`, `2734` | The bound `SpaceTxnHost` on the two parameters that take a play space: the parameter of `create_rho_runtime` and the parameter `T` of `_create_runtimes`. *Changed by [decision 90](decision-register.md#decision-90): the bound left the four other parameters, because a rigged replay space no longer implements the trait. The callers of those constructors give the runtime of the space.* |
+| Reducer setup | `rho_runtime.rs:1846`, `1862`, `1897` | The runtime parameter, the R7 wrap of the dispatch space, and the runtime field. |
+| Native replay | `rho_runtime.rs:2342-2343`, `2393` | A runtime that fails closed, with the Reified definitions. |
+| Host runtime | `rho_runtime.rs:2432-2433`, `2506` | The runtime of the host space, with the Reified definitions. |
+| Host bounds | `rho_runtime.rs:2635`, `2714` | The bound `SpaceTxnHost` on the two parameters that take a play space: the parameter of `create_rho_runtime` and the parameter `T` of `_create_runtimes`. *Changed by [decision 90](decision-register.md#decision-90): the bound left the four other parameters, because a rigged replay space no longer implements the trait. The callers of those constructors give the runtime of the space.* |
 
 Every hook returns a future that adds little depth to the evaluation future of the reducer.
 `reified_produce` and `reified_consume` return boxed futures.
@@ -1655,14 +1655,14 @@ Every decoder is strict: it accepts exactly the image of its encoder, with the v
 Any other record is a `MalformedRecord`, and the operation fails with `Inconsistent`.
 The headlines of `RecordEnvelope.v` prove the round trips, the injectivity, the soundness of the decoders, and the disjointness of the kinds.
 
-**The config record.** The [config record](glossary.md#config-record) holds the canonical map of [decision I-17](decision-register.md#i-17), which `SpaceConfig::to_par` builds (`spaces/types/config.rs:92-126`).
+**The config record.** The [config record](glossary.md#config-record) holds the canonical map of [decision I-17](decision-register.md#i-17), which `SpaceConfig::to_par` builds (`spaces/types/config.rs:92-118`).
 For a queue space with the default qualifier, the map is `{"spaceId": GByteArray(sid), "outer": "hashmap", "inner": "queue", "qualifier": "default", "params": {}, "theory": Nil}`.
 The decoder `SpaceConfig::from_par` accepts only the exact image of `to_par`, and in P4 the theory must be `Nil`.
 *Since P7 step 4, the theory slot holds `Nil` or one `GByteArray` with the canonical bytes of the theory identity ([decision 74](decision-register.md#decision-74), [specification 5](specification.md#5-theories)).*
 Each read of a config record also requires that its `spaceId` is the space id of the space, otherwise the operation fails with `Inconsistent`.
 
-**Authorities.** Each operation builds one `Introduction`, which holds its introduction authority and the phlo budget of the deploy (`spaces/record.rs:1595-1674`).
-Each staged operation registers that authority before the observer sees it, as the reducer does for a host operation (`spaces/record.rs:1682-1700`).
+**Authorities.** Each operation builds one `Introduction`, which holds its introduction authority and the phlo budget of the deploy (`spaces/record.rs:1494-1562`).
+Each staged operation registers that authority before the observer sees it, as the reducer does for a host operation (`spaces/record.rs:1570-1588`).
 Table N2.4 gives the authorities of each record (P4 design B.7).
 
 *Table N2.4. The authorities of the records.*
@@ -1688,7 +1688,7 @@ P4 uses the existing merge check #1 for this purpose and changes no merge code (
 Each operation on a queue consumes the counter record of its collection and produces it again with the next value, in its own transaction.
 So two branches that use one collection consume one counter produce, and check #1 sees a race.
 
-**The bump.** `bump` (`spaces/counter.rs:168-278`) stages the counter steps before the plan of the operation.
+**The bump.** `bump` (`spaces/counter.rs:150-211`) stages the counter steps before the plan of the operation.
 It returns the order of the operation, which is the value of the collection counter before the bump.
 
 ```text
@@ -1804,24 +1804,24 @@ The headline `crossed_stacks_without_removal_counters_fabricate` (`CounterConfli
 
 ### N4. GenericSpace and the queue discipline
 
-`GenericSpace<S, D>` (`spaces/generic.rs:1346-1349`) is the native space agent of the family whose outer store is `S` and whose inner collection is `D`.
-The runtime installs the family agent `FamilyAgent`, and `native_agent` returns it (`reified/system_processes.rs:113`).
-The family agent reads the config of a space once and runs the `GenericSpace` of the family that the config names (`spaces/families.rs:622-624`, `998-1007`).
+`GenericSpace<S, D>` (`spaces/generic.rs:1272-1275`) is the native space agent of the family whose outer store is `S` and whose inner collection is `D`.
+The runtime installs the family agent `FamilyAgent`, and `native_agent` returns it (`reified/system_processes.rs:97`).
+The family agent reads the config of a space once and runs the `GenericSpace` of the family that the config names (`spaces/families.rs:448-450`, `652-661`).
 Two traits separate the parts of a family:
 
-- `OuterStore` (`spaces/generic.rs:721-864`) maps a channel to its collection key, its data channel, and its counter channel. It also mints a space name for `gensym`. Its P5 hooks check a routed key, stage the records of a creation, and allocate index names. The defaults of the hooks do no work.
-- `Discipline` (`spaces/generic.rs:965-1296`) chooses the head of each side of a collection. It also states whether the discipline uses a counter, which send and query params it takes, and how many entries a side can hold. It holds the plans of the operations, and the default plans are the head driver of this section.
+- `OuterStore` (`spaces/generic.rs:696-818`) maps a channel to its collection key, its data channel, and its counter channel. It also mints a space name for `gensym`. Its P5 hooks check a routed key, stage the records of a creation, and allocate index names. The defaults of the hooks do no work.
+- `Discipline` (`spaces/generic.rs:903-1228`) chooses the head of each side of a collection. It also states whether the discipline uses a counter, which send and query params it takes, and how many entries a side can hold. It holds the plans of the operations, and the default plans are the head driver of this section.
 
-`HashMapOuter` keys a collection by the collection key, and it mints a space name with a 32-byte tail from the purpose `Gensym` (`spaces/outer/hashmap.rs:32-67`).
+`HashMapOuter` keys a collection by the collection key, and it mints a space name with a 32-byte tail from the purpose `Gensym` (`spaces/outer/hashmap.rs:19-21`).
 It keeps the default hooks.
-`QueueDiscipline` uses a counter, takes no send or query params, and keeps every default plan (`spaces/disciplines/queue.rs:28-63`).
-The family agent runs only the wired families, and a config that names another family fails with `FamilyUnavailable` (`spaces/generic.rs:5259-5270`).
+`QueueDiscipline` uses a counter, takes no send or query params, and keeps every default plan (`spaces/disciplines/queue.rs:28-60`).
+The family agent runs only the wired families, and a config that names another family fails with `FamilyUnavailable` (`spaces/generic.rs:4821-4826`).
 [Decision 29](decision-register.md#decision-29) removes the P4 gate that ran only counter disciplines without joins, because joins into ordered collections arrive in P5c.
 Until then, a collection that is part of a join fails with `Inconsistent`.
 
-**A collection operation.** `begin_collection` (`spaces/generic.rs:4354-5250`) opens the transaction and reads the config once.
-`run_with` (`spaces/generic.rs:5511-5804`) then stages the operation in that transaction.
-The job commits the transaction exactly once (`spaces/agent.rs:618-643`).
+**A collection operation.** `begin_collection` (`spaces/generic.rs:3991-4812`) opens the transaction and reads the config once.
+`run_with` (`spaces/generic.rs:5017-5228`) then stages the operation in that transaction.
+The job commits the transaction exactly once (`spaces/agent.rs:579-604`).
 
 ```text
 COLLECTION-OP(op):                             ▷ FamilyAgent, begin_collection, run_with, run_op
@@ -1925,7 +1925,7 @@ A re-issued persistent element re-enters at its place.
 It meets the other side only when it precedes the head of its own side.
 Otherwise it is stored or parked behind the head, and it fires nothing.
 
-**The produce plan.** `offer_head` (`spaces/generic.rs:3817-3904`) is the plan of a send, as the default of `Discipline::offer`.
+**The produce plan.** `offer_head` (`spaces/generic.rs:3502-3583`) is the plan of a send, as the default of `Discipline::offer`.
 It is the OFFER of the substrate design ([S5.8](#s58-peek-re-offer-fr-10)), with the fire-round rule of A10 and of [I-21](decision-register.md#i-21).
 
 ```text
@@ -1947,12 +1947,12 @@ OFFER(op, ord):                                ▷ offer_head
             Reissue(cause):  return Reissue(op with reissued_ord ← (ord if op.persistent), cause)
 ```
 
-`MATCH` makes the spatial match of the pattern against the payload without its envelope, and then it checks the guard of the waiter (`spaces/matching.rs:67-79`).
+`MATCH` makes the spatial match of the pattern against the payload without its envelope, and then it checks the guard of the waiter (`spaces/matching.rs:62-74`).
 A head waiter that does not match blocks every waiter behind it, and the datum is stored.
 A peek waiter leaves the datum alive, so the next round re-offers the datum with the same produce identity ([decision 30](decision-register.md#decision-30)).
 A persistent send `!!` fires the waiters one after another and stores the datum when no waiter matches.
 
-**The consume plan.** `receive_head` (`spaces/generic.rs:3913-4025`) is the plan of a receive, as the default of `Discipline::receive`, and it mirrors OFFER.
+**The consume plan.** `receive_head` (`spaces/generic.rs:3592-3693`) is the plan of a receive, as the default of `Discipline::receive`, and it mirrors OFFER.
 
 ```text
 RECEIVE(op, ord):                              ▷ receive_head
@@ -1983,7 +1983,7 @@ A peek of a persistent record removes nothing, so it stages no re-store.
 A persistent receive `<=` drains the head records one after another and parks when no head record matches.
 This drain is the persistent drain of the queue.
 
-**The fire rounds.** `FireRounds::after_fire` (`reified/costs.rs:71-82`) decides the next step after each fire:
+**The fire rounds.** `FireRounds::after_fire` (`reified/costs.rs:67-78`) decides the next step after each fire:
 
 ```rust
     /// Records one fire and returns the next step (A10, readiness review S5).
@@ -2057,7 +2057,7 @@ Then the matching heads would stay with nothing in flight.
 
 The headlines `queue_fifo` (`HeadOnlyDisciplines.v:1139`) and `queue_head_blocks` (`HeadOnlyDisciplines.v:1222`) prove the order of delivery and the blocking of a head.
 
-**Outcome and dispatch.** `outcome` (`spaces/generic.rs:4137-4328`) turns the receipts into a `SpaceOutcome`.
+**Outcome and dispatch.** `outcome` (`spaces/generic.rs:3805-3965`) turns the receipts into a `SpaceOutcome`.
 It checks that each receipt has the kind of its staged operation, and it drops the counter fires.
 It also drops a retirement and a lift, which P5 stages and never dispatches.
 Each other fire gives its continuation without the envelope and the results of the substrate, in staging order.
@@ -2092,7 +2092,7 @@ Figure N4 shows the states of one queue collection. A note of the figure gives t
 ### N5. Routing and scope
 
 The reducer evaluates a channel, removes its bundle, and then routes it.
-`classify_channel` (`reified/route.rs:128-162`) gives the channel one [routing class](glossary.md#routing-class), and `route` maps the class to a space:
+`classify_channel` (`reified/route.rs:125-159`) gives the channel one [routing class](glossary.md#routing-class), and `route` maps the class to a space:
 
 ```rust
 /// Routes a channel (P4 design C.1).
@@ -2132,8 +2132,8 @@ pub fn route(ctx: &SpaceCtx, channel: &Par) -> Result<Route, SpaceError> {
 Two more rules complete the routing:
 
 - **R6.** A space operation builds its produce and consume identities on the data channel $`D(\mathit{sid}, k)`$. So the identities equal what reaches storage.
-- **R7.** `RoutingExecution` (`reified/execution.rs:170-195`) routes the replies of the system processes, which bypass the reducer. It applies R1 to R4 with no use context, because a system process has no lexical context. A reply to a space name runs on its space, and its fires dispatch through the reducer.
-- **R7A.** Since P8 step 2, the backend also recognizes exactly one bundle with both flags around an agent-tagged tuple (`r7_route`, `reified/execution.rs:134-149`). The translation of `new` binds an agent-minted name to that bundle. So the reply of a system process to the name becomes the call on its agent. Every other bundle stays in the default space, as in the baseline. Headline `r7_agent_reply_bundle_exact` (`SpaceRefs.v:999`) states the rule.
+- **R7.** `RoutingExecution` (`reified/execution.rs:168-186`) routes the replies of the system processes, which bypass the reducer. It applies R1 to R4 with no use context, because a system process has no lexical context. A reply to a space name runs on its space, and its fires dispatch through the reducer.
+- **R7A.** Since P8 step 2, the backend also recognizes exactly one bundle with both flags around an agent-tagged tuple (`r7_route`, `reified/execution.rs:132-147`). The translation of `new` binds an agent-minted name to that bundle. So the reply of a system process to the name becomes the call on its agent. Every other bundle stays in the default space, as in the baseline. Headline `r7_agent_reply_bundle_exact` (`SpaceRefs.v:999`) states the rule.
 
 A channel of an ordinary program routes to the default space, and the hooks then make the baseline call with identical arguments.
 The headline `ordinary_channels_route_default` (`SpaceRefs.v:1085`) and the regression suites of the [verification dossier](verification.md#8-regression-checks-for-ordinary-execution) check this property.
@@ -2145,7 +2145,7 @@ Figure N5 shows the decision.
 
 *Figure N5. Source: [diagrams/12-routing-decision.puml](diagrams/12-routing-decision.puml), rendered by [diagrams/render.sh](diagrams/render.sh).*
 
-**Space references.** `classify_space_ref` (`reified/scope.rs:148-187`) gives the value of `use s`, of `new x : s`, and of `getSpaceAgent!?(s)` one meaning, by the five rules of the [space reference](glossary.md#space-reference).
+**Space references.** `classify_space_ref` (`reified/scope.rs:134-173`) gives the value of `use s`, of `new x : s`, and of `getSpaceAgent!?(s)` one meaning, by the five rules of the [space reference](glossary.md#space-reference).
 A native space needs a bare handle id or a writable bundle of one ([decision 34](decision-register.md#decision-34), item A22).
 The reference of a user agent takes the write rule of `eval_send` ([decision 77](decision-register.md#decision-77), item AG-4).
 From P8 step 4, a `use` block on a user agent enters the context of the agent.
@@ -2187,11 +2187,11 @@ EVAL-NEWSPACE(annotations, new, env, rand):    ▷ reducer_hooks.rs, eval_new_sp
 ```
 
 The annotations evaluate in the environment outside the `new`, as the [syntax contract](syntax-contract.md#scopes-and-binding-order) states.
-Inside a use context, a plain `new` without annotations also stamps every plain binder with the space of the context (`reified/reducer_hooks.rs:1275-1330`).
-Inside the context of a user agent, every plain binder is an agent binder, and `reified_new` runs T-NEW (`reified/reducer_hooks.rs:1165-1201`).
+Inside a use context, a plain `new` without annotations also stamps every plain binder with the space of the context (`reified/reducer_hooks.rs:994-1025`).
+Inside the context of a user agent, every plain binder is an agent binder, and `reified_new` runs T-NEW (`reified/reducer_hooks.rs:888-924`).
 The stamp keeps the 32 random bytes of the baseline name as the tail, so the random draws do not change ([decision I-3](decision-register.md#i-3)).
 
-**The send hook.** `reified_produce` (`reified/reducer_hooks.rs:638-676`) is hook H3, with the same signature as the baseline `produce`.
+**The send hook.** `reified_produce` (`reified/reducer_hooks.rs:454-479`) is hook H3, with the same signature as the baseline `produce`.
 
 ```text
 REIFIED-PRODUCE(chan, data, persistent, α):    ▷ reducer_hooks.rs, reified_produce and route_send
@@ -2235,7 +2235,7 @@ Its data hold only the sink, the method name, `raw` and the data that the first 
 A handle call keeps its params as the last element of its message (`append_params`), and `HANDLE_OP` reads them.
 The queue discipline takes no send params, so a named param on a queue fails with `UnknownParam` and no suggestion.
 
-**The receive hook.** `reified_consume` (`reified/reducer_hooks.rs:939-1050`) takes the parameters of the baseline `consume`.
+**The receive hook.** `reified_consume` (`reified/reducer_hooks.rs:682-787`) takes the parameters of the baseline `consume`.
 
 ```text
 REIFIED-CONSUME(binds, body, persistent, peek, guard, α, α_intro):
@@ -2261,8 +2261,8 @@ Since P8 step 3, a join whose binds all route to one user agent is translated, a
 Two routes name one agent when their references are equal as sorted `Par`s (`one_agent`).
 The fast path classifies without an allocation, so an ordinary receive costs no extra work.
 
-**The translation of a receive.** `agent_consume` (`reified/reducer_hooks.rs:1052-1128`) runs T_recv of [decision 77](decision-register.md#decision-77), items TR-1 to TR-8.
-`translate_receive` (`reified/user_agent.rs:1053-1173`) builds the terms, and $`\mathrm{base} = \mathrm{Xlate}(R)`$, where $`R`$ is the random state of the receive body.
+**The translation of a receive.** `agent_consume` (`reified/reducer_hooks.rs:789-862`) runs T_recv of [decision 77](decision-register.md#decision-77), items TR-1 to TR-8.
+`translate_receive` (`reified/user_agent.rs:1040-1160`) builds the terms, and $`\mathrm{base} = \mathrm{Xlate}(R)`$, where $`R`$ is the random state of the receive body.
 
 ```text
 T-RECV(A, binds, body, persistent, peek, guard, α, α_intro):   ▷ agent_consume, translate_receive
@@ -2291,12 +2291,12 @@ The call routes as an ordinary send with no use context, as the call of a send d
 R1 sends it to the default space, and R4 sends it to an inner agent.
 
 The guard goes to the one bind that owns its binders.
-`guard_indices` (`reified/user_agent.rs:594-611`) walks the guard and collects each free `BoundVar` index.
+`guard_indices` (`reified/user_agent.rs:584-601`) walks the guard and collects each free `BoundVar` index.
 It reads no `locally_free` set.
 An index $`k < \mathrm{total}`$ reads the binder at the position $`p = \mathrm{total} - 1 - k`$, which the bind $`i`$ with $`\mathrm{off}_i \le p < \mathrm{off}_{i+1}`$ owns.
 An index from $`\mathrm{total}`$ on is outer and unbound, as in a native receive.
 
-`place_guard` (`reified/user_agent.rs:953-978`) gives the guard to the one owner, or to bind 0 when there is no owner.
+`place_guard` (`reified/user_agent.rs:940-965`) gives the guard to the one owner, or to bind 0 when there is no owner.
 Two or more owners fail with `AgentGuardSpansJoin`.
 
 The body receive binds one map, whose key $`\texttt{"g"}`$ holds the value of the binder at the global position $`g`$.
@@ -2305,8 +2305,8 @@ The matcher op replies this map when every pattern of its bind matches and the g
 A native handle that receives the call runs the receive that the matchers describe (item HC-1).
 So a wrapper agent can forward the call to a native space.
 
-**The translation of `new`.** `agent_new` (`reified/reducer_hooks.rs:1203-1260`) runs T_new of [decision 77](decision-register.md#decision-77), items TN-1 to TN-5.
-`translate_new` (`reified/user_agent.rs:1241-1351`) builds the terms, and $`\mathrm{base} = \mathrm{Xlate}(R')`$, where $`R'`$ is the random state after the draws of HEAD.
+**The translation of `new`.** `agent_new` (`reified/reducer_hooks.rs:926-981`) runs T_new of [decision 77](decision-register.md#decision-77), items TN-1 to TN-5.
+`translate_new` (`reified/user_agent.rs:1228-1338`) builds the terms, and $`\mathrm{base} = \mathrm{Xlate}(R')`$, where $`R'`$ is the random state after the draws of HEAD.
 
 ```text
 T-NEW(new, env, rand, targets, α):                 ▷ agent_new, translate_new
@@ -2391,7 +2391,7 @@ A later commit under that order would fail with `ParentOrderReused`.
 The job awaits between its first lock and its commit only to take the stripes of phase B ([decision 94](decision-register.md#decision-94)), and matching is synchronous.
 
 **The evaluation scope.** `inj` runs through `inj_with_observation`, which calls `begin_root_evaluation` before it opens its dispatch scope (`reduce.rs`, `reified/reducer_hooks.rs`).
-A call inside no dispatch scope is a root evaluation, and it calls `begin_evaluation_scope` (`reified/runtime.rs:114-131`).
+A call inside no dispatch scope is a root evaluation, and it calls `begin_evaluation_scope` (`reified/runtime.rs:91-104`).
 The interpreter entries `inj_attempt` and `inj_attempt_with_native_phlo` reach the reducer through `inj_with_observation`.
 
 The test `host_runtime_begin_evaluation_scope_resets_the_committed_parents` checks the reset.
@@ -2405,7 +2405,7 @@ The rules are QF-8 and QF-9 of the [specification](specification.md#42-temp).
 A space job meters only its COMMs and the bytes that it stores, through the observer calls of its host operation.
 [Decision 96](decision-register.md#decision-96) deleted the Rocq model `AgentReadCoverage.v` of that meter.
 
-**The runtime of a reducer.** `ReifiedRuntime` (`reified/runtime.rs:79-91`) has three modes. The host mode and a bound native replay mode run space jobs.
+**The runtime of a reducer.** `ReifiedRuntime` (`reified/runtime.rs:59-71`) has three modes. The host mode and a bound native replay mode run space jobs.
 
 *Table N6.1. The modes of the runtime.*
 
@@ -2415,14 +2415,14 @@ A space job meters only its COMMs and the bytes that it stores, through the obse
 | `Detached` | `unavailable`, in `ReducerCore::new` and `DebruijnInterpreter::new` | fails with `RuntimeUnavailable` |
 | `NativeReplay` | `native_replay`, in the native replay environment, which binds it to the store of its native replay session with `bind_native_replay` | runs one space job over the native backend of the session once bound, and fails with `RuntimeUnavailable` before ([decision 47](decision-register.md#decision-47)) |
 
-Every space entry point checks the runtime first (`ReifiedRuntime::host` and `ensure_available`, `reified/runtime.rs:230-251, 256`).
+Every space entry point checks the runtime first (`ReifiedRuntime::host` and `ensure_available`, `reified/runtime.rs:183-194, 199`).
 `run_op`, `create_space`, and `read_config` check it first, so a failing check makes no observer call.
 Native play and a bound native replay runtime run the same space entry, so native replay reproduces play (`SpaceRefs.v`, `native_execution_runs_spaces`).
 [Decision 46](decision-register.md#decision-46) made both modes reject a space deploy before any space work, and decision 47 replaces that rule.
 The runtime holds no cache, so nothing in it survives a reset.
 The host runtime holds one `SpaceStoreHandle` for the host, which the substrate requires ([S10](#s10-limits)).
 
-**The dispatch of fires.** `dispatch_space_outcome` (`reified/reducer_hooks.rs:1521-1592`) runs the continuations that a space operation fired.
+**The dispatch of fires.** `dispatch_space_outcome` (`reified/reducer_hooks.rs:1191-1243`) runs the continuations that a space operation fired.
 
 ```text
 DISPATCH-SPACE-OUTCOME(fires, reissue, then):  ▷ reducer_hooks.rs, dispatch_space_outcome
@@ -2453,12 +2453,12 @@ The test `reducer_space_routing_then_runs_as_the_last_branch` makes an operation
 **The book between two frontiers ([decision 83](decision-register.md#decision-83)).** [Decision 90](decision-register.md#decision-90) retired the frontiers and the scheduling windows with the scheduler.
 [Decision 91](decision-register.md#decision-91) replaced the windows of the seq rules with causal histories (`SeqHistory`, `reified/seq.rs`).
 A verdict therefore depends only on the program and its recorded matches.
-The creation job records an ephemeral space after its commit (`spaces/generic.rs:6083-6084, 6212-6215`).
+The creation job records an ephemeral space after its commit (`spaces/generic.rs:5480-5481, 5577-5580`).
 `SpaceCoordination.tla` checks the histories with `HistIsCausalPast` and `NoFalseRefusal`, and decision 90 retired `ScanViewPerWindow` and its control `RecordInWindowUnsafe`.
 
 ### N7. Factories and handles
 
-**The factory call.** A call `F!(ret, ctor)` on the factory of a family creates a native space (`reified/factory.rs:76-129`).
+**The factory call.** A call `F!(ret, ctor)` on the factory of a family creates a native space (`reified/factory.rs:76-117`).
 The send hook packs the arguments of the program after `ret` into the constructor list `ctor`.
 
 ```text
@@ -2485,7 +2485,7 @@ The space id is a 32-byte draw of the random state of the call ([decision I-19](
 
 The random state of a call message is unique, so the id is unique to the call, and play and replay derive the same id.
 A second creation of one id fails with `SpaceAlreadyExists` in play and in replay alike.
-`FactoryConstructor::validate` (`spaces/factory/constructor.rs:115-213`) applies the gates of Table N7.1 in order, so the first failing gate gives the code.
+`FactoryConstructor::validate` (`spaces/factory/constructor.rs:74-123`) applies the gates of Table N7.1 in order, so the first failing gate gives the code.
 
 *Table N7.1. The gates of a factory constructor in P4.*
 
@@ -2503,14 +2503,14 @@ A second creation of one id fails with `SpaceAlreadyExists` in play and in repla
 Gate 5 then fails with `UnknownTheory` or `BadConstructorArgument`.
 Since [decision 90](decision-register.md#decision-90) (C6, step D), spaces run only in native execution, so gate 4 refuses nothing, and `QualifierUnavailable` is retired.*
 
-The Levenshtein distance of two words is the least number of insertions, deletions, and substitutions of one character that change one word into the other. A suggestion is the candidate at the least distance, when that distance is at most 2 (`spaces/factory/defaults.rs:301-310`). A tie goes to the bytewise least candidate.
+The Levenshtein distance of two words is the least number of insertions, deletions, and substitutions of one character that change one word into the other. A suggestion is the candidate at the least distance, when that distance is at most 2 (`spaces/factory/defaults.rs:216-225`). A tie goes to the bytewise least candidate.
 
-**The handle.** The handle continuation is a persistent single-channel receive on `this` $`= H(\mathit{sid})`$ (`reified/factory.rs:134-169`).
+**The handle.** The handle continuation is a persistent single-channel receive on `this` $`= H(\mathit{sid})`$ (`reified/factory.rs:122-157`).
 Its pattern `[...@args]` binds the whole call as one list, and its body `[0xE0, 0x30]!(this, args)` forwards the call to `HANDLE_OP`.
 It has no guard and no cost authority, so each call is paid by its caller.
 It is a single-channel receive, so it adds no pre-state join, and handle calls merge like contract calls (consensus checklist item 18, [decision I-16](decision-register.md#i-16)).
 
-**`HANDLE_OP`.** The internal operation `HANDLE_OP` on the op channel $`[\mathtt{0xE0}, \mathtt{0x30}]`$ runs each call (`reified/handle.rs:240-410`).
+**`HANDLE_OP`.** The internal operation `HANDLE_OP` on the op channel $`[\mathtt{0xE0}, \mathtt{0x30}]`$ runs each call (`reified/handle.rs:226-375`).
 
 ```text
 HANDLE-OP(this, message):                      ▷ reified/handle.rs, HandleProcess::call and run
@@ -2569,11 +2569,11 @@ pub fn check_persistent_send(channel: &Par, persistent: bool) -> Result<(), Reif
 }
 ```
 
-The factory ops are `0x00` to `0x20`, and the other ops that take calls are `0x21` to `0x25` and `0x30` to `0x32` (`reified/system_channels.rs:118-124`, `131-136`).
-A persistent send to `embed` (`0x24`) or `ann` (`0x25`) passes the check (`reified/system_channels.rs:152-170`).
+The factory ops are `0x00` to `0x20`, and the other ops that take calls are `0x21` to `0x25` and `0x30` to `0x32` (`reified/system_channels.rs:109-115`, `121-126`).
+A persistent send to `embed` (`0x24`) or `ann` (`0x25`) passes the check (`reified/system_channels.rs:142-160`).
 Base rule P2 of DR-114 fails it at its fire with `SystemProcessShapeError`, before any service call ([decision 106](decision-register.md#decision-106)).
 
-**`getSpaceAgent` and `assertEqual`.** `getSpaceAgent!(ret, s)` classifies `s` as a space reference (`reified/system_processes.rs:330-373`).
+**`getSpaceAgent` and `assertEqual`.** `getSpaceAgent!(ret, s)` classifies `s` as a space reference (`reified/system_processes.rs:314-351`).
 For a native space, it reads the config record in a read-only space job. It then replies with the capability of the factory of the family ([decision 9.4](decision-register.md#decision-9-4)).
 That capability equals the value that the URN of the factory binds, so the FIPS check `getSpaceAgent(space_1) == HMB` holds.
 `assertEqual!(ret, a, b)` replies `true` when the sorted values of `a` and `b` are equal, and `false` otherwise ([decision 33](decision-register.md#decision-33)).
@@ -2588,38 +2588,38 @@ Figure N7 shows the lifecycle of a native handle, from the factory call to a rep
 
 A Reified failure is either an abort of the deploy or a [typed reply](glossary.md#typed-reply).
 An abort is the error `InterpreterError::ReduceError` with the text `reified:<Code>: <message>`, which the soft checkpoint of the deploy then reverts.
-A host error keeps its own class: `SpaceError::Host` converts with `InterpreterError::from`, so `OutOfPhlogistonsError` and `HostWorkRejected` stay what they are (`spaces/errors.rs:297-304`).
+A host error keeps its own class: `SpaceError::Host` converts with `InterpreterError::from`, so `OutOfPhlogistonsError` and `HostWorkRejected` stay what they are (`spaces/errors.rs:264-271`).
 The message text is not consensus state, but the code names the failure for tests and for users.
 
-The substrate errors map explicitly, never through the text of `RSpaceError` (readiness review S8, `spaces/errors.rs:283-291`):
+The substrate errors map explicitly, never through the text of `RSpaceError` (readiness review S8, `spaces/errors.rs:250-258`):
 
 - `SpaceTxnError::Host` becomes `SpaceError::Host`, which keeps the class of the host error.
 - `SpaceTxnError::ReplayDivergence` becomes `SpaceError::ReplayDivergence`, which keeps its own code.
 - Every other variant becomes `SpaceError::Substrate`, for example `UnlockedChannel`, `NestedTransaction`, `ParentOrderReused`, and the 32-bit `CounterOverflow` of the produce counter.
 
-*Table N8.1. The abort codes of the reducer hooks (`reified/errors.rs:15-82`).*
+*Table N8.1. The abort codes of the reducer hooks (`reified/errors.rs:13-64`).*
 
 | Code | Trigger |
 |---|---|
 | `Malformed` | A field of a construct is not the exact canonical image of its encoder. |
-| `RuntimeUnavailable` | The P2 form of the code, for a use block or a space annotation without the runtime. P4 disables the variant: the code keeps it as a comment with its reason (`reified/errors.rs:18-20`), because no code builds it since item A19. A space operation in a detached runtime raises the space code `RuntimeUnavailable` of Table N8.2 instead. |
+| `RuntimeUnavailable` | The P2 form of the code, for a use block or a space annotation without the runtime. P4 retired the variant, because no code builds it since item A19. A space operation in a detached runtime raises the space code `RuntimeUnavailable` of Table N8.2 instead. |
 | `ParamsUnsupported` | A send with params to a channel that takes no params. |
 | `QuerySpecUnsupported` | A receive whose bind holds the query field on the default space. |
 | `PersistentFactoryCall` | A persistent send to a factory op, `0x00` to `0x20`. |
 | `PersistentHandleCall` | A persistent send to a handle. |
 | `PersistentOpCall` | A persistent send to another op that takes calls, except `embed` and `ann`. Base rule P2 of DR-114 fails a persistent send to one of these two processes at its fire with `SystemProcessShapeError` ([decision 106](decision-register.md#decision-106)). |
 | `PersistentCapabilityCall` | A persistent send to a matcher capability `X` or a body capability `B` of a user agent (P8, item A13). |
-| `AgentSpacesUnavailable` | Retired in P8 step 4, and the code stays commented out in `reified/errors.rs`. Until then, a space reference that names a user agent failed closed with it. Step 2 made a send on an agent-tagged name the call on the agent, step 3 made a receive the translation T_recv, and step 4 made `use` and `new` translate. |
+| `AgentSpacesUnavailable` | Retired in P8 step 4, and the commit history holds the code. Until then, a space reference that names a user agent failed closed with it. Step 2 made a send on an agent-tagged name the call on the agent, step 3 made a receive the translation T_recv, and step 4 made `use` and `new` translate. |
 | `PersistentSendOnAgentSpace` | A persistent send `!!` on a space that a user agent implements, in the reducer or as the reply of a system process (P8, items TS-3 and R7A-1). |
 | `ParamsUnsupportedOnAgentSpace` | A send with params on a space that a user agent implements (P8, item TS-3). |
 | `QuerySpecUnsupportedOnAgentSpace` | A receive whose bind holds the query field on a space that a user agent implements (P8, item TR-2). |
 | `AgentGuardSpansJoin` | A receive on a space that a user agent implements whose guard reads the binders of two or more binds (P8, item TR-4). |
 | `AgentPatternTooDeep` | A receive on a space that a user agent implements whose matcher state prost cannot decode, because it is nested deeper than the recursion limit of 100 (P8, item TR-5). |
 | `CrossSpaceJoin` | A join whose binds route to more than one space, to a space and the default space, or to a user agent and another target. A join whose binds all route to one user agent is translated (P8, item TR-1). |
-| `OrderedJoinUnsupported` | Retired in P5 wave W3 ([decision 29](decision-register.md#decision-29)). A join whose binds route to one native space runs on the join engine (N12), and the code stays commented out in `reified/errors.rs`. |
+| `OrderedJoinUnsupported` | Retired in P5 wave W3 ([decision 29](decision-register.md#decision-29)). A join whose binds route to one native space runs on the join engine (N12), and the commit history holds the code. |
 | `EmptySpaceRef`, `HandleNotWritable`, `NotASpaceRef` | A space reference of `use` or of `new x : s` that names no space. Since P8, `HandleNotWritable` also covers the reference of a user agent under a bundle without the write flag, which a call cannot reach (item AG-4). |
 
-*Table N8.2. The abort codes of the space operations (`spaces/errors.rs:20-195`).*
+*Table N8.2. The abort codes of the space operations (`spaces/errors.rs:17-166`).*
 
 | Code | Trigger |
 |---|---|
@@ -2632,7 +2632,7 @@ The substrate errors map explicitly, never through the text of `RSpaceError` (re
 | `OutOfNames`, `NotAnIndexName` | An allocation past the size of a fixed Array space, or a channel of an Array or Vector space that is not its own index name (P5d). |
 | `UnsupportedPathElement`, `PathTooDeep` | A path element that holds a PathMap or a zipper, or a path of more than 64 elements (P5e). |
 | `PositionalParamsUnsupported` | Positional params on a factory, on a handle call, or on a space channel. |
-| `QualifierUnavailable` | Retired by [decision 90](decision-register.md#decision-90) (C6, step D), and the code stays commented out in `spaces/errors.rs`. Until then, the `seq` qualifier in legacy execution (P7, design v3 QT-5), and before P7 also the `temp` and `seq` qualifiers. |
+| `QualifierUnavailable` | Retired by [decision 90](decision-register.md#decision-90) (C6, step D), and the commit history holds the code. Until then, the `seq` qualifier in legacy execution (P7, design v3 QT-5), and before P7 also the `temp` and `seq` qualifiers. |
 | `TheoryUnavailable` | A config whose theory identity names no checker of this build (P7, [specification 5](specification.md#5-theories), rule TH-3). Before P7, every theory. |
 | `UnknownTheory` | A factory call whose theory name is not a builtin, with the nearest builtin within two edits (P7, rule TH-4). |
 | `TheoryRefuted`, `TheoryUndetermined` | A value of a send that the theory of the space refutes or cannot decide, before any staging (P7, rule TH-5). |
@@ -2678,7 +2678,7 @@ Every new family runs on the engine of S1. A discipline and an outer store plug 
 
 #### N11.1 Family dispatch and registration
 
-`Family` lists the wired families, and `FamilyAgent` runs the agent of the family that the config of the space names (`spaces/families.rs:486-519`, `spaces/families.rs:998-1007`).
+`Family` lists the wired families, and `FamilyAgent` runs the agent of the family that the config of the space names (`spaces/families.rs:379-412`, `spaces/families.rs:652-661`).
 The dispatch tries the arms in the order of `Family::WIRED`: `hashmap:queue` first, then ascending family index, then the PathMap families of P5e.
 The VectorDB families of P6 and the HashSet families of P7 follow them.
 
@@ -2686,11 +2686,11 @@ At the end of P5, twenty-four families are wired.
 They are the bag, queue, stack, set, cell and priority queue families of four stores: `hashmap`, `pathmap`, `array` and `vector`.
 The PathMap arms come last among them.
 
-The registration reads the family dispatch (`spaces/factory/urn.rs:207`).
+The registration reads the family dispatch (`spaces/factory/urn.rs:202`).
 A factory row is registered exactly when its family has an arm.
 So no manual step can register a family without an agent or forget a wired family.
 
-`definitions` installs the four P4 processes, then the factory of each registered P5 family in family-index order, then the factory of each registered alias (`reified/system_processes.rs:129-220`).
+`definitions` installs the four P4 processes, then the factory of each registered P5 family in family-index order, then the factory of each registered alias (`reified/system_processes.rs:113-204`).
 The VectorDB factories and the processes of P6 come next, and the HashSet factories of P7 come last.
 An alias has the channel, the arity, the body reference and the handler of its family. So the second install of a shared channel changes nothing.
 
@@ -2711,7 +2711,7 @@ SUGGEST(k, schema):                              ▷ factory/defaults.rs, sugges
 
 #### N11.2 The scan driver
 
-The scan driver is the one implementation of the plans of the unordered disciplines (`spaces/disciplines/scan.rs:244-301`, `spaces/disciplines/scan.rs:312-495`).
+The scan driver is the one implementation of the plans of the unordered disciplines (`spaces/disciplines/scan.rs:209-252`, `spaces/disciplines/scan.rs:263-388`).
 The bag uses it now, and the set of wave W3 reuses all of it through `ScanDiscipline::class_key`.
 Every plan stages only through `Cx`, so every staged operation registers its introduction.
 Every fire counts on the fire count of its transaction (section N11.5).
@@ -2769,27 +2769,27 @@ The restore stays plain. The peek fire removes the record, so the record slot is
 
 #### N11.4 The settle loop and the stack
 
-`StackDiscipline` is head-only on both sides with the greatest (ord, bincode bytes) as the head (`spaces/disciplines/stack.rs:72-144`).
+`StackDiscipline` is head-only on both sides with the greatest (ord, bincode bytes) as the head (`spaces/disciplines/stack.rs:69-141`).
 A fresh element always reaches the top, and a re-issued persistent element precedes the top only when its first-round order is greater.
 So a re-issued element re-enters at its LIFO place ([decision 43](decision-register.md#decision-43)).
 
 A fire of a fresh element can expose an older pair below the tops.
 So the stack settles before and after each plan, and in a settle job.
-The settle loop fires the top pair that `StackView::next_fire` plans (`spaces/settle.rs:453-577`, `spaces/disciplines/stack.rs:157-272`).
+The settle loop fires the top pair that `StackView::next_fire` plans (`spaces/settle.rs:431-546`, `spaces/disciplines/stack.rs:154-259`).
 It lifts a stored non-persistent record with a consume of `K_lift`, and it offers the record again with its own identity.
 A record that a peek waiter did not spend stays in flight, and it lands at its order when the settle ends (Rule E).
 
 The body of `K_lift` holds the counter value of the round and the step of the lift. The step is the fire count of the transaction at the lift.
 Each lift comes right before its own fire, so no two lifts of a round share a step.
 Each round bumps the counter, so no two lifts of a deploy share an identity.
-At `FIRE_ROUND_CAP` or at a divergent pair, the settle before the plan re-issues the operation (`spaces/settle.rs:651-671`).
-The settle after the plan and a settle job re-issue a settle job (`spaces/settle.rs:677-697`, `spaces/settle.rs:702-719`).
+At `FIRE_ROUND_CAP` or at a divergent pair, the settle before the plan re-issues the operation (`spaces/settle.rs:611-627`).
+The settle after the plan and a settle job re-issue a settle job (`spaces/settle.rs:633-649`, `spaces/settle.rs:654-666`).
 
 #### N11.5 One fire count for each transaction (I-21)
 
 One space transaction makes at most `FIRE_ROUND_CAP` fires, its settles included ([decision I-21](decision-register.md#i-21), [decision 49](decision-register.md#decision-49)).
 `Plan` holds one `FireRounds` for each transaction.
-The settle before the plan, the plan and the settle after it count on it through `Cx::rounds` (`spaces/generic.rs:1767`).
+The settle before the plan, the plan and the settle after it count on it through `Cx::rounds` (`spaces/generic.rs:1689`).
 The settles of a stack once started counts of their own, so one transaction could make $`3 \times \mathrm{FIRE\_ROUND\_CAP}`$ fires.
 
 ```text
@@ -2800,7 +2800,7 @@ OPEN-PLAN(D, op):                               ▷ generic.rs, open_plan
   return none                                   ▷ the plan runs below the cap
 ```
 
-Every plan calls `open_plan` before it stages (`spaces/generic.rs:3796-3809`).
+Every plan calls `open_plan` before it stages (`spaces/generic.rs:3481-3494`).
 A plan then fires only below the cap, because `after_fire` continues an element only while the count stays below the cap.
 The settle loop checks the cap before each fire, and RESTORE-SCAN checks it before the second send (section N11.2).
 A queue, a bag and a cell have no settle, so their plans start at the count 0.
@@ -2813,16 +2813,16 @@ Their behavior and the queue parity golden do not change.
 #### N11.6 The allocator and the Array and Vector stores
 
 An Array or a Vector space names its collections by index names, which only its allocator makes (P5d).
-`ArrayOuter` and `VectorOuter` key and name their collections as `HashMapOuter` does (`spaces/outer/array.rs:116-180`, `spaces/outer/vector.rs:33-94`).
+`ArrayOuter` and `VectorOuter` key and name their collections as `HashMapOuter` does (`spaces/outer/array.rs:108-172`, `spaces/outer/vector.rs:33-94`).
 Their `check_key` accepts only the index names of the space, so a forged channel fails with `NotAnIndexName` (F8).
 
 An allocation is one job over $`[C(\mathit{sid}), A(\mathit{sid})]`$: the family agent reads the config once, and the agent of the family runs `run_allocate`.
 `AllocationRule::plan` gives the indices and the next value of the fixed Array, the cyclic Array and the Vector (`spaces/allocator.rs:87-131`).
-`AllocCx` then takes $`A(\mathit{sid}) = n`$ and puts the next value (`spaces/generic.rs:5901-5947`).
+`AllocCx` then takes $`A(\mathit{sid}) = n`$ and puts the next value (`spaces/generic.rs:5308-5350`).
 An allocation that fails stages nothing.
 
-The reducer runs one allocation job for each distinct space of the plain binders of a `new` inside `use s` (F11, `reified/reducer_hooks.rs:1351-1410`).
-Each job takes the cost authority that the call `s!gensym()` of the process would carry (`reified/reducer_hooks.rs:1417-1464`).
+The reducer runs one allocation job for each distinct space of the plain binders of a `new` inside `use s` (F11, `reified/reducer_hooks.rs:1046-1092`).
+Each job takes the cost authority that the call `s!gensym()` of the process would carry (`reified/reducer_hooks.rs:1099-1143`).
 That is the authority of the process, or the cost region of the deploy signature when the process has none, as `eval_send` stamps a send.
 So each allocation is paid by its caller (P4 design B.7), and the handle method `gensym` runs a job with the authority of its call.
 A store without an allocator answers `Baseline`, and the binders keep the names that HEAD draws.
@@ -2900,9 +2900,9 @@ SET-KEY(p_1 … p_n):                          ▷ set.rs:176-227
 CLASS-KEY(payload) = Some(SET-KEY(payload))   ▷ a bag gives None and does no work
 ```
 
-The driver computes class keys in three places (`spaces/disciplines/scan.rs:947-1106`, `723-740`, `1411-1507`).
+The driver computes class keys in three places (`spaces/disciplines/scan.rs:788-947`, `593-610`, `1131-1215`).
 `class_of` keys each stored record, `retiring_of` keys the element that fires a waiter, and `retire_class` keys each stored member.
-It compares two keys through `same_class`: their hashes first, and the full keys only when the hashes are equal (`spaces/disciplines/scan.rs:827-837`).
+It compares two keys through `same_class`: their hashes first, and the full keys only when the hashes are equal (`spaces/disciplines/scan.rs:1219-1229`).
 The membership test reads each candidate once, so the driver keeps no ordered map of classes.
 
 A set stores every record ([decision 89](decision-register.md#decision-89)).
@@ -2915,12 +2915,12 @@ So each class operation computes the key of each member that it reaches (rule ST
 
 #### N11.10 The priority queue
 
-`PriorityQueueDiscipline` keeps its records in levels and its waiters in lanes ([decision 38](decision-register.md#decision-38), `spaces/disciplines/priority_queue.rs:254-386`).
-A record holds its level in the priority slot of its envelope, and a continuation holds its lane in its policy slot (`spaces/record.rs:879-1260`).
-So the queue keeps no storage for each level (I-10). `lane_heads` builds the map of the heads of the levels or of the lanes in one pass over a side (`spaces/disciplines/priority_queue.rs:393-431`).
+`PriorityQueueDiscipline` keeps its records in levels and its waiters in lanes ([decision 38](decision-register.md#decision-38), `spaces/disciplines/priority_queue.rs:161-293`).
+A record holds its level in the priority slot of its envelope, and a continuation holds its lane in its policy slot (`spaces/record.rs:803-1159`).
+So the queue keeps no storage for each level (I-10). `lane_heads` builds the map of the heads of the levels or of the lanes in one pass over a side (`spaces/disciplines/priority_queue.rs:300-338`).
 
 ```text
-PQ-OFFER(op, ord):                                     ▷ priority_queue.rs:896-975
+PQ-OFFER(op, ord):                                     ▷ priority_queue.rs:768-836
   if open_plan(op) re-issues: return it                ▷ settle before the plan, one fire count (decision 49)
   ℓ ← the level of op.params.priority, or the unprioritized level
   if op is not at the FIFO place of the head of level ℓ: STORE; settle after; return   ▷ decision 43
@@ -2929,7 +2929,7 @@ PQ-OFFER(op, ord):                                     ▷ priority_queue.rs:896
         whose pattern binds the datum and whose guard admits it    ▷ a refusal moves on (decision 38)
     if W = none: STORE; settle after; return
     fire W; Continue → loop; Done → settle after; Reissue → re-issue op with its order
-PQ-RECEIVE(op, ord):                                   ▷ priority_queue.rs:981-1118
+PQ-RECEIVE(op, ord):                                   ▷ priority_queue.rs:842-970
   if open_plan(op) re-issues: return it
   L ← Level(p) for priority = p, else Any
   if op is not at the head of its lane L: PARK; settle after; return
@@ -2940,13 +2940,13 @@ PQ-RECEIVE(op, ord):                                   ▷ priority_queue.rs:981
     Continue → loop; Done → settle after; Reissue → re-issue op with its order
 ```
 
-A fire can expose a pair, so the queue settles before and after each plan and in a settle job (`spaces/disciplines/priority_queue.rs:335-361`).
+A fire can expose a pair, so the queue settles before and after each plan and in a settle job (`spaces/disciplines/priority_queue.rs:242-268`).
 The settle runs on the settle loop of the stack.
 Strict confluence fails for a priority queue (readiness review S4).
-So `PriorityQueueView::next_fire` plans the fireable lane head with the least order (`spaces/disciplines/priority_queue.rs:1169-1280`).
-When that fire binds a stored record while a record is in flight, the settle lands the record in flight first (`spaces/settle.rs:473-478`).
+So `PriorityQueueView::next_fire` plans the fireable lane head with the least order (`spaces/disciplines/priority_queue.rs:1018-1119`).
+When that fire binds a stored record while a record is in flight, the settle lands the record in flight first (`spaces/settle.rs:449-454`).
 
-The fire outcome decodes a fired continuation with `into_continuation`, which accepts the PQ policy slot and is strict on `Nil` for every other discipline (`spaces/record.rs:640-681`).
+The fire outcome decodes a fired continuation with `into_continuation`, which accepts the PQ policy slot and is strict on `Nil` for every other discipline (`spaces/record.rs:572-605`).
 The send param and the query param `priority` take a `GInt` of at least 0, below the bound `priorities` when the space sets it.
 A positional query part fails with `PositionalParamsUnsupported`.
 
@@ -2971,23 +2971,23 @@ A program never issues a settle job, and the reducer issues a join only through 
 
 | Item | Content |
 |---|---|
-| `JoinBind` (`spaces/agent.rs:274-283`) | The collection key, the channel as the program names it, the pattern, and the query of one bind. |
-| `JoinOp` (`spaces/agent.rs:288-311`) | The space, the binds in bind order, the body, the arrow flags, the guard, the two authorities, and the carried orders of a re-issued persistent join. |
-| `SpaceOp::Join` (`spaces/agent.rs:392-397`) | The fourth operation of a space job. |
-| `SettleOp::cascade` (`spaces/agent.rs:349-365`) | The rest of a cascade, or `None` for the settle of one stack or priority-queue collection. |
-| `CascadeState` (`spaces/agent.rs:333-342`) | The collections that can still owe a fire, the owed second sends in run order, and the operation to resume. |
-| `PendingProduce` (`spaces/agent.rs:317-329`) | One owed second send: its collection, its record with the envelope, and its persistence. |
-| `SpaceAgent::prepare_join` (`spaces/agent.rs:574-578`) | Stages a join: the classification, the scope, and the engine. |
+| `JoinBind` (`spaces/agent.rs:253-262`) | The collection key, the channel as the program names it, the pattern, and the query of one bind. |
+| `JoinOp` (`spaces/agent.rs:267-290`) | The space, the binds in bind order, the body, the arrow flags, the guard, the two authorities, and the carried orders of a re-issued persistent join. |
+| `SpaceOp::Join` (`spaces/agent.rs:371-376`) | The fourth operation of a space job. |
+| `SettleOp::cascade` (`spaces/agent.rs:328-344`) | The rest of a cascade, or `None` for the settle of one stack or priority-queue collection. |
+| `CascadeState` (`spaces/agent.rs:312-321`) | The collections that can still owe a fire, the owed second sends in run order, and the operation to resume. |
+| `PendingProduce` (`spaces/agent.rs:296-308`) | One owed second send: its collection, its record with the envelope, and its persistence. |
+| `SpaceAgent::prepare_join` (`spaces/agent.rs:548-552`) | Stages a join: the classification, the scope, and the engine. |
 
-The receive hook routes a receive with two or more binds on one native space to `SpaceOp::Join` (`reified/reducer_hooks.rs:1775-1815`).
-Since P8 step 3, a join whose binds all route to one user agent becomes the translation T_recv (`reified/reducer_hooks.rs:1817-1837`).
+The receive hook routes a receive with two or more binds on one native space to `SpaceOp::Join` (`reified/reducer_hooks.rs:1319-1356`).
+Since P8 step 3, a join whose binds all route to one user agent becomes the translation T_recv (`reified/reducer_hooks.rs:1358-1378`).
 Any other mix of routes fails with `CrossSpaceJoin`.
 
 #### N12.2 Classification and the scope
 
 A collection operation opens one transaction over its own collections and reads the config once.
-A join opens it with `begin_join`, over the distinct collections of its binds (`spaces/generic.rs:5220-5250`).
-`prepare_collection_op` then lets `classify` decide the route (`spaces/generic.rs:4426-4442`, `spaces/join.rs:371-393`).
+A join opens it with `begin_join`, over the distinct collections of its binds (`spaces/generic.rs:4784-4812`).
+`prepare_collection_op` then lets `classify` decide the route (`spaces/generic.rs:4018-4034`, `spaces/join.rs:343-365`).
 An operation that no join reaches keeps the driver of its collection.
 The classification reads only the join groups of the data channel.
 So such an operation stages what it staged before the join engine, and the queue parity golden does not change.
@@ -3013,7 +3013,7 @@ JOIN-SCOPE(op):                                  ▷ join.rs, join_scope
   return the scope: the closure, own, the group order, and keys
 ```
 
-`VALIDATE` checks the key of each bind with the outer store and the query of each bind with the discipline (`spaces/join.rs:401-454`).
+`VALIDATE` checks the key of each bind with the outer store and the query of each bind with the discipline (`spaces/join.rs:373-423`).
 A join with fewer than two binds, or a join that both persists and peeks, is `Inconsistent`, because the reducer never builds one.
 `prepare_collection_op` then takes phase B over the keys of the operation and of the scope, in one sorted call ([decision 94](decision-register.md#decision-94)).
 
@@ -3026,7 +3026,7 @@ Four facts make this "plan, then lock" step sound:
 
 #### N12.3 Windows and searches
 
-Each discipline declares the shape of its windows with `Discipline::JOIN_WINDOW` (`spaces/generic.rs:890-921`).
+Each discipline declares the shape of its windows with `Discipline::JOIN_WINDOW` (`spaces/generic.rs:842-859`).
 Table N12.3 gives the window of the $`m`$ positions of a waiter on one collection.
 
 *Table N12.3. The windows of the disciplines.*
@@ -3059,7 +3059,7 @@ SEARCH-PRODUCE(W, x):                            ▷ join.rs, search_produce (de
   return none
 ```
 
-`admits_all` checks the guard once, over the bound values in bind order (`spaces/matching.rs:62-68`).
+`admits_all` checks the guard once, over the bound values in bind order (`spaces/matching.rs:57-63`).
 The produce-side search tries every position of the datum, so a send fires whenever greedy on the state with the datum stored would fire (`join_produce_search_agrees_with_head`).
 `join_produce_search_agrees_with_head` is a theorem of the search before decision 118.
 The GREEDY part of `prop_join_produce_search_agrees_with_head` runs for a non-persistent x only, and the allowed set checks a persistent x.
@@ -3067,8 +3067,8 @@ Neither search meters its reads ([decision 89](decision-register.md#decision-89)
 
 #### N12.4 The transaction
 
-`run_join` runs the engine in one plan of the transaction (`spaces/join.rs:597-729`).
-`Engine::run` follows RUN-JOIN (`spaces/join.rs:4333-4436`).
+`run_join` runs the engine in one plan of the transaction (`spaces/join.rs:566-687`).
+`Engine::run` follows RUN-JOIN (`spaces/join.rs:4109-4212`).
 Figure N12.4 shows one transaction, from the classification to the commit.
 
 ```text
@@ -3093,12 +3093,12 @@ TOUCH(c):                                        ▷ join.rs, Engine::touch
   if the discipline has a counter and c is not bumped yet: bump S(sid, c) once, before its first staging
 ```
 
-OFFER offers the element in flight to the waiters of its collection, in the order of the source (`spaces/join.rs:5789-6114`).
+OFFER offers the element in flight to the waiters of its collection, in the order of the source (`spaces/join.rs:5344-5647`).
 A head that refuses stores the element, and on the other shapes a refusal moves on to the next waiter.
-RECEIVE parks the waiter at its places, unless it is the head of each head-only collection and its search and guard pass (`spaces/join.rs:6866-7198`).
+RECEIVE parks the waiter at its places, unless it is the head of each head-only collection and its search and guard pass (`spaces/join.rs:6280-6568`).
 A receive with one bind on a set keeps its class fire over $`[D]`$.
 A join with two or more binds fires one consume over its group.
-PARK checks the capacity of each cell collection before it stages anything (`spaces/join.rs:7470-7786`).
+PARK checks the capacity of each cell collection before it stages anything (`spaces/join.rs:6784-7070`).
 
 ![Activity diagram of one transaction of the join engine. PREPARE begins over the own collections of the operation and reads the config once. CLASSIFY sends an operation that no join reaches to the driver of its collection. Otherwise JOIN-SCOPE checks each bind and closes the collections under their join groups, and the transaction takes phase B over the lock keys of the scope. RUN-JOIN bumps each own collection once and takes the orders, or the carried orders of decision 43. A settle job puts its pending second sends on the work stack and marks every collection dirty. Another operation runs the settle before the plan when its discipline cascades, which is the queue, the stack, the cell, the priority queue and the set, and not the bag. A stopped transaction or a full fire count commits and re-issues the operation. Otherwise the plan offers the datum or receives the waiter, with the windows, the greedy search and one guard check, and a peek fire pushes its second sends. DRAIN-AND-CASCADE then loops while a second send is owed or a waiter of a dirty collection can fire: a full count stops it and carries the rest, a second send is popped and offered in receipt order with its own identity, and otherwise NEXT-FIRE picks the head, the oldest lane head or the first set waiter of the least dirty collection, and LIFT-AND-REOFFER lifts the first non-persistent bound record with K_lift, keyed by the counter and the step or by the source hash on a set, offers it to the waiter, and retires the bound set classes. COMMIT re-issues one settle job with the pending sends, the dirty seeds and the resume when the transaction stopped with owed work, and otherwise re-issues the operation only when its element is still in flight.](diagrams/26-join-engine.svg)
 
@@ -3107,7 +3107,7 @@ PARK checks the capacity of each cell collection before it stages anything (`spa
 #### N12.5 Rule E in joins: the second sends
 
 A peek fire removes each non-persistent stored record that it binds, as a host COMM does ([decision 45](decision-register.md#decision-45)).
-The same transaction sends each such record again through OFFER, with its identity and its own authority (`spaces/join.rs:5649-5694`).
+The same transaction sends each such record again through OFFER, with its identity and its own authority (`spaces/join.rs:5223-5266`).
 
 ```text
 PUSH-SECOND-SENDS(σ, x at p?):                   ▷ join.rs, second_sends; the results in receipt order
@@ -3125,7 +3125,7 @@ A second send registers the authority of its record (`Introduction::for_record`)
 
 A fire can make another waiter of the scope fireable ([decision 50](decision-register.md#decision-50)).
 A head-only collection can get a new head, or a set class can move to a new place.
-DRAIN-AND-CASCADE fires each such waiter in the same transaction (`spaces/join.rs:7992-8032`).
+DRAIN-AND-CASCADE fires each such waiter in the same transaction (`spaces/join.rs:7244-7284`).
 
 ```text
 DRAIN-AND-CASCADE():                             ▷ join.rs, drain_and_cascade
@@ -3158,7 +3158,7 @@ LIFT-AND-REOFFER(W, σ):                          ▷ join.rs, lift_and_reoffer
   if the fire count says Reissue(cause): stop with cause   ▷ a stored divergent pair (A10)
 ```
 
-A collection with a counter keys `K_lift` by the counter value of the transaction and the step, as the settle of a stack does (`spaces/join.rs:8353-8415`).
+A collection with a counter keys `K_lift` by the counter value of the transaction and the step, as the settle of a stack does (`spaces/join.rs:7601-7653`).
 A set has no counter, so its `K_lift` is keyed by the source hash of the lifted record, as `K_retire` is.
 So every lift of a set has an identity of its own, also when a re-issue repeats the random state and the step.
 
@@ -3181,13 +3181,13 @@ So their fires commute (`cascade_order_independent`).
 Strict confluence fails for a priority queue, which has two lanes for each collection, and for a set, which has many waiters for each collection.
 So NEXT-FIRE fixes an order: the oldest lane head of a priority queue, and the DR-75 order of the union for a set.
 
-RETIRE-SET-BINDS runs after every fire of a waiter that does not peek, on the consume side, on the produce side, and in the cascade (`spaces/join.rs:2502-2539`).
+RETIRE-SET-BINDS runs after every fire of a waiter that does not peek, on the consume side, on the produce side, and in the cascade (`spaces/join.rs:2305-2338`).
 It retires the other non-persistent stored members of each bound set class with single-channel `K_retire` COMMs, in canonical order.
 A peek retires nothing, and a bag has no classes, so the step does nothing there.
 
 #### N12.7 Stop, re-issue and the settle job
 
-`commit` decides the re-issue of the transaction (`spaces/join.rs:8420-8503`).
+`commit` decides the re-issue of the transaction (`spaces/join.rs:7658-7727`).
 A divergent own element does not stop the transaction: the element stays in flight, and the drain fires the other owed pairs.
 Only the fire cap and a stored divergent pair of the cascade stop a transaction.
 A stored divergent pair then fires once in each settle job (A10).
@@ -3221,14 +3221,14 @@ One outcome holds one re-issue, so `resume` keeps the order: first the owed seco
 
 #### N12.8 The record of a join waiter
 
-A join waiter parks with version 2 of the continuation envelope, with one [join slot](glossary.md#join-slot) for each position of its group (`spaces/record.rs:1401-1406`).
+A join waiter parks with version 2 of the continuation envelope, with one [join slot](glossary.md#join-slot) for each position of its group (`spaces/record.rs:1300-1305`).
 A slot holds the order of the waiter in the collection of its position and the index of its bind.
 It also holds the lane policy of a priority-queue bind.
 The bind indices are a permutation of the binds.
-So `restore_bind_order` puts the results of a fire, which follow the group order, back into the bind order of the receive (`spaces/record.rs:1538-1564`).
+So `restore_bind_order` puts the results of a fire, which follow the group order, back into the bind order of the receive (`spaces/record.rs:1437-1463`).
 
 A waiter with one bind keeps the version 1 record, and the decoders of each version reject the other version.
-The engine prepays the unwrap of a fired join record at staging, so the outcome after the commit only moves values (`spaces/record.rs:2151-2167`).
+The engine prepays the unwrap of a fired join record at staging, so the outcome after the commit only moves values (`spaces/record.rs:2039-2055`).
 
 ![The space records as a component diagram, from left to right. The record tag is a GByteArray of four bytes: 0xE0, 0x52, the kind and the version, with the kinds D for a datum, K for a continuation, S for a counter and C for the config, version 1 for every record and version 2 for a join waiter. A datum record of version 1 on D(sid, k) holds the list of its tag, its order, its priority and its embedding as its first par, and then the payload of the send, while the random state, the cost authority and the cost stack stay outside the envelope, and a priority queue puts the level of the record in its priority slot. A counter on S(sid) or S(sid, k) holds the list of its tag and then the counter value, and the config on C(sid) holds the list of its tag and then the config map, so no space datum is a single number. A continuation of one bind of version 1 on [D(sid, k)] holds the list of its tag, its order, its policy and the body, with the policy Nil or the lane of a priority queue. A continuation of a join of version 2 on its canonical group holds the list of its tag, the list of its slots and the body, where the slot of the position i holds the order of the waiter in the collection of the position, the bind of the position in the receive, and the policy of the position, and the bind indices are a permutation. A fire of a join waiter gives its results in group order, and restore_bind_order puts the result of the position i at its bind, so the body binds its values in bind order. A note states that the decoders of each version compare the whole tag and are strict.](diagrams/11-record-envelope.svg)
 
@@ -3268,9 +3268,9 @@ A fire removes the join entries of its group when no waiter of the group is left
 
 #### N12.11 The seam of a store
 
-The engine reaches the discipline, the windows and the records of a store through the trait `JoinSource` (`spaces/join.rs:967-1377`).
-`KeyedSource` implements it for the keyed stores HashMap, Array and Vector (`spaces/join.rs:1684-2495`).
-Its cascade order for a set merges the canonical orders of the groups of a collection by source hash (`spaces/join.rs:2049-2122`).
+The engine reaches the discipline, the windows and the records of a store through the trait `JoinSource` (`spaces/join.rs:925-1285`).
+`KeyedSource` implements it for the keyed stores HashMap, Array and Vector (`spaces/join.rs:1585-2298`).
+Its cascade order for a set merges the canonical orders of the groups of a collection by source hash (`spaces/join.rs:1904-1971`).
 Its offer order for a bag, a set or a VectorDB collection starts from the same merge.
 A discipline that picks at random then takes the pick order of the produce ([decision 102](decision-register.md#decision-102)).
 
@@ -3299,7 +3299,7 @@ Table N12.11 lists these methods.
 Work items, elements in flight and pending second sends carry `restore`, the depth of the PathMap marker that a peek COMM removed.
 A keyed source always carries `None`.
 Each window also receives the pending second sends, and a keyed source ignores them.
-The outer store chooses the source: `OuterStore::classify` and `OuterStore::run_join` use the keyed functions unless a store overrides them (`spaces/generic.rs:722-747`).
+The outer store chooses the source: `OuterStore::classify` and `OuterStore::run_join` use the keyed functions unless a store overrides them (`spaces/generic.rs:697-714`).
 [Decision 94](decision-register.md#decision-94) retired `ALWAYS_ESCALATES`, so phase B of every join covers the lock keys of its scope.
 The PathMap source of Phase 2 implements the same methods with the plans of N13 ([decision 51](decision-register.md#decision-51)).
 
@@ -3379,14 +3379,14 @@ A transaction now reads through the store of its host (`TxnStore`), and a read c
 
 #### N14.2 The native backend
 
-`NativeSpaceHost` (`replay_rspace/native_session/space.rs:257-434`) implements `SpaceTxnHost` over a native replay session.
+`NativeSpaceHost` (`replay_rspace/native_session/space.rs:236-376`) implements `SpaceTxnHost` over a native replay session.
 Its module is a child of `native_session.rs`, so it sees the private items of the session, as `space_replay.rs` sees those of `ReplayRSpace` ([M-4](decision-register.md#m-4)).
 The host holds four parts: the owner of the session, a projection to the session, the authority resolver of the accessor, and the installed channels.
 It reads the installed channels once, at creation, so the guard of installed channels holds in native replay as in play.
 
 `begin_phase_a` (`native_session/space.rs`) takes the stripes of phase A with no charge, as play takes them ([decision 94](decision-register.md#decision-94)).
 It then opens a `HostTxn` in the mode `NativeReplay`, so staging is the staging of play.
-The difference is at commit: each staged operation meets its journal row through the [ticket](glossary.md#ticket) protocol of the session (`apply_op`, `native_session/space.rs:781-897`).
+The difference is at commit: each staged operation meets its journal row through the [ticket](glossary.md#ticket) protocol of the session (`apply_op`, `native_session/space.rs:658-728`).
 
 ```text
 NATIVE-APPLY-OP(store, op, observe, reads, events):  ▷ native_session/space.rs, apply_op
@@ -3428,7 +3428,7 @@ So a failed space operation fails the certification as a failed host operation d
 The session logs no event, as for host operations, and the backend gives the events of play only to the event correlation of the commit.
 A space operation meters only its COMMs and the bytes that it stores, through the observations of its ticket ([decision 89](decision-register.md#decision-89)).
 
-`sweep_volatile` (`native_session/space.rs:578-643`) and `root_leaf_record_count` (`native_session/space.rs:564-570`) make the steps of the replay backend over the session store and the session history.
+`sweep_volatile` (`native_session/space.rs:480-545`) and `root_leaf_record_count` (`native_session/space.rs:466-472`) make the steps of the replay backend over the session store and the session history.
 Phase P7 enables the temp and seq qualifiers, so P7 runs the sweep of native replay for the first time.
 
 #### N14.3 The wiring
@@ -3437,10 +3437,10 @@ Phase P7 enables the temp and seq qualifiers, so P7 runs the sweep of native rep
 
 | Step | Code | Rule |
 |---|---|---|
-| W1, the accessor | `accounting/native_runtime/checked_operations/trace/replay/session/execution.rs:59-97` | `Session::space_store` returns a `ParSpaceStore` over `NativeSpaceHost`. Its resolver asks the budget for the introduction authority, as `NativeExecution` does for a host operation. |
-| W2, the bound state | `reified/runtime.rs:85-90`, `reified/runtime.rs:315-332` | The mode `NativeReplay` holds a slot that the environment binds once, with the store and the budget. An unbound slot fails with `RuntimeUnavailable`. |
+| W1, the accessor | `accounting/native_runtime/checked_operations/trace/replay/session/execution.rs:59-87` | `Session::space_store` returns a `ParSpaceStore` over `NativeSpaceHost`. Its resolver asks the budget for the introduction authority, as `NativeExecution` does for a host operation. |
+| W2, the bound state | `reified/runtime.rs:65-70`, `reified/runtime.rs:245-262` | The mode `NativeReplay` holds a slot that the environment binds once, with the store and the budget. An unbound slot fails with `RuntimeUnavailable`. |
 | W3, the bind call | `rho_runtime.rs:1918-1934` | `create_native_replay_env` binds the runtime right after it builds the session. |
-| N1, native play | `reified/runtime.rs:230-251` | `ReifiedRuntime::host` no longer fails for a native budget. The guard of decision 46 stays in a comment that gives the reason. |
+| N1, native play | `reified/runtime.rs:183-194` | `ReifiedRuntime::host` no longer fails for a native budget. The commit history holds the guard of decision 46. |
 
 [Table N6.1](#n6-scheduling) gives the three modes of the runtime.
 `NativeReplayEnvironment::restore` keeps the same store across evaluations, so `begin_evaluation_scope` forwards to the bound store (FR-5').
@@ -3573,7 +3573,7 @@ A space operation charges only its COMMs and the bytes that it stores.
 
 #### N15.2 Records, queries and the selection
 
-A datum of a VectorDB space keeps envelope version 1 and fills its embedding slot (`rholang/src/rust/interpreter/spaces/record.rs:1215-1222`).
+A datum of a VectorDB space keeps envelope version 1 and fills its embedding slot (`rholang/src/rust/interpreter/spaces/record.rs:1114-1121`).
 The record is `[tag_D, 0, Nil, embedding]` followed by the payload, where the embedding is the vector of the record or `Nil`.
 The order slot holds 0, because the family has no counter, and the priority slot holds `Nil`.
 
@@ -3582,9 +3582,9 @@ The map holds the query vector under `q` and one entry for each named param.
 For a VectorDB waiter, the decoder of the policy accepts only `Nil` or a non-empty map of the policy keys (`families::is_policy_key`).
 The map must equal its own re-encoding.
 
-`vdb_record` builds the record of a send (`rholang/src/rust/interpreter/spaces/disciplines/vectordb.rs:796-817`).
+`vdb_record` builds the record of a send (`rholang/src/rust/interpreter/spaces/disciplines/vectordb.rs:717-738`).
 The vector is the param `embedding`, or the payload when the payload is one non-empty list of numbers, or none.
-`parse_query` checks a query in a fixed order, so a query with several faults reports one code (`rholang/src/rust/interpreter/spaces/disciplines/vectordb.rs:590-690`).
+`parse_query` checks a query in a fixed order, so a query with several faults reports one code (`rholang/src/rust/interpreter/spaces/disciplines/vectordb.rs:511-611`).
 
 The selection is a function of the records, the query and the pick order of the operation.
 A list keeps the canonical order of DR-75.
@@ -3622,7 +3622,7 @@ RECEIVE-SELECTION(W, E):                          ▷ receive_selection and list
 
 #### N15.3 The driver
 
-`VectorDbDiscipline` runs its own driver (`rholang/src/rust/interpreter/spaces/disciplines/vectordb.rs:245-474`).
+`VectorDbDiscipline` runs its own driver (`rholang/src/rust/interpreter/spaces/disciplines/vectordb.rs:212-441`).
 The family has no head, so the head methods of the trait `Discipline` keep the queue answers, and only the head driver would ask them.
 A receive runs RECEIVE-VDB, a send runs OFFER-VDB, and both end with the tail of the transaction.
 One fire count runs through the transaction, the tail included ([decision 49](decision-register.md#decision-49)).
@@ -3657,7 +3657,7 @@ TAIL:                                             ▷ vectordb.rs, run_tail
             LIFT-AND-REOFFER(W)                   ▷ K_lift the first member v, fire W with v
 ```
 
-FINISH-TAIL runs the tail after a fire that settled the element and after a divergent pair (`rholang/src/rust/interpreter/spaces/disciplines/vectordb.rs:3458-3480`).
+FINISH-TAIL runs the tail after a fire that settled the element and after a divergent pair (`rholang/src/rust/interpreter/spaces/disciplines/vectordb.rs:2966-2985`).
 After a stop at the round cap, it stops at once only when a record is owed or a record left the collection.
 `conclude` then re-issues one settle job with the owed records, or the operation when its element is still in flight ([decision 43](decision-register.md#decision-43)).
 A settle job of a VectorDB collection runs in the join engine, which offers the owed records first and then always cascades.
@@ -3677,22 +3677,22 @@ The theorem `vdb_no_pending_match` (S22) proves that no parked waiter without a 
 
 A VectorDB collection that a join reaches runs on the join engine ([N12](#n12-wave-w3-of-p5-joins-of-one-space)).
 The discipline names the window shape `JoinWindow::Similarity`, so each bind of a join sees its own eligible records in its own order.
-`Engine::similarity_bind` searches them for a single-mode bind, and a bind without a query reads the order of `Scan` (`rholang/src/rust/interpreter/spaces/join.rs:3087-3153`).
+`Engine::similarity_bind` searches them for a single-mode bind, and a bind without a query reads the order of `Scan` (`rholang/src/rust/interpreter/spaces/join.rs:2872-2938`).
 A receive with one bind on a joined collection takes the list paths of the engine in list mode.
 
-A multi-bind join with a bind in list mode fails with `ListModeInJoin`, because a list is one value of one bind (`rholang/src/rust/interpreter/spaces/join.rs:401-454`).
+A multi-bind join with a bind in list mode fails with `ListModeInJoin`, because a list is one value of one bind (`rholang/src/rust/interpreter/spaces/join.rs:373-423`).
 A removal never makes a single-mode join waiter without a guard fireable, because eligibility is a property of each record.
 So single-mode joins need no cascade, and the theorem `vdb_join_removal_exposes_nothing` (S21) proves it.
 The engine runs LIST-CASCADE for its list waiters, and a settle job of a VectorDB collection always cascades.
 
 #### N15.5 The factory, the config and merges
 
-The factory rows of both families take `capacity`, `dimensions`, `metric` and `mirror` (`rholang/src/rust/interpreter/spaces/factory/defaults.rs:68-122`).
-Gate 9 of `FactoryConstructor::validate` refuses `mirror` unless the qualifier is the default one and the metric is `cosine`, `dot` or `euclidean` (`rholang/src/rust/interpreter/spaces/factory/constructor.rs:264-295`).
-`vdb_config` reads the params of each operation from the config record (`rholang/src/rust/interpreter/spaces/disciplines/vectordb.rs:495-509`).
+The factory rows of both families take `capacity`, `dimensions`, `metric` and `mirror` (`rholang/src/rust/interpreter/spaces/factory/defaults.rs:65-112`).
+Gate 9 of `FactoryConstructor::validate` refuses `mirror` unless the qualifier is the default one and the metric is `cosine`, `dot` or `euclidean` (`rholang/src/rust/interpreter/spaces/factory/constructor.rs:174-205`).
+`vdb_config` reads the params of each operation from the config record (`rholang/src/rust/interpreter/spaces/disciplines/vectordb.rs:447-461`).
 
 The family has no counter (`USES_COUNTER = false`), so two branches that write one collection merge with no conflict ([M-1](decision-register.md#m-1)).
-`check_capacity` compares the records of the view of the transaction with `capacity` before each store (`rholang/src/rust/interpreter/spaces/generic.rs:2424-2439`).
+`check_capacity` compares the records of the view of the transaction with `capacity` before each store (`rholang/src/rust/interpreter/spaces/generic.rs:2260-2269`).
 A merge can therefore exceed `capacity`, and every store then fails until removals bring the count below it ([decision 71](decision-register.md#decision-71)).
 The test `space_collection_conflicts_vectordb_capacity_soft_bound` pins the soft bound, and `capped_writes_soft_bound` of `CounterConflict.v` proves it.
 
@@ -3730,8 +3730,8 @@ The [specification](specification.md#10-the-chromadb-mirror) states the rules, a
 
 #### N16.1 The services of a node
 
-`VectorDbServices` holds the embedder, the mirror backend and the writer of a node (`rholang/src/rust/interpreter/reified/vectordb_services.rs:609-615`).
-The node installs its services once, and every process and every job reads them through `current` (`vectordb_services.rs:650-675`).
+`VectorDbServices` holds the embedder, the mirror backend and the writer of a node (`rholang/src/rust/interpreter/reified/vectordb_services.rs:344-350`).
+The node installs its services once, and every process and every job reads them through `current` (`vectordb_services.rs:385-410`).
 Without an install, `current` gives the unavailable services: an embedder and a mirror that refuse every call, and no writer.
 A validator installs `node_services()`, and an observer installs the unavailable services ([decision 109](decision-register.md#decision-109)).
 The base also gives an observer only its no-op Chroma service (`rholang/src/rust/interpreter/external_services.rs:46-58`).
@@ -3741,11 +3741,11 @@ An observer never plays, so it never publishes a batch ([decision 98](decision-r
 
 | Part | Code | Rule |
 |---|---|---|
-| `Embedder` | `vectordb_services.rs:228-234` | One finite vector for each text, or a failure. |
-| `MirrorBackend` | `vectordb_services.rs:247-309` | The calls of the mirror: query, ensure a collection, upsert, delete, collections and ids. Decision 114 retired the watermark and the registration of channels. |
-| `node_services` | `vectordb_services.rs:759-780` | With the `chromadb` feature: the SBERT embedder, and the ChromaDB mirror of the environment of the node with a writer. Without a valid endpoint, the mirror is unavailable and has no writer. Without the feature: the unavailable services. |
-| `SbertEmbedder`, `ChromaMirror` | `vectordb_services.rs:807-1287` | The model `all-MiniLM-L6-v2` with 384 dimensions, and the REST client of the pinned server. |
-| `MirrorWriter` | `vectordb_services.rs:487-605` | One task, a bounded queue of 1,024 batches and 3 attempts. A batch that the full queue refuses, or that fails 3 times, is dropped ([decision 114](decision-register.md#decision-114)). |
+| `Embedder` | `vectordb_services.rs:116-122` | One finite vector for each text, or a failure. |
+| `MirrorBackend` | `vectordb_services.rs:135-173` | The calls of the mirror: query, ensure a collection, upsert, delete, collections and ids. Decision 114 retired the watermark and the registration of channels. |
+| `node_services` | `vectordb_services.rs:440-461` | With the `chromadb` feature: the SBERT embedder, and the ChromaDB mirror of the environment of the node with a writer. Without a valid endpoint, the mirror is unavailable and has no writer. Without the feature: the unavailable services. |
+| `SbertEmbedder`, `ChromaMirror` | `vectordb_services.rs:488-819` | The model `all-MiniLM-L6-v2` with 384 dimensions, and the REST client of the pinned server. |
+| `MirrorWriter` | `vectordb_services.rs:266-340` | One task, a bounded queue of 1,024 batches and 3 attempts. A batch that the full queue refuses, or that fails 3 times, is dropped ([decision 114](decision-register.md#decision-114)). |
 
 The processes and the writer never see a backend type, only the two traits.
 So the tests run fake backends in the sandbox, and the live leg runs the real backends against a disposable server (`scripts/verify-reified/chroma-live.sh`).
@@ -3786,23 +3786,23 @@ A mirror write gives no reply to the program, so nothing is recorded, as with a 
 
 #### N16.3 Recorded embeddings
 
-`rho:vectordb:embed` turns texts into vectors with the embedder of the node (`rholang/src/rust/interpreter/reified/system_processes.rs:483-511`).
+`rho:vectordb:embed` turns texts into vectors with the embedder of the node (`rholang/src/rust/interpreter/reified/system_processes.rs:432-448`).
 The model can differ between nodes, so the vector of a text is never a function of consensus state.
 So play records the whole reply of each call on the produce event of the reply, a failure reply included.
 Replay delivers the recorded reply and asks no embedder, and Figure N16.3 shows both runs.
 A program then sends the vector with `embedding=`, and from then on the vector is consensus state.
 
 `embed` and `ann` keep their own handlers, and they take the contract of DR-114 from two base helpers ([decision 116](decision-register.md#decision-116)).
-In play, `native_played_reply` records a success that is plain data and fits the record room of the deploy (`rholang/src/rust/interpreter/system_processes.rs:736-758`).
+In play, `native_played_reply` records a success that is plain data and fits the record room of the deploy (`rholang/src/rust/interpreter/system_processes.rs:721-743`).
 Otherwise it records `EXT_FAILED` or `EXT_OUTPUT_TOO_LARGE` in place of the success.
-In replay, `native_replayed_reply` rejects an empty record or a record that is not plain data with `BugFoundError` (`rholang/src/rust/interpreter/system_processes.rs:763-781`).
+In replay, `native_replayed_reply` rejects an empty record or a record that is not plain data with `BugFoundError` (`rholang/src/rust/interpreter/system_processes.rs:748-766`).
 Otherwise it delivers the record, as the base driver `native_recorded_call` does ([decision 104](decision-register.md#decision-104)).
 
 A failure of `embed` replies `[false, code, message]` with a base code ([decision 105](decision-register.md#decision-105)).
 A bad argument or a text over the quota gives `EXT_BAD_ARG`, and a failure of the embedder gives `EXT_FAILED`.
 
-`is_native_recorded_op` holds the two processes through `is_recorded_process` (`rholang/src/rust/interpreter/system_processes.rs:622-646`, `reified/system_channels.rs:462-466`).
-So a persistent send to `embed` or `ann` fails at the fire with `SystemProcessShapeError`, as rule P2 of DR-114 requires (`rholang/src/rust/interpreter/reduce.rs:1306-1322`, [decision 106](decision-register.md#decision-106)).
+`is_native_recorded_op` holds the two processes through `is_recorded_process` (`rholang/src/rust/interpreter/system_processes.rs:622-642`, `reified/system_channels.rs:447-451`).
+So a persistent send to `embed` or `ann` fails at the fire with `SystemProcessShapeError`, as rule P2 of DR-114 requires (`rholang/src/rust/interpreter/reduce.rs:1295-1311`, [decision 106](decision-register.md#decision-106)).
 
 ![Sequence diagram of rho:vectordb:embed in play and in replay. In play on the proposer, the program calls embed with the reply channel and a text or a list of texts. The process checks the shape, one text or a list of texts, and the quota of at most 64 texts and 64 KiB, else the reply false, EXT_BAD_ARG, vectordb_embed: invalid argument. It asks the embedder of the node, all-MiniLM-L6-v2 with 384 dimensions, for the texts, and the embedder returns one vector of f32 values for each text, else the reply false, EXT_FAILED, vectordb_embed: external service failed. native_played_reply keeps a success that is plain data and fits the record room, else EXT_FAILED or EXT_OUTPUT_TOO_LARGE. The process produces the reply true, vector, model or true, list of vectors, model on the reply channel, and play records the whole reply, a failure reply included. The program receives the reply and sends docs with the text and embedding equal to the vector, and OFFER-VDB offers the record with its embedding, so it fires a waiter or the space stores it, consensus state from now on. In replay on another node, the same call goes through native_replayed_reply, which fails the replay with BugFoundError for an empty record or a record that is not plain data, and otherwise produces the recorded reply on the reply channel. Replay asks no embedder, so two nodes with other models compute the same state. The program receives the recorded reply and makes the same send with the same embedding.](diagrams/31-recorded-embeddings.svg)
 
@@ -3810,8 +3810,8 @@ So a persistent send to `embed` or `ann` fails at the fire with `SystemProcessSh
 
 #### N16.4 The advisory query
 
-`rho:vectordb:ann` asks the mirror of the node for the records of a channel that are nearest to a query (`rholang/src/rust/interpreter/reified/system_processes.rs:619-676`).
-Play checks the call against consensus state, in this order (`ann_request`, `reified/system_processes.rs:718-769`):
+`rho:vectordb:ann` asks the mirror of the node for the records of a channel that are nearest to a query (`rholang/src/rust/interpreter/reified/system_processes.rs:536-571`).
+Play checks the call against consensus state, in this order (`ann_request`, `reified/system_processes.rs:604-642`):
 
 1. The space is a native VectorDB space with the param `mirror`.
 2. The query is a text, or a numeric vector of the dimensions of the space with values finite as `f32` values.
@@ -3834,11 +3834,12 @@ Figure N16.4 shows a call in play and in replay.
 
 #### N16.5 The node and the docker environment
 
-The node installs its VectorDB services with one block in `setup.rs` (`node/src/rust/runtime/setup.rs:1058-1061`, [decision 109](decision-register.md#decision-109)).
+The node installs its VectorDB services with one block in `setup.rs` (`node/src/rust/runtime/setup.rs:1017-1020`, [decision 109](decision-register.md#decision-109)).
 A node with a validator key installs `node_services()`, and an observer installs the unavailable services (`node/src/rust/runtime/setup.rs:452`).
 The base chooses its external services by the validator key in the same way (`ExternalServices::for_node_type`, `external_services.rs:74-86`).
 The writer is the only task of the mirror, and `node_services()` spawns it when the environment names a valid endpoint.
-Decision 114 retired the reconciler with its spawn, and the module line of `mirror_reconciler.rs` is commented out with a restore note.
+Decision 114 retired the reconciler with its spawn, and the module line of `mirror_reconciler.rs` is commented out with its reason.
+The commit history holds the hooks that the retirement removed.
 
 `docker/shard.yml` pins the server image by its digest, under the Compose profile `chromadb`.
 Each node with a validator key gets the endpoint `CHROMA_ENDPOINT` and a database of its own, `CHROMA_DATABASE`.
@@ -3858,19 +3859,19 @@ This section describes the code in seven parts.
 A temp or seq space lives for one deploy ([I-4](decision-register.md#i-4)).
 Its ids use the lowercase KIND bytes.
 Its space id comes from the message that created it, so no other deploy can make its ids.
-The node keeps a [volatile registry](glossary.md#volatile-registry) for each root evaluation, `VolatileRegistry` (`spaces/ephemeral.rs:92`).
+The node keeps a [volatile registry](glossary.md#volatile-registry) for each root evaluation, `VolatileRegistry` (`spaces/ephemeral.rs:86`).
 The registry is node bookkeeping, not consensus state, and Table N17.1 lists how its entries arrive.
 
 *Table N17.1. The entries of the volatile registry.*
 
 | Entry | Writer | Code |
 |---|---|---|
-| An ephemeral space and its qualifier | The creation job of the space, as the last step of the job, after its commit ([decision 83](decision-register.md#decision-83)) | `record_created` (`spaces/ephemeral.rs:149`), called at `spaces/generic.rs:6213` |
-| A volatile channel | `SpaceEnv::begin_phase_a` and `SpaceEnv::lock_phase_b`, for each lock key with an ephemeral KIND | `record_locked` (`spaces/ephemeral.rs:112`) |
-| The claim of a channel of a seq space | A program job, after its commit | `SeqClaims` (`spaces/ephemeral.rs:337`) |
+| An ephemeral space and its qualifier | The creation job of the space, as the last step of the job, after its commit ([decision 83](decision-register.md#decision-83)) | `record_created` (`spaces/ephemeral.rs:139`), called at `spaces/generic.rs:5578` |
+| A volatile channel | `SpaceEnv::begin_phase_a` and `SpaceEnv::lock_phase_b`, for each lock key with an ephemeral KIND | `record_locked` (`spaces/ephemeral.rs:102`) |
+| The claim of a channel of a seq space | A program job, after its commit | `SeqClaims` (`spaces/ephemeral.rs:313`) |
 
-A root evaluation is a call of the reducer that runs outside every dispatch scope (`begin_root_evaluation`, `reified/reducer_hooks.rs:210`).
-`begin_evaluation_scope` (`reified/runtime.rs:119`) clears the registry at the start of each root evaluation.
+A root evaluation is a call of the reducer that runs outside every dispatch scope (`begin_root_evaluation`, `reified/reducer_hooks.rs:155`).
+`begin_evaluation_scope` (`reified/runtime.rs:96`) clears the registry at the start of each root evaluation.
 A nested call neither clears the registry nor sweeps it.
 [Decision 90](decision-register.md#decision-90) retired the scheduling windows, and a mutex guards the registry (`VolatileRegistry`).
 
@@ -3880,7 +3881,7 @@ The reducer sweeps the registry at the end of each root evaluation (`end_root_ev
 `inj` runs through `inj_with_observation`, which calls it after the drain (`reduce.rs`, `inj_with_observation`).
 So the sweep runs after every task of the evaluation, in native play and native replay.
 
-`sweep_volatile` (`reified/runtime.rs:201`) takes the volatile channels of the registry.
+`sweep_volatile` (`reified/runtime.rs:165`) takes the volatile channels of the registry.
 It removes their records, their waiting continuations and their join entries from the hot store through `SpaceTxnHost::sweep_volatile` ([S5.4](#s54-sweep)).
 With no volatile channel, it does nothing, so ordinary execution does not change.
 It makes no observer call and no charge, so the send of a swept record keeps the charge of its introduction.
@@ -3895,17 +3896,17 @@ The entry points check the registry before any job, so the check costs nothing b
 
 | Entry point | Code | Error |
 |---|---|---|
-| A send or a receive on a channel of an ended space | `check_live` (`reified/runtime.rs:168`), called by `check_route_live` (`reified/reducer_hooks.rs:679`) | `DanglingName` for a name, and `DanglingHandle` for every other id |
-| A `use` block on an ended space | `check_live_space` (`reified/runtime.rs:154`), called by `eval_use` (`reified/reducer_hooks.rs:403`) | `DanglingHandle` |
-| A `new x : s` on an ended space | `check_live_space`, called by `allocate_in_spaces` (`reified/reducer_hooks.rs:1351`) before any job | `DanglingHandle` |
-| `getSpaceAgent` on an ended space | `reified/system_processes.rs:355` | The typed reply `DanglingHandle` |
+| A send or a receive on a channel of an ended space | `check_live` (`reified/runtime.rs:136`), called by `check_route_live` (`reified/reducer_hooks.rs:482`) | `DanglingName` for a name, and `DanglingHandle` for every other id |
+| A `use` block on an ended space | `check_live_space` (`reified/runtime.rs:122`), called by `eval_use` (`reified/reducer_hooks.rs:286`) | `DanglingHandle` |
+| A `new x : s` on an ended space | `check_live_space`, called by `allocate_in_spaces` (`reified/reducer_hooks.rs:1046`) before any job | `DanglingHandle` |
+| `getSpaceAgent` on an ended space | `reified/system_processes.rs:333` | The typed reply `DanglingHandle` |
 
 A durable space without a config record fails at its config read instead, with the same codes (rule SM-3).
 
 #### N17.4 The rules of seq spaces
 
 The rule `SeqSent` keeps the names of a seq space out of the data of every send ([specification 4.3](specification.md#43-seq), rule QF-14).
-`check_send` (`reified/seq.rs:107`) scans the evaluated data of each send while the evaluation holds a seq space.
+`check_send` (`reified/seq.rs:94`) scans the evaluated data of each send while the evaluation holds a seq space.
 
 The scan keeps a work list, and it destructures every field of each `Par` and each expression, so no recursion depth limits it.
 It exempts the channel argument of the own `produce` of a seq space and the forwarder hop of a handle call.
@@ -3913,10 +3914,10 @@ The scan runs in the task of the send, before any mutation.
 
 The rule `SeqConcurrent` gives each channel of a seq space one chain of uses (rule QF-15, [decision 73](decision-register.md#decision-73)):
 
-1. `SeqClaims::open` (`spaces/ephemeral.rs:401`) opens the claims of a program job on a seq space. An internal job, such as a re-issue or a settle job, opens none.
-2. The staging primitives of the engine call `Cx::claim` (`spaces/generic.rs:2491`): `store_on` claims its data channel, and `park_on` and `fire_offer_on` claim each channel of their waiter group.
+1. `SeqClaims::open` (`spaces/ephemeral.rs:367`) opens the claims of a program job on a seq space. An internal job, such as a re-issue or a settle job, opens none.
+2. The staging primitives of the engine call `Cx::claim` (`spaces/generic.rs:2317`): `store_on` claims its data channel, and `park_on` and `fire_offer_on` claim each channel of their waiter group.
 3. `SeqClaims::claim` (`spaces/ephemeral.rs:251`) admits a use when the channel has no claim or its last use is in the causal history of the job ([decision 91](decision-register.md#decision-91)). A refused claim aborts the deploy with `SeqConcurrent` before the commit.
-4. `SeqClaims::store` (`spaces/ephemeral.rs:393`) stores the pending claims after the commit, so a failed job changes no claim.
+4. `SeqClaims::store` (`spaces/ephemeral.rs:359`) stores the pending claims after the commit, so a failed job changes no claim.
 
 The TLA+ module `SpaceCoordination.tla` models the claims, with the invariants `HistIsCausalPast` and `NoFalseRefusal`.
 
@@ -3942,11 +3943,11 @@ The [theory seam](theory-seam.md) explains the theories, and Table N17.3 maps it
 |---|---|
 | The trait of a theory, and its verdicts `Proven`, `Refuted` and `Undetermined` | `SpaceTheory` (`spaces/theory/mod.rs:101`), `TheoryVerdict` (`spaces/theory/mod.rs:64`) |
 | The resolution of an identity to a checker of this build | `resolve` (`spaces/theory/mod.rs:123`) |
-| The admission of each value of a send, before any staging | `admit_values` (`spaces/theory/mod.rs:140`), called at `spaces/generic.rs:5058` |
-| The check of each stored datum of a match, after the `where` guard | `check_match`, called at `spaces/generic.rs:2372` |
+| The admission of each value of a send, before any staging | `admit_values` (`spaces/theory/mod.rs:140`), called at `spaces/generic.rs:4650` |
+| The check of each stored datum of a match, after the `where` guard | `check_match`, called at `spaces/generic.rs:2208` |
 | The builtin theories and the predicate `sole` | `BuiltinTheory` (`spaces/theory/builtin.rs:131`), `sole` (`spaces/theory/builtin.rs:84`) |
 | The identity and its canonical bytes ([decision 74](decision-register.md#decision-74)) | `TheoryIdentity` (`spaces/theory/identity.rs:59`), `to_bytes` (`spaces/theory/identity.rs:128`), `from_bytes` (`spaces/theory/identity.rs:169`) |
-| Gate 4 of a factory | `theory_gate` (`spaces/factory/constructor.rs:240`) |
+| Gate 4 of a factory | `theory_gate` (`spaces/factory/constructor.rs:150`) |
 
 #### N17.7 Rehydration and charging
 
@@ -3974,47 +3975,47 @@ Figure 2 of the agent API shows the translation of a `new`, a send and a receive
 
 The routes of an agent come from three functions:
 
-- `route` (`reified/route.rs:175`) gives an agent-tagged name the route of rule R4: the agent `A` and the raw channel `raw`.
-- `classify_space_ref` (`reified/scope.rs:148`) classifies a space reference that names no Reified id as a user agent. A `use` block of the agent routes each forged name of its body to the agent, with the name as the raw channel (rule R5).
-- `r7_route` (`reified/execution.rs:134`) routes the reply of a system process. The bundle with both flags of an agent-minted name reaches its agent (rule R7A).
+- `route` (`reified/route.rs:172`) gives an agent-tagged name the route of rule R4: the agent `A` and the raw channel `raw`.
+- `classify_space_ref` (`reified/scope.rs:134`) classifies a space reference that names no Reified id as a user agent. A `use` block of the agent routes each forged name of its body to the agent, with the name as the raw channel (rule R5).
+- `r7_route` (`reified/execution.rs:132`) routes the reply of a system process. The bundle with both flags of an agent-minted name reaches its agent (rule R7A).
 
 #### N18.2 Sends
 
-`route_send_from` (`reified/reducer_hooks.rs:748`) makes the call of a send on an agent route.
-`produce_call` (`reified/user_agent.rs:498`) builds the call `A!(sink, "produce", raw, [d…])`, which carries the authority of the send.
+`route_send_from` (`reified/reducer_hooks.rs:547`) makes the call of a send on an agent route.
+`produce_call` (`reified/user_agent.rs:488`) builds the call `A!(sink, "produce", raw, [d…])`, which carries the authority of the send.
 The send fails first with `PersistentSendOnAgentSpace` for `!!` and with `ParamsUnsupportedOnAgentSpace` for a params section.
 The seq scan of N17.4 also runs first, so a name of a seq space never reaches an agent.
-The sink (`reified/user_agent.rs:461`) is an internal process that absorbs any reply.
+The sink (`reified/user_agent.rs:451`) is an internal process that absorbs any reply.
 
 #### N18.3 Receives
 
-`agent_consume` (`reified/reducer_hooks.rs:1062`) translates a receive whose binds all route to one agent, with `translate_receive` (`reified/user_agent.rs:1070`):
+`agent_consume` (`reified/reducer_hooks.rs:796`) translates a receive whose binds all route to one agent, with `translate_receive` (`reified/user_agent.rs:1057`):
 
 1. A bind on another target fails with `CrossSpaceJoin`, and a query fails with `QuerySpecUnsupportedOnAgentSpace`.
-2. `guard_indices` (`reified/user_agent.rs:659`) finds the binders that the guard reads. `place_guard` (`reified/user_agent.rs:1015`) gives the guard to the one bind that owns them, and a guard over two binds fails with `AgentGuardSpansJoin`.
-3. Each bind gets a matcher state, `MatcherState` (`reified/user_agent.rs:114`). Its encoding (`reified/user_agent.rs:228`) becomes the id of the matcher, and a state that prost cannot decode fails with `AgentPatternTooDeep`.
+2. `guard_indices` (`reified/user_agent.rs:649`) finds the binders that the guard reads. `place_guard` (`reified/user_agent.rs:1002`) gives the guard to the one bind that owns them, and a guard over two binds fails with `AgentGuardSpansJoin`.
+3. Each bind gets a matcher state, `MatcherState` (`reified/user_agent.rs:104`). Its encoding (`reified/user_agent.rs:218`) becomes the id of the matcher, and a state that prost cannot decode fails with `AgentPatternTooDeep`.
 4. The translation puts one persistent matcher receive for each bind, then the body receive, and last the call `A!(sink, "consume", pairs, arrow, b)`.
 
-`MatcherProcess::call` (`reified/user_agent.rs:349`) serves the call `m!(ret, msg)` of an agent.
+`MatcherProcess::call` (`reified/user_agent.rs:339`) serves the call `m!(ret, msg)` of an agent.
 It decodes the state from the id of `m`, and it runs the injected matcher of the host.
 It replies `(true, env)` with the values of the binders, or `(false, Nil)`.
 
 #### N18.4 New
 
-`agent_new` (`reified/reducer_hooks.rs:1220`) translates a `new` with agent binders, with `translate_new` (`reified/user_agent.rs:1241`).
+`agent_new` (`reified/reducer_hooks.rs:941`) translates a `new` with agent binders, with `translate_new` (`reified/user_agent.rs:1228`).
 The `new` draws every name of HEAD first, so native and default binders keep their names.
 Each agent binder makes the call `A!(r, "gensym")` with a fresh reply name `r`.
-A resume term of nested receives waits for the replies, binds each agent-minted name (`agent_minted_name`, `reified/user_agent.rs:1191`), and then runs the body.
+A resume term of nested receives waits for the replies, binds each agent-minted name (`agent_minted_name`, `reified/user_agent.rs:1178`), and then runs the body.
 
 #### N18.5 Native handles and wrapper agents
 
-`consume_method` (`reified/handle.rs:547`) runs the receive that the matchers of one translation describe (items HC-1 to HC-3 of decision 77).
+`consume_method` (`reified/handle.rs:465`) runs the receive that the matchers of one translation describe (items HC-1 to HC-3 of decision 77).
 It checks the arrow, the pairs, each matcher and the set of matchers, and then it runs one consume or one join on its space.
 So a wrapper agent can forward the calls of its translations to a native space, as the example `agent-wrapper-forwards-to-native` shows.
 
 #### N18.6 The internal processes
 
-`MATCHER_OP_PROCESS` (`reified/system_channels.rs:563`) and `SINK_OP_PROCESS` (`reified/system_channels.rs:571`) are bound to URNs, as `HANDLE_OP` is (decision 77, item U1).
+`MATCHER_OP_PROCESS` (`reified/system_channels.rs:548`) and `SINK_OP_PROCESS` (`reified/system_channels.rs:556`) are bound to URNs, as `HANDLE_OP` is (decision 77, item U1).
 Each one accepts only the capabilities that the node builds.
 The matcher process decodes its state strictly, so a state that no translation built cannot reach a space (decision 77, point C).
 
@@ -4023,8 +4024,8 @@ The matcher process decodes its state strictly, so a state that no translation b
 Phase P9 checks spaces under the consensus parts of the node: replay across blocks, merges, restarts, LFS and Casper ([decision 80](decision-register.md#decision-80)).
 It changes the production code twice:
 
-1. An allocation job of a `new` takes the authority of a call (`call_authority`, `reified/reducer_hooks.rs:1417`, rule AL-8). Before the change, a job of a root term had an empty authority, so its second allocation made a COMM that is not billable.
-2. The creation job of a temp or seq space records the space inside the job, after its commit (`spaces/generic.rs:6213`, [decision 83](decision-register.md#decision-83)). Before the change, the factory recorded the space outside the job, so the charge of the seq scan of a parallel send depended on timing.
+1. An allocation job of a `new` takes the authority of a call (`call_authority`, `reified/reducer_hooks.rs:1099`, rule AL-8). Before the change, a job of a root term had an empty authority, so its second allocation made a COMM that is not billable.
+2. The creation job of a temp or seq space records the space inside the job, after its commit (`spaces/generic.rs:5578`, [decision 83](decision-register.md#decision-83)). Before the change, the factory recorded the space outside the job, so the charge of the seq scan of a parallel send depended on timing.
 
 The rest of the phase is suites (Table N19.1).
 The [dossier](verification.md#34-phase-p9-consensus-integration) gives their results.

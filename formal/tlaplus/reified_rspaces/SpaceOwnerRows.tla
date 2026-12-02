@@ -302,7 +302,7 @@
 \*                   bind count. On a recorded Stored row Engine::offer
 \*                   skips every waiter whose commit may veto
 \*                   (Cx::recorded_stored and Cx::may_veto at
-\*                   generic.rs:965-969). waiter_may_veto retires (C4.1).
+\*                   generic.rs:903-907). waiter_may_veto retires (C4.1).
 \*   MayVetoW, MayVetoK  added by decision 124 (L3, X7): the base
 \*                   commit_may_veto (match.rs:135-140) and Cx::may_veto
 \*   StoredRuleOk    R15: RowSearch::may_veto through the shared rule
@@ -497,7 +497,7 @@ WideW == IF Wide /\ Op = "produce" THEN {"c1"} ELSE {}
 \* may veto (MayVetoW), and the flag that the receive K of a consume may
 \* veto (MayVetoK). They are the model form of the base commit_may_veto (a
 \* guard that is present and not empty, match.rs:135-140) and of
-\* Cx::may_veto (a guard or a theory, generic.rs:965-969). w.mayVeto[c] is
+\* Cx::may_veto (a guard or a theory, generic.rs:903-907). w.mayVeto[c] is
 \* the base predicate of candidate c, and Init chooses it. A continuation
 \* whose commit cannot veto has no guard and no theory, so its verdict is
 \* TRUE. A wide waiter has a guard, so its commit may veto. At a consume,

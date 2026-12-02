@@ -79,14 +79,14 @@
    ─────────────────────────────────────────────────────────────────────────
    Traceability: Rocq definition → Rust code (rholang/src/rust/interpreter)
    ─────────────────────────────────────────────────────────────────────────
-   above, top_from, top      spaces/disciplines/stack.rs:75-93, 233-268
+   above, top_from, top      spaces/disciplines/stack.rs:77-94, 272-300
                              (StackDiscipline::head_metered: the greatest
                              (ord, bytes), the earlier index on equal keys,
                              and Top::challenge)
    reenter_offer,            spaces/disciplines/stack.rs:96, 99-108
    reenter_receive           (reaches_head is true, precedes is ord > head)
-                             and spaces/generic.rs:1089-1110 (Cx::at_head)
-   after_fire, cap           reified/costs.rs:17, 71-82 (FIRE_ROUND_CAP,
+                             and spaces/generic.rs:1021-1042 (Cx::at_head)
+   after_fire, cap           reified/costs.rs:15, 67-78 (FIRE_ROUND_CAP,
                              FireRounds::after_fire)
    next_fire                 spaces/disciplines/stack.rs:159-218
                              (StackView::next_fire: the top waiter, then
@@ -97,34 +97,34 @@
    land
    at_cap                    spaces/settle.rs:431 (the cap check of the
                              transaction at the top of a settle round)
-   settle_of, settle_at      spaces/settle.rs:569-582, 588-601 and 606-616
+   settle_of, settle_at      spaces/settle.rs:611-627, 633-649 and 654-666
                              (settle_before_plan, settle_after_plan and
                              settle_job: one settle call each). settle_of
                              starts the count at 0 (the settle before the
                              plan and a settle job). settle_at continues
                              the count (the settle after the plan).
-   fires (the fire count)    spaces/generic.rs:707, 800 and 2619
+   fires (the fire count)    spaces/generic.rs:682, 764 and 2429
                              (Plan.rounds, Cx::rounds, and the new
                              FireRounds of each transaction in run_with)
-   plan_at_cap               spaces/generic.rs:3796-3809 (open_plan: the
+   plan_at_cap               spaces/generic.rs:3481-3494 (open_plan: the
                              settle before the plan, then the cap check of
                              the transaction)
-   offer_loop                spaces/generic.rs:3817-3904 (offer_head)
-   receive_loop,             spaces/generic.rs:3913-4025 and 4028-4037
+   offer_loop                spaces/generic.rs:3502-3583 (offer_head)
+   receive_loop,             spaces/generic.rs:3592-3693 and 3696-3705
    consume_fire              (receive_head and restore_peeked: the plain
                              re-store of a peeked record, Rule E)
-   with_settles              spaces/generic.rs:3796-3809, 3817-3904 and
-                             1085-1101 (open_plan and the settle hooks
+   with_settles              spaces/generic.rs:3481-3494, 3502-3583 and
+                             1017-1033 (open_plan and the settle hooks
                              around the plans) and
                              spaces/disciplines/stack.rs:112-138
    carried, next_round       spaces/settle.rs:643-675 and 681-705
                              (reissued_operation: persistent.then(first-
                              round order), and settle_operation) and
-                             spaces/generic.rs:1782, 1875 (the re-issue of
+                             spaces/generic.rs:1704, 1797 (the re-issue of
                              a plan)
-   produce, consume,         spaces/generic.rs:2543-2710 (run_with of
+   produce, consume,         spaces/generic.rs:5017-5218 (run_with of
    bumped, bump_ord          FamilySpace: the bump, then the plan) and
-                             spaces/counter.rs:165-244 (bump)
+                             spaces/counter.rs:150-211 (bump)
    apply, run                the staged view of the substrate
                              (space_store_handle.rs, stage_produce and
                              stage_consume): a store puts its record in
@@ -138,7 +138,7 @@
                              StackDiscipline.tla (no settle hooks)
    scan, settle_round,       spaces/disciplines/stack.rs:159-218,
    settle_trace              spaces/settle.rs:404-498 and 519-563, and
-                             spaces/generic.rs:1020-1048 (the scans of the
+                             spaces/generic.rs:952-980 (the scans of the
                              two tops, the payload decode, the metered
                              match, the copies of the plan and of the
                              lift, the prepaid unwrap, the re-offer)

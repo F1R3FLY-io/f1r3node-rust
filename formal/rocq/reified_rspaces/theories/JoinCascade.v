@@ -130,84 +130,84 @@
    ─────────────────────────────────────────────────────────────────────────
    Traceability: Rocq definition → Rust code (rholang/src/rust/interpreter)
    ─────────────────────────────────────────────────────────────────────────
-   shape, window, win,        spaces/join.rs:1679-1774 (KeyedSource::window:
+   shape, window, win,        spaces/join.rs:1580-1658 (KeyedSource::window:
    win_in, wsel               the first m entries, the first m of each
                               level, every record, with the element in
                               flight placed, and the claims of a set) and
                               720-847 (the trait JoinSource)
-   lane_of, sees, visible     spaces/join.rs:4916-4924 (visible) and
+   lane_of, sees, visible     spaces/join.rs:7850-7858 (visible) and
                               spaces/disciplines/priority_queue.rs
                               (receive_lane, send_level, Lane::sees)
-   lanes_on, lane_queue,      spaces/join.rs:1877-1914 and 1916-1979
+   lanes_on, lane_queue,      spaces/join.rs:1750-1781 and 1783-1844
    at_head, heads_ok,         (KeyedSource::at_head, at_head_incoming) and
    park_view                  2284-2303 (Engine::all_at_head)
    gle, gpairs, gorder        spaces/join.rs:476-500 (group_order, FR-1')
-   restore, in_bind_order     spaces/record.rs:1990 (restore_bind_order) and
-                              spaces/join.rs:5600-5672 (admits: the values
+   restore, in_bind_order     spaces/record.rs:1878 (restore_bind_order) and
+                              spaces/join.rs:5178-5245 (admits: the values
                               in the bind order of the slots)
-   guard_ok                   spaces/join.rs:5600-5672 (admits: the guard
+   guard_ok                   spaces/join.rs:5178-5245 (admits: the guard
                               once, admits_all)
-   tag, claimed, try_cands,   spaces/join.rs:3085-3198 (Engine::search: the
+   tag, claimed, try_cands,   spaces/join.rs:2870-2983 (Engine::search: the
    fill, slots_cons, greedy,  first unclaimed entry of the window that the
    receive_decision           lane sees and the pattern binds, with no
                               backtracking), 1392-1411 (KeyedSource::claim)
                               and 3516-3535 (is_claimed)
-   forced, slots_prod,        spaces/join.rs:3274-3386 (search_produce: the
+   forced, slots_prod,        spaces/join.rs:3059-3171 (search_produce: the
    incoming_positions,        heads, x in its window, the positions of the
    in_win, x_in_win,          collection of x in group order) and the
    search_at, search_produce  Scan and Classes arm of 1298-1390 (x at the
                               end of the window)
-   staged, apply, jst, stage  spaces/join.rs:2504-2534 (Engine: bumps,
+   staged, apply, jst, stage  spaces/join.rs:2307-2333 (Engine: bumps,
                               dirty, work, own and stop) and the stagings
                               of Cx in spaces/generic.rs
-   cascades                   spaces/join.rs:2601-2606 (Engine::cascades)
-   touch, touch_all,          spaces/join.rs:2615-2644 and 2647-2659 (TOUCH)
+   cascades                   spaces/join.rs:2396-2401 (Engine::cascades)
+   touch, touch_all,          spaces/join.rs:2410-2435 and 2438-2447 (TOUCH)
    touch_scope                and 1181-1198 (KeyedSource::touch)
-   store                      spaces/join.rs:3675-3695 (store)
-   is_inc, sends_at,          spaces/join.rs:3582-3623 (second_sends: the
+   store                      spaces/join.rs:3460-3480 (store)
+   is_inc, sends_at,          spaces/join.rs:3367-3408 (second_sends: the
    np_results,                element in flight whether or not it is
    push_second_sends          persistent, and the removed records that are
                               not persistent) and 2606-2611 (push_work)
-   retire_positions,          spaces/join.rs:2244-2278 and 2283-2296
+   retire_positions,          spaces/join.rs:2305-2338 and 2343-2352
    class_members,             (retire_classes, class_claims) and
-   retire_class,              spaces/disciplines/scan.rs:813 (retire_class_on)
+   retire_class,              spaces/disciplines/scan.rs:683 (retire_class_on)
    retire_set_binds
    fire_tail                  the tails of offer, receive and
                               lift_and_reoffer (second sends or retires)
-   after_fire, cap            reified/costs.rs:17, 71-82 (FIRE_ROUND_CAP,
+   after_fire, cap            reified/costs.rs:15, 67-78 (FIRE_ROUND_CAP,
                               FireRounds::after_fire), called by offer,
                               receive and lift_and_reoffer
-   fire_dirty                 spaces/join.rs:2662 and 863-869 (mark_dirty
+   fire_dirty                 spaces/join.rs:2450 and 821-827 (mark_dirty
                               and mark, on the collections of the group)
-   offer_cands, fires_with,   spaces/join.rs:3701-3859 (offer), 1413-1445
+   offer_cands, fires_with,   spaces/join.rs:3486-3644 (offer), 1413-1445
    offer_pick, offer1, offer  (KeyedSource::offer_order) and 1618-1697
                               (union_order)
-   class_pers, rcv_stays      spaces/join.rs:6801-6859 (class_first:
+   class_pers, rcv_stays      spaces/join.rs:6215-6273 (class_first:
                               the class stays when one member is
                               persistent) and 6989 (the step of a
                               single-bind fire)
-   receive_sel, receive1,     spaces/join.rs:4001-4194, 4316-4332 and
+   receive_sel, receive1,     spaces/join.rs:3786-3979, 4092-4108 and
    receive, park              3088-3115 (receive, after_receive, park)
-   first_np, reoffer_pos,     spaces/join.rs:4591-4691 and 4700-4752
+   first_np, reoffer_pos,     spaces/join.rs:7449-7592 and 7601-7653
    lift_ops, lift_reoffer     (lift_and_reoffer, lift)
-   fireable, heads_of,        spaces/join.rs:4370-4412 (next_fire) and
+   fireable, heads_of,        spaces/join.rs:4146-4188 (next_fire) and
    find_fire, next_fire_in,   1447-1487 (KeyedSource::cascade_order, with
    next_fire                  union_order for a set)
-   resend_elem, resend,       spaces/join.rs:4455-4487 (drain_and_cascade)
+   resend_elem, resend,       spaces/join.rs:4231-4263 (drain_and_cascade)
    dstep, drain               and 2674-2703 (incoming_of: the own
                               introduction of the record)
-   op, own_of, ords_of,       spaces/join.rs:2766-2804 (carried_ords) and
+   op, own_of, ords_of,       spaces/join.rs:2554-2592 (carried_ords) and
    prod_ord, carried_ord,     3445-3499 (resume)
    carried_ords, reissue_op
-   pending_work, resume_of,   spaces/join.rs:4757-4819 (commit: the own
+   pending_work, resume_of,   spaces/join.rs:4504-4551 (commit: the own
    owes, commit               entries of the work, owed, the seeds),
                               3411-3440 (settle_fields), 3445-3499 (resume)
                               and spaces/agent.rs:244-287 (PendingProduce,
                               CascadeState, SettleOp)
    phase_count, plan_at_cap   the one count of Cx::rounds for the
-                              transaction, and spaces/join.rs:2728 (the
+                              transaction, and spaces/join.rs:2516 (the
                               plan opens below the cap)
-   init, plan, pending_of,    spaces/join.rs:2675-2762 (Engine::run: the
+   init, plan, pending_of,    spaces/join.rs:2463-2550 (Engine::run: the
    run_join                   settle job at 1968, the settle before the
                               plan at 1988) and 598-627 (run_join)
    partners, close_step,      spaces/join.rs:371-404 (classify), 462-584
@@ -218,7 +218,7 @@
       section 39 add the definitions of rule (a). The text before:
    free_in, claim_after,      no code yet (F-118-1). The code plan C6.1
    try_cands_f, fill_f,       puts the rule into Engine::search
-   greedy_f, x_ok, prod_list, (spaces/join.rs:2787-2895 of the merge 2
+   greedy_f, x_ok, prod_list, (spaces/join.rs:2575-2683 of the merge 2
    prod_slot, slots_prod_f,   tree). That search still claims every pick
    claims_x, search_at_f,     (2817-2818, 2899) and skips the element in
    search_produce_f and the   flight at the other positions (2870-2872)
@@ -226,7 +226,7 @@
    *)
    free_in, tag_f, claimed_f, no code yet (F-118-1). The code plan C6.1,
    claim_after, try_cands_f,  with decision-c6.md section 4, puts rule (a)
-   fill_f, window_f, win_f,   into Engine::search (spaces/join.rs:2787-2895
+   fill_f, window_f, win_f,   into Engine::search (spaces/join.rs:2575-2683
    win_in_f, slots_cons_f,    of the merge 2 tree), with the record claim
    greedy_f, x_ok, prod_list, StoredEntry::record and the class test
    prod_slot, slots_prod_f,   class_free. That search still claims every
@@ -7585,7 +7585,7 @@ Section Join.
   (* Added by decision 103 (decision 118, C6 arbitration): the windows of
      the search of decision 118. The Classes window holds every record of
      the collection in the visit order (DR-75), as the code does
-     (KeyedSource::window, spaces/join.rs:1604-1621). It does not hold one
+     (KeyedSource::window, spaces/join.rs:1505-1522). It does not hold one
      representative per class: a claimed class must still show the
      persistent members and the unclaimed records of a class with a
      persistent member. Example: the members a1 (not persistent) and a2

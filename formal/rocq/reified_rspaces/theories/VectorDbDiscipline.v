@@ -32,33 +32,33 @@
    Traceability: Rocq definition → Rust code
    ─────────────────────────────────────────────────────────────────────────
    rec, wtr, vst            rholang/src/rust/interpreter/spaces/disciplines/
-                            vectordb.rs:1767-1780 (Element: a record, its
+                            vectordb.rs:1490-1503 (Element: a record, its
                             source and its persistence), the records and the
                             waiters of the staged view of a collection
    elig, esort              rholang/src/rust/interpreter/spaces/disciplines/
-                            vectordb.rs:1028-1129 (eligible: the score, the
+                            vectordb.rs:914-948 (eligible: the score, the
                             bound and the ids, then the selection order of
                             tensor/exact.rs, Similarity.v S13 to S15)
    sel, fires               rholang/src/rust/interpreter/spaces/disciplines/
-                            vectordb.rs:1651-1703, 1064-1113
+                            vectordb.rs:1829-1897, 1169-1186
                             (receive_selection, list_selection)
    osel, ofires             rholang/src/rust/interpreter/spaces/disciplines/
-                            vectordb.rs:1480-1536, 1119-1138
+                            vectordb.rs:1603-1672, 1195-1211
                             (first_offer_target, list_offer)
    after_fire               rholang/src/rust/interpreter/reified/costs.rs:
-                            71-82 (FireRounds::after_fire)
+                            67-78 (FireRounds::after_fire)
    retired                  rholang/src/rust/interpreter/spaces/disciplines/
-                            vectordb.rs:1147-1190 (retire_members)
+                            vectordb.rs:966-1009 (retire_members)
    offer                    rholang/src/rust/interpreter/spaces/disciplines/
-                            vectordb.rs:1418-1467 (offer_vdb)
+                            vectordb.rs:1523-1586 (offer_vdb)
    receive                  rholang/src/rust/interpreter/spaces/disciplines/
-                            vectordb.rs:1550-1640 (receive_plan)
+                            vectordb.rs:1285-1372 (receive_plan)
    first_cascade, tail      rholang/src/rust/interpreter/spaces/disciplines/
-                            vectordb.rs:1787-1822, 1874-1922, 1929-1974
+                            vectordb.rs:2990-3031, 3246-3316, 3323-3396
                             (run_tail, first_cascade_target,
                             lift_and_reoffer)
    jfill, first_fit         rholang/src/rust/interpreter/spaces/join.rs:
-                            3085-3198, 3393-3461, 1679-1774 (search: the
+                            2870-2983, 3178-3246, 1580-1658 (search: the
                             greedy search of the engine; similarity_bind:
                             the first record of the selection order of a
                             bind that its pattern binds, without the claimed

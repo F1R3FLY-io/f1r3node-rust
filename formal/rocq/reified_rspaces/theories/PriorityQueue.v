@@ -90,7 +90,7 @@
                              (Lane::sees)
    record_head, waiter_head  spaces/disciplines/priority_queue.rs:400-411
                              (record_heads and waiter_heads)
-   view                      spaces/disciplines/priority_queue.rs:542-608
+   view                      spaces/disciplines/priority_queue.rs:429-489
                              (record_head_list: the record in flight is the
                              head of its level when its order is the least)
    first_match               spaces/disciplines/priority_queue.rs:513-539
@@ -108,10 +108,10 @@
    land
    at_cap                    spaces/settle.rs:431 (the cap check of the
                              transaction at the top of a settle round)
-   settle_of, settle_at      spaces/settle.rs:569-582, 588-601 and 606-616
+   settle_of, settle_at      spaces/settle.rs:611-627, 633-649 and 654-666
                              (settle_before_plan, settle_after_plan and
                              settle_job)
-   after_fire, cap           reified/costs.rs:17, 71-82 (FIRE_ROUND_CAP,
+   after_fire, cap           reified/costs.rs:15, 67-78 (FIRE_ROUND_CAP,
                              FireRounds::after_fire)
    cand1, cand2              spaces/disciplines/priority_queue.rs:149-154
                              (Level::candidate_lanes) and 542-594 (the
@@ -119,30 +119,30 @@
    offer_pick                spaces/disciplines/priority_queue.rs:545-597
                              (offer_target: the older head first, and each
                              refusal marks its lane)
-   fits_datum                spaces/generic.rs:957-996 (Cx::matches)
+   fits_datum                spaces/generic.rs:895-928 (Cx::matches)
    offer_loop                spaces/disciplines/priority_queue.rs:795-854
                              (offer_pq)
    receive_loop,             spaces/disciplines/priority_queue.rs:860-965 and
    consume_fire              929-938 (receive_pq and restore_peeked) and
-                             spaces/generic.rs:441-448 (Discipline::restore)
+                             spaces/generic.rs:416-423 (Discipline::restore)
    fresh_offer,              spaces/disciplines/priority_queue.rs:254-268 and
    fresh_receive,            416-437 (reaches_head, precedes and
    reenter_offer,            at_lane_head: a fresh element joins the tail of
    reenter_receive           its lane, and a re-entry precedes with <)
-   with_settles,             spaces/generic.rs:3796-3809 (open_plan) and
+   with_settles,             spaces/generic.rs:3481-3494 (open_plan) and
    plan_at_cap               spaces/disciplines/priority_queue.rs:319-345
                              (the settle hooks)
    carried, next_round       spaces/settle.rs:643-675 and 681-705, and
                              spaces/disciplines/priority_queue.rs:846 and 957
                              (reissued_ord: persistent.then_some(ord))
-   produce, consume,         spaces/generic.rs:2543-2710 (run_with) and
-   bumped, bump_ord          spaces/counter.rs:165-244 (bump)
-   fires (the fire count)    spaces/generic.rs:707, 800 and 2619 (Plan.rounds,
+   produce, consume,         spaces/generic.rs:5017-5218 (run_with) and
+   bumped, bump_ord          spaces/counter.rs:150-211 (bump)
+   fires (the fire count)    spaces/generic.rs:682, 764 and 2429 (Plan.rounds,
                              Cx::rounds, and the FireRounds of a transaction)
    apply, run, drop_key      the staged view of the substrate
                              (space_store_handle.rs, stage_produce and
                              stage_consume), as in StackDiscipline.v
-   priority_admitted,        spaces/disciplines/priority_queue.rs:304-324 and
+   priority_admitted,        spaces/disciplines/priority_queue.rs:211-231 and
    produce_checked           658-738 (check_values, priority_of,
                              priorities_bound, check_priority, send_level)
    size                      the staged view: records and waiters only (I-10)

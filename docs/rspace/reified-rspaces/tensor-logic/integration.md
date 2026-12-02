@@ -57,7 +57,7 @@ The others are `q[d]` (the payload of the query) and `D` (the dimensions of the 
 
 The agent handles a score query in five steps.
 
-1. `parse_query` (`rholang/src/rust/interpreter/spaces/disciplines/vectordb.rs:590-690`) reads the keys. Its list `QUERY_PARAMS` (lines 160 to 168 of that file) gains `score`, `tensors` and `precision`.
+1. `parse_query` (`rholang/src/rust/interpreter/spaces/disciplines/vectordb.rs:511-611`) reads the keys. Its list `QUERY_PARAMS` (lines 160 to 168 of that file) gains `score`, `tensors` and `precision`.
 2. The engine decodes the term and normalizes it under the signature `Emb : [Sym, D]`, `q : [D]` and the shapes of `tensors`.
 3. The checker requires a record-local score with no recursion ([static semantics 9](static-semantics.md#9-record-locality-of-scores)).
 4. `eligible` (line 881 of `vectordb.rs`) evaluates the score of each record $`r`$. A record with $`s(r) = \bot`$ is not eligible. The other records with $`s(r) \ge \tau`$ form the eligible set $`E`$.
@@ -89,7 +89,7 @@ The outputs map each query of the program to its value, in the value ABI.
 [Syntax 4.16](syntax.md#416-a-tl-1-call) gives a complete call, and [GSLT 9](gslt.md#9-the-capability-rholangvector) gives every method.
 
 The call is deterministic and is not recorded, as every operation of the capability.
-Each phase of the engine reserves its work on the budget of the deploy before it runs (`rholang/src/rust/interpreter/reified/system_processes.rs:448-468`).
+Each phase of the engine reserves its work on the budget of the deploy before it runs (`rholang/src/rust/interpreter/reified/system_processes.rs:397-417`).
 
 Figure TL16 shows an `eval` call.
 

@@ -86,7 +86,7 @@
    play_counters_closure     rs/rspace/ops_produce.rs:185-191
    incr, bump                rs/rspace/trace_log.rs:158-172 (log_produce
                              counter), rs/replay_rspace.rs:1579-1585
-   rollback, unbump          rs/replay_rspace.rs:1587-1600, 1254-1256
+   rollback, unbump          rs/replay_rspace.rs:1488-1501, 1146-1148
    Store                     rs/hot_store.rs:202-349 (HotStore view with
                              history read-through)
    put_datum                 rs/hot_store.rs:879-897
@@ -96,24 +96,24 @@
    host_remove_continuation  rs/hot_store.rs:818-861
    put_join, remove_join     rs/hot_store.rs:1029-1052, 1069-1113
    store_waiting_continuation rs/rspace/ops_consume.rs:179-190,
-                             rs/replay_rspace.rs:1657-1673
+                             rs/replay_rspace.rs:1651-1667
    host_rm_loop              rs/rspace/ops_produce.rs:228-248,
                              rs/replay_rspace.rs:1798-1818
    host_spd_loop             rs/rspace/ops_consume.rs:192-202,
                              rs/replay_rspace.rs:1686-1696
    hkey, sort_desc           rs/rspace/ops_produce.rs:233-234,
-                             rs/rspace/ops_consume.rs:193-194,
+                             rs/rspace/ops_consume.rs:317-318,
                              rs/replay_rspace.rs:1687-1688, 1803-1804
                              (stable sort_by_key(Reverse(datum_index)))
    host_prelude              rs/rspace/accounting.rs:20-87,
                              rs/rspace/ops_produce.rs:32-78,
                              rs/rspace/ops_consume.rs:31-81,
-                             rs/replay_rspace.rs:841-910, 1133-1192,
-                             rholang/src/rust/interpreter/reduce.rs:544-548,
-                             656-660 (register_introduction_authority)
-   host_play_produce         rs/rspace/ops_produce.rs:32-113, 163-210
-   host_play_consume         rs/rspace/ops_consume.rs:31-154
-   host_replay_produce       rs/replay_rspace.rs:1133-1267, 1363-1425
+                             rs/replay_rspace.rs:835-904, 1133-1192,
+                             rholang/src/rust/interpreter/reduce.rs:1087-1092,
+                             1229-1234 (register_introduction_authority)
+   host_play_produce         rs/rspace/ops_produce.rs:45-162, 237-299
+   host_play_consume         rs/rspace/ops_consume.rs:37-192
+   host_replay_produce       rs/replay_rspace.rs:1014-1159, 1255-1317
    host_replay_consume       rs/replay_rspace.rs:836-1067
    Ev, Obs                   rs/trace/event.rs:16-26 (Event, IOEvent),
                              rs/rspace_interface.rs:42-122 (observer)
@@ -128,8 +128,8 @@
                              and TxnCore::stage_consume
    verify, trigger_key       ssh TxnCore::verify and binding_multiplicity
                              (FR-3): only the trigger key, as host replay
-                             looks it up (rs/replay_rspace.rs:949-957 for a
-                             consume, 1112-1120 for a produce)
+                             looks it up (rs/replay_rspace.rs:830-838 for a
+                             consume, 1095-1103 for a produce)
    available                 ssh SpaceTxn::recorded_comms (FR-3: the trigger
                              key of the queried source)
    stage_without_trigger_    ssh TxnCore::verify (decision 36: an unpaired
@@ -164,10 +164,10 @@
      vpf_loop, vcf_loop      so a peek fire removes its stored
                              non-persistent records. Each commit of a fire
                              calls remove_matched_datum_and_join
-                             (rs/rspace/space_play.rs:197,
+                             (rs/rspace/space_play.rs:150,
                              rs/replay_rspace/space_replay.rs:300) or
                              store_persistent_data
-                             (rs/rspace/space_play.rs:277,
+                             (rs/rspace/space_play.rs:208,
                              rs/replay_rspace/space_replay.rs:442). ssh
                              removed_records (rs/space_store_handle.rs:1595)
                              stages the same records
@@ -234,9 +234,9 @@
      commit_play_consume,    and TxnCore::stage_consume
      commit_replay_consume   (rs/space_store_handle.rs:2620), PlayBackend::
                              produce_fire and consume_observed
-                             (rs/rspace/space_play.rs:150 and 232), and
+                             (rs/rspace/space_play.rs:401 and 486), and
                              ReplayBackend::produce_fire and consume_observed
-                             (rs/replay_rspace/space_replay.rs:226 and 399).
+                             (rs/replay_rspace/space_replay.rs:226 and 341).
                              A fire never stores its incoming datum, and a
                              peek fire removes the records of any fire
    fire_stores_no_datum,     FR-10 after decision 45 (design report §C.10):
@@ -254,13 +254,13 @@
                              with the same Produce::create identity
                              (decision 30)
    restore_of,               decision 45: receive_head
-     restores_after          (rholang/src/rust/interpreter/spaces/generic.rs:4004)
+     restores_after          (rholang/src/rust/interpreter/spaces/generic.rs:3675)
                              copies the head record when a peek fires on a
                              non-persistent record
-                             (rholang/src/rust/interpreter/spaces/generic.rs:1843).
+                             (rholang/src/rust/interpreter/spaces/generic.rs:1765).
                              restore_peeked and Cx::restore
-                             (rholang/src/rust/interpreter/spaces/generic.rs:1886
-                             and 1232) stage a Store of that record with
+                             (rholang/src/rust/interpreter/spaces/generic.rs:1808
+                             and 1164) stage a Store of that record with
                              persist = false right after the fire. The model
                              does not include the record authority that the
                              re-store registers (Introduction::for_record,
@@ -1218,7 +1218,7 @@ Fixpoint put_joins (S : Store) (cs : list Chan) (g : list Chan) : Store * list F
   end.
 
 (* store_waiting_continuation (ops_consume.rs:179-190 and
-   replay_rspace.rs:1657-1673). *)
+   replay_rspace.rs:1651-1667). *)
 Definition store_waiting_continuation (S : Store) (chs : list Chan) (w : WK) : Store * list Fx :=
   let p1 := put_continuation S chs w in
   let p2 := put_joins (fst p1) chs chs in (fst p2, snd p1 ++ snd p2).
@@ -1321,10 +1321,10 @@ Record Res := mkRes {
 
 Inductive Pre := PreStop (obs : list Obs) (st : Status) | PreGo (obs : list Obs).
 
-(* Host call prefix (accounting.rs:20-31, ops_produce.rs:61-123,
-   ops_consume.rs:45-81 and replay_rspace.rs:856-910, 1144-1192). The first
+(* Host call prefix (accounting.rs:20-31, ops_produce.rs:54-92,
+   ops_consume.rs:45-81 and replay_rspace.rs:850-904, 1144-1192). The first
    call is the register_introduction_authority call of the reducer
-   (reduce.rs:544-548, 656-660). The substrate calls before_observe at the
+   (reduce.rs:1087-1092, 1229-1234). The substrate calls before_observe at the
    same position. *)
 Definition host_prelude (m : Mode) (H : list Obs) (s : Src) (start observe : Obs) : Pre :=
   let o0 := ObBefore s in
@@ -1371,7 +1371,7 @@ Definition space_prelude (m : Mode) (H : list Obs) (s : Src) (start observe : Ob
 
 (* ── Host operations, in HEAD code order ──────────────────────────────── *)
 
-(* Play produce: ops_produce.rs:32-113 and 163-210. *)
+(* Play produce: ops_produce.rs:45-162 and 237-299. *)
 Definition host_play_produce (H : list Obs) (S : Store) (rd : Bindings)
     (ch : Chan) (v : Val) (persist : bool) (out : POut) : Res :=
   let src := produce_id ch v persist in
@@ -1398,7 +1398,7 @@ Definition host_play_produce (H : list Obs) (S : Store) (rd : Bindings)
       end
   end.
 
-(* Play consume: ops_consume.rs:31-154. *)
+(* Play consume: ops_consume.rs:37-192. *)
 Definition host_play_consume (H : list Obs) (S : Store) (rd : Bindings)
     (chs : list Chan) (pats : list Pat) (k : Kont) (persist : bool) (peeks : list nat)
     (out : COut) : Res :=
@@ -1423,8 +1423,8 @@ Definition host_play_consume (H : list Obs) (S : Store) (rd : Bindings)
       end
   end.
 
-(* Replay produce: replay_rspace.rs:1133-1267 and 1363-1425.  The assert!
-   at 1305 is StPanic. *)
+(* Replay produce: replay_rspace.rs:1014-1159 and 1255-1317.  The assert!
+   at 1288 is StPanic. *)
 Definition host_replay_produce (H : list Obs) (S : Store) (rd : Bindings)
     (ch : Chan) (v : Val) (persist : bool) (out : POut) : Res :=
   let src := produce_id ch v persist in
@@ -1654,7 +1654,7 @@ Definition available (rd : Bindings) (paired : list Comm) (k : IOKey) (cm : Comm
 (* Verify (design §2.4, FR-3): TxnCore::verify looks up only the trigger
    key [k] of the fire. [k] is KProduce source for a produce-side fire and
    KConsume source for a consume-side fire, exactly as host replay does
-   (replay_rspace.rs:949-957, 1203-1211). The COMM pairs while an unpaired
+   (replay_rspace.rs:830-838, 1095-1103). The COMM pairs while an unpaired
    recorded copy remains under [k]: paired < count / binding_multiplicity.
    The normalization by the multiplicity makes the rule sound: a key that
    occurs [mult k cm] times in the COMM carries [mult k cm] bindings per

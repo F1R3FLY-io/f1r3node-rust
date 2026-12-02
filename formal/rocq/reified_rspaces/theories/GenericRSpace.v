@@ -63,14 +63,14 @@
    rec, wtr, state          the staged view of one collection: the records
                             and the waiting continuations of D(sid,k)
                             (Cx::data, Cx::waiters, spaces/generic.rs:
-                            803-812)
+                            1813-1822)
    elem                     the element of a produce: the record, its
                             persistence and the introduction that its
                             staged operations register (ProduceOp,
                             spaces/agent.rs; Introduction, spaces/record.rs:
                             2115-2159)
    staged, apply            the staging primitives of Cx and their effect
-                            on the view (spaces/generic.rs:1169-1460):
+                            on the view (spaces/generic.rs:1101-1386):
                             store_on (SStore), park_on (SPark),
                             fire_offer_on (SFireOffer), fire_receive_group
                             (SFireRecv), retire (SRetire). A fire removes
@@ -82,11 +82,11 @@
                             record at the front (rspace/hot_store.rs)
    data_order, waiter_order Cx::canonical_data_order and
                             Cx::canonical_waiter_order
-                            (spaces/generic.rs:826-841; DR-75 of decision
+                            (spaces/generic.rs:784-799; DR-75 of decision
                             41, rspace++/src/rspace/space_store_handle.rs:
-                            332-350 and 382-394). It takes any permutation
+                            820-828 and 846-855). It takes any permutation
    after_fire, cap          FireRounds::after_fire and FIRE_ROUND_CAP
-                            (reified/costs.rs:14-17, 71-82)
+                            (reified/costs.rs:12-15, 67-78)
    first_admitting,         OFFER-SCAN (A.7, decision 37); Match.v proves
      offer_loop             that its refused-set scan chooses the first
                             admitting waiter (guard_once_greedy_like_head)
@@ -106,13 +106,13 @@
                             authority (design report of decision 45, A.1,
                             A.2, C.4)
    cell_offer_loop,         offer_head and receive_head of S1
-     cell_receive_loop      (spaces/generic.rs:3817-3904, 3913-4025) with
-                            Cx::check_capacity (spaces/generic.rs:2424-2439)
+     cell_receive_loop      (spaces/generic.rs:3502-3583, 3592-3693) with
+                            Cx::check_capacity (spaces/generic.rs:2260-2269)
                             and the plain restore of Discipline::restore
-                            (spaces/generic.rs:435-448, 1247-1267). The cell
+                            (spaces/generic.rs:410-423, 1179-1199). The cell
                             reaches the head on every operation
                             (reaches_head = true, precedes = true)
-   operation_ord            operation_ord (spaces/generic.rs:1908-1942):
+   operation_ord            operation_ord (spaces/generic.rs:1830-1864):
                             with no counter every order is 0
    scan_round, scan_reissue the record of a round of a scan produce
                             (record::wrap_datum_metered with the order of

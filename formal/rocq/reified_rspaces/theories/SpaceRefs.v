@@ -70,19 +70,19 @@
                             rholang/src/rust/interpreter/spaces/namespace.rs:
                             374-404, 409-416, 419-421
    single_bundle            models/src/rust/rholang/implicits.rs:65-81
-   sole_expr                rholang/src/rust/interpreter/reified/route.rs:60-95
-   is_agent_tagged          rholang/src/rust/interpreter/reified/route.rs:97-107
+   sole_expr                rholang/src/rust/interpreter/reified/route.rs:57-94
+   is_agent_tagged          rholang/src/rust/interpreter/reified/route.rs:96-106
    classify_channel         rholang/src/rust/interpreter/reified/route.rs:
-                            125-160
+                            124-159
    key_of                   rholang/src/rust/interpreter/spaces/namespace.rs:
                             186-189, 206-212 (CollectionKey::of_channel and
                             canonical_inner_channel_bytes)
    route                    rholang/src/rust/interpreter/reified/route.rs:
-                            173-225, 230-232 (R1 to R5, and route_channel)
+                            172-216, 221-223 (R1 to R5, and route_channel)
    r7_produce, r7_of        rholang/src/rust/interpreter/reified/execution.rs:
-                            170-195 (produce routes with no context)
+                            168-186 (produce routes with no context)
    r7_agent_bundle          rholang/src/rust/interpreter/reified/execution.rs:
-                            134-149 (r7_route, R7A-1)
+                            132-147 (r7_route, R7A-1)
    routes_to_default_       rholang/src/rust/interpreter/reified/
      without_context        reducer_hooks.rs:1333-1338
    classify_space_ref, unbundle
@@ -105,14 +105,14 @@
                             rholang/src/rust/interpreter/reified/scope.rs:
                             34-59 (UseKind, UseTarget and its native)
    agent_parts              rholang/src/rust/interpreter/reified/route.rs:
-                            109-123
+                            108-122
    call_channel             rholang/src/rust/interpreter/reified/scope.rs:
                             166-180
    handle_of                rholang/src/rust/interpreter/reified/
-                            system_channels.rs:106-111
+                            system_channels.rs:98-103
    parse_message            rholang/src/rust/interpreter/reified/handle.rs:
-                            151-180, 194-203, 883-919, 921-926, 928-933,
-                            935-944, 984-989 (ParsedMessage::parse,
+                            144-173, 187-196, 795-833, 835-840, 842-847,
+                            849-858, 867-872 (ParsedMessage::parse,
                             is_reply_name and the sole readers)
    method_of, arity         rholang/src/rust/interpreter/reified/handle.rs:
                             104-113, 116-122
@@ -135,7 +135,7 @@
                             369-374 (marker_of, sole_marker_tuple)
    decode_source, h4_passes rholang/src/rust/interpreter/reified/
                             reducer_hooks.rs:1318-1329 (reject_query_source),
-                            models/src/rust/reified/encoding.rs:841-848
+                            models/src/rust/reified/encoding.rs
                             (decode_query_source)
    takes_fast_path          rholang/src/rust/interpreter/reified/
                             reducer_hooks.rs:1345-1347

@@ -84,8 +84,8 @@ Figure F1 shows the three runs side by side.
 ### 4.1 Play
 
 Staging makes no host call.
-The commit runs the staged operations in order (`commit_staged`, `rspace++/src/rspace/space_store_handle.rs:5252-5579`).
-For each operation, play makes its charges first and logs its events only after the observer accepts them (`rspace++/src/rspace/rspace/space_play.rs:302-308` and `492-498`).
+The commit runs the staged operations in order (`commit_staged`, `rspace++/src/rspace/space_store_handle.rs:4445-4726`).
+For each operation, play makes its charges first and logs its events only after the observer accepts them (`rspace++/src/rspace/rspace/space_play.rs:233-239` and `423-429`).
 When a charge of operation $`k`$ rejects, the commit stops at operation $`k`$.
 The operations before $`k`$ stay applied and logged (D6), and operation $`k`$ leaves no event.
 
@@ -120,7 +120,7 @@ With the fix, replay makes the charges $`w_a`$ to $`w_k`$ in the same order, and
 
 ## 5. Reach and effect
 
-Every collection operation starts with a counter fire (`rholang/src/rust/interpreter/spaces/counter.rs:168-278`, [decision 31](../decision-register.md#decision-31)).
+Every collection operation starts with a counter fire (`rholang/src/rust/interpreter/spaces/counter.rs:150-211`, [decision 31](../decision-register.md#decision-31)).
 Every deploy pays introduction charges: the interpreter enters the COMM accounting scope for each deploy (`rholang/src/rust/interpreter/interpreter.rs:199`), and the introduction charge applies in that scope (`rholang/src/rust/interpreter/accounting/mod.rs:903-915`).
 So a plain deploy can run out of phlo inside any space transaction, and no cost-signed syntax is necessary.
 
@@ -173,17 +173,17 @@ commit_replay(operation)
 
 The fix changes only two substrate files. Casper, the host, and the P4 agents do not change.
 
-*Changed by [decision 90](../decision-register.md#decision-90): the merge of `702496775` removed `TxnCore::verify`, the list `paired` and the field `recorded`. Only the rigged replay modes paired a fire with a recorded COMM. Their text stays in the source as comments, and the first three rows cite those comments.*
+*Changed by [decision 90](../decision-register.md#decision-90): the merge of `702496775` removed `TxnCore::verify`, the list `paired` and the field `recorded`. Only the rigged replay modes paired a fire with a recorded COMM. The source does not keep that text now, and the commit history holds the text. The first three rows cite the file without line numbers.*
 
 | Part | Change | Code |
 |---|---|---|
-| `TxnCore::verify` | It returns `Option<COMM>` and never fails: the recorded COMM of a paired fire, or `None` in play and for an unpaired fire. | `rspace++/src/rspace/space_store_handle.rs:3396-3414` |
-| `TxnCore::stage_produce`, `TxnCore::stage_consume` | The two calls of `verify` no longer pass an error on, and only a paired fire adds its COMM to `paired`. | `rspace++/src/rspace/space_store_handle.rs:3732`, `3752-3754`, `3992`, and `3203-3204` |
-| `StagedFire`, `StagedConsumeFire` | The field `recorded` keeps the result of `verify`. | `rspace++/src/rspace/space_store_handle.rs:2465-2467` and `2507-2509` |
-| `ReplayBackend::produce_fire` | After the `observe_comm` call, an unpaired fire fails with `ReplayDivergence` before it logs anything. | `rspace++/src/rspace/replay_rspace/space_replay.rs:286-295` |
-| `ReplayBackend::produce_observed` | A failed fire rolls the counter step back, also for an unpaired fire. | `rspace++/src/rspace/replay_rspace/space_replay.rs:241-243` |
-| `ReplayBackend::consume_observed` | After the `observe_comm` call, an unpaired fire fails with `ReplayDivergence` before it logs anything. | `rspace++/src/rspace/replay_rspace/space_replay.rs:450-459` |
-| `SpaceTxnError::ReplayDivergence`, `commit_staged` | The documentation states that the commit raises the error after the calls, with the prefix of play. | `rspace++/src/rspace/space_store_handle.rs:122-126` and `5252-5259` |
+| `TxnCore::verify` | It returns `Option<COMM>` and never fails: the recorded COMM of a paired fire, or `None` in play and for an unpaired fire. | `rspace++/src/rspace/space_store_handle.rs` |
+| `TxnCore::stage_produce`, `TxnCore::stage_consume` | The two calls of `verify` no longer pass an error on, and only a paired fire adds its COMM to `paired`. | `rspace++/src/rspace/space_store_handle.rs` |
+| `StagedFire`, `StagedConsumeFire` | The field `recorded` keeps the result of `verify`. | `rspace++/src/rspace/space_store_handle.rs` |
+| `ReplayBackend::produce_fire` | After the `observe_comm` call, an unpaired fire fails with `ReplayDivergence` before it logs anything. | `rspace++/src/rspace/replay_rspace/space_replay.rs:254-263` |
+| `ReplayBackend::produce_observed` | A failed fire rolls the counter step back, also for an unpaired fire. | `rspace++/src/rspace/replay_rspace/space_replay.rs:209-211` |
+| `ReplayBackend::consume_observed` | After the `observe_comm` call, an unpaired fire fails with `ReplayDivergence` before it logs anything. | `rspace++/src/rspace/replay_rspace/space_replay.rs:392-401` |
+| `SpaceTxnError::ReplayDivergence`, `commit_staged` | The documentation states that the commit raises the error after the calls, with the prefix of play. | `rspace++/src/rspace/space_store_handle.rs:113-117` and `4445-4452` |
 
 ### 6.4 The proofs and the models
 
@@ -200,9 +200,9 @@ The [verification dossier](../verification.md#42-headlines-of-eventcorrelationv)
 
 | Test | Location | What it checks |
 |---|---|---|
-| `prop_native_space_replay_fails_closed` | `rspace++/src/rspace/replay_rspace/native_session/space.rs:4124` | An outcome that does not fit, another candidate, or a row that is not ready fails the commit closed (H4, H19). The failed operation has no effect, and the operations before it stay applied. |
-| `prop_native_space_replay_denial_keeps_prefix` | `rspace++/src/rspace/replay_rspace/native_session/space.rs:4077` | A recorded denial at one operation fails the commit with the denial error of the epoch (H23, T6). The operations before it stay applied, as play of the prefix applies them. |
-| `space_queue_out_of_phlo_sweep_replays_equal` | `rholang/tests/reified_queue_replay.rs:1149` | The control of the fix: a queue deploy at many phlo limits replays to the error codes and the cost of play. |
+| `prop_native_space_replay_fails_closed` | `rspace++/src/rspace/replay_rspace/native_session/space.rs:3699` | An outcome that does not fit, another candidate, or a row that is not ready fails the commit closed (H4, H19). The failed operation has no effect, and the operations before it stay applied. |
+| `prop_native_space_replay_denial_keeps_prefix` | `rspace++/src/rspace/replay_rspace/native_session/space.rs:3653` | A recorded denial at one operation fails the commit with the denial error of the epoch (H23, T6). The operations before it stay applied, as play of the prefix applies them. |
+| `space_queue_out_of_phlo_sweep_replays_equal` | `rholang/tests/reified_queue_replay.rs:609` | The control of the fix: a queue deploy at many phlo limits replays to the error codes and the cost of play. |
 
 The P4 test `space_queue_replay_equal` passes with no change.
 
@@ -226,7 +226,7 @@ The design pass compared other options:
 ### 7.1 Host replay skips a rejected COMM charge
 
 Host replay has the same mismatch when play rejects a COMM charge.
-It stores the produce, or parks the consume, and it skips the rejected charge (`rspace++/src/rspace/replay_rspace.rs:1112-1117`).
+It stores the produce, or parks the consume, and it skips the rejected charge (`rspace++/src/rspace/replay_rspace.rs:1106-1111`).
 A COMM is charged only when its cost authority has a non-Unit signature (`rholang/src/rust/interpreter/accounting/mod.rs:1358-1384`).
 So only deploys with cost-signed syntax reach this case.
 The pgmcp finding 9921 records it for the RSpace and cost-accounting owners.
@@ -234,7 +234,7 @@ The pgmcp finding 9921 records it for the RSpace and cost-accounting owners.
 ### 7.2 A log that omits a COMM
 
 Replay follows the log as the schedule of the deploy.
-Host replay stores a datum whose COMM the log omits, and it does not look for a waiting match (`rspace++/src/rspace/replay_rspace.rs:1112-1117`).
+Host replay stores a datum whose COMM the log omits, and it does not look for a waiting match (`rspace++/src/rspace/replay_rspace.rs:1106-1111`).
 Space replay instead fails the deploy with `ReplayDivergence`, at commit since decision 36.
 Casper compares only the failed flag and the cost, so in both cases validators accept a log that omits a COMM.
 At the baseline, a proposer can thus suppress a COMM, and with spaces it can make a space deploy fail.

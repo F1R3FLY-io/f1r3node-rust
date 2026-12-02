@@ -231,10 +231,10 @@ Figure 2 draws the receive lines against the limit.
 ### 3.4 The cause
 
 A space transaction reads the channels of its operations through its [staged view](glossary.md#staged-view).
-The first read of a channel in a transaction loads every record of the channel into the view (`TxnView::load_data`, `rspace++/src/rspace/space_store_handle.rs:1909-1923`).
-A send, a receive and a fire each read the list of their channel (`TxnCore::read_data` at `rspace++/src/rspace/space_store_handle.rs:3273-3278` and `TxnCore::load_group` at `rspace++/src/rspace/space_store_handle.rs:3529-3537`).
+The first read of a channel in a transaction loads every record of the channel into the view (`TxnView::load_data`, `rspace++/src/rspace/space_store_handle.rs:1732-1746`).
+A send, a receive and a fire each read the list of their channel (`TxnCore::read_data` at `rspace++/src/rspace/space_store_handle.rs:2997-3002` and `TxnCore::load_group` at `rspace++/src/rspace/space_store_handle.rs:3165-3173`).
 
-Native play of the host program copies the data of its channel too (`fetch_channel_to_index_data`, `rspace++/src/rspace/rspace/ops_consume.rs:313-325`).
+Native play of the host program copies the data of its channel too (`fetch_channel_to_index_data`, `rspace++/src/rspace/rspace/ops_consume.rs:203-215`).
 Its time grows: a host receive takes 0.32 ms at 10 records and 5.68 ms at 1,000 records.
 A bag receive takes 1.02 ms and 12.91 ms at the same sizes.
 So the copy costs time on both paths.

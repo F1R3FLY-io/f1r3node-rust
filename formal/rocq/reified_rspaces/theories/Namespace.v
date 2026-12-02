@@ -34,7 +34,7 @@
    ─────────────────────────────────────────────────────────────────────────
    Traceability: Rocq definition → Rust code
    ─────────────────────────────────────────────────────────────────────────
-   reified_tag              models/src/rust/reified/encoding.rs:29
+   reified_tag              models/src/rust/reified/encoding.rs:28
                             (REIFIED_TAG = 0xE0)
    sid_len, ephemeral_bit   spaces/namespace.rs:35 (SID_LEN), 50
                             (EPHEMERAL_BIT)
@@ -55,7 +55,7 @@
    op_channel               spaces/namespace.rs:284
    op ids                   spaces/namespace.rs:53-83 (FACTORY_LAST to
                             AGENT_TAG), models/src/rust/reified/encoding.rs:
-                            34-45 (Marker 0xD0 to 0xD4)
+                            33-44 (Marker 0xD0 to 0xD4)
    reified_id               spaces/namespace.rs:310-325 (ReifiedId)
    decode_name_tail         spaces/namespace.rs:327-335 (fn name_tail)
    decode_reified_id        spaces/namespace.rs:340-370

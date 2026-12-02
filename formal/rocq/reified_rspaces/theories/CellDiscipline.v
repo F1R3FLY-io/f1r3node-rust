@@ -71,7 +71,7 @@
    ─────────────────────────────────────────────────────────────────────────
    cell_capacity            spaces/disciplines/cell.rs:56
                             (CellDiscipline::CAPACITY = Some(1))
-   has_room                 spaces/generic.rs:2424-2439 (Cx::check_capacity:
+   has_room                 spaces/generic.rs:2260-2269 (Cx::check_capacity:
                             no bound does no work, and a side that holds
                             capacity entries fails with CellOccupied)
    cell_reaches_head        spaces/disciplines/cell.rs:71
@@ -84,42 +84,42 @@
                             least (ord, bincode bytes), the earlier index
                             on a tie)
    fire_round_cap, after_fire
-                            reified/costs.rs:17, 71-82 (FIRE_ROUND_CAP =
+                            reified/costs.rs:15, 67-78 (FIRE_ROUND_CAP =
                             64, FireRounds::after_fire)
    store_checked, park_checked
-                            spaces/generic.rs:3828-3829, 3837-3838, 3847-3848,
-                            3859-3860, 3930-3931, 3941-3942, 3951-3952, 3958-3959
+                            spaces/generic.rs:3513-3514, 3520-3521, 3530-3531,
+                            3542-3543, 3609-3610, 3618-3619, 3628-3629, 3635-3636
                             (check_capacity, then store or park)
-   offer, offer_loop        spaces/generic.rs:3817-3904 (offer_head, the
+   offer, offer_loop        spaces/generic.rs:3502-3583 (offer_head, the
                             default Discipline::offer)
-   receive, receive_loop    spaces/generic.rs:3913-4025 (receive_head, the
+   receive, receive_loop    spaces/generic.rs:3592-3693 (receive_head, the
                             default Discipline::receive)
    fire_view, restores, receive_ops, receive_fired
-                            spaces/generic.rs:4110-4115, 1852-1881 and
-                            1853-1863 (the copy of a peeked non-persistent
+                            spaces/generic.rs:3778-3783, 1774-1803 and
+                            1775-1785 (the copy of a peeked non-persistent
                             record, the fire, and restore_peeked), the
                             default Discipline::restore at
-                            spaces/generic.rs:435-448 and Cx::restore at
+                            spaces/generic.rs:410-423 and Cx::restore at
                             869-880 (a plain store_on with no capacity
                             check). The substrate removes a peeked
                             non-persistent record (decision 45).
    bump_ord, bumped, produce, consume
-                            spaces/generic.rs:2543-2710 (run_with: bump
+                            spaces/generic.rs:5017-5218 (run_with: bump
                             the counter, then the plan with the ord of the
                             bump) and spaces/counter.rs (the ord is the
                             value of the counter, and the first operation
                             takes 0)
-   operation_ord            spaces/generic.rs:1908-1942 (a re-issued ord
+   operation_ord            spaces/generic.rs:1830-1864 (a re-issued ord
                             lies below the value of the counter, else
                             Inconsistent)
    reentry_at_head, record_head_ord, waiter_head_ord
-                            spaces/generic.rs:1083-1110 and 1050-1072
+                            spaces/generic.rs:1015-1042 and 982-1004
                             (Cx::at_head and Cx::head_ord: an empty side,
                             or the rule precedes, and Inconsistent on an
                             equal ord)
    reenter_offer, reenter_receive, reenter_produce, reenter_consume
-                            spaces/generic.rs:3817-3904, 3913-4025 and
-                            5451-5497 (the plans with a reissued_ord)
+                            spaces/generic.rs:3502-3583, 3592-3693 and
+                            4960-5006 (the plans with a reissued_ord)
    step_view, replay_view   the substrate applies each staged operation to
                             the staged view: a store and a re-store put a
                             record at the front of its list, a park puts a

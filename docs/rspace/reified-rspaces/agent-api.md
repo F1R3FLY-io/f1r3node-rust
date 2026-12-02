@@ -68,11 +68,11 @@ Figure 1 shows the creation of a space and one handle call, from the send of the
 
 ## 2. System processes
 
-The node installs the system processes of Tables 2, 2a, 2b and 2c (`reified/system_processes.rs:129-220`).
+The node installs the system processes of Tables 2, 2a, 2b and 2c (`reified/system_processes.rs:113-204`).
 Each one listens on an [op channel](glossary.md#op-channel) $`[\mathtt{0xE0}, \mathit{op}]`$ and has the body reference $`200 + \mathit{op}`$.
 The URN map binds each URN to the write bundle of its op channel. So a program can call each process, but it cannot receive on its channel.
 
-*Table 2. The first factory and the processes of every space (`reified/system_channels.rs:62-95`).*
+*Table 2. The first factory and the processes of every space (`reified/system_channels.rs:54-87`).*
 
 | URN | Op channel | Arity | Body reference | Call | Reply |
 |---|---|---|---|---|---|
@@ -81,7 +81,7 @@ The URN map binds each URN to the write bundle of its op channel. So a program c
 | `rho:assert:assertEqual` | `[0xE0, 0x22]` | 3 | 234 | `assertEqual!(ret, a, b)` | A Boolean |
 | `rho:reified:internal:handleOp` | `[0xE0, 0x30]` | 2 | 248 | `(this, message)`, from the handle continuation of a space | The reply of the method, or a typed reply |
 
-*Table 2a. The other factories (`reified/system_channels.rs:386-412`).*
+*Table 2a. The other factories (`reified/system_channels.rs:376-402`).*
 
 | URN | Op channel | Arity | Body reference | Constructor params |
 |---|---|---|---|---|
@@ -111,7 +111,7 @@ Three rules hold for every process of Table 2 and Table 2a:
 A URN that names no family has no binding.
 A program that names such a URN fails with the baseline error `No value set for <urn>`, before any space operation.
 
-*Table 2c. The processes of the VectorDB family (`reified/system_channels.rs:430-493`).*
+*Table 2c. The processes of the VectorDB family (`reified/system_channels.rs:420-478`).*
 
 | URN | Op channel | Arity | Body reference | Call | Reply |
 |---|---|---|---|---|---|
@@ -126,7 +126,7 @@ A persistent send to `embed` or `ann` passes A21.
 Base rule P2 of the recorded external services fails it at its fire with `SystemProcessShapeError` ([decision 106](decision-register.md#decision-106)).
 A failure reply of `embed` or `ann` is the base reply `[false, code, message]`, with the code `EXT_BAD_ARG`, `EXT_FAILED` or `EXT_OUTPUT_TOO_LARGE` ([decision 105](decision-register.md#decision-105)).
 
-*Table 2b. The internal processes of P8 (`reified/system_channels.rs:560-584`).*
+*Table 2b. The internal processes of P8 (`reified/system_channels.rs:545-569`).*
 
 | URN | Op channel | Arity | Body reference | Call | Reply |
 |---|---|---|---|---|---|
@@ -154,11 +154,11 @@ The sends and the receives on an agent-minted name then become the calls `produc
 ### 3.1 The call
 
 A factory call is a send on the factory capability: `hmq!(ret, a1, …, an)`.
-The send hook packs the arguments after `ret` into one list, so the factory receives `[ret, [a1, …, an]]` (`reified/reducer_hooks.rs:1998-2038`).
+The send hook packs the arguments after `ret` into one list, so the factory receives `[ret, [a1, …, an]]` (`reified/reducer_hooks.rs:1468-1508`).
 So every factory has the fixed arity 2, and a constructor can have any number of elements.
 The params section of the call stays in the list as its last element.
 
-The constructor must be the canonical sequence $`[q?]\,[\mathrm{FREE}?]\,[\mathrm{PARAMS}?]`$ (`models/src/rust/space_factory_urn.rs:485-522`):
+The constructor must be the canonical sequence $`[q?]\,[\mathrm{FREE}?]\,[\mathrm{PARAMS}?]`$ (`models/src/rust/space_factory_urn.rs:383-415`):
 
 - $`q`$ is a string that names a qualifier: `"default"`, `"temp"`, or `"seq"`.
 - $`\mathrm{FREE}`$ is a theory reference `free Th(args)`.
@@ -166,7 +166,7 @@ The constructor must be the canonical sequence $`[q?]\,[\mathrm{FREE}?]\,[\mathr
 
 ### 3.2 The gates
 
-The factory checks the constructor with nine gates, in the order of Table 3 (`spaces/factory/constructor.rs:115-213`).
+The factory checks the constructor with nine gates, in the order of Table 3 (`spaces/factory/constructor.rs:74-123`).
 The gates have the numbers of rule FA-6 of the [specification](specification.md#15-families).
 The first gate that fails aborts the deploy with its code, and the later gates do not run.
 
@@ -226,7 +226,7 @@ A program that holds the capability can call the space, and it can give the capa
 A call on a handle has the form `h!(ret, method, a…; k=v…)`.
 The reducer removes the write bundle, and the channel $`H(\mathit{sid})`$ routes to the default space (rule R1).
 The handle continuation of the space is a persistent receive on $`H(\mathit{sid})`$ with the pattern `[...@args]`, so it binds the whole call as one list.
-Its body `[0xE0, 0x30]!(this, args)` forwards the call to `HANDLE_OP` (`reified/factory.rs:144-169`).
+Its body `[0xE0, 0x30]!(this, args)` forwards the call to `HANDLE_OP` (`reified/factory.rs:132-157`).
 The forwarder has no guard and no cost authority, so the caller pays for each call.
 
 The send hook applies two rules to a handle call before the forward:
@@ -244,7 +244,7 @@ So a program that binds the URN `rho:reified:internal:handleOp` gains no capabil
 
 ### 4.3 The steps of a call
 
-`HANDLE_OP` processes a call `(this, message)` in this order (`reified/handle.rs:240-410`):
+`HANDLE_OP` processes a call `(this, message)` in this order (`reified/handle.rs:226-375`):
 
 1. When `this` is not a bare handle id, the process drops the call.
 2. The process reads the config record in a read-only space job, which commits nothing. A missing record aborts with `DanglingHandle`, also when the message is malformed.
@@ -265,7 +265,7 @@ So a program that binds the URN `rho:reified:internal:handleOp` gains no capabil
 - The second element is not exactly one string.
 - The first element is not a reply name, by the name rule below.
 
-**The name rule.** A value is a reply name when it is exactly one unforgeable name, or exactly one bundle with the write flag (`reified/handle.rs:201-210`).
+**The name rule.** A value is a reply name when it is exactly one unforgeable name, or exactly one bundle with the write flag (`reified/handle.rs:187-196`).
 A typed reply goes only to a reply name, so the process never sends a reply on a forged channel.
 A dropped message changes no space, but the COMMs of the forwarder and of `HANDLE_OP` stay in the log with their charges.
 
@@ -282,7 +282,7 @@ A dropped message changes no space, but the COMMs of the forwarder and of `HANDL
 
 ## 5. Handle methods
 
-Table 5 lists the five methods of a handle (`reified/handle.rs:18-24`).
+Table 5 lists the five methods of a handle (`reified/handle.rs:16-22`).
 The arity counts the arguments after `ret` and the method name.
 
 The example `handle-methods` calls `gensym`, `produce`, `qualifier` and `config` with the method-call sugar of the Agents FIPS.
@@ -326,7 +326,7 @@ new factory(`rho:space:hashmap:bag`), out in {
 | `produce` | `h!(ret, "produce", ch, msg)` | 2 | `persistent`: a Boolean, `false` when absent, and the send params of the discipline | `Nil`, after the operation | One produce on the collection of `ch` |
 | `consume` | `h!(ret, "consume", pairs, arrow, body)` | 3 | None | `Nil`, after the operation | One consume on the collection of the channel of one pair, or one join over the collections of two or more pairs |
 
-**`gensym`.** The method runs one allocation job with the random state and the cost authority of the call (`reified/handle.rs:383-410`).
+**`gensym`.** The method runs one allocation job with the random state and the cost authority of the call (`reified/handle.rs:348-375`).
 An Array or a Vector space gives its next index name $`N(\mathit{sid} \Vert \mathrm{u64\_be}(i))`$ ([specification AL-2](specification.md#24-the-allocator-of-array-and-vector-spaces)).
 Every other store answers `Baseline`, and the method gives the random-tail name of the store.
 
@@ -339,7 +339,7 @@ The record holds the identity of a theory as bytes, and the reply shows it as th
 For example, `config.get("outer")` gives `"hashmap"`, and `config.get("theory")` gives `Nil` for a space without a theory.
 
 **`produce`.** The method removes `persistent` and passes the other named params to the agent of the space, which checks their values before the bump.
-The method runs one collection operation on the space of the handle, as a send does (`reified/handle.rs:441-483`).
+The method runs one collection operation on the space of the handle, as a send does (`reified/handle.rs:406-445`).
 The key of `ch` names the collection by rule HM-1 of the specification, also when `ch` is a name of another space.
 The record gets the elements of the list `msg` as its payload, and the random state and the cost authority of the call.
 
@@ -353,7 +353,7 @@ So the reply and the fired bodies are parallel processes, as in the equivalent R
 So a wrapper agent can forward the calls of its translations to a native space.
 The call is `h!(ret, "consume", pairs, arrow, body)`, where `body` is the body capability.
 `pairs` is the list $`[(m_0, c_0), \ldots, (m_{n-1}, c_{n-1})]`$ of the matcher capability and the channel of each bind.
-The method makes these checks in this order (`reified/handle.rs:529-662`):
+The method makes these checks in this order (`reified/handle.rs:447-580`):
 
 1. The arrow is `"<-"`, `"<="`, or `"<<-"` (`InvalidArrow`).
 2. `pairs` is a non-empty list of tuples with two elements, and `body` is a body id of KIND B, bare or under one bundle (`BadArgument`).
@@ -418,7 +418,7 @@ For this reason, the code builds each reply value in canonical form, with the bi
 
 A typed reply is the reply of a call with a protocol error ([decision 34](decision-register.md#decision-34), item A23).
 The call does not abort, and the deploy continues.
-The reply is one datum, the tuple of three elements that `typed_error` builds (`reified/handle.rs:213-223`):
+The reply is one datum, the tuple of three elements that `typed_error` builds (`reified/handle.rs:199-209`):
 
 ```text
 ("rho:space:error", code, detail)
@@ -431,7 +431,7 @@ The reply is one datum, the tuple of three elements that `typed_error` builds (`
 A typed reply of `HANDLE_OP` holds the key `"method"`, with the method name of the call as a string.
 A typed reply of `getSpaceAgent` has the empty detail map `{}`.
 
-*Table 6. The codes of typed replies and their detail maps (`spaces/errors.rs:312-327`).*
+*Table 6. The codes of typed replies and their detail maps (`spaces/errors.rs:279-294`).*
 
 | Code | Process | Trigger | Detail map |
 |---|---|---|---|
@@ -455,7 +455,7 @@ The values of the detail keys have these meanings:
 - `"param"` is the unknown key exactly as the call gave it.
 - `"index"` is the position of the first foreign matcher in `pairs`, from 0.
 
-*Table 7. The values of `"argument"` in a `BadArgument` reply (`reified/handle.rs:441-714`).*
+*Table 7. The values of `"argument"` in a `BadArgument` reply (`reified/handle.rs:406-632`).*
 
 | `"argument"` | Method | Trigger |
 |---|---|---|
@@ -482,8 +482,8 @@ A typed reply never changes a space: a `produce` call with a typed reply stores 
 
 ## 8. getSpaceAgent
 
-The call `getSpaceAgent!(ret, s)` gives the factory capability of the family of the space `s` (`reified/system_processes.rs:329-372`).
-The process classifies `s` with the five rules of `classify_space_ref` (`reified/scope.rs:148-187`):
+The call `getSpaceAgent!(ret, s)` gives the factory capability of the family of the space `s` (`reified/system_processes.rs:313-350`).
+The process classifies `s` with the five rules of `classify_space_ref` (`reified/scope.rs:134-173`):
 
 1. The empty `Par` gives the typed reply `EmptySpaceRef`.
 2. The process removes at most one bundle, as a send does.
@@ -520,7 +520,7 @@ new HMB(`rho:space:HashMapBagSpace`), bag(`rho:space:hashmap:bag`),
 ## 9. assertEqual
 
 The call `assertEqual!(ret, a, b)` has the arity 3 ([decision 33](decision-register.md#decision-33)).
-It replies `true` when the sorted forms of `a` and `b` are equal, and `false` in every other case (`reified/system_processes.rs:430-444`).
+It replies `true` when the sorted forms of `a` and `b` are equal, and `false` in every other case (`reified/system_processes.rs:379-393`).
 The sort is the one of `ParSortMatcher`, so the order of parallel processes, of map entries, and of set elements does not count.
 The order of list elements and of tuple elements counts.
 

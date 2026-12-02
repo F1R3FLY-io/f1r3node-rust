@@ -575,12 +575,12 @@ The Error controls are `step-doublepair-unsafe` (marker `vStaged[`), `step-joinr
 
 The substrate suites hold four negative controls:
 
-- `correlation_rejects_datum_without_produce_event` (`space_store_handle.rs:6399`) and `correlation_rejects_comm_before_trigger` (`space_store_handle.rs:6421`) show that the event correlation of the commit rejects a defect.
-- `space_store_handle_remove_all_continuations_keeps_joins_control` (`reified_space_store_handle.rs:2355`) pins the HEAD behavior that `JoinResidueUnsafe` models.
-- `space_store_handle_host_permuted_keys_break_checkpoint_control` (`reified_space_store_handle.rs:2690`) shows that the host refuses a checkpoint with one channel set under two orders.
-- Changed by [decision 89](decision-register.md#decision-89) (DR-129): host replay of a repeated channel now follows the play log. So `space_store_handle_host_replay_follows_a_repeated_channel` (`reified_space_store_handle.rs:3755`) replaces the former fifth control.
+- `correlation_rejects_datum_without_produce_event` (`space_store_handle.rs:5433`) and `correlation_rejects_comm_before_trigger` (`space_store_handle.rs:5449`) show that the event correlation of the commit rejects a defect.
+- `space_store_handle_remove_all_continuations_keeps_joins_control` (`reified_space_store_handle.rs:1596`) pins the HEAD behavior that `JoinResidueUnsafe` models.
+- `space_store_handle_host_permuted_keys_break_checkpoint_control` (`reified_space_store_handle.rs:1822`) shows that the host refuses a checkpoint with one channel set under two orders.
+- Changed by [decision 89](decision-register.md#decision-89) (DR-129): host replay of a repeated channel now follows the play log. So `space_store_handle_host_replay_follows_a_repeated_channel` (`reified_space_store_handle.rs:2654`) replaces the former fifth control.
 
-The P4 suite `rholang/tests/reified_queue_replay.rs` holds the control of [decision 36](decision-register.md#decision-36), `space_queue_out_of_phlo_sweep_replays_equal` (`reified_queue_replay.rs:1149`).
+The P4 suite `rholang/tests/reified_queue_replay.rs` holds the control of [decision 36](decision-register.md#decision-36), `space_queue_out_of_phlo_sweep_replays_equal` (`reified_queue_replay.rs:609`).
 It plays a space deploy out of phlo at many limits, and it replays each play log as Casper does.
 On the code before the fix, 143 of its 232 deploys replayed to another outcome than play (`target/verification/reified-rspaces/p4/fx-c/step1-sweep-before.log`).
 After the fix, every deploy replays to the outcome of play (`step3-sweep-after.log` of the same directory).
@@ -607,7 +607,7 @@ The runner sets `sys.dont_write_bytecode`, so a run writes no `__pycache__` dire
 ### 7.1 Configuration
 
 Each [property-based test](glossary.md#property-based-test) of P1 uses the library proptest 1.11.0 [[CH00](#ref-ch00), [PT](#ref-pt)].
-Its configuration fixes `cases: 64`, `rng_seed: RngSeed::Fixed(SEED)` with `SEED = 0x0E0_5EED_2026_1004`, and `failure_persistence: None` (`reified_space_store_handle_props.rs:66-75`, `reified_space_store_handle_par.rs:356-362`).
+Its configuration fixes `cases: 64`, `rng_seed: RngSeed::Fixed(SEED)` with `SEED = 0x0E0_5EED_2026_1004`, and `failure_persistence: None` (`reified_space_store_handle_props.rs:45-54`, `reified_space_store_handle_par.rs:356-362`).
 The recipes also set `PROPTEST_CASES=64` and `PROPTEST_RNG_SEED=20261004` in their environment.
 These variables feed only `ProptestConfig::default()`, and the explicit fields override them, so a run has the same cases with or without the variables.
 Without failure persistence, a run writes nothing to the source tree.
@@ -622,29 +622,29 @@ Where a property allows peeks, a generated consume peeks with the probability 0.
 
 | # | Property | Location | Covers | What it checks |
 |---|---|---|---|---|
-| 1 | `prop_space_txn_play_trace_equals_host` | `reified_space_store_handle_props.rs:2654` | H1 | A commit of staged operations gives the observer calls and events of the host. |
-| 2 | `prop_space_txn_play_root_equals_host` | `reified_space_store_handle_props.rs:2659` | H2, T2 | The committed state, and so the checkpoint root, equals the host state. |
-| 3 | `prop_space_txn_cross_replay_with_host` | `reified_space_store_handle_props.rs:2491` | T1 | A transaction play log replays through the host, and both logs are equal. |
-| 4 | `prop_space_txn_view_equals_committed_store` | `reified_space_store_handle_props.rs:2514` | H6 | The reads after staging equal the store after the commit, also with peek fires and their re-offers. |
-| 5 | `prop_space_txn_joins_lockstep` | `reified_space_store_handle_props.rs:2518` | H7 | Join entries and continuations change in lockstep, in the view and in the committed store. |
-| 6 | `prop_sweep_volatile_exact_and_root_neutral` | `reified_space_store_handle_props.rs:2523` | H13, H14, H15, T4 | The sweep removes exactly the volatile records, continuations, and joins, keeps the durable state, and does not move the root. |
-| 7 | `prop_sub_orders_contiguous_and_disjoint` | `reified_space_store_handle_props.rs:2528` | H8 | Sub-orders sort between their parent and the next step, never equal a reduction order, and keep the events of a transaction together. |
-| 8 | `prop_space_txn_abort_inert` | `reified_space_store_handle_props.rs:2549` | H9 | A transaction that drops without a commit leaves no event, observer call, write, or counter change, and it releases its locks. |
-| 9 | `prop_event_coverage_holds_for_generated_commits` | `reified_space_store_handle_props.rs:2554` | H10 | Each committed store change has its event, and each COMM follows its trigger event. |
-| 10 | `prop_space_txn_peek_restore` | `reified_space_store_handle_props.rs:2559` | H5, H11, H12 | A peek fire has the calls, events, and state of the HEAD peek path, with the re-offer and the re-stores as the next produces, and it replays and reports from the play log. |
-| 11 | `prop_root_leaf_record_count_matches_history` | `reified_space_store_handle_props.rs:2583` | H16 | The root leaf record count is the number of records in the leaf. |
-| 12 | `prop_counter_timing_play_equals_replay` | `reified_space_store_handle_props.rs:2470` | H3 | Play counts the fired produce. The COMMs of the receipts equal those of the log, which equal the COMMs of the host. |
-| 13 | `prop_space_txn_non_canonical_inputs_fail_closed` | `reified_space_store_handle_props.rs:2643` | H9, H17, H22 | A group that is not canonical fails before any store or cache effect, and the checkpoint root equals the reference. |
-| 14 | `prop_space_txn_reads_root_neutral` | `reified_space_store_handle_props.rs:2653` | H18 | Reads of canonical keys never change the checkpoint root. |
-| 15 | `prop_space_txn_parent_order_single_commit` | `reified_space_store_handle_props.rs:2671` | H20 | At most one transaction commits under one parent order, and a second commit fails with `ParentOrderReused` and no effect. |
-| 16 | `prop_space_txn_store_identity_ignores_ord_only_fields` | `reified_space_store_handle_props.rs:2676` | H21 | Channels that differ only in a field of the Rust ordering are one channel for every decision of the substrate. |
-| 17 | `prop_space_txn_rejects_uncovered_channels` | `reified_space_store_handle_props.rs:2687` | T5 | An operation on a channel without its stripe fails with `UnlockedChannel` and no effect, and the final state equals a serial order. |
+| 1 | `prop_space_txn_play_trace_equals_host` | `reified_space_store_handle_props.rs:1783` | H1 | A commit of staged operations gives the observer calls and events of the host. |
+| 2 | `prop_space_txn_play_root_equals_host` | `reified_space_store_handle_props.rs:1788` | H2, T2 | The committed state, and so the checkpoint root, equals the host state. |
+| 3 | `prop_space_txn_cross_replay_with_host` | `reified_space_store_handle_props.rs:1992` | T1 | A transaction play log replays through the host, and both logs are equal. |
+| 4 | `prop_space_txn_view_equals_committed_store` | `reified_space_store_handle_props.rs:1643` | H6 | The reads after staging equal the store after the commit, also with peek fires and their re-offers. |
+| 5 | `prop_space_txn_joins_lockstep` | `reified_space_store_handle_props.rs:1647` | H7 | Join entries and continuations change in lockstep, in the view and in the committed store. |
+| 6 | `prop_sweep_volatile_exact_and_root_neutral` | `reified_space_store_handle_props.rs:1652` | H13, H14, H15, T4 | The sweep removes exactly the volatile records, continuations, and joins, keeps the durable state, and does not move the root. |
+| 7 | `prop_sub_orders_contiguous_and_disjoint` | `reified_space_store_handle_props.rs:1657` | H8 | Sub-orders sort between their parent and the next step, never equal a reduction order, and keep the events of a transaction together. |
+| 8 | `prop_space_txn_abort_inert` | `reified_space_store_handle_props.rs:1678` | H9 | A transaction that drops without a commit leaves no event, observer call, write, or counter change, and it releases its locks. |
+| 9 | `prop_event_coverage_holds_for_generated_commits` | `reified_space_store_handle_props.rs:1683` | H10 | Each committed store change has its event, and each COMM follows its trigger event. |
+| 10 | `prop_space_txn_peek_restore` | `reified_space_store_handle_props.rs:1688` | H5, H11, H12 | A peek fire has the calls, events, and state of the HEAD peek path, with the re-offer and the re-stores as the next produces, and it replays and reports from the play log. |
+| 11 | `prop_root_leaf_record_count_matches_history` | `reified_space_store_handle_props.rs:1712` | H16 | The root leaf record count is the number of records in the leaf. |
+| 12 | `prop_counter_timing_play_equals_replay` | `reified_space_store_handle_props.rs:2051` | H3 | Play counts the fired produce. The COMMs of the receipts equal those of the log, which equal the COMMs of the host. |
+| 13 | `prop_space_txn_non_canonical_inputs_fail_closed` | `reified_space_store_handle_props.rs:1772` | H9, H17, H22 | A group that is not canonical fails before any store or cache effect, and the checkpoint root equals the reference. |
+| 14 | `prop_space_txn_reads_root_neutral` | `reified_space_store_handle_props.rs:1782` | H18 | Reads of canonical keys never change the checkpoint root. |
+| 15 | `prop_space_txn_parent_order_single_commit` | `reified_space_store_handle_props.rs:1800` | H20 | At most one transaction commits under one parent order, and a second commit fails with `ParentOrderReused` and no effect. |
+| 16 | `prop_space_txn_store_identity_ignores_ord_only_fields` | `reified_space_store_handle_props.rs:2084` | H21 | Channels that differ only in a field of the Rust ordering are one channel for every decision of the substrate. |
+| 17 | `prop_space_txn_rejects_uncovered_channels` | `reified_space_store_handle_props.rs:2091` | T5 | An operation on a channel without its stripe fails with `UnlockedChannel` and no effect, and the final state equals a serial order. |
 | 18 | `prop_space_txn_par_identity_ignores_locally_free` | `reified_space_store_handle_par.rs:359` | H21 | `Par` channels that differ only in `locally_free` stage, read, commit, and checkpoint as one channel. |
-| 19 | `prop_space_txn_repeated_channel_groups_equal_host` | `reified_space_store_handle_props.rs:2692` | H1, H2, H5, H17, T1 | Sorted groups that repeat a channel give the calls, events, state, and root of the host, and they replay to the play root. |
-| 20 | `prop_native_space_replay_fails_closed` | `native_session/space.rs:4124` | H4, H19 | An outcome that does not fit, another candidate, or a row that is not ready fails the commit closed. The failed operation has no effect, and the operations before it stay applied. |
-| 21 | `prop_native_space_replay_denial_keeps_prefix` | `native_session/space.rs:4077` | H23, T6 | A recorded denial at one operation fails the commit with the denial error of the epoch. The operations before it stay applied, as play of the prefix applies them. |
-| 22 | `prop_native_space_replay_reproduces_play` | `native_session/space.rs:4042` | T1, T3 | Native replay over the rows of play commits the receipts, the store and the produce counters of play. It consumes one row for each operation. |
-| 23 | `space_native_vectordb_replay_equal` | `rholang/tests/reified_native_spaces.rs:1644` | H29 | The test plays deploys in order on one chain and certifies each through its own native replay from its parent root. |
+| 19 | `prop_space_txn_repeated_channel_groups_equal_host` | `reified_space_store_handle_props.rs:1812` | H1, H2, H5, H17, T1 | Sorted groups that repeat a channel give the calls, events, state, and root of the host, and they replay to the play root. |
+| 20 | `prop_native_space_replay_fails_closed` | `native_session/space.rs:3699` | H4, H19 | An outcome that does not fit, another candidate, or a row that is not ready fails the commit closed. The failed operation has no effect, and the operations before it stay applied. |
+| 21 | `prop_native_space_replay_denial_keeps_prefix` | `native_session/space.rs:3653` | H23, T6 | A recorded denial at one operation fails the commit with the denial error of the epoch. The operations before it stay applied, as play of the prefix applies them. |
+| 22 | `prop_native_space_replay_reproduces_play` | `native_session/space.rs:3618` | T1, T3 | Native replay over the rows of play commits the receipts, the store and the produce counters of play. It consumes one row for each operation. |
+| 23 | `space_native_vectordb_replay_equal` | `rholang/tests/reified_native_spaces.rs:1311` | H29 | The test plays deploys in order on one chain and certifies each through its own native replay from its parent root. |
 
 ### 7.3 The 18 witness tests
 
@@ -656,24 +656,24 @@ The test `space_store_handle_commit_checks_cost_changed_entries` covers no headl
 
 | Test | Location | Rule | Covers | What it shows |
 |---|---|---|---|---|
-| `space_store_handle_repeated_group_consume_fire_binds_distinct_records` | `reified_space_store_handle.rs:3432` | FR-1' | H1, H2, H17 | A consume on a group that repeats a channel binds one record for each occurrence. |
-| `space_store_handle_repeated_group_produce_fire_binds_incoming_once` | `reified_space_store_handle.rs:3514` | FR-1' | H1, H2, H9, H17 | A produce-side fire binds the incoming datum exactly once, and a fire that binds it twice fails closed. |
-| `space_store_handle_unsorted_repeat_fails_closed` | `reified_space_store_handle.rs:3673` | FR-1' | H9, H17, H18 | A repeat out of sorted order fails before any access, and the checkpoint keeps the reference root. |
-| `space_store_handle_evaluation_scope_resets_parent_orders` | `reified_space_store_handle.rs:3832` | FR-5' | H20 | After `begin_evaluation_scope`, a second evaluation of one deploy commits under the same parent order. |
-| `space_store_handle_store_reset_resets_parent_orders` | `reified_space_store_handle.rs:3890` | FR-5' | H20 | A reset or a revert starts a new tracking scope. |
-| `space_store_handle_sweep_in_open_transaction_fails_closed` | `reified_space_store_handle.rs:3938` | FR-9' | H13 | A sweep in an open transaction of the same task fails with `NestedTransaction` before it takes a lock. |
-| `space_store_handle_commit_checks_cost_changed_entries` | `reified_space_store_handle.rs:4125` | FR-7' | none | The always-on checks copy as many records for 1 stored record as for 32. |
-| `space_store_handle_produce_peek_join_removes_stored_and_leaves_incoming_unstored` | `reified_space_store_handle.rs:4389` | FR-10 | H5, H6, H11 | A produce-side peek join removes its stored non-persistent record and never stores its incoming datum, in the view or in the store ([decision 45](decision-register.md#decision-45)). |
-| `space_store_handle_peek_reoffer_fires_next_waiter` | `reified_space_store_handle.rs:4497` | FR-10 | H3, H6, H11 | The re-offer fires the next waiter, and the counter steps once for each produce. |
-| `space_store_handle_peek_reoffer_stores_without_waiter` | `reified_space_store_handle.rs:4596` | FR-10 | H1, H3, H11 | With no second waiter, the re-offer stores the datum, as the HEAD re-produce does. |
-| `space_store_handle_peek_reoffer_equals_head_reproduce` | `reified_space_store_handle.rs:4663` | FR-10 | H1, H11 | The re-offer has the calls, events, contents, and root of the HEAD re-produce. |
-| `space_store_handle_peek_reoffer_authority_conflict_fails_at_reoffer` | `reified_space_store_handle.rs:4767` | FR-10 | H1, H6, H11 | A conflicting authority fails the commit at the re-offer, and the peek fire stays applied. |
-| `space_store_handle_peek_reoffer_replay_and_report` | `reified_space_store_handle.rs:4427` | FR-10 | H1, H11, T1 | A peek fire and its re-offer play the log and the root of the HEAD operations, and host replay of that log with the HEAD operations reaches the same root. |
-| `space_store_handle_peek_fire_receipt_flags` | `reified_space_store_handle.rs:5009` | FR-10 | H1, H11 | Every result of a peek fire keeps the persist flag of the host, and the re-store and the re-offer report Stored with the identities of their records. |
-| `space_store_handle_peek_restore_equals_head_reproduce` | `reified_space_store_handle.rs:5167` | FR-10 | H1, H2, H11, H12 | A peek and its re-stores have the events, observer calls, state, and root of the HEAD program, whose reducer sends the peeked data again, in play, replay, and reporting. |
-| `space_store_handle_restore_without_removal_duplicates_record` | `reified_space_store_handle.rs:5332` | FR-10 | H2, H11 | Control: the removal and the re-store leave one copy of the record. A re-store without the removal leaves two copies, and a removal without the re-store loses the record. |
-| `space_store_handle_receipt_keeps_the_host_flags` | `space_store_handle.rs:6822` | FR-10 | H11 | The receipt keeps the flag of the host for every result, and results that do not line up with the candidates fail closed. |
-| `space_queue_out_of_phlo_sweep_replays_equal` | `reified_queue_replay.rs:1149` | Decision 36 | H23, T6 | A queue deploy that runs out of phlo at each limit of a sweep replays to the error codes and the cost of play, which Casper compares. A divergent pair at the limit 100000 does too. |
+| `space_store_handle_repeated_group_consume_fire_binds_distinct_records` | `reified_space_store_handle.rs:2351` | FR-1' | H1, H2, H17 | A consume on a group that repeats a channel binds one record for each occurrence. |
+| `space_store_handle_repeated_group_produce_fire_binds_incoming_once` | `reified_space_store_handle.rs:2431` | FR-1' | H1, H2, H9, H17 | A produce-side fire binds the incoming datum exactly once, and a fire that binds it twice fails closed. |
+| `space_store_handle_unsorted_repeat_fails_closed` | `reified_space_store_handle.rs:2582` | FR-1' | H9, H17, H18 | A repeat out of sorted order fails before any access, and the checkpoint keeps the reference root. |
+| `space_store_handle_evaluation_scope_resets_parent_orders` | `reified_space_store_handle.rs:2703` | FR-5' | H20 | After `begin_evaluation_scope`, a second evaluation of one deploy commits under the same parent order. |
+| `space_store_handle_store_reset_resets_parent_orders` | `reified_space_store_handle.rs:2730` | FR-5' | H20 | A reset or a revert starts a new tracking scope. |
+| `space_store_handle_sweep_in_open_transaction_fails_closed` | `reified_space_store_handle.rs:2753` | FR-9' | H13 | A sweep in an open transaction of the same task fails with `NestedTransaction` before it takes a lock. |
+| `space_store_handle_commit_checks_cost_changed_entries` | `reified_space_store_handle.rs:2940` | FR-7' | none | The always-on checks copy as many records for 1 stored record as for 32. |
+| `space_store_handle_produce_peek_join_removes_stored_and_leaves_incoming_unstored` | `reified_space_store_handle.rs:3194` | FR-10 | H5, H6, H11 | A produce-side peek join removes its stored non-persistent record and never stores its incoming datum, in the view or in the store ([decision 45](decision-register.md#decision-45)). |
+| `space_store_handle_peek_reoffer_fires_next_waiter` | `reified_space_store_handle.rs:3278` | FR-10 | H3, H6, H11 | The re-offer fires the next waiter, and the counter steps once for each produce. |
+| `space_store_handle_peek_reoffer_stores_without_waiter` | `reified_space_store_handle.rs:3377` | FR-10 | H1, H3, H11 | With no second waiter, the re-offer stores the datum, as the HEAD re-produce does. |
+| `space_store_handle_peek_reoffer_equals_head_reproduce` | `reified_space_store_handle.rs:3444` | FR-10 | H1, H11 | The re-offer has the calls, events, contents, and root of the HEAD re-produce. |
+| `space_store_handle_peek_reoffer_authority_conflict_fails_at_reoffer` | `reified_space_store_handle.rs:3542` | FR-10 | H1, H6, H11 | A conflicting authority fails the commit at the re-offer, and the peek fire stays applied. |
+| `space_store_handle_peek_reoffer_replay_and_report` | `reified_space_store_handle.rs:3232` | FR-10 | H1, H11, T1 | A peek fire and its re-offer play the log and the root of the HEAD operations, and host replay of that log with the HEAD operations reaches the same root. |
+| `space_store_handle_peek_fire_receipt_flags` | `reified_space_store_handle.rs:3660` | FR-10 | H1, H11 | Every result of a peek fire keeps the persist flag of the host, and the re-store and the re-offer report Stored with the identities of their records. |
+| `space_store_handle_peek_restore_equals_head_reproduce` | `reified_space_store_handle.rs:3809` | FR-10 | H1, H2, H11, H12 | A peek and its re-stores have the events, observer calls, state, and root of the HEAD program, whose reducer sends the peeked data again, in play, replay, and reporting. |
+| `space_store_handle_restore_without_removal_duplicates_record` | `reified_space_store_handle.rs:3890` | FR-10 | H2, H11 | Control: the removal and the re-store leave one copy of the record. A re-store without the removal leaves two copies, and a removal without the re-store loses the record. |
+| `space_store_handle_receipt_keeps_the_host_flags` | `space_store_handle.rs:5792` | FR-10 | H11 | The receipt keeps the flag of the host for every result, and results that do not line up with the candidates fail closed. |
+| `space_queue_out_of_phlo_sweep_replays_equal` | `reified_queue_replay.rs:609` | Decision 36 | H23, T6 | A queue deploy that runs out of phlo at each limit of a sweep replays to the error codes and the cost of play, which Casper compares. A divergent pair at the limit 100000 does too. |
 
 ### 7.4 Deterministic substrate suites
 
@@ -682,7 +682,7 @@ The test `space_store_handle_commit_checks_cost_changed_entries` covers no headl
 | Suite | Tests | Subject | Recipe: step |
 |---|---|---|---|
 | `rspace++/tests/reified_space_store_handle.rs`, group A | 22 | Host parity of every operation shape against a twin host. | `rrs-p1-rspace`: `p1-integration` |
-| Group B | 5 | Checkpoints, history read-through, and the LMDB round trip `space_store_handle_lmdb_checkpoint_round_trip` (`reified_space_store_handle.rs:1381`). | The same step |
+| Group B | 5 | Checkpoints, history read-through, and the LMDB round trip `space_store_handle_lmdb_checkpoint_round_trip` (`reified_space_store_handle.rs:1343`). | The same step |
 | Group C | 11 | Replay lookup parity with host replay, the typed divergence at commit, and the replay of a rejection of play ([decision 36](decision-register.md#decision-36)). | The same step |
 | Group D | 7 | The volatile sweep. | The same step |
 | Group E | 3 | Reporting delegation. | The same step |
@@ -730,28 +730,28 @@ The prefix `rs/` stands for `rspace++/src/rspace/`, and `ri/` stands for `rholan
 
 | # | Item | Checks: test or checker, step, category | Assertion |
 |---|---|---|---|
-| 1 | COMM produce sort | `reified_ordinary_regression_r1_comm_produce_sort` (`reified_ordinary_regression.rs:1153`), `p1-regression-ordinary` (T)<br>`reified_ordinary_regression_r5_event_struct_and_proto_bytes` (`reified_ordinary_regression.rs:1682`), `p1-regression-ordinary` (T)<br>`prop_space_txn_play_trace_equals_host` (`reified_space_store_handle_props.rs:2654`), `p1-regression-substrate-props` (T)<br>Footprint `byte_identical`: `rs/trace/**`, `rs/rspace/ops_produce.rs`, `rs/rspace/ops_consume.rs`, `rs/replay_rspace/**`, `p1-footprint` (C)<br>Footprint `approved_edits`: `rs/replay_rspace.rs`, `p1-footprint` (C) | Join COMMs list their produces in the order of `COMM::new`, as at HEAD, and the substrate logs the same event bytes as the host. |
-| 2 | No retention of peeked or matched-persistent data | `reified_ordinary_regression_r2_peek_removes_and_reproduces` (`reified_ordinary_regression.rs:1312`), `p1-regression-ordinary` (T)<br>`reified_ordinary_regression_r8_state_dump` (`reified_ordinary_regression.rs:2107`), `p1-regression-ordinary` (T)<br>`producing_then_consuming_on_same_channel_with_peek_should_return_continuation_and_data_and_remove_peeked_data` (`storage_actions_test.rs:323`), `p1-regression-head-storage` (T)<br>`consuming_then_producing_on_same_channel_with_peek_should_return_continuation_and_data_and_remove_peeked_data` (`storage_actions_test.rs:370`), `p1-regression-head-storage` (T)<br>`consuming_then_producing_on_same_channel_with_persistent_flag_should_return_continuation_and_data_and_not_insert_persistent_data` (`storage_actions_test.rs:414`), `p1-regression-head-storage` (T)<br>`peek_removal_does_not_refund_or_recharge_an_introduction` (`comm_observer_tests.rs:446`), `p1-regression-head-observer` (T)<br>`creating_a_comm_event_with_peek_consume_first_should_replay_correctly` (`replay_rspace_tests.rs:472`), `p1-regression-head-replay` (T)<br>`creating_a_comm_event_with_peek_produce_first_should_replay_correctly` (`replay_rspace_tests.rs:545`), `p1-regression-head-replay` (T)<br>`creating_comm_events_on_many_channels_with_peek_should_replay_correctly` (`replay_rspace_tests.rs:607`), `p1-regression-head-replay` (T)<br>Footprint `byte_identical`: `rspace++/tests/storage_actions_test.rs`, `rspace++/tests/replay_rspace_tests.rs`, `rspace++/tests/comm_observer_tests.rs`, `rspace++/tests/comm_observer_tests/**`, `rs/rspace/ops_consume.rs`, `rs/rspace/ops_produce.rs`, `p1-footprint` (C)<br>Footprint `approved_edits`: `ri/reduce.rs`, `p1-footprint` (C) | A peek removes the datum and the reducer produces it again with the same identity, and the six HEAD peek tests of decision 19 pass unchanged. |
-| 3 | Greedy joins | `reified_ordinary_regression_r3_greedy_join_first_match` (`reified_ordinary_regression.rs:1519`), `p1-regression-ordinary` (T)<br>`joined_consume_with_same_channel_given_twice_followed_by_produce_should_not_error` (`storage_actions_test.rs:914`), `p1-regression-head-storage` (T)<br>Production scan, key `production_scan.patterns`: `datum_index_key`, `search_data_candidates`, `p1-production-scan` (C)<br>Phase scan of `p1`, key `forbidden_anywhere`: the same tokens, `p1-complete` (C)<br>Footprint `byte_identical`: `rs/match.rs`, `rs/space_matcher.rs`, `ri/matcher/**`, `p1-footprint` (C) | The greedy matcher leaves a join unmatched where a backtracking search would match it, and no arity index or backtracking search exists. |
+| 1 | COMM produce sort | `reified_ordinary_regression_r1_comm_produce_sort` (`reified_ordinary_regression.rs:1123`), `p1-regression-ordinary` (T)<br>`reified_ordinary_regression_r5_event_struct_and_proto_bytes` (`reified_ordinary_regression.rs:1625`), `p1-regression-ordinary` (T)<br>`prop_space_txn_play_trace_equals_host` (`reified_space_store_handle_props.rs:1783`), `p1-regression-substrate-props` (T)<br>Footprint `byte_identical`: `rs/trace/**`, `rs/rspace/ops_produce.rs`, `rs/rspace/ops_consume.rs`, `rs/replay_rspace/**`, `p1-footprint` (C)<br>Footprint `approved_edits`: `rs/replay_rspace.rs`, `p1-footprint` (C) | Join COMMs list their produces in the order of `COMM::new`, as at HEAD, and the substrate logs the same event bytes as the host. |
+| 2 | No retention of peeked or matched-persistent data | `reified_ordinary_regression_r2_peek_removes_and_reproduces` (`reified_ordinary_regression.rs:1276`), `p1-regression-ordinary` (T)<br>`reified_ordinary_regression_r8_state_dump` (`reified_ordinary_regression.rs:2023`), `p1-regression-ordinary` (T)<br>`producing_then_consuming_on_same_channel_with_peek_should_return_continuation_and_data_and_remove_peeked_data` (`storage_actions_test.rs:323`), `p1-regression-head-storage` (T)<br>`consuming_then_producing_on_same_channel_with_peek_should_return_continuation_and_data_and_remove_peeked_data` (`storage_actions_test.rs:370`), `p1-regression-head-storage` (T)<br>`consuming_then_producing_on_same_channel_with_persistent_flag_should_return_continuation_and_data_and_not_insert_persistent_data` (`storage_actions_test.rs:414`), `p1-regression-head-storage` (T)<br>`peek_removal_does_not_refund_or_recharge_an_introduction` (`comm_observer_tests.rs:446`), `p1-regression-head-observer` (T)<br>`creating_a_comm_event_with_peek_consume_first_should_replay_correctly` (`replay_rspace_tests.rs:472`), `p1-regression-head-replay` (T)<br>`creating_a_comm_event_with_peek_produce_first_should_replay_correctly` (`replay_rspace_tests.rs:545`), `p1-regression-head-replay` (T)<br>`creating_comm_events_on_many_channels_with_peek_should_replay_correctly` (`replay_rspace_tests.rs:607`), `p1-regression-head-replay` (T)<br>Footprint `byte_identical`: `rspace++/tests/storage_actions_test.rs`, `rspace++/tests/replay_rspace_tests.rs`, `rspace++/tests/comm_observer_tests.rs`, `rspace++/tests/comm_observer_tests/**`, `rs/rspace/ops_consume.rs`, `rs/rspace/ops_produce.rs`, `p1-footprint` (C)<br>Footprint `approved_edits`: `ri/reduce.rs`, `p1-footprint` (C) | A peek removes the datum and the reducer produces it again with the same identity, and the six HEAD peek tests of decision 19 pass unchanged. |
+| 3 | Greedy joins | `reified_ordinary_regression_r3_greedy_join_first_match` (`reified_ordinary_regression.rs:1465`), `p1-regression-ordinary` (T)<br>`joined_consume_with_same_channel_given_twice_followed_by_produce_should_not_error` (`storage_actions_test.rs:914`), `p1-regression-head-storage` (T)<br>Production scan, key `production_scan.patterns`: `datum_index_key`, `search_data_candidates`, `p1-production-scan` (C)<br>Phase scan of `p1`, key `forbidden_anywhere`: the same tokens, `p1-complete` (C)<br>Footprint `byte_identical`: `rs/match.rs`, `rs/space_matcher.rs`, `ri/matcher/**`, `p1-footprint` (C) | The greedy matcher leaves a join unmatched where a backtracking search would match it, and no arity index or backtracking search exists. |
 | 4 | No production EventCoverage | Footprint `byte_identical`: `casper/src/rust/merging/block_index.rs`, `casper/src/rust/merging/mod.rs`, key `no_new_files`: `casper/src/**`, `p1-footprint` (C)<br>Production scan: `event_coverage`, `p1-production-scan` (C)<br>Phase scan of `p1`: `event_coverage`, `p1-complete` (C) | Both merging files equal HEAD, `casper/src` gains no file, and no source holds the token. |
-| 5 | Leaf, serializer, and event-struct formats | `reified_ordinary_regression_r4_leaf_bytes` (`reified_ordinary_regression.rs:1595`), `p1-regression-ordinary` (T)<br>`reified_ordinary_regression_r5_event_struct_and_proto_bytes` (`reified_ordinary_regression.rs:1682`), `p1-regression-ordinary` (T)<br>`legacy_golden_corpus_nonempty_root_and_event` (`legacy_golden_corpus.rs:75`), `p1-regression-legacy-golden` (T)<br>Footprint `byte_identical`: `rs/internal.rs`, `rs/trace/**`, `rs/serializers/**`, `rs/history/**`, key `no_new_files`: `rs/trace/**`, `rs/serializers/**`, `rs/history/**`, `p1-footprint` (C) | Leaf bytes and event bytes equal the corpora, and a new field of a host struct fails to compile in R5. |
-| 6 | Derived bincode and candidate ranking | `reified_ordinary_regression_r5_event_struct_and_proto_bytes` (`reified_ordinary_regression.rs:1682`), `p1-regression-ordinary` (T)<br>`deterministic_candidates_hash_unchanged` (`reified_ordinary_regression.rs:2429`), `p1-regression-ordinary` (T)<br>Footprint `byte_identical`: `rs/internal.rs`, `rs/trace/**`, `rs/space_matcher.rs`, `rs/rspace/ops_produce.rs`, `rs/rspace/ops_consume.rs`, `models/src/main/protobuf/**`, `models/build.rs`, `models/src/rust/serde_helpers.rs`, `p1-footprint` (C) | Consumes and produces take candidates in ascending order of the hash of their bincode, and the hashes equal the corpus. |
-| 7 | Produce and Consume identities | `reified_ordinary_regression_r5_event_struct_and_proto_bytes` (`reified_ordinary_regression.rs:1682`), `p1-regression-ordinary` (T)<br>`legacy_golden_corpus_event_identities` (`legacy_golden_corpus.rs:42`), `p1-regression-legacy-golden` (T)<br>`legacy_golden_corpus_channel_hashes` (`legacy_golden_corpus.rs:28`), `p1-regression-legacy-golden` (T)<br>Footprint `byte_identical`: `rs/trace/**`, `rs/hashing/**`, `models/src/main/protobuf/**`, `models/build.rs`, `models/src/rust/serde_helpers.rs`, `p1-footprint` (C) | Event identities and channel hashes equal the corpora. |
-| 8 | Event proto bytes | `reified_ordinary_regression_r5_event_struct_and_proto_bytes` (`reified_ordinary_regression.rs:1682`), `p1-regression-ordinary` (T)<br>Production scan: `write_exclusive`, `writeExclusive`, `p1-production-scan` (C)<br>Footprint `byte_identical`: `models/src/main/protobuf/**`, `models/build.rs`, `casper/src/**`, key `no_new_files`: `models/src/main/protobuf/**`, `p1-footprint` (C) | The prost bytes of the events equal the corpus, and no protobuf or Rust source holds the field of M-1. |
+| 5 | Leaf, serializer, and event-struct formats | `reified_ordinary_regression_r4_leaf_bytes` (`reified_ordinary_regression.rs:1541`), `p1-regression-ordinary` (T)<br>`reified_ordinary_regression_r5_event_struct_and_proto_bytes` (`reified_ordinary_regression.rs:1625`), `p1-regression-ordinary` (T)<br>`legacy_golden_corpus_nonempty_root_and_event` (`legacy_golden_corpus.rs:75`), `p1-regression-legacy-golden` (T)<br>Footprint `byte_identical`: `rs/internal.rs`, `rs/trace/**`, `rs/serializers/**`, `rs/history/**`, key `no_new_files`: `rs/trace/**`, `rs/serializers/**`, `rs/history/**`, `p1-footprint` (C) | Leaf bytes and event bytes equal the corpora, and a new field of a host struct fails to compile in R5. |
+| 6 | Derived bincode and candidate ranking | `reified_ordinary_regression_r5_event_struct_and_proto_bytes` (`reified_ordinary_regression.rs:1625`), `p1-regression-ordinary` (T)<br>`deterministic_candidates_hash_unchanged` (`reified_ordinary_regression.rs:2320`), `p1-regression-ordinary` (T)<br>Footprint `byte_identical`: `rs/internal.rs`, `rs/trace/**`, `rs/space_matcher.rs`, `rs/rspace/ops_produce.rs`, `rs/rspace/ops_consume.rs`, `models/src/main/protobuf/**`, `models/build.rs`, `models/src/rust/serde_helpers.rs`, `p1-footprint` (C) | Consumes and produces take candidates in ascending order of the hash of their bincode, and the hashes equal the corpus. |
+| 7 | Produce and Consume identities | `reified_ordinary_regression_r5_event_struct_and_proto_bytes` (`reified_ordinary_regression.rs:1625`), `p1-regression-ordinary` (T)<br>`legacy_golden_corpus_event_identities` (`legacy_golden_corpus.rs:42`), `p1-regression-legacy-golden` (T)<br>`legacy_golden_corpus_channel_hashes` (`legacy_golden_corpus.rs:28`), `p1-regression-legacy-golden` (T)<br>Footprint `byte_identical`: `rs/trace/**`, `rs/hashing/**`, `models/src/main/protobuf/**`, `models/build.rs`, `models/src/rust/serde_helpers.rs`, `p1-footprint` (C) | Event identities and channel hashes equal the corpora. |
+| 8 | Event proto bytes | `reified_ordinary_regression_r5_event_struct_and_proto_bytes` (`reified_ordinary_regression.rs:1625`), `p1-regression-ordinary` (T)<br>Production scan: `write_exclusive`, `writeExclusive`, `p1-production-scan` (C)<br>Footprint `byte_identical`: `models/src/main/protobuf/**`, `models/build.rs`, `casper/src/**`, key `no_new_files`: `models/src/main/protobuf/**`, `p1-footprint` (C) | The prost bytes of the events equal the corpus, and no protobuf or Rust source holds the field of M-1. |
 | 9 | Merger unchanged | Footprint `byte_identical`: `rs/merger/**`, `casper/src/rust/merging/**`, key `no_new_files`: `rs/merger/**`, `casper/src/**`, `p1-footprint` (C) | Both merger trees equal HEAD byte for byte and gain no file. |
-| 10 | Host replay acceptance | `reified_ordinary_regression_r9_play_replay_equality` (`reified_ordinary_regression.rs:2199`), `p1-regression-ordinary` (T)<br>`prop_ordinary_play_replay_equal` (`reified_ordinary_regression.rs:3422`), `p1-regression-ordinary` (T, P)<br>`ordinary_play_replay_negative_control_detects_mutants` (`reified_ordinary_regression.rs:3433`), `p1-regression-ordinary` (T)<br>`ordinary_program_generator_covers_every_construct` (`reified_ordinary_regression.rs:3621`), `p1-regression-ordinary` (T)<br>Footprint `approved_edits`: `rs/replay_rspace.rs`, `p1-footprint` (C)<br>Footprint `byte_identical`: `rs/replay_rspace/**`, `casper/src/rust/rholang/replay_runtime.rs`, `p1-footprint` (C) | Replay of a fixed program and of 64 generated programs reaches the play roots with the play costs, and the property rejects both replay mutants. |
-| 11 | Cost and host-work accounting | `reified_ordinary_regression_r6_cost_vectors` (`reified_ordinary_regression.rs:2016`), `p1-regression-ordinary` (T)<br>`reified_ordinary_regression_r9_play_replay_equality` (`reified_ordinary_regression.rs:2199`), `p1-regression-ordinary` (T)<br>`prop_ordinary_play_replay_equal` (`reified_ordinary_regression.rs:3422`), `p1-regression-ordinary` (T, P)<br>Footprint `byte_identical`: `ri/accounting/**`, `ri/host_work.rs`, `models/src/rust/host_work.rs`, `rs/rspace/accounting.rs`, key `no_new_files`: `ri/accounting/**`, `p1-footprint` (C) | The cost and host-work vectors equal the corpus, and play and replay charge the same cost. |
-| 12 | Hot-store dedup identity | `space_store_handle_parity_continuation_dedup` (`reified_space_store_handle.rs:510`), `p1-regression-substrate-integration` (T)<br>Footprint `byte_identical`: `rs/hot_store.rs`, `rs/hot_store/**`, `rs/internal.rs`, `models/src/main/protobuf/**`, `models/build.rs`, key `no_new_files`: `rs/hot_store/**`, `p1-footprint` (C) | The host keeps one of two identical continuations, and the code of that identity equals HEAD. |
-| 13 | Checkpoint root | `reified_ordinary_regression_r4_leaf_bytes` (`reified_ordinary_regression.rs:1595`), `p1-regression-ordinary` (T)<br>`reified_ordinary_regression_r9_play_replay_equality` (`reified_ordinary_regression.rs:2199`), `p1-regression-ordinary` (T)<br>`empty_state_hash_should_be_the_same_as_hard_coded_cached_value` (`casper/tests/util/rholang/runtime_spec.rs:18`), `p1-regression-casper-fixture` (T)<br>`state_hash_after_fixed_rholang_term_execution_should_be_hash_fixed_without_hard_fork` (`casper/tests/util/rholang/runtime_spec.rs:43`), `p1-regression-casper-fixture` (T)<br>`legacy_golden_corpus_nonempty_root_and_event` (`legacy_golden_corpus.rs:75`), `p1-regression-legacy-golden` (T)<br>`legacy_golden_corpus_empty_radix_root` (`legacy_golden_corpus.rs:59`), `p1-regression-legacy-golden` (T)<br>Footprint `byte_identical`: `rs/history/**`, `rs/hashing/**`, `rs/hot_store.rs`, `rs/hot_store_action.rs`, `rs/hot_store_trie_action.rs`, `rs/rspace/ispace_impl.rs`, `casper/tests/util/rholang/runtime_spec.rs`, `casper/src/rust/util/rholang/runtime_manager.rs`, `p1-footprint` (C) | The empty-state root, the fixed-term root, and the checkpoint roots equal their HEAD constants and corpora. |
+| 10 | Host replay acceptance | `reified_ordinary_regression_r9_play_replay_equality` (`reified_ordinary_regression.rs:2112`), `p1-regression-ordinary` (T)<br>`prop_ordinary_play_replay_equal` (`reified_ordinary_regression.rs:3313`), `p1-regression-ordinary` (T, P)<br>`ordinary_play_replay_negative_control_detects_mutants` (`reified_ordinary_regression.rs:3324`), `p1-regression-ordinary` (T)<br>`ordinary_program_generator_covers_every_construct` (`reified_ordinary_regression.rs:3512`), `p1-regression-ordinary` (T)<br>Footprint `approved_edits`: `rs/replay_rspace.rs`, `p1-footprint` (C)<br>Footprint `byte_identical`: `rs/replay_rspace/**`, `casper/src/rust/rholang/replay_runtime.rs`, `p1-footprint` (C) | Replay of a fixed program and of 64 generated programs reaches the play roots with the play costs, and the property rejects both replay mutants. |
+| 11 | Cost and host-work accounting | `reified_ordinary_regression_r6_cost_vectors` (`reified_ordinary_regression.rs:1932`), `p1-regression-ordinary` (T)<br>`reified_ordinary_regression_r9_play_replay_equality` (`reified_ordinary_regression.rs:2112`), `p1-regression-ordinary` (T)<br>`prop_ordinary_play_replay_equal` (`reified_ordinary_regression.rs:3313`), `p1-regression-ordinary` (T, P)<br>Footprint `byte_identical`: `ri/accounting/**`, `ri/host_work.rs`, `models/src/rust/host_work.rs`, `rs/rspace/accounting.rs`, key `no_new_files`: `ri/accounting/**`, `p1-footprint` (C) | The cost and host-work vectors equal the corpus, and play and replay charge the same cost. |
+| 12 | Hot-store dedup identity | `space_store_handle_parity_continuation_dedup` (`reified_space_store_handle.rs:472`), `p1-regression-substrate-integration` (T)<br>Footprint `byte_identical`: `rs/hot_store.rs`, `rs/hot_store/**`, `rs/internal.rs`, `models/src/main/protobuf/**`, `models/build.rs`, key `no_new_files`: `rs/hot_store/**`, `p1-footprint` (C) | The host keeps one of two identical continuations, and the code of that identity equals HEAD. |
+| 13 | Checkpoint root | `reified_ordinary_regression_r4_leaf_bytes` (`reified_ordinary_regression.rs:1541`), `p1-regression-ordinary` (T)<br>`reified_ordinary_regression_r9_play_replay_equality` (`reified_ordinary_regression.rs:2112`), `p1-regression-ordinary` (T)<br>`empty_state_hash_should_be_the_same_as_hard_coded_cached_value` (`casper/tests/util/rholang/runtime_spec.rs:18`), `p1-regression-casper-fixture` (T)<br>`state_hash_after_fixed_rholang_term_execution_should_be_hash_fixed_without_hard_fork` (`casper/tests/util/rholang/runtime_spec.rs:43`), `p1-regression-casper-fixture` (T)<br>`legacy_golden_corpus_nonempty_root_and_event` (`legacy_golden_corpus.rs:75`), `p1-regression-legacy-golden` (T)<br>`legacy_golden_corpus_empty_radix_root` (`legacy_golden_corpus.rs:59`), `p1-regression-legacy-golden` (T)<br>Footprint `byte_identical`: `rs/history/**`, `rs/hashing/**`, `rs/hot_store.rs`, `rs/hot_store_action.rs`, `rs/hot_store_trie_action.rs`, `rs/rspace/ispace_impl.rs`, `casper/tests/util/rholang/runtime_spec.rs`, `casper/src/rust/util/rholang/runtime_manager.rs`, `p1-footprint` (C) | The empty-state root, the fixed-term root, and the checkpoint roots equal their HEAD constants and corpora. |
 | 14 | Scheduler footprints | Footprint `byte_identical`: `models/src/main/protobuf/**`, `models/build.rs`, `p1-footprint` (C) | The prost encoding of channel keys matches HEAD. |
 | 15 | System byte names | Footprint `byte_identical`: `ri/system_processes.rs`, `p1-footprint` (C) | The byte names and the fixed channels of the system processes equal HEAD. |
-| 16 | No schema shift | `reified_ordinary_regression_r7_term_prost_and_bincode_bytes` (`reified_ordinary_regression.rs:2005`), `p1-regression-ordinary` (T)<br>`ordinary_source_normalization_unchanged` (`reified_source_normalization.rs:284`), `p1-regression-source` (T)<br>`empty_state_hash_should_be_the_same_as_hard_coded_cached_value` (`casper/tests/util/rholang/runtime_spec.rs:18`), `p1-regression-casper-fixture` (T)<br>`state_hash_after_fixed_rholang_term_execution_should_be_hash_fixed_without_hard_fork` (`casper/tests/util/rholang/runtime_spec.rs:43`), `p1-regression-casper-fixture` (T)<br>Footprint `byte_identical`: `*.proto`, `comm/src/main/protobuf/**`, `comm/src/scalapb/**`, `models/build.rs`, `models/src/rust/serde_helpers.rs`, `casper/tests/util/rholang/runtime_spec.rs`, `casper/src/rust/util/rholang/runtime_manager.rs`, key `no_new_files`: `models/src/main/protobuf/**`, `comm/src/main/protobuf/**`, `p1-footprint` (C)<br>Scheduled from p2 (owner P2): `protobuf_schema_unchanged_vs_head`, `ordinary_prost_unchanged`, and `ordinary_bincode_grows_by_the_formula` in `models/tests/reified_encoding.rs`, step `encoding` | Twenty ordinary terms and every repository source keep their bytes, every protobuf file equals HEAD, and both HEAD constants hold. |
-| 17 | `ISpace` implementors | `reified_space_txn_host_bounds_hold_for_par_hosts` (`reified_space_txn_host_bounds.rs:42`), `p1-regression-host-bounds` (T)<br>Production scan: `suffix_key`, `p1-production-scan` (C)<br>Footprint `byte_identical`: `rs/rspace_interface.rs`, `rs/replay_rspace_interface.rs`, `rs/tuplespace_interface.rs`, `rs/rspace/ispace_impl.rs`, `p1-footprint` (C)<br>Footprint `approved_edits`: `rs/replay_rspace.rs`, `rs/reporting_rspace.rs`, `p1-footprint` (C) | The `rspace++` implementors compile and serve as `Par` hosts, and the traits equal HEAD. |
+| 16 | No schema shift | `reified_ordinary_regression_r7_term_prost_and_bincode_bytes` (`reified_ordinary_regression.rs:1921`), `p1-regression-ordinary` (T)<br>`ordinary_source_normalization_unchanged` (`reified_source_normalization.rs:284`), `p1-regression-source` (T)<br>`empty_state_hash_should_be_the_same_as_hard_coded_cached_value` (`casper/tests/util/rholang/runtime_spec.rs:18`), `p1-regression-casper-fixture` (T)<br>`state_hash_after_fixed_rholang_term_execution_should_be_hash_fixed_without_hard_fork` (`casper/tests/util/rholang/runtime_spec.rs:43`), `p1-regression-casper-fixture` (T)<br>Footprint `byte_identical`: `*.proto`, `comm/src/main/protobuf/**`, `comm/src/scalapb/**`, `models/build.rs`, `models/src/rust/serde_helpers.rs`, `casper/tests/util/rholang/runtime_spec.rs`, `casper/src/rust/util/rholang/runtime_manager.rs`, key `no_new_files`: `models/src/main/protobuf/**`, `comm/src/main/protobuf/**`, `p1-footprint` (C)<br>Scheduled from p2 (owner P2): `protobuf_schema_unchanged_vs_head`, `ordinary_prost_unchanged`, and `ordinary_bincode_grows_by_the_formula` in `models/tests/reified_encoding.rs`, step `encoding` | Twenty ordinary terms and every repository source keep their bytes, every protobuf file equals HEAD, and both HEAD constants hold. |
+| 17 | `ISpace` implementors | `reified_space_txn_host_bounds_hold_for_par_hosts` (`reified_space_txn_host_bounds.rs:39`), `p1-regression-host-bounds` (T)<br>Production scan: `suffix_key`, `p1-production-scan` (C)<br>Footprint `byte_identical`: `rs/rspace_interface.rs`, `rs/replay_rspace_interface.rs`, `rs/tuplespace_interface.rs`, `rs/rspace/ispace_impl.rs`, `p1-footprint` (C)<br>Footprint `approved_edits`: `rs/replay_rspace.rs`, `rs/reporting_rspace.rs`, `p1-footprint` (C) | The `rspace++` implementors compile and serve as `Par` hosts, and the traits equal HEAD. |
 | 18 | No synthesized multi-channel join | Footprint `byte_identical` until p1: `ri/reduce.rs`, key `no_new_files`: `rholang/src/**`, `p1-footprint` (C)<br>Scheduled from p4 (owner P4): `reified_handle_cross_block_merge_no_conflict` and its control `reified_handle_cross_block_merge_join_handle_conflicts` in `rholang/tests/reified_merge.rs`, step `reified-merge` | P1 adds no file under `rholang/src` and leaves `reduce.rs` unchanged, so no synthesized machinery exists. |
 | 19 | Namespaced channels never mergeable | Footprint `byte_identical` until p1: `ri/reduce.rs`, key `no_new_files`: `rholang/src/**`, `p1-footprint` (C)<br>Scheduled from p4 (owner P4): `reified_namespaced_channels_never_mergeable` in `rholang/tests/reified_queue.rs`, step `reified-queue` | P1 has no routing, and the detection of mergeable channels still matches only tagged tuples. |
-| 20 | Volatile sweep scope | `prop_sweep_volatile_exact_and_root_neutral` (`reified_space_store_handle_props.rs:2703`), `p1-regression-substrate-props` (T)<br>`space_store_handle_sweep_in_open_transaction_fails_closed` (`reified_space_store_handle.rs:3938`), `p1-regression-substrate-integration` (T)<br>Footprint `byte_identical` until p1: `ri/reduce.rs`, `p1-footprint` (C)<br>Scheduled from p7 (owner P7): `reified_volatile_sweep_skips_ordinary_channels` in `rholang/tests/reified_volatile_sweep.rs`, step `reified-volatile-sweep` | The sweep removes exactly the listed volatile channels, and no production code calls it in P1. |
+| 20 | Volatile sweep scope | `prop_sweep_volatile_exact_and_root_neutral` (`reified_space_store_handle_props.rs:1823`), `p1-regression-substrate-props` (T)<br>`space_store_handle_sweep_in_open_transaction_fails_closed` (`reified_space_store_handle.rs:2753`), `p1-regression-substrate-integration` (T)<br>Footprint `byte_identical` until p1: `ri/reduce.rs`, `p1-footprint` (C)<br>Scheduled from p7 (owner P7): `reified_volatile_sweep_skips_ordinary_channels` in `rholang/tests/reified_volatile_sweep.rs`, step `reified-volatile-sweep` | The sweep removes exactly the listed volatile channels, and no production code calls it in P1. |
 | 21 | Protected runtime files | Footprint `byte_identical`: `ri/contract_call.rs`, `ri/dispatch.rs`, `rs/rspace/ispace_impl.rs`, `ri/accounting/**`, key `no_new_files`: `ri/accounting/**`, `p1-footprint` (C) | The four protected paths equal HEAD byte for byte. |
-| 22 | Parser conservative extension | `ordinary_source_normalization_unchanged` (`reified_source_normalization.rs:297`), `p1-regression-source` (T)<br>`ordinary_float_forms_unchanged` (`reified_source_normalization.rs:533`), `p1-regression-source` (T)<br>`reified_ordinary_regression_r7_term_prost_and_bincode_bytes` (`reified_ordinary_regression.rs:2043`), `p1-regression-ordinary` (T)<br>Footprint `approved_edits`: `ri/compiler/**`, `p1-footprint` (C) | Every source and every float form that HEAD accepts keeps its bytes. |
+| 22 | Parser conservative extension | `ordinary_source_normalization_unchanged` (`reified_source_normalization.rs:284`), `p1-regression-source` (T)<br>`ordinary_float_forms_unchanged` (`reified_source_normalization.rs:517`), `p1-regression-source` (T)<br>`reified_ordinary_regression_r7_term_prost_and_bincode_bytes` (`reified_ordinary_regression.rs:1959`), `p1-regression-ordinary` (T)<br>Footprint `approved_edits`: `ri/compiler/**`, `p1-footprint` (C) | Every source and every float form that HEAD accepts keeps its bytes. |
 
 Changed by [decision 90](decision-register.md#decision-90): the base `702496775` deleted `ri/deterministic_reduction.rs` (DR-132, base commit `97d020154`).
 So items 14 and 17 no longer check that file, and item 14 checks only the prost encoding of channel keys.
@@ -779,7 +779,7 @@ They are the HEAD history tests (`--test mod -- history::`, 24 tests, and `--lib
 ### 8.2 Corpora and provenance
 
 A [regression corpus](glossary.md#regression-corpus) holds the expected outputs of a capture run.
-A capture run writes into a capture directory, and the captures of ordinary execution and of float forms require that directory under `target/` (`reified_ordinary_regression.rs:345-367`, `reified_source_normalization.rs:398-455`).
+A capture run writes into a capture directory, and the captures of ordinary execution and of float forms require that directory under `target/` (`reified_ordinary_regression.rs:339-361`, `reified_source_normalization.rs:385-439`).
 A separate merge or copy then puts the result into `test-vectors/`, so a normal test run never writes to the source tree.
 
 *Table 19. The corpora of P1, with their provenance and capture commands.*
@@ -794,16 +794,16 @@ A separate merge or copy then puts the result into `test-vectors/`, so a normal 
 
 ### 8.3 The ordinary play/replay property
 
-The property `prop_ordinary_play_replay_equal` (`reified_ordinary_regression.rs:3418-3430`) generates ordinary Rholang programs of one or two deploys.
+The property `prop_ordinary_play_replay_equal` (`reified_ordinary_regression.rs:3309-3321`) generates ordinary Rholang programs of one or two deploys.
 It plays each program and replays it under the replay rules of Casper, and it requires that replay accepts what play did.
 It is the property of the checklist entry O1, and its witness tests are R9 and the negative control of section [8.4](#84-negative-controls-of-the-regression-suite).
 
 #### 8.3.1 Protocols D and B
 
-The function `play_replay_equal` (`reified_ordinary_regression.rs:3408-3416`) runs two protocols on fresh runtimes, and both must pass:
+The function `play_replay_equal` (`reified_ordinary_regression.rs:3299-3307`) runs two protocols on fresh runtimes, and both must pass:
 
-- **Protocol D** (`reified_ordinary_regression.rs:3262-3327`). Play creates a checkpoint after each deploy. Replay resets to the start root once. For each deploy, replay rigs the log of the deploy, evaluates it, passes `check_replay_data`, and creates a checkpoint. Then it discards its event log, as Casper does after each deploy.
-- **Protocol B** (`reified_ordinary_regression.rs:3333-3405`), the block protocol of Casper. Play takes the event log after each deploy (`casper/src/rust/rholang/runtime.rs:609`) and creates one checkpoint for the block. Replay resets once, rigs and evaluates each deploy, and discards its event log after each deploy (`casper/src/rust/rholang/replay_runtime.rs:162-163`, `casper/src/rust/rholang/replay_runtime.rs:536`). Then it creates one checkpoint for the block.
+- **Protocol D** (`reified_ordinary_regression.rs:3153-3218`). Play creates a checkpoint after each deploy. Replay resets to the start root once. For each deploy, replay rigs the log of the deploy, evaluates it, passes `check_replay_data`, and creates a checkpoint. Then it discards its event log, as Casper does after each deploy.
+- **Protocol B** (`reified_ordinary_regression.rs:3224-3296`), the block protocol of Casper. Play takes the event log after each deploy (`casper/src/rust/rholang/runtime.rs:609`) and creates one checkpoint for the block. Replay resets once, rigs and evaluates each deploy, and discards its event log after each deploy (`casper/src/rust/rholang/replay_runtime.rs:162-163`, `casper/src/rust/rholang/replay_runtime.rs:536`). Then it creates one checkpoint for the block.
 
 The pseudocode below gives both protocols in the order of the code.
 
@@ -835,8 +835,8 @@ The tracker records it as the finding `rrs-finding-head-replay-checkpoint-produc
 The campaign records it and does not change HEAD ([decision 12](decision-register.md#decision-12)).
 
 - `RSpace::create_checkpoint` takes the event log and resets the [produce counter](glossary.md#produce-counter) (`rspace++/src/rspace/rspace/ispace_impl.rs:75-76`).
-- `ReplayRSpace::create_checkpoint` checks the replay data, writes the history, and makes a new hot store, but it keeps the event log and the produce counter (`rspace++/src/rspace/replay_rspace.rs:173-188`).
-- `ReplayRSpace::take_event_log` clears both (`rspace++/src/rspace/replay_rspace.rs:329-333`), and so does `ReplayRSpace::reset` (`rspace++/src/rspace/replay_rspace.rs:190-195`).
+- `ReplayRSpace::create_checkpoint` checks the replay data, writes the history, and makes a new hot store, but it keeps the event log and the produce counter (`rspace++/src/rspace/replay_rspace.rs:167-182`).
+- `ReplayRSpace::take_event_log` clears both (`rspace++/src/rspace/replay_rspace.rs:323-327`), and so does `ReplayRSpace::reset` (`rspace++/src/rspace/replay_rspace.rs:184-189`).
 
 The first run of the property used protocol D without the discard of the replay event log.
 In that run, deploy 0 stored the datum `@"rrs-prop-c01"!(0)`, and deploy 1 received it.
@@ -845,7 +845,7 @@ So the [times-repeated](glossary.md#times-repeated) value of the COMM in replay 
 `check_replay_data` then failed with `UnusedCommEvent` in deploy 1 (`target/verification/reified-rspaces/p1-closeout/rt/ro-property-1.log`).
 
 Casper never checkpoints a replay between two deploys without a discard of the event log.
-So protocol D now discards it, as the comment at `reified_ordinary_regression.rs:3310` records.
+So protocol D now discards it, as the comment at `reified_ordinary_regression.rs:3201` records.
 
 #### 8.3.3 Generator bounds
 
@@ -873,9 +873,9 @@ Each exclusion keeps every case free of errors and keeps the termination proof s
 
 The generator and the renderer enforce three rules by construction:
 
-- **S1 (strata).** A receive body uses only channels whose level is above the highest level of the channels of the receive. The generator draws the body with `gen_body(top + 1, depth + 1)` (`reified_ordinary_regression.rs:2645-2666`).
-- **S2 (no persistent pair).** No channel carries both `!!` and `<=` in one case, across deploys too. The renderer collects each channel that carries a persistent receive, and it prints `!!` only on other channels (`reified_ordinary_regression.rs:3003-3053`).
-- **S3 (static channels).** A received variable never appears in channel position. The only exception is the aliased join, whose two variables carry one fixed public channel name. The resolver maps each channel to a static channel or to a `new` binder (`reified_ordinary_regression.rs:2967-2999`).
+- **S1 (strata).** A receive body uses only channels whose level is above the highest level of the channels of the receive. The generator draws the body with `gen_body(top + 1, depth + 1)` (`reified_ordinary_regression.rs:2536-2557`).
+- **S2 (no persistent pair).** No channel carries both `!!` and `<=` in one case, across deploys too. The renderer collects each channel that carries a persistent receive, and it prints `!!` only on other channels (`reified_ordinary_regression.rs:2894-2944`).
+- **S3 (static channels).** A received variable never appears in channel position. The only exception is the aliased join, whose two variables carry one fixed public channel name. The resolver maps each channel to a static channel or to a `new` binder (`reified_ordinary_regression.rs:2858-2890`).
 
 #### 8.3.5 Termination: Lemmas A and B
 
@@ -906,12 +906,12 @@ The inner join has the body `gen_body(level + 1, 1)`, with levels above $`\ell`$
 
 *Proof.* Let $`k`$ be the continuation of the COMM. There are two cases.
 
-- *Case 1: $`k`$ is non-persistent* (`<-` or `<<-`). Then $`k`$ is a linear item. When $`k`$ is stored, the produce that fires it removes it, in play (`rspace++/src/rspace/rspace/ops_produce.rs:374-376`) and in replay (`rspace++/src/rspace/replay_rspace.rs:1312-1318`). When $`k`$ is the arriving consume, the host fires it and does not store it, in play (`rspace++/src/rspace/rspace/ops_consume.rs:254-291`) and in replay (`rspace++/src/rspace/replay_rspace.rs:946-949`).
+- *Case 1: $`k`$ is non-persistent* (`<-` or `<<-`). Then $`k`$ is a linear item. When $`k`$ is stored, the produce that fires it removes it, in play (`rspace++/src/rspace/rspace/ops_produce.rs:330-332`) and in replay (`rspace++/src/rspace/replay_rspace.rs:1306-1312`). When $`k`$ is the arriving consume, the host fires it and does not store it, in play (`rspace++/src/rspace/rspace/ops_consume.rs:150-181`) and in replay (`rspace++/src/rspace/replay_rspace.rs:940-943`).
 
-  The reducer consumes again only for a persistent continuation (`rholang/src/rust/interpreter/reduce.rs:1469-1538`). Its re-produce paths issue only sends (`rholang/src/rust/interpreter/reduce.rs:1306-1392` and `rholang/src/rust/interpreter/reduce.rs:1640-1643`). So no step restores $`k`$.
-- *Case 2: $`k`$ is persistent* (`<=`). By S2, no channel of $`k`$ carries `!!`, so each matched datum is non-persistent, which makes it a linear item. The host removes each non-persistent matched datum. On the produce side, `remove_matched_datum_and_join` removes the stored data (`rspace++/src/rspace/rspace/ops_produce.rs:729-753`, and `rspace++/src/rspace/replay_rspace.rs:1705-1725` in replay), and the arriving datum is never stored (`rspace++/src/rspace/rspace/ops_produce.rs:268-379`). On the consume side, `store_persistent_data` removes them (`rspace++/src/rspace/rspace/ops_consume.rs:443-459`, and `rspace++/src/rspace/replay_rspace.rs:1593-1603` in replay).
+  The reducer consumes again only for a persistent continuation (`rholang/src/rust/interpreter/reduce.rs:1458-1527`). Its re-produce paths issue only sends (`rholang/src/rust/interpreter/reduce.rs:1295-1381` and `rholang/src/rust/interpreter/reduce.rs:1629-1632`). So no step restores $`k`$.
+- *Case 2: $`k`$ is persistent* (`<=`). By S2, no channel of $`k`$ carries `!!`, so each matched datum is non-persistent, which makes it a linear item. The host removes each non-persistent matched datum. On the produce side, `remove_matched_datum_and_join` removes the stored data (`rspace++/src/rspace/rspace/ops_produce.rs:562-586`, and `rspace++/src/rspace/replay_rspace.rs:1699-1719` in replay), and the arriving datum is never stored (`rspace++/src/rspace/rspace/ops_produce.rs:237-335`). On the consume side, `store_persistent_data` removes them (`rspace++/src/rspace/rspace/ops_consume.rs:308-324`, and `rspace++/src/rspace/replay_rspace.rs:1587-1597` in replay).
 
-  The persistent re-produce (`rholang/src/rust/interpreter/reduce.rs:1306-1392`) needs a persistent arriving send, which S2 excludes. The peek re-produce (`rholang/src/rust/interpreter/reduce.rs:1640-1643`) needs a peek continuation, and $`k`$ has the single arrow `<=`. So nothing restores the matched data.
+  The persistent re-produce (`rholang/src/rust/interpreter/reduce.rs:1295-1381`) needs a persistent arriving send, which S2 excludes. The peek re-produce (`rholang/src/rust/interpreter/reduce.rs:1629-1632`) needs a peek continuation, and $`k`$ has the single arrow `<=`. So nothing restores the matched data.
 
 A join has at least one channel, so in both cases the COMM removes at least one linear item that nothing restores. ∎
 
@@ -942,7 +942,7 @@ If a defect of the generator makes a program loop, the deploy ends after about 7
 The vector `out_of_phlo` of R6 shows that HEAD reports this error deterministically, and the conjunct on errors then fails.
 R9 uses `EVALUATION_PHLO` = 100,000,000, so a loop under that limit would take minutes.
 
-The configuration is `property_config` (`reified_ordinary_regression.rs:2464-2471`): 64 cases, the fixed seed `0x0E0_5EED_2026_1004`, and no failure persistence.
+The configuration is `property_config` (`reified_ordinary_regression.rs:2355-2362`): 64 cases, the fixed seed `0x0E0_5EED_2026_1004`, and no failure persistence.
 Each case builds its own multi-thread runtime with 2 workers, as R9 does.
 The file `.cargo/config.toml` sets `RUST_MIN_STACK` to 8 MiB for the test threads.
 In a debug build on the host, the property took 8.7 s, and the whole target of 13 tests took 10.6 s.
@@ -961,7 +961,7 @@ The seed pair of deploy 0 guarantees this COMM.
 
 ### 8.4 Negative controls of the regression suite
 
-- **The named control.** `ordinary_play_replay_negative_control_detects_mutants` (`reified_ordinary_regression.rs:3433`) replays the programs of R9 and R8 as two deploys. The unmutated replay must pass, which shows that each failure below comes from its mutation alone. The mutants `ReplaySeed` (another seed in replay) and `ExtraSend` (one more send in replay) must fail. In the last run, each mutant failed `check_replay_data` in deploy 0 of protocol D with `UnusedCommEvent` and 16 leftover entries (`target/verification/reified-rspaces/p1-closeout/rt/negative-control-protocols-nocapture.log`).
+- **The named control.** `ordinary_play_replay_negative_control_detects_mutants` (`reified_ordinary_regression.rs:3324`) replays the programs of R9 and R8 as two deploys. The unmutated replay must pass, which shows that each failure below comes from its mutation alone. The mutants `ReplaySeed` (another seed in replay) and `ExtraSend` (one more send in replay) must fail. In the last run, each mutant failed `check_replay_data` in deploy 0 of protocol D with `UnusedCommEvent` and 16 leftover entries (`target/verification/reified-rspaces/p1-closeout/rt/negative-control-protocols-nocapture.log`).
 - **The property mutant.** A one-off run set `ReplaySeed` in the property itself. The property failed on its first case and shrank it to the one-deploy program `@"rrs-prop-c00"!(0) | for (@x0 <- @"rrs-prop-c00") { @"rrs-prop-out0"!(x0) } | @"rrs-prop-c00"!(0)`. Its replay failed in protocol D with `UnusedCommEvent` (`target/verification/reified-rspaces/p1-closeout/regression-mutant-replay-seed.log`).
 - **The cost mutant.** A one-off run changed a cost constant in a scratch copy of the worktree (`target/verification/reified-rspaces/p1-capture/mutant-65-r6.log`). R6 then failed on seven host-work vectors, for example `VerificationBytes` of the join program, 9,623,240 for the expected 9,623,236. The plan names this kind of drift, a constant changed from 65 to 66, as a reason for R6.
 - **The checker unit tests.** The module `test_checkers` holds the negative controls of the regression checkers. They test the consensus-checklist checker (20 tests), the production scan (7), and the footprint checker (14). They also test the completeness checker (11) and the ORD phase of the invariant map (8).
@@ -1802,7 +1802,7 @@ The TLA+ controls of P4 are the four Unsafe configurations of Table 37 and the t
 The 76 properties of `rholang/tests/reified_p4_props.rs` run the real code of P4.
 A pure property and a property over the in-memory agent run 64 cases.
 A property that evaluates deploys on a Rholang runtime runs 16 cases.
-Every configuration fixes the seed `0x0E0D_2026_1005_4E71` and sets `failure_persistence: None`, and the runtime configuration limits the shrink to 64 iterations (`reified_p4_props.rs:185-210`).
+Every configuration fixes the seed `0x0E0D_2026_1005_4E71` and sets `failure_persistence: None`, and the runtime configuration limits the shrink to 64 iterations (`reified_p4_props.rs:165-190`).
 So a run has the same cases on every host, and it writes nothing to the source tree.
 Retired by [decision 90](decision-register.md#decision-90): the 3 properties of `rholang/tests/reified_legacy_charges.rs` (section [11.14](#1114-legacy-charges-of-decision-45)) are comments now.
 
@@ -1810,34 +1810,34 @@ Retired by [decision 90](decision-register.md#decision-90): the 3 properties of 
 
 | Group | Properties | Location | Covers |
 |---|---|---|---|
-| Namespace | `prop_kind_byte_injective` to `prop_canonical_inner_bytes_respects_par_eq` (11) | `reified_p4_props.rs:630-1063` | Q1 to Q11 |
-| Record envelopes | `prop_datum_envelope_roundtrip` to `prop_envelope_unknown_version_rejected` (8) | `reified_p4_props.rs:1518-1925` | Q12 to Q19 |
-| Counters | `prop_check1_restatement_matches_merger` (`reified_p4_props.rs:2186`) and `prop_queue_writes_race_on_counter` to `prop_counter_free_peek_admits_write_skew` (8) | `reified_p4_props.rs:5616-6070` | Q20 to Q28 |
-| Queue | `prop_queue_candidates_head_only` to `prop_legacy_scan_breaks_head_blocks` (9) | `reified_p4_props.rs:3073-3517` | Q29 to Q37, and U10 for `prop_queue_loop_bounded` |
-| References and routing | `prop_classify_space_ref_total` to `prop_use_wrapper_restores_ctx` (9) | `reified_p4_props.rs:6442-6745` | Q38 to Q46 |
-| Factories | `prop_family_index_bijective` to `prop_space_already_exists_is_deterministic_abort` (8) | `reified_p4_props.rs:6987-7462` | Q48 to Q55 |
-| TLA+ invariants | `prop_queue_no_pending_match_any_schedule` to `prop_handle_calls_merge_like_contracts` (8) | `reified_p4_props.rs:7726-8374` | U1 to U8, and U12 |
-| Leaf extras | `prop_handle_dispatch_total`, `prop_get_space_agent_returns_family_capability`, `prop_qualifier_parse_roundtrip`, `prop_prepare_commit_atomic` (4) | `reified_p4_props.rs:8826-9115` | Q47 to Q51, Q55 |
-| Re-entry (decision 43) | `prop_queue_reissue_keeps_first_round_ord` to `prop_queue_persistent_reissue_charged_once` (8) | `reified_p4_props.rs:3844-4435` | Q68 to Q77, U1 to U3, and U9 to U12 |
-| Peek re-store (decision 45) | `prop_queue_restore_realizes_plan` (1) | `reified_p4_props.rs:4671` | Q78 |
-| Native execution | `reified_native_play_runs_a_space_deploy`, `reified_native_replay_reproduces_a_space_deploy`, `reified_native_host_program_plays_and_replays_unchanged` (3) | `reified_native_fail_closed.rs:326-400` | Q67 |
-| I-20 | `former_marker_tuple_is_ordinary` (`reified_marker_recognition.rs:937`), `reified_encoding_roundtrip` (`reified_encoding.rs:163`), `reified_decode_commutes_with_substitution` (`reified_marker_recognition.rs:1303`) (3) | Two test files of P2 | Q56 to Q58 |
+| Namespace | `prop_kind_byte_injective` to `prop_canonical_inner_bytes_respects_par_eq` (11) | `reified_p4_props.rs:604-1037` | Q1 to Q11 |
+| Record envelopes | `prop_datum_envelope_roundtrip` to `prop_envelope_unknown_version_rejected` (8) | `reified_p4_props.rs:1489-1896` | Q12 to Q19 |
+| Counters | `prop_check1_restatement_matches_merger` (`reified_p4_props.rs:2157`) and `prop_queue_writes_race_on_counter` to `prop_counter_free_peek_admits_write_skew` (8) | `reified_p4_props.rs:5444-5886` | Q20 to Q28 |
+| Queue | `prop_queue_candidates_head_only` to `prop_legacy_scan_breaks_head_blocks` (9) | `reified_p4_props.rs:3028-3472` | Q29 to Q37, and U10 for `prop_queue_loop_bounded` |
+| References and routing | `prop_classify_space_ref_total` to `prop_use_wrapper_restores_ctx` (9) | `reified_p4_props.rs:6251-6554` | Q38 to Q46 |
+| Factories | `prop_family_index_bijective` to `prop_space_already_exists_is_deterministic_abort` (8) | `reified_p4_props.rs:6778-7189` | Q48 to Q55 |
+| TLA+ invariants | `prop_queue_no_pending_match_any_schedule` to `prop_handle_calls_merge_like_contracts` (8) | `reified_p4_props.rs:7447-8060` | U1 to U8, and U12 |
+| Leaf extras | `prop_handle_dispatch_total`, `prop_get_space_agent_returns_family_capability`, `prop_qualifier_parse_roundtrip`, `prop_prepare_commit_atomic` (4) | `reified_p4_props.rs:8495-8784` | Q47 to Q51, Q55 |
+| Re-entry (decision 43) | `prop_queue_reissue_keeps_first_round_ord` to `prop_queue_persistent_reissue_charged_once` (8) | `reified_p4_props.rs:3799-4390` | Q68 to Q77, U1 to U3, and U9 to U12 |
+| Peek re-store (decision 45) | `prop_queue_restore_realizes_plan` (1) | `reified_p4_props.rs:4626` | Q78 |
+| Native execution | `reified_native_play_runs_a_space_deploy`, `reified_native_replay_reproduces_a_space_deploy`, `reified_native_host_program_plays_and_replays_unchanged` (3) | `reified_native_fail_closed.rs:298-344` | Q67 |
+| I-20 | `former_marker_tuple_is_ordinary` (`reified_marker_recognition.rs:776`), `reified_encoding_roundtrip` (`reified_encoding.rs:138`), `reified_decode_commutes_with_substitution` (`reified_marker_recognition.rs:983`) (3) | Two test files of P2 | Q56 to Q58 |
 
 *Table 41. The 11 witness tests of phase P4.*
 
 | Test | Location | Covers |
 |---|---|---|
-| `space_already_exists_aborts` | `reified/factory.rs:211` | Q55 |
-| `persistent_sends_abort_on_every_call_op_and_every_handle` | `reified/system_channels.rs:893` | Q54 |
-| `forged_channels_route_to_the_context_space` | `reified/route.rs:347` | Q42 |
-| `agent_tagged_names_route_to_the_agent` | `reified/route.rs:376` | Q42 |
-| `space_names_route_intrinsically` | `reified/route.rs:333` | Q43 |
-| `ordinary_unforgeable_names_route_to_the_default_space` | `reified/route.rs:466` | Q45 |
-| `handle_under_a_bundle_without_write_flag_is_not_writable` | `reified/scope.rs:273` | Q39 |
-| `other_reified_ids_are_not_space_refs_and_other_values_are_agents` | `reified/scope.rs:287` | Q40 |
-| `wrap_body_restores_the_context_as_a_use_tuple` | `reified/scope.rs:332` | Q46 |
-| `space_queue_peek_restores_the_head_record` | `spaces/generic.rs:7097` | Q78 |
-| `space_queue_peek_of_a_persistent_record_restores_nothing` | `spaces/generic.rs:7170` | Q78 |
+| `space_already_exists_aborts` | `reified/factory.rs:199` | Q55 |
+| `persistent_sends_abort_on_every_call_op_and_every_handle` | `reified/system_channels.rs:875` | Q54 |
+| `forged_channels_route_to_the_context_space` | `reified/route.rs:336` | Q42 |
+| `agent_tagged_names_route_to_the_agent` | `reified/route.rs:365` | Q42 |
+| `space_names_route_intrinsically` | `reified/route.rs:322` | Q43 |
+| `ordinary_unforgeable_names_route_to_the_default_space` | `reified/route.rs:455` | Q45 |
+| `handle_under_a_bundle_without_write_flag_is_not_writable` | `reified/scope.rs:241` | Q39 |
+| `other_reified_ids_are_not_space_refs_and_other_values_are_agents` | `reified/scope.rs:255` | Q40 |
+| `wrap_body_restores_the_context_as_a_use_tuple` | `reified/scope.rs:300` | Q46 |
+| `space_queue_peek_restores_the_head_record` | `spaces/generic.rs:6433` | Q78 |
+| `space_queue_peek_of_a_persistent_record_restores_nothing` | `spaces/generic.rs:6506` | Q78 |
 
 After [decision 46](decision-register.md#decision-46), the invariant-map checker printed `invariant-map: PASS=213 FAIL=0 MISSING=0 PENDING=0` for the phase `P4`, and `PASS=333` for all phases (`target/verification/reified-rspaces/d46/invariant-map-p4.log`, `invariant-map-all.log`).
 The P4 entries of the map have the test status `required`, because every P4 test exists and passes.
@@ -1883,8 +1883,8 @@ The suites of ordinary execution of section 8 also passed in the same run.
 
 | # | Item | Check | Assertion |
 |---|---|---|---|
-| 18 | No synthesized multi-channel join | `reified_handle_cross_block_merge_no_conflict` (`reified_merge.rs:619`) and its control `reified_handle_cross_block_merge_join_handle_conflicts` (`reified_merge.rs:675`), step `reified-merge` | Handle calls on disjoint collections merge like contract calls. A join of the handle with a descriptor channel makes every pair of calls conflict. |
-| 19 | Namespaced channels never mergeable | `reified_namespaced_channels_never_mergeable` (`reified_queue.rs:2048`), step `reified-queue` | A tuple channel with a mergeable tag routes to the space inside a `use` block, and only the control channel outside is mergeable. No channel with the tag `0xE0` is mergeable. |
+| 18 | No synthesized multi-channel join | `reified_handle_cross_block_merge_no_conflict` (`reified_merge.rs:491`) and its control `reified_handle_cross_block_merge_join_handle_conflicts` (`reified_merge.rs:547`), step `reified-merge` | Handle calls on disjoint collections merge like contract calls. A join of the handle with a descriptor channel makes every pair of calls conflict. |
+| 19 | Namespaced channels never mergeable | `reified_namespaced_channels_never_mergeable` (`reified_queue.rs:1511`), step `reified-queue` | A tuple channel with a mergeable tag routes to the space inside a `use` block, and only the control channel outside is mergeable. No channel with the tag `0xE0` is mergeable. |
 
 The checklist checker printed `consensus-checklist (milestone p4): ITEMS=22 CHECKS=118 PASS=112 FAIL=0 SCHEDULED=1 RETIRED=5` (`target/verification/reified-rspaces/p4/fx-c/gate-consensus-checklist-p4.log`).
 The scheduled check is the P7 sweep test of item 20.
@@ -1966,11 +1966,11 @@ The properties ran 64 cases each with the seed of section [11.6](#116-property-b
 
 | Test | Location | What it checks |
 |---|---|---|
-| `prop_agent_reservation_cut_rejects_without_effect` | `reified_p4_props.rs:4607` | The exact usage of an operation commits. One unit less in any charged dimension fails with `HostWorkRejected`, logs no event, and leaves the collection unchanged (Q59 to Q61, Q66). |
-| `prop_agent_charge_independent_of_unread_payloads` | `reified_p4_props.rs:4658` | Padding of up to 4 KiB on the entries that an operation does not meet leaves its usage unchanged (Q64). |
-| `prop_agent_reserves_its_own_work_beyond_the_matcher` | `reified_p4_props.rs:4723` | A forwarding meter records the reservations of the matcher, and the agent reserves more in each charged dimension (Q65). |
-| `prop_queue_plan_permutation_invariant` | `reified_p4_props.rs:3486` | Two list orders of one collection give equal usage in every dimension (Q62, Q63). |
-| `prop_queue_candidates_head_only` | `reified_p4_props.rs:3087` | A counting matcher bounds the matcher calls, because no charge counts them now, and the usage of `SearchCandidates` is zero. |
+| `prop_agent_reservation_cut_rejects_without_effect` | `reified_p4_props.rs:4562` | The exact usage of an operation commits. One unit less in any charged dimension fails with `HostWorkRejected`, logs no event, and leaves the collection unchanged (Q59 to Q61, Q66). |
+| `prop_agent_charge_independent_of_unread_payloads` | `reified_p4_props.rs:4613` | Padding of up to 4 KiB on the entries that an operation does not meet leaves its usage unchanged (Q64). |
+| `prop_agent_reserves_its_own_work_beyond_the_matcher` | `reified_p4_props.rs:4678` | A forwarding meter records the reservations of the matcher, and the agent reserves more in each charged dimension (Q65). |
+| `prop_queue_plan_permutation_invariant` | `reified_p4_props.rs:3441` | Two list orders of one collection give equal usage in every dimension (Q62, Q63). |
+| `prop_queue_candidates_head_only` | `reified_p4_props.rs:3042` | A counting matcher bounds the matcher calls, because no charge counts them now, and the usage of `SearchCandidates` is zero. |
 | `scan_meter_maps_amounts_to_the_branch_dimensions` | `reified/costs.rs` | A reservation charges VerificationOperations, VerificationBytes, and SearchStateBytes, and no other dimension. |
 | `scan_meter_accepts_exact_credit_and_rejects_each_smaller_dimension` | `reified/costs.rs` | The exact credit suffices, and one unit less in any dimension rejects. |
 | `scan_meter_copy_equals_clone_backing_copy_and_cleanup` | `reified/costs.rs` | A reserved copy charges the triple of the copy walk of the branch (Q59). |
@@ -2011,14 +2011,14 @@ The mutant of decision 46, `sr-native-play-runs-spaces`, is retired with its hea
 
 | Test | Location | What it checks |
 |---|---|---|
-| `reified_native_play_runs_a_space_deploy` | `reified_native_fail_closed.rs:326` | A native play of a factory call runs without an error and stores the records of the config and of the space counter (Q67). |
-| `reified_native_replay_reproduces_a_space_deploy` | `reified_native_fail_closed.rs:372` | The native replay environment replays the play journal: no error, a complete journal, the phlo usage of play, equal authority events and byte observations, and the post-state root of play (Q67). |
-| `reified_native_host_program_plays_and_replays_unchanged` | `reified_native_fail_closed.rs:400` | A program without spaces plays and replays natively without an error, with a complete journal, equal usage and the post-state root of play (Q67). |
-| `native_replay_runtime_fails_closed` | `reified/runtime.rs:948` | A native replay runtime that is not bound yet fails every space entry with `RuntimeUnavailable`. |
-| `native_replay_runtime_binds_once_and_resets_its_scope` | `reified/runtime.rs:966` | The environment binds a native replay runtime once, and its evaluation scope resets the committed parents of its store. |
-| `host_runtime_is_available_outside_native_execution` | `reified/runtime.rs:1009` | A host runtime runs space jobs when its budget runs no native deploy. Retired by [decision 90](decision-register.md#decision-90) (C6), and the two tests below restate it. |
-| `host_runtime_fails_closed_outside_native_execution` | `reified/runtime.rs:1019` | A host runtime whose budget runs no native deploy fails every space entry with `RuntimeUnavailable`. Added by decision 90 (C6). |
-| `host_runtime_is_available_in_native_execution` | `reified/runtime.rs:1035` | A host runtime runs space jobs when its budget runs a native deploy. Added by decision 90 (C6). |
+| `reified_native_play_runs_a_space_deploy` | `reified_native_fail_closed.rs:298` | A native play of a factory call runs without an error and stores the records of the config and of the space counter (Q67). |
+| `reified_native_replay_reproduces_a_space_deploy` | `reified_native_fail_closed.rs:316` | The native replay environment replays the play journal: no error, a complete journal, the phlo usage of play, equal authority events and byte observations, and the post-state root of play (Q67). |
+| `reified_native_host_program_plays_and_replays_unchanged` | `reified_native_fail_closed.rs:344` | A program without spaces plays and replays natively without an error, with a complete journal, equal usage and the post-state root of play (Q67). |
+| `native_replay_runtime_fails_closed` | `reified/runtime.rs:708` | A native replay runtime that is not bound yet fails every space entry with `RuntimeUnavailable`. |
+| `native_replay_runtime_binds_once_and_resets_its_scope` | `reified/runtime.rs:726` | The environment binds a native replay runtime once, and its evaluation scope resets the committed parents of its store. |
+| `host_runtime_is_available_outside_native_execution` | `reified/runtime.rs` | A host runtime runs space jobs when its budget runs no native deploy. Retired by [decision 90](decision-register.md#decision-90) (C6), and the two tests below restate it. |
+| `host_runtime_fails_closed_outside_native_execution` | `reified/runtime.rs:768` | A host runtime whose budget runs no native deploy fails every space entry with `RuntimeUnavailable`. Added by decision 90 (C6). |
+| `host_runtime_is_available_in_native_execution` | `reified/runtime.rs:784` | A host runtime runs space jobs when its budget runs a native deploy. Added by decision 90 (C6). |
 
 **The hazard of decision 46.** A run of the suite with the guard of `ReifiedRuntime::host` removed and without a native backend (`target/verification/reified-rspaces/d46/mutant-no-native-guard.log`) shows why decision 46 failed closed.
 Native play then ran the space operation without an error, and native replay failed with `native replay has incomplete operations`.
@@ -2030,8 +2030,8 @@ Decision 47 removes the guard and adds the native backend in one change, so nati
 The element re-enters at its place.
 It is at the head of its side when that side is empty or its order precedes the head.
 Otherwise it rests behind the head and fires nothing.
-`operation_ord` (`spaces/generic.rs:4082-4099`) checks the kept order against the counter.
-`Cx::at_head` (`spaces/generic.rs:2398-2417`) places the element, and `QueueDiscipline::precedes` (`spaces/disciplines/queue.rs:65-74`) compares two orders.
+`operation_ord` (`spaces/generic.rs:3750-3767`) checks the kept order against the counter.
+`Cx::at_head` (`spaces/generic.rs:2234-2253`) places the element, and `QueueDiscipline::precedes` (`spaces/disciplines/queue.rs:65-74`) compares two orders.
 
 `HeadOnlyDisciplines.v` adds the 10 headlines of Table 49, with no axiom.
 The module defines the elements in flight $`F`$ and the re-entry plans.
@@ -2098,29 +2098,29 @@ The properties run 64 cases each with the seed of section [11.6](#116-property-b
 
 | Test | Location | What it checks |
 |---|---|---|
-| `space_queue_divergent_pairs_reissue_after_one_round` | `spaces/generic.rs:7256` | A divergent pair re-issues with the order of its first round in every round, on both sides, and each round bumps the counter. |
-| `space_queue_round_cap_reissues_the_rest` | `spaces/generic.rs:7313` | A capped send and a capped receive re-issue with the order of their first round, and the rest rests at that order. |
-| `space_queue_reissue_keeps_the_first_round_ord_and_identity` | `spaces/generic.rs:7428` | Every round of a capped persistent send stages the same record, so every produce event on the data channel is equal (Q69). |
-| `space_queue_reissue_reenters_ahead_of_younger_records` | `spaces/generic.rs:7469` | A younger datum stored between two rounds stays behind the re-entry, which fires the head waiter. |
-| `space_queue_reissue_stores_behind_an_older_reentry` | `spaces/generic.rs:7500` | A re-entry that finds an older entry at the head of its side rests at its place and fires nothing (Q73). |
-| `space_queue_shadowed_pair_resolves_at_reentry` | `spaces/generic.rs:7540` | Between two rounds the heads match while the send in flight precedes the head record, and the next round resolves the pair (Q70). |
-| `space_queue_nonpersistent_reissue_takes_a_fresh_ord` | `spaces/generic.rs:7585` | A datum that is not persistent re-issues with no order and joins the tail at its new order (Q77). |
-| `space_queue_reissued_receive_keeps_its_first_round_ord` | `spaces/generic.rs:7620` | A capped persistent receive re-enters ahead of a younger waiter and parks at its first order. |
-| `space_queue_reentry_rejects_an_inconsistent_order` | `spaces/generic.rs:7654` | A kept order outside the orders of the counter, or equal to the order of a stored entry, fails with `Inconsistent` and changes nothing. |
-| `space_native_persistent_retry_rows` | `rholang/tests/reified_native_spaces.rs:427` | Play records the re-offer of a persistent element as a retry, a staged space produce links to the retry, and native replay reproduces the play. |
-| `space_queue_reissue_persistent_send` | `reified_queue.rs:1096` | In a deploy, a capped persistent send rests at its first order, and its produce events on the data channel are equal. |
-| `space_queue_reissue_reenters_ahead_of_younger_records` | `reified_queue.rs:1171` | In a deploy, a body of the first round sends a younger datum, and the second round re-enters ahead of it and fires the head waiter. |
-| `space_queue_reissue_keeps_one_produce_identity` | `reified_queue.rs:1255` | A capped persistent send has one introduction row for its one identity, and every observed event has its row. |
-| `space_queue_divergent_pair_exhausts_phlo` | `reified_queue.rs:1367` | A divergent pair repeats one produce identity and one COMM, and the counter bumps of its rounds spend the phlo. |
-| `prop_queue_loop_bounded` | `reified_p4_props.rs:3370` | A re-issue carries the first order exactly when the operation is persistent (Q74). |
-| `prop_queue_reissue_keeps_first_round_ord` | `reified_p4_props.rs:3844` | In runs with re-entries between other operations, every re-issue keeps the first order of a persistent element, every step bumps the counter once, and $`\mathrm{wf}'`$ holds (Q68, Q69). |
-| `prop_queue_shadow_invariant_with_inflight` | `reified_p4_props.rs:3893` | After every step of a run with re-entries SHADOW holds, and a step with no persistent element in flight leaves no pending match (Q70, Q71). |
-| `prop_queue_fifo_with_reentries` | `reified_p4_props.rs:3935` | In runs with re-entries, the records that are not persistent leave in increasing order, each older than every such record that stays (Q72). |
-| `prop_queue_nonpersistent_reissue_fresh_ord` | `reified_p4_props.rs:3995` | A send that fires 64 or more peek waiters re-issues unchanged, and its re-entry stores at most its record at the order of its new bump (Q77). |
-| `prop_queue_reentry_head_blocks` | `reified_p4_props.rs:4158` | A re-entry behind an older head of its side fires nothing and rests at its kept order, and a fire meets the head of the other side (Q73, Q74). |
-| `prop_queue_reentry_permutation_invariant` | `reified_p4_props.rs:4241` | Two list orders of one collection give the same re-entry: outcomes, events and entries (Q75). Changed by [decision 89](decision-register.md#decision-89): before, the property also compared the host work. |
-| `prop_fresh_ord_reissue_loses_first_round_place` | `reified_p4_props.rs:4333` | The kept order re-enters ahead of a younger datum and fires the persistent waiter again, and a fresh order rests behind it and fires nothing (Q76). |
-| `prop_queue_persistent_reissue_charged_once` | `reified_p4_props.rs:4419` | On a runtime, a persistent send or receive that re-issues has one data-channel identity and one introduction row, and it rests at its first order (Q69). |
+| `space_queue_divergent_pairs_reissue_after_one_round` | `spaces/generic.rs:6592` | A divergent pair re-issues with the order of its first round in every round, on both sides, and each round bumps the counter. |
+| `space_queue_round_cap_reissues_the_rest` | `spaces/generic.rs:6649` | A capped send and a capped receive re-issue with the order of their first round, and the rest rests at that order. |
+| `space_queue_reissue_keeps_the_first_round_ord_and_identity` | `spaces/generic.rs:6764` | Every round of a capped persistent send stages the same record, so every produce event on the data channel is equal (Q69). |
+| `space_queue_reissue_reenters_ahead_of_younger_records` | `spaces/generic.rs:6805` | A younger datum stored between two rounds stays behind the re-entry, which fires the head waiter. |
+| `space_queue_reissue_stores_behind_an_older_reentry` | `spaces/generic.rs:6836` | A re-entry that finds an older entry at the head of its side rests at its place and fires nothing (Q73). |
+| `space_queue_shadowed_pair_resolves_at_reentry` | `spaces/generic.rs:6876` | Between two rounds the heads match while the send in flight precedes the head record, and the next round resolves the pair (Q70). |
+| `space_queue_nonpersistent_reissue_takes_a_fresh_ord` | `spaces/generic.rs:6921` | A datum that is not persistent re-issues with no order and joins the tail at its new order (Q77). |
+| `space_queue_reissued_receive_keeps_its_first_round_ord` | `spaces/generic.rs:6956` | A capped persistent receive re-enters ahead of a younger waiter and parks at its first order. |
+| `space_queue_reentry_rejects_an_inconsistent_order` | `spaces/generic.rs:6990` | A kept order outside the orders of the counter, or equal to the order of a stored entry, fails with `Inconsistent` and changes nothing. |
+| `space_native_persistent_retry_rows` | `rholang/tests/reified_native_spaces.rs:340` | Play records the re-offer of a persistent element as a retry, a staged space produce links to the retry, and native replay reproduces the play. |
+| `space_queue_reissue_persistent_send` | `reified_queue.rs:683` | In a deploy, a capped persistent send rests at its first order, and its produce events on the data channel are equal. |
+| `space_queue_reissue_reenters_ahead_of_younger_records` | `reified_queue.rs:754` | In a deploy, a body of the first round sends a younger datum, and the second round re-enters ahead of it and fires the head waiter. |
+| `space_queue_reissue_keeps_one_produce_identity` | `reified_queue.rs:821` | A capped persistent send has one introduction row for its one identity, and every observed event has its row. |
+| `space_queue_divergent_pair_exhausts_phlo` | `reified_queue.rs:928` | A divergent pair repeats one produce identity and one COMM, and the counter bumps of its rounds spend the phlo. |
+| `prop_queue_loop_bounded` | `reified_p4_props.rs:3325` | A re-issue carries the first order exactly when the operation is persistent (Q74). |
+| `prop_queue_reissue_keeps_first_round_ord` | `reified_p4_props.rs:3799` | In runs with re-entries between other operations, every re-issue keeps the first order of a persistent element, every step bumps the counter once, and $`\mathrm{wf}'`$ holds (Q68, Q69). |
+| `prop_queue_shadow_invariant_with_inflight` | `reified_p4_props.rs:3848` | After every step of a run with re-entries SHADOW holds, and a step with no persistent element in flight leaves no pending match (Q70, Q71). |
+| `prop_queue_fifo_with_reentries` | `reified_p4_props.rs:3890` | In runs with re-entries, the records that are not persistent leave in increasing order, each older than every such record that stays (Q72). |
+| `prop_queue_nonpersistent_reissue_fresh_ord` | `reified_p4_props.rs:3950` | A send that fires 64 or more peek waiters re-issues unchanged, and its re-entry stores at most its record at the order of its new bump (Q77). |
+| `prop_queue_reentry_head_blocks` | `reified_p4_props.rs:4113` | A re-entry behind an older head of its side fires nothing and rests at its kept order, and a fire meets the head of the other side (Q73, Q74). |
+| `prop_queue_reentry_permutation_invariant` | `reified_p4_props.rs:4196` | Two list orders of one collection give the same re-entry: outcomes, events and entries (Q75). Changed by [decision 89](decision-register.md#decision-89): before, the property also compared the host work. |
+| `prop_fresh_ord_reissue_loses_first_round_place` | `reified_p4_props.rs:4288` | The kept order re-enters ahead of a younger datum and fires the persistent waiter again, and a fresh order rests behind it and fires nothing (Q76). |
+| `prop_queue_persistent_reissue_charged_once` | `reified_p4_props.rs:4374` | On a runtime, a persistent send or receive that re-issues has one data-channel identity and one introduction row, and it rests at its first order (Q69). |
 
 Each property must fail when the rule that it checks is broken.
 The script `.reified-rspaces-work/d43/run_mutants.py` applies five mutants to `spaces/generic.rs`, runs the unit tests of the agent and the P4 properties, and restores the file.
@@ -2146,14 +2146,14 @@ The pair still ends when the phlo runs out.
 
 [Decision 45](decision-register.md#decision-45) (Rule E) makes a peek fire on a space remove what the host removes.
 The substrate keeps no record for a peek, also not the stored candidates of a produce-side peek join.
-`check_peeks` (`rspace++/src/rspace/space_store_handle.rs:1709-1724`) only admits the peek set, and `removed_records` (`rspace++/src/rspace/space_store_handle.rs:1786-1819`) returns every stored non-persistent candidate of a fire.
-`fired_receipt` (`rspace++/src/rspace/space_store_handle.rs:4745-4781`) keeps the persist flags of the host's `wrap_result`.
+`check_peeks` (`rspace++/src/rspace/space_store_handle.rs:1583-1598`) only admits the peek set, and `removed_records` (`rspace++/src/rspace/space_store_handle.rs:1642-1658`) returns every stored non-persistent candidate of a fire.
+`fired_receipt` (`rspace++/src/rspace/space_store_handle.rs:4105-4131`) keeps the persist flags of the host's `wrap_result`.
 The play and replay backends always call `remove_matched_datum_and_join` or `store_persistent_data`.
 
 The agent then makes a [re-store](glossary.md#re-store).
-`receive_head` copies a peeked head record that is not persistent (`rholang/src/rust/interpreter/spaces/generic.rs:3969-3974`).
-Right after the fire, `Discipline::restore` and its default `Cx::restore` (`rholang/src/rust/interpreter/spaces/generic.rs:1074-1081`, `2711-2725`) stage a produce of the same record bytes with the outcome Store and `persist = false`.
-`Introduction::for_record` (`rholang/src/rust/interpreter/spaces/record.rs:1616-1650`) gives the re-store the cost authority of the record, as `produce_peeks` does.
+`receive_head` copies a peeked head record that is not persistent (`rholang/src/rust/interpreter/spaces/generic.rs:3646-3651`).
+Right after the fire, `Discipline::restore` and its default `Cx::restore` (`rholang/src/rust/interpreter/spaces/generic.rs:1006-1013`, `2507-2521`) stage a produce of the same record bytes with the outcome Store and `persist = false`.
+`Introduction::for_record` (`rholang/src/rust/interpreter/spaces/record.rs:1515-1538`) gives the re-store the cost authority of the record, as `produce_peeks` does.
 The re-store bumps no counter, and the record keeps its envelope, its order, and its place at the head.
 
 The substrate change and the re-store land in one commit.
@@ -2192,19 +2192,19 @@ The three mutants of decision 45 in `EventCorrelation.v` are in Table 12: `ec-pe
 
 | Test | Location | What it checks |
 |---|---|---|
-| `space_store_handle_peek_events_equal_host_and_restores` | `reified_space_store_handle.rs:709` | A peek and its re-store have the events, calls, contents, and root of the host, also with a produce-side peek and its re-offer. |
-| `space_store_handle_peek_fires_replay_and_report` | `reified_space_store_handle.rs:3219` | A peek fire and its re-store replay and report from their play log, and the play log and root equal the HEAD program. |
-| `space_store_handle_produce_peek_join_removes_stored_and_leaves_incoming_unstored` | `reified_space_store_handle.rs:4389` | A produce-side peek join removes its stored record and never stores its incoming datum. |
-| `space_store_handle_peek_fire_receipt_flags` | `reified_space_store_handle.rs:5009` | Every result of a peek fire keeps the persist flag of the host. |
-| `space_store_handle_peek_restore_equals_head_reproduce` | `reified_space_store_handle.rs:5167` | A peek and its re-stores equal the HEAD program in play, replay, and reporting: events, calls, counters, state, and root. |
-| `space_store_handle_restore_without_removal_duplicates_record` | `reified_space_store_handle.rs:5332` | Control: Rule E leaves one copy, a re-store without the removal leaves two, and a removal without the re-store leaves none. |
-| `prop_space_txn_peek_restore` | `reified_space_store_handle_props.rs:2739` | Generated peek runs with re-offers and re-stores equal the HEAD peek path exactly, and they replay and report (H5, H11, H12). |
-| `space_store_handle_receipt_keeps_the_host_flags` | `space_store_handle.rs:6822` | The receipt keeps the flag of the host, and results that do not line up fail closed. |
-| `space_queue_peek_restores_the_head_record` | `spaces/generic.rs:7097` | A queue peek logs the consume, the COMM, and the re-store, and the re-store has the identity of the first produce. |
-| `space_queue_peek_restore_registers_the_record_authority` | `spaces/generic.rs:7130` | The re-store registers the authority of the record, and the peek registers its own. |
-| `space_queue_peek_of_a_persistent_record_restores_nothing` | `spaces/generic.rs:7170` | A peek of a persistent record removes nothing and stores nothing again. |
-| `space_queue_observer_parity` | `reified_queue.rs:1458` | In deploys, the space events of each queue step equal the host events of the same program, the re-store after a peek included. |
-| `prop_queue_restore_realizes_plan` | `reified_p4_props.rs:4671` | Over runs that peek often, a peek keeps the records, its receipt keeps the persist flag, and the re-store follows the COMM with the identity of the record (Q78). |
+| `space_store_handle_peek_events_equal_host_and_restores` | `reified_space_store_handle.rs:671` | A peek and its re-store have the events, calls, contents, and root of the host, also with a produce-side peek and its re-offer. |
+| `space_store_handle_peek_fires_replay_and_report` | `reified_space_store_handle.rs:2184` | A peek fire and its re-store replay and report from their play log, and the play log and root equal the HEAD program. |
+| `space_store_handle_produce_peek_join_removes_stored_and_leaves_incoming_unstored` | `reified_space_store_handle.rs:3194` | A produce-side peek join removes its stored record and never stores its incoming datum. |
+| `space_store_handle_peek_fire_receipt_flags` | `reified_space_store_handle.rs:3660` | Every result of a peek fire keeps the persist flag of the host. |
+| `space_store_handle_peek_restore_equals_head_reproduce` | `reified_space_store_handle.rs:3809` | A peek and its re-stores equal the HEAD program in play, replay, and reporting: events, calls, counters, state, and root. |
+| `space_store_handle_restore_without_removal_duplicates_record` | `reified_space_store_handle.rs:3890` | Control: Rule E leaves one copy, a re-store without the removal leaves two, and a removal without the re-store leaves none. |
+| `prop_space_txn_peek_restore` | `reified_space_store_handle_props.rs:1854` | Generated peek runs with re-offers and re-stores equal the HEAD peek path exactly, and they replay and report (H5, H11, H12). |
+| `space_store_handle_receipt_keeps_the_host_flags` | `space_store_handle.rs:5792` | The receipt keeps the flag of the host, and results that do not line up fail closed. |
+| `space_queue_peek_restores_the_head_record` | `spaces/generic.rs:6433` | A queue peek logs the consume, the COMM, and the re-store, and the re-store has the identity of the first produce. |
+| `space_queue_peek_restore_registers_the_record_authority` | `spaces/generic.rs:6466` | The re-store registers the authority of the record, and the peek registers its own. |
+| `space_queue_peek_of_a_persistent_record_restores_nothing` | `spaces/generic.rs:6506` | A peek of a persistent record removes nothing and stores nothing again. |
+| `space_queue_observer_parity` | `reified_queue.rs:1010` | In deploys, the space events of each queue step equal the host events of the same program, the re-store after a peek included. |
+| `prop_queue_restore_realizes_plan` | `reified_p4_props.rs:4626` | Over runs that peek often, a peek keeps the records, its receipt keeps the persist flag, and the re-store follows the COMM with the identity of the record (Q78). |
 
 The script `.reified-rspaces-work/d45/run_mutants.py` applies three mutants to `spaces/generic.rs`, runs the unit tests of the agent and the property `prop_queue_restore_realizes_plan`, and restores the file.
 Each mutant made at least one of its expected tests fail (`target/verification/reified-rspaces/d45/mutants.log`).
@@ -2332,9 +2332,9 @@ The host program uses the staging order of the space.
 
 | Test | Location | What it checks |
 |---|---|---|
-| `prop_legacy_charges_equal_charging_rspace` | `reified_legacy_charges.rs:173` | Generated host programs run on the real `ChargingRSpace`. For each call, the charges of the equivalent staged operation equal the new log entries, value and label. All 8 shapes of call occur (Q79). |
-| `prop_legacy_chain_log_is_host_order` | `reified_legacy_charges.rs:667` | Generated transactions with generated budgets make the legacy log and the stop of the host program. All 6 kinds of transaction occur, the stops in the commit and in the tail included (Q79). |
-| `prop_legacy_replay_stops_with_play` | `reified_legacy_charges.rs:775` | Replay with the log of play makes the legacy log, the stop, and the store of play (Q80). |
+| `prop_legacy_charges_equal_charging_rspace` | `reified_legacy_charges.rs` | Generated host programs run on the real `ChargingRSpace`. For each call, the charges of the equivalent staged operation equal the new log entries, value and label. All 8 shapes of call occur (Q79). |
+| `prop_legacy_chain_log_is_host_order` | `reified_legacy_charges.rs` | Generated transactions with generated budgets make the legacy log and the stop of the host program. All 6 kinds of transaction occur, the stops in the commit and in the tail included (Q79). |
+| `prop_legacy_replay_stops_with_play` | `reified_legacy_charges.rs` | Replay with the log of play makes the legacy log, the stop, and the store of play (Q80). |
 | `legacy_charges_of_a_store_and_a_park` | `reified/legacy_charges.rs` | A store pays the storage of its record and the event fee of one channel. A park pays the storage of its continuation and the event fee of its channels. |
 | `legacy_charges_of_a_produce_fire_follow_handle_result` | `reified/legacy_charges.rs` | A produce-side fire pays the refunds, the event fee, and the COMM fee in the order of `handle_result`. |
 | `legacy_charges_of_a_consume_fire_refund_the_consume` | `reified/legacy_charges.rs` | A consume-side fire always refunds the storage of its consume. |
@@ -2343,8 +2343,8 @@ The host program uses the staging order of the space.
 | `legacy_chain_charges_in_host_order` | `reified/legacy_charges.rs` | The callbacks and the tail make the log of the host program. |
 | `legacy_chain_pre_charge_stops_before_its_operation` | `reified/legacy_charges.rs` | A pre-charge that runs out of phlo stops the commit before its operation, and the operations before it stay applied. |
 | `legacy_chain_tail_fails_after_the_commit` | `reified/legacy_charges.rs` | A tail that runs out of phlo fails after the full commit. |
-| `space_queue_legacy_replay_equal` | `reified_queue_replay.rs:1001` | Legacy deploys on queues replay with the cost, the storage charges in order, every charge as a multiset, and the root of play. |
-| `space_queue_legacy_out_of_phlo_sweep_replays_equal` | `reified_queue_replay.rs:862` | The out-of-phlo sweep of decision 36 in a legacy deploy: every limit replays to the outcome of play. |
+| `space_queue_legacy_replay_equal` | `reified_queue_replay.rs` | Legacy deploys on queues replay with the cost, the storage charges in order, every charge as a multiset, and the root of play. |
+| `space_queue_legacy_out_of_phlo_sweep_replays_equal` | `reified_queue_replay.rs` | The out-of-phlo sweep of decision 36 in a legacy deploy: every limit replays to the outcome of play. |
 
 The order test compares the storage charges in order and every charge as a multiset.
 In a legacy deploy the reducer charges its own evaluation steps as its parallel branches run, so their order depends on the schedule.
@@ -2443,13 +2443,13 @@ It wires no new family. The family agent has one arm, `hashmap:queue`, and the b
 
 S1 makes these changes:
 
-- `FamilyAgent` (`spaces/families.rs:993-1096`) reads the config once and runs the agent of the family that the config names. The runtime installs it.
+- `FamilyAgent` (`spaces/families.rs:647-738`) reads the config once and runs the agent of the family that the config names. The runtime installs it.
 - `Discipline` holds the plans of the operations. The default plans are the head driver `offer_head` and `receive_head`, the P4 plans as free functions over the discipline.
-- `Cx` (`spaces/generic.rs:714-717`) is the only path from a plan to the transaction. It adds group fires over `[D]`, retirements and lifts.
+- `Cx` (`spaces/generic.rs:689-692`) is the only path from a plan to the transaction. It adds group fires over `[D]`, retirements and lifts.
   `Cx` and `AllocCx` expose no raw transaction, and the legacy chain of a plan is private to `generic.rs`. So the types keep the design rule that only `generic.rs` and `counter.rs` stage operations.
-- `run_with` (`spaces/generic.rs:5511-5804`) checks the key, the params and the query before the bump, and bumps the counter only for a discipline that uses one.
+- `run_with` (`spaces/generic.rs:5017-5228`) checks the key, the params and the query before the bump, and bumps the counter only for a discipline that uses one.
 - The outer-store hooks check a routed key, stage the records of a creation, and allocate index names. A store without an allocator answers with `Baseline` and no work.
-- The substrate gives the canonical order of DR-75 over borrowed views (`space_store_handle.rs:843-851`, `890-902`).
+- The substrate gives the canonical order of DR-75 over borrowed views (`space_store_handle.rs:834-842`, `881-893`).
 
 **Acceptance.** The queue parity golden of 12.1 is unchanged, with its host-work usage.
 Every P4 suite passes unchanged, apart from the helper literals that the new fields need.
@@ -2461,23 +2461,23 @@ So the golden pins the one comparison of the family check.
 | Test | Location | What it checks |
 |---|---|---|
 | `space_engine_staged_kinds_stay_one_byte` | removed by merge 1 | A staged kind is one byte, so the reserved staged list of a head-only plan keeps its size. Retired by [decision 89](decision-register.md#decision-89): DR-131 of the base removed host work, so merge 1 removed this test. |
-| `space_engine_checks_params_and_queries_before_the_bump` | `generic.rs:9235` | An unknown key, a query that the discipline does not take, and a rejected value fail before the bump. The counter and the log stay unchanged. |
-| `space_engine_plans_see_the_round_counter_and_the_operation` | `generic.rs:9321` | A plan sees the counter value of its round (`Cx::bumped`), and each settle hook sees its operation (`OpView`). |
-| `space_engine_capacity_abort_stages_nothing` | `generic.rs:9374` | A store or a park on a full side fails with `CellOccupied`, and the transaction applies nothing. Disabled by [decision 92](decision-register.md#decision-92): a failure at a position of the state commits the anchor of its job. `space_engine_positional_failure_commits_the_anchor_only` (`generic.rs:9413`) checks the new rule. |
-| `space_engine_group_fire_lines_up_and_dispatches_its_prefix` | `generic.rs:9450` | A fire over `[D; 3]` that binds one result removes three records and dispatches one result. A group that does not line up stages nothing. |
-| `space_engine_retire_and_lift_fire_without_dispatch` | `generic.rs:9645` | A retirement and a lift remove their records and dispatch nothing. |
-| `space_engine_outcome_dispatches_the_prefix_of_a_group_fire` | `generic.rs:9795` | The outcome keeps the prefix of a prefix fire and rejects a missing or extra count. |
+| `space_engine_checks_params_and_queries_before_the_bump` | `generic.rs:8321` | An unknown key, a query that the discipline does not take, and a rejected value fail before the bump. The counter and the log stay unchanged. |
+| `space_engine_plans_see_the_round_counter_and_the_operation` | `generic.rs:8407` | A plan sees the counter value of its round (`Cx::bumped`), and each settle hook sees its operation (`OpView`). |
+| `space_engine_capacity_abort_stages_nothing` | `generic.rs` | A store or a park on a full side fails with `CellOccupied`, and the transaction applies nothing. Disabled by [decision 92](decision-register.md#decision-92): a failure at a position of the state commits the anchor of its job. `space_engine_positional_failure_commits_the_anchor_only` (`generic.rs:8461`) checks the new rule. |
+| `space_engine_group_fire_lines_up_and_dispatches_its_prefix` | `generic.rs:8498` | A fire over `[D; 3]` that binds one result removes three records and dispatches one result. A group that does not line up stages nothing. |
+| `space_engine_retire_and_lift_fire_without_dispatch` | `generic.rs:8687` | A retirement and a lift remove their records and dispatch nothing. |
+| `space_engine_outcome_dispatches_the_prefix_of_a_group_fire` | `generic.rs:8821` | The outcome keeps the prefix of a prefix fire and rejects a missing or extra count. |
 | `space_engine_staged_list_growth_is_reserved_before_it_grows` | removed by merge 1 | A list at its capacity reserves the doubled buffer before it grows. A budget that is one operation short rejects the growth and leaves the list unchanged. Retired by [decision 89](decision-register.md#decision-89): DR-131 of the base removed host work, so merge 1 removed this test. |
-| `space_engine_operation_ord_without_a_counter_is_zero` | `generic.rs:10547` | Without a counter every order is 0, and a re-issued order other than 0 is `Inconsistent`. |
-| `space_engine_allocation_without_an_allocator_is_baseline` | `generic.rs:10567` | An allocation in a HashMap space is `Baseline` and logs nothing, and a missing config is `DanglingHandle`. |
-| `space_engine_allocator_store_creates_and_allocates_its_names` | `generic.rs:10593` | A store with an allocator stages its creation record and allocates names through the take and the put of the allocator. |
-| `space_engine_family_agent_runs_a_queue_as_its_own_agent_does` | `generic.rs:10637` | The family agent gives the fires, events, records and waiters of the queue agent. Changed by [decision 89](decision-register.md#decision-89): before, it also gave the host work of the queue agent. |
-| `space_engine_family_agent_rejects_a_family_that_is_not_wired` | `generic.rs:10814` | An operation, an allocation and a creation of a family that is not wired fail with `FamilyUnavailable` and log nothing. |
-| `space_families_wire_exactly_the_listed_families` | `families.rs:1163` | Only the wired families have an agent and param schemas, and each family takes the schemas of its discipline. |
-| `space_families_dispatch_by_config` | `families.rs:1363` | Each wired pair of names dispatches to its family, and each pair that is not wired dispatches to no family. Changed by [decision 89](decision-register.md#decision-89): DR-131 of the base removed host work, so the dispatch reserves no comparison. |
+| `space_engine_operation_ord_without_a_counter_is_zero` | `generic.rs:9556` | Without a counter every order is 0, and a re-issued order other than 0 is `Inconsistent`. |
+| `space_engine_allocation_without_an_allocator_is_baseline` | `generic.rs:9576` | An allocation in a HashMap space is `Baseline` and logs nothing, and a missing config is `DanglingHandle`. |
+| `space_engine_allocator_store_creates_and_allocates_its_names` | `generic.rs:9602` | A store with an allocator stages its creation record and allocates names through the take and the put of the allocator. |
+| `space_engine_family_agent_runs_a_queue_as_its_own_agent_does` | `generic.rs:9646` | The family agent gives the fires, events, records and waiters of the queue agent. Changed by [decision 89](decision-register.md#decision-89): before, it also gave the host work of the queue agent. |
+| `space_engine_family_agent_rejects_a_family_that_is_not_wired` | `generic.rs:9823` | An operation, an allocation and a creation of a family that is not wired fail with `FamilyUnavailable` and log nothing. |
+| `space_families_wire_exactly_the_listed_families` | `families.rs:802` | Only the wired families have an agent and param schemas, and each family takes the schemas of its discipline. |
+| `space_families_dispatch_by_config` | `families.rs:995` | Each wired pair of names dispatches to its family, and each pair that is not wired dispatches to no family. Changed by [decision 89](decision-register.md#decision-89): DR-131 of the base removed host work, so the dispatch reserves no comparison. |
 | `space_order_primitives_reserve_the_restated_formula` | removed by merge 1 | Each primitive of the space order reserves what `MeteredOrder` of the branch reserves. Both orders run the one `canonical_order`. Retired by [decision 89](decision-register.md#decision-89): DR-131 of the base removed host work, so merge 1 removed this test. |
-| `harness_session_runs_a_queue_space_under_the_family_agent` | `reified_p5_harness.rs:32` | The shared session creates a space and runs deploys under the family agent. |
-| `harness_agent_env_runs_the_family_agent_in_fifo_order` | `reified_p5_harness.rs:69` | Over the shared agent environment, the family agent delivers in send order and bumps once for each operation (64 cases). |
+| `harness_session_runs_a_queue_space_under_the_family_agent` | `reified_p5_harness.rs:28` | The shared session creates a space and runs deploys under the family agent. |
+| `harness_agent_env_runs_the_family_agent_in_fifo_order` | `reified_p5_harness.rs:65` | Over the shared agent environment, the family agent delivers in send order and bumps once for each operation (64 cases). |
 
 **The shared harness.** The P5 suites include `rholang/tests/support/` with `#[path]`.
 It holds the property runner, the agent environment and the runtime session of the P4 queue suite for any family.
@@ -2740,22 +2740,22 @@ The four new Rocq negative controls fail inside their expected declarations.
 
 At the end of wave W2, `rholang/tests/reified_merge_p5.rs` held 8 tests and 5 properties.
 The tests compute the merge as `dag_merger.rs` does, and each race test also strips the counter events, after which the branches merge.
-Two `new` blocks inside `use` of one Array or Vector space race on the allocator `A(sid)` (`rholang/tests/reified_merge_p5.rs:916-977`).
-The tests of items 18 and 19 of the consensus checklist are at `rholang/tests/reified_merge_p5.rs:1147-1328`.
-The test of item 18 for the joins of P5c is at `rholang/tests/reified_merge_p5.rs:2197-2282`.
+Two `new` blocks inside `use` of one Array or Vector space race on the allocator `A(sid)` (`rholang/tests/reified_merge_p5.rs:770-831`).
+The tests of items 18 and 19 of the consensus checklist are at `rholang/tests/reified_merge_p5.rs:1001-1157`.
+The test of item 18 for the joins of P5c is at `rholang/tests/reified_merge_p5.rs:2006-2089`.
 
 Wave W3 extends these checks to the set, the priority queue and the joins, and it adds 8 tests and 2 properties.
 So `reified_merge_p5.rs` then held 16 tests and 7 properties.
 A set has no counter, so its merges follow the HEAD checks of its records.
-Writes to one set merge, and the merged view is the view of each serial order (F25, `rholang/tests/reified_merge_p5.rs:1895-1934`).
-Two branches that each retire one stored member of a set race in check #1 on the produce of that member (F24, `rholang/tests/reified_merge_p5.rs:1936-1974`).
+Writes to one set merge, and the merged view is the view of each serial order (F25, `rholang/tests/reified_merge_p5.rs:1714-1753`).
+Two branches that each retire one stored member of a set race in check #1 on the produce of that member (F24, `rholang/tests/reified_merge_p5.rs:1755-1793`).
 
-Two dequeues of one priority queue race on its counter and on the head record that both take (`rholang/tests/reified_merge_p5.rs:1978-2019`).
-A peek of a priority queue races with a send and with a dequeue on the counter alone (`rholang/tests/reified_merge_p5.rs:2021-2050`).
+Two dequeues of one priority queue race on its counter and on the head record that both take (`rholang/tests/reified_merge_p5.rs:1797-1838`).
+A peek of a priority queue races with a send and with a dequeue on the counter alone (`rholang/tests/reified_merge_p5.rs:1840-1869`).
 The merge index counts no consume of a peek COMM, so without the counter events each of these pairs merges.
-A join races on the counter of each of its collections, and it merges with operations on other collections (`rholang/tests/reified_merge_p5.rs:2062-2119`).
-A bag join has no counter, and it meets a send on one of its collections as a potential COMM in check #2 (`rholang/tests/reified_merge_p5.rs:2121-2149`).
-The properties `prop_set_retirements_race` and `prop_unordered_set_writes_commute` run 16 cases each (`rholang/tests/reified_merge_p5.rs:2286-2358`).
+A join races on the counter of each of its collections, and it merges with operations on other collections (`rholang/tests/reified_merge_p5.rs:1881-1928`).
+A bag join has no counter, and it meets a send on one of its collections as a potential COMM in check #2 (`rholang/tests/reified_merge_p5.rs:1930-1958`).
+The properties `prop_set_retirements_race` and `prop_unordered_set_writes_commute` run 16 cases each (`rholang/tests/reified_merge_p5.rs:2093-2165`).
 
 Phase 2 of the PathMap engine adds headline 15, `pathmap_token_race`, to `CounterConflict.v` (R129).
 Two deploys from one pre-state that each run a PathMap step that bumps the token race in check #1 on $`S(\mathit{sid})`$.
@@ -2763,9 +2763,9 @@ A step bumps the token when its discipline is ordered, or when its transaction c
 The predicate `pstep_changes` of the model is the `changed` rule of the engine, with the class retire of a set added.
 Its two new negative controls fail inside `exec_pmap_consumes_token` and `store_changes`.
 
-The test `space_collection_conflicts_pathmap_token_race` checks that two writes to disjoint paths of one bag space race on the token (`rholang/tests/reified_merge_p5.rs:2422-2463`).
+The test `space_collection_conflicts_pathmap_token_race` checks that two writes to disjoint paths of one bag space race on the token (`rholang/tests/reified_merge_p5.rs:2229-2270`).
 A bag branch that only peeks bumps no token, so it merges with a write, and a peek of a queue races with a write.
-The property `prop_pathmap_token_race` generates pairs of sends and peeks on the bag and the queue (`rholang/tests/reified_merge_p5.rs:2504-2564`).
+The property `prop_pathmap_token_race` generates pairs of sends and peeks on the bag and the queue (`rholang/tests/reified_merge_p5.rs:2311-2371`).
 Two branches race exactly when both bump the token, and the same logs without the token events merge.
 So `reified_merge_p5.rs` then held 17 tests and 8 properties.
 Today it holds 19 tests and 10 properties.
@@ -2779,22 +2779,22 @@ At the end of wave W2, `rholang/tests/reified_determinism.rs` held 6 tests and 3
 **Canonical iteration.**
 The hot store puts each new entry at the front of its list.
 A checkpoint sorts each list by its encoded bytes (`rspace++/src/rspace/serializers/serializers.rs:18-26`), and the next reads load it in that order (`rspace++/src/rspace/rspace/ispace_impl.rs:53-88`).
-The tests build one entry set in three list orders (`rholang/tests/reified_determinism.rs:528-559`, `676-730`).
+The tests build one entry set in three list orders (`rholang/tests/reified_determinism.rs:518-549`, `644-698`).
 The orders are the order of the agent operations, a reverse order through raw host operations, and the order of the history.
 
 One probe script gives the same results, events, legacy charges and root in the three orders.
 The racing runtimes are the three tokio runtimes of `RACING_WORKERS`: a current-thread runtime and two runtimes with 2 and 8 worker threads (`rholang/tests/support/props.rs:73-93`, [decision 111](decision-register.md#decision-111)).
 Each test also runs one Rholang program in fresh runtimes, three runs on each racing runtime.
-Each run certifies its deploys, pays phlo and reaches an allowed outcome (`rholang/tests/reified_determinism.rs:1315-1336`, [decision 93](decision-register.md#decision-93) and [decision 111](decision-register.md#decision-111)).
+Each run certifies its deploys, pays phlo and reaches an allowed outcome (`rholang/tests/reified_determinism.rs:1261-1282`, [decision 93](decision-register.md#decision-93) and [decision 111](decision-register.md#decision-111)).
 
 Changed by [decision 93](decision-register.md#decision-93) and [decision 111](decision-register.md#decision-111): racing evaluation orders the events of a run by arrival, so the test compares no two runs.
 Before, each test ran the program in two fresh runtimes and compared the root, the event log and the cost.
 
 **Host work and the list order.**
-A head scan of a queue, a stack or a cell does the same work in every list order (`rholang/src/rust/interpreter/spaces/generic.rs:2310-2325`).
+A head scan of a queue, a stack or a cell does the same work in every list order (`rholang/src/rust/interpreter/spaces/generic.rs:2156-2171`).
 So the host work of these disciplines does not depend on the list order.
 
-The DR-75 order of a bag charges each comparison of its heapsort (`rspace++/src/rspace/space_store_handle.rs:940-978`, `shared/src/rust/fallible_sort.rs:3-33`).
+The DR-75 order of a bag charges each comparison of its heapsort (`rspace++/src/rspace/space_store_handle.rs:931-959`, `shared/src/rust/fallible_sort.rs:3-33`).
 The number of comparisons depends on the list order, so the host work of a bag selection depends on it too.
 The `MeteredOrder` of the cost-accounted-rho branch charges in the same way, so this follows [decision 40](decision-register.md#decision-40).
 The list order is a function of the pre-state root and the event sequence, so play and replay charge the same.
@@ -2805,8 +2805,8 @@ The two paragraphs above record wave W2.
 
 **Serialization failure.**
 An agent serializes candidates only to order a tie.
-A bag uses the DR-75 tie digest (`rspace++/src/rspace/candidate_order.rs:132-193`, `rspace++/src/rspace/space_store_handle.rs:991-996`).
-A queue, a stack or a cell uses the tie-break encode of two entries with one order (`rholang/src/rust/interpreter/spaces/disciplines/queue.rs:88-132`, `rholang/src/rust/interpreter/spaces/disciplines/stack.rs:300-344`).
+A bag uses the DR-75 tie digest (`rspace++/src/rspace/candidate_order.rs:132-193`, `rspace++/src/rspace/space_store_handle.rs:967-972`).
+A queue, a stack or a cell uses the tie-break encode of two entries with one order (`rholang/src/rust/interpreter/spaces/disciplines/queue.rs:88-132`, `rholang/src/rust/interpreter/spaces/disciplines/stack.rs:287-331`).
 The agent never stores two entries with one order, so the ordered tests store such entries with raw host operations.
 
 The injection is a host-work cut ([decision 42](decision-register.md#decision-42)).
@@ -2829,13 +2829,13 @@ So the search compares the usages too.
 
 Retired by [decision 89](decision-register.md#decision-89): DR-131 of the base removed host work, so no host-work cut can inject the failure.
 Merge 1 removed the injection tests `assert_cut_on_play` and `assert_cut_on_replay_and_reset` and the search `find_cut`.
-The tests `space_candidate_tie_bag`, `space_candidate_tie_ordered`, `space_candidate_tie_set` and `space_candidate_tie_priority` check the tie-break itself (`rholang/tests/reified_determinism.rs:1918-1985`).
+The tests `space_candidate_tie_bag`, `space_candidate_tie_ordered`, `space_candidate_tie_set` and `space_candidate_tie_priority` check the tie-break itself (`rholang/tests/reified_determinism.rs:1752-1819`).
 
 **The pattern-enforcement matrix (N3).**
-For each wired row, a pattern for 42 never receives 43 in either order (`rholang/tests/reified_pattern_enforcement.rs:353-401`).
+For each wired row, a pattern for 42 never receives 43 in either order (`rholang/tests/reified_pattern_enforcement.rs:341-389`).
 A pattern for 42 receives 42 on a fresh name.
-The unsupported pairs fail at every layer: the URN, the registration, the constructor, the agent and a Rholang deploy (`rholang/tests/reified_pattern_enforcement.rs:714-924`).
-The qualifiers `temp` and `seq` give `QualifierUnavailable` until P7 (F17), and for an Array family this error comes before `MissingParam` (`rholang/tests/reified_pattern_enforcement.rs:928-1004`, disabled by decision 90).
+The unsupported pairs fail at every layer: the URN, the registration, the constructor, the agent and a Rholang deploy (`rholang/tests/reified_pattern_enforcement.rs:676-816`).
+The qualifiers `temp` and `seq` give `QualifierUnavailable` until P7 (F17), and for an Array family this error comes before `MissingParam` (`rholang/tests/reified_pattern_enforcement.rs`, disabled by decision 90).
 
 *Table 78. The pattern-enforcement matrix after the joins of wave W3.*
 
@@ -2853,22 +2853,22 @@ Only the HashSet families then have no factory.
 
 **Wave W3.**
 The joins batch extends both suites to the 18 wired families and to the joins.
-`reified_determinism.rs` adds 7 tests (`rholang/tests/reified_determinism.rs:1469-1474`, `1487-1490`, `1525-1528`, `1537-1540`, `1621-1697`).
+`reified_determinism.rs` adds 7 tests (`rholang/tests/reified_determinism.rs:1353-1358`, `1364-1367`, `1388-1391`, `1396-1399`, `1458-1531`).
 They check the canonical iteration of set views, of the priority-queue order, of the Array and Vector rows and of join groups.
 They also inject the serialization failure into the set and the priority queue, and `prop_candidate_serialize_failure_cut_is_exact` now covers both.
 
 Changed by [decision 89](decision-register.md#decision-89): merge 1 removed the two injection tests and `prop_candidate_serialize_failure_cut_is_exact`.
 The tests `space_candidate_tie_set` and `space_candidate_tie_priority` check the tie-break of the set and of the priority queue instead.
 
-`reified_pattern_enforcement.rs` adds 12 rows (`rholang/tests/reified_pattern_enforcement.rs:431-503`).
+`reified_pattern_enforcement.rs` adds 12 rows (`rholang/tests/reified_pattern_enforcement.rs:419-491`).
 They are the set and the priority queue of `hashmap`, and the bag, stack, set, cell and priority queue of `array` and `vector`.
-Three join rows check that `for (@42 <- a & @y <- b)` never receives the record 43 of `a`, in both orders (`rholang/tests/reified_pattern_enforcement.rs:536-622`).
+Three join rows check that `for (@42 <- a & @y <- b)` never receives the record 43 of `a`, in both orders (`rholang/tests/reified_pattern_enforcement.rs:524-610`).
 The rows use the queue, the bag and the set of `hashmap`, and the records and the join waiter stay.
 A join for 42 on two fresh names receives 42.
 At that step, `reified_determinism.rs` held 13 tests and 3 properties, and `reified_pattern_enforcement.rs` held 23 tests and 1 property.
 
 **Phase 2 of the PathMap engine.**
-`reified_pattern_enforcement.rs` adds the six rows `pattern_enforcement_pathmap_*` (`rholang/tests/reified_pattern_enforcement.rs:1200-1280`).
+`reified_pattern_enforcement.rs` adds the six rows `pattern_enforcement_pathmap_*` (`rholang/tests/reified_pattern_enforcement.rs:1014-1094`).
 A name of a PathMap space is the path of one element, so its record stays on the data channel of that path.
 The waiter for 42 stays on the index channel of the name, and no COMM touches these channels or the root index channel $`I(\varepsilon)`$.
 The token orders every operation of the space, so the orders of a counted discipline run across the two names.
@@ -3048,7 +3048,7 @@ Each complement run holds the other invariants.
 `rholang/tests/reified_joins.rs` holds 37 tests of the join engine.
 They cover the search of each discipline, the classes and the retirement of the set, the heads, the cascade and its round cap.
 They also cover the aborts of cross-space joins, merge check 3 for a parked join, replay and restart.
-`space_joins_queue_programs_run_as_joins` runs as joins the five programs of the P4 test `space_queue_join_rejected`, which decision 29 disabled (`rholang/tests/reified_joins.rs:3626-3762`).
+`space_joins_queue_programs_run_as_joins` runs as joins the five programs of the P4 test `space_queue_join_rejected`, which decision 29 disabled (`rholang/tests/reified_joins.rs:2999-3093`).
 
 `rholang/tests/reified_join_props.rs` holds 24 properties and the negative control `reference_model_reports_owed_pairs`.
 The properties are the 19 of Table 82, one each for `NoRecordLost`, `QuiescentNoPendingMatch` and `CascadeMeasureDecreases`, `prop_join_engine_agrees_with_drivers_without_joins`, and `prop_racing_jobs_equal_a_serial_order`.
@@ -3280,16 +3280,16 @@ It then runs the journal check, the trace binding, the native replay environment
 
 | Test | Location | What it checks |
 |---|---|---|
-| `space_native_replay_equal_{hashmap,pathmap,array,vector}` | `reified_native_spaces.rs:167-176` | Each of the 24 families plays natively without error and delivers its results. Native replay reproduces the errors, a complete journal, the usage, the evidence and the root. |
-| `space_native_journal_rows_per_operation` | `reified_native_spaces.rs:337` | One row for each produce and consume of the log and one COMM record for each COMM. Changed by [decision 92](decision-register.md#decision-92) (DR-132): a space row has no sub-order segment, and the rows of one space form one chain of predecessors in play order. |
-| `space_native_handle_calls_after_factory` | `reified_native_spaces.rs:355` | The factory parks the handle first, and each handle call follows the previous operation on the handle. |
-| `space_native_persistent_retry_rows` | `reified_native_spaces.rs:427` | A persistent element offered again in flight is a retry of a space row, and native replay consumes the retry. |
-| `space_native_denial_replay` | `reified_native_spaces.rs:403-479` | Out of phlo at each charged attempt of the largest space transaction, found by bisection on the limit, play and native replay agree. |
-| `space_native_scope_reset_after_restore` | `reified_native_spaces.rs:935` | A second evaluation after a restore reproduces play. |
-| `space_native_forged_predecessor_fails_closed` | `reified_native_spaces.rs:971` | The journal check rejects a forged predecessor, and a matching forged footprint fails closed at the footprint check. |
-| `space_native_forged_footprints_never_hang` | `reified_native_spaces.rs:625` | Every forgery of a space row on a later host row ends within 60 s and is rejected. |
+| `space_native_replay_equal_{hashmap,pathmap,array,vector}` | `reified_native_spaces.rs:136-145` | Each of the 24 families plays natively without error and delivers its results. Native replay reproduces the errors, a complete journal, the usage, the evidence and the root. |
+| `space_native_journal_rows_per_operation` | `reified_native_spaces.rs:253` | One row for each produce and consume of the log and one COMM record for each COMM. Changed by [decision 92](decision-register.md#decision-92) (DR-132): a space row has no sub-order segment, and the rows of one space form one chain of predecessors in play order. |
+| `space_native_handle_calls_after_factory` | `reified_native_spaces.rs:271` | The factory parks the handle first, and each handle call follows the previous operation on the handle. |
+| `space_native_persistent_retry_rows` | `reified_native_spaces.rs:340` | A persistent element offered again in flight is a retry of a space row, and native replay consumes the retry. |
+| `space_native_denial_replay` | `reified_native_spaces.rs:316-388` | Out of phlo at each charged attempt of the largest space transaction, found by bisection on the limit, play and native replay agree. |
+| `space_native_scope_reset_after_restore` | `reified_native_spaces.rs:748` | A second evaluation after a restore reproduces play. |
+| `space_native_forged_predecessor_fails_closed` | `reified_native_spaces.rs:784` | The journal check rejects a forged predecessor, and a matching forged footprint fails closed at the footprint check. |
+| `space_native_forged_footprints_never_hang` | `reified_native_spaces.rs:438` | Every forgery of a space row on a later host row ends within 60 s and is rejected. |
 
-The unit tests of the backend add `native_space_replay_rejects_another_valid_candidate` (`native_session/space.rs:2500`).
+The unit tests of the backend add `native_space_replay_rejects_another_valid_candidate` (`native_session/space.rs:2106`).
 Disabled by [decision 90](decision-register.md#decision-90) (DR-132): the scheduler and its tests `space_native_single_conflict_group` and `space_native_space_key_groups` are gone.
 
 **The random picks suite.**
@@ -3322,9 +3322,9 @@ It misses a pick of a two-candidate family with a chance of about $`4.7 \cdot 10
 | `space_guarded_join_park_with_a_theory_replays` | `reified_native_random_picks.rs:804` | A theory counts as a veto for a join. The join fires or parks by its pick, and replay parks a `Stored` row without a search. |
 | `set_cascade_fires_the_guarded_receive_that_a_vetoed_pick_parked` | `reified_native_random_picks.rs:838` | A pick that fails its guard parks a receive. A take by a second receive then fires the parked receive through the set cascade, in one transaction. The test adds a join that never fires, because the one-bind route has no cascade. |
 | `racing_space_play_agrees_with_native_replay` | `native_runtime/tests/random_candidate_order.rs:873` | Each space family plays once and replays twice, with equal phlo, equal byte observations, an equal root and an idle progress word. |
-| `forged_stored_row_on_an_unguarded_send_fails_closed` | `reified_native_owner_rows.rs:8266` | A forger edits the row of a firing send to `Stored` and removes its COMM records. The waiter has no guard and no theory, so replay fails closed. |
-| `space_seq_concurrent_after_a_pick_restages_in_dr75_order` | `spaces/generic.rs:12225` | After a pick, `SeqConcurrent` restages its records in the order of DR-75. |
-| `space_r_a_resets_the_pathmap_source_state` | `spaces/pathmap/join.rs:5327` | A restage after a failed staging clears the paths, the root flag, the owed second sends and the change flag of the PathMap source. |
+| `forged_stored_row_on_an_unguarded_send_fails_closed` | `reified_native_owner_rows.rs:8224` | A forger edits the row of a firing send to `Stored` and removes its COMM records. The waiter has no guard and no theory, so replay fails closed. |
+| `space_seq_concurrent_after_a_pick_restages_in_dr75_order` | `spaces/generic.rs:11211` | After a pick, `SeqConcurrent` restages its records in the order of DR-75. |
+| `space_r_a_resets_the_pathmap_source_state` | `spaces/pathmap/join.rs:5007` | A restage after a failed staging clears the paths, the root flag, the owed second sends and the change flag of the PathMap source. |
 
 Only the tests of the crate can read the progress word of native replay, so the racing property is in the crate.
 The last two tests are unit tests, because no deterministic Rholang program reaches a restage in those stores.
@@ -3550,17 +3550,17 @@ List mode binds one value: the list of the payload values of the first $`m`$ rec
 L(Q, R) = (e_1, \dots, e_m), \qquad m = \min\bigl(k, \lvert E(Q, R) \rvert\bigr), \qquad e_1 \prec e_2 \prec \dots \prec e_m
 ```
 
-`eligible` (`vectordb.rs:1028-1129`) computes $`E(Q, R)`$ with the exact scores of section 14.
-`ranked` (`vectordb.rs:1297-1322`) sorts it with `tensor::exact::rank`, and `list_selection` (`vectordb.rs:1369-1429`) builds $`L(Q, R)`$.
+`eligible` (`vectordb.rs:914-948`) computes $`E(Q, R)`$ with the exact scores of section 14.
+`ranked` (`vectordb.rs:1116-1141`) sorts it with `tensor::exact::rank`, and `list_selection` (`vectordb.rs:1169-1186`) builds $`L(Q, R)`$.
 
 ### 15.2 LM-b: the offer to a list waiter and the list cascade
 
 A list waiter $`W`$ parks with its query when its list is empty, or when its pattern or its guard refuses the list.
 OFFER-VDB fires $`W`$ with an incoming record $`x`$ when $`x \in L(W, R \cup \{x\})`$, and the pattern and the guard admit that list.
-The fire is one COMM over `[D]` with $`x`$ (`list_offer`, `vectordb.rs:1441-1463`).
-Each other member of the list that is not persistent leaves through a `K_retire` COMM (`retire_members`, `vectordb.rs:1477-1525`).
+The fire is one COMM over `[D]` with $`x`$ (`list_offer`, `vectordb.rs:1195-1211`).
+Each other member of the list that is not persistent leaves through a `K_retire` COMM (`retire_members`, `vectordb.rs:1225-1263`).
 A removal can also make a parked list waiter fireable (CE-2 of the arbitration).
-So after each removal, LIST-CASCADE lifts the first member of the list of the first such waiter and offers it again (`run_tail`, `vectordb.rs:3485-3533`).
+So after each removal, LIST-CASCADE lifts the first member of the list of the first such waiter and offers it again (`run_tail`, `vectordb.rs:2990-3031`).
 
 A single-mode waiter needs no cascade.
 The eligibility of a record does not depend on the other records, so a removal never exposes a single-mode waiter without a guard.
@@ -3570,16 +3570,16 @@ The eligibility of a record does not depend on the other records, so a removal n
 A peek fire removes each member that is not persistent, and the same transaction sends each one again in delivery order ([decision 45](decision-register.md#decision-45)).
 The driver runs the owed second sends first and the cascade second, as the DRAIN-AND-CASCADE of the join engine does.
 At the round cap, the transaction stops ([decision 49](decision-register.md#decision-49)).
-It re-issues one `SettleOp` whose cascade state holds the owed second sends and the re-issue of the operation (`conclude`, `vectordb.rs:3707-3743`).
+It re-issues one `SettleOp` whose cascade state holds the owed second sends and the re-issue of the operation (`conclude`, `vectordb.rs:3205-3232`).
 A settle with a cascade state always runs in the join engine, which applies the same rules.
 A second send keeps its record bytes, so it keeps its embedding and its id.
 
 ### 15.4 The join engine
 
 `JoinWindow::Similarity` is the window shape of the VectorDB discipline.
-Each position on a VectorDB collection sees its own eligible records in its own selection order (`similarity_bind`, `join.rs:5382-5487`).
-The engine has its own list paths: OFFER-LIST (`join.rs:6129-6199`), RECEIVE-LIST (`join.rs:7214-7445`) and the list cascade (`join.rs:7863-7923`, `8039-8193`).
-A join with a list-mode bind fails with `ListModeInJoin` before any staging (`join.rs:447`).
+Each position on a VectorDB collection sees its own eligible records in its own selection order (`similarity_bind`, `join.rs:5016-5098`).
+The engine has its own list paths: OFFER-LIST (`join.rs:5657-5691`), RECEIVE-LIST (`join.rs:6584-6759`) and the list cascade (`join.rs:7128-7175`, `7291-7442`).
+A join with a list-mode bind fails with `ListModeInJoin` before any staging (`join.rs:416`).
 A PathMap space has no VectorDB family, so the PathMap source fails closed on the similarity window.
 
 ### 15.5 Tests
@@ -3873,7 +3873,7 @@ A failure of the library tests then stopped cargo before the suite, so the count
 Native replay could not see `process-unmetered`, because play and replay then both reserved nothing and still agreed.
 Only the process test, which read the budget of the reduction context, killed it.
 *Changed by [decision 89](decision-register.md#decision-89): the harness keeps the entry of `process-unmetered` as a comment and runs 7 mutants.*
-*Changed by [decision 127](decision-register.md#decision-127): `packs_arguments` is not `const` now, and a comment keeps its text from before decision 127. The old text of `vector-not-packed` matched only that comment, so the mutant now names the new signature. Table 256 of [section 35.8](#358-the-mutation-controls-of-the-final-gates) gives the run of the 7 mutants in the final gates.*
+*Changed by [decision 127](decision-register.md#decision-127): `packs_arguments` is not `const` now, and the commit history holds its text from before decision 127. The old text of `vector-not-packed` matched only a comment that kept that text, so the mutant now names the new signature. Table 256 of [section 35.8](#358-the-mutation-controls-of-the-final-gates) gives the run of the 7 mutants in the final gates.*
 
 ### 17.5 Running the step-6 checks
 
@@ -3895,7 +3895,7 @@ Both run in native execution, and native replay produces the recorded replies (p
 The campaign targets only the latest execution model, so every test of this step runs native play and native replay certification (plan decision 69).
 The `config` reply of a mirrored space also names its mirror.
 
-Changed by [decision 113](decision-register.md#decision-113): only a build with the feature `chromadb` registers `embed` and `ann`, so their tests need that feature (`P6_PROCESSES`, `rholang/src/rust/interpreter/reified/system_channels.rs:488-493`).
+Changed by [decision 113](decision-register.md#decision-113): only a build with the feature `chromadb` registers `embed` and `ann`, so their tests need that feature (`P6_PROCESSES`, `rholang/src/rust/interpreter/reified/system_channels.rs:473-478`).
 The VectorDB space type and its `config` reply stay in every build.
 
 ### 18.1 Calls and replies
@@ -3911,13 +3911,13 @@ The reply is `[true, ids, distances, watermark]`.
 `distances` is a list of `GFloat32` values, nearest first, and `watermark` is an `Int`.
 The ids are hints: only `ids=` turns them into a decision, and the order of the exact engine decides ([decision 58](decision-register.md#decision-58)).
 
-Changed by [decision 114](decision-register.md#decision-114): the reply is `[true, ids, distances]`, with no watermark (`ann_answer`, `rholang/src/rust/interpreter/reified/system_processes.rs:826-880`).
+Changed by [decision 114](decision-register.md#decision-114): the reply is `[true, ids, distances]`, with no watermark (`ann_answer`, `rholang/src/rust/interpreter/reified/system_processes.rs:689-726`).
 Nothing repairs the mirror, so no value of the reply tells how current the mirror is.
 
 A failure replies `[false, code, detail]`, with a fixed detail that never repeats an argument.
 A call with params aborts with `ParamsUnsupported` (I-8), and a persistent call aborts with `PersistentOpCall` (A21), because `is_call_op` now covers `0x00` to `0x25`.
 
-Changed by [decision 105](decision-register.md#decision-105): a failure replies `[false, code, message]` with a base code of DR-114 (`native_failure_reply`, `rholang/src/rust/interpreter/system_processes.rs:722-728`).
+Changed by [decision 105](decision-register.md#decision-105): a failure replies `[false, code, message]` with a base code of DR-114 (`native_failure_reply`, `rholang/src/rust/interpreter/system_processes.rs:707-713`).
 The message is `<process>: <text>`, where `<process>` is `vectordb_embed` or `vectordb_ann`.
 The text is one of four fixed texts, so the message never repeats an argument:
 
@@ -3926,8 +3926,8 @@ The text is one of four fixed texts, so the message never repeats an argument:
 - `external output is not plain data`
 - `external output exceeds the record room`
 
-Changed by [decision 106](decision-register.md#decision-106): the send check lets a persistent send to `embed` or `ann` pass (`check_persistent_send`, `rholang/src/rust/interpreter/reified/system_channels.rs:152-170`).
-In native execution, the call then fails at its fire with `SystemProcessShapeError`, by rule P2 of DR-114 (`rholang/src/rust/interpreter/reduce.rs:1306-1322`).
+Changed by [decision 106](decision-register.md#decision-106): the send check lets a persistent send to `embed` or `ann` pass (`check_persistent_send`, `rholang/src/rust/interpreter/reified/system_channels.rs:142-160`).
+In native execution, the call then fails at its fire with `SystemProcessShapeError`, by rule P2 of DR-114 (`rholang/src/rust/interpreter/reduce.rs:1295-1311`).
 `is_call_op` still covers `0x00` to `0x25`, and A21 still aborts a persistent send to each other call op.
 
 *Table 110. The reply codes of `embed` and `ann` (`reified/vectordb_services.rs`).*
@@ -3944,11 +3944,11 @@ In native execution, the call then fails at its fire with `SystemProcessShapeErr
 | `DimensionMismatch` | `ann` | The query vector, or the embedding of a text query, has other dimensions than the space. |
 | `InvalidOption` | `ann` | The options are not a map with the one key `k`, an `Int` in $`[1, \mathit{capacity}]`$. |
 
-Changed by [decision 105](decision-register.md#decision-105): the replies use the base codes of DR-114 (`rholang/src/rust/interpreter/system_processes.rs:675-680`), not the codes of Table 110.
+Changed by [decision 105](decision-register.md#decision-105): the replies use the base codes of DR-114 (`rholang/src/rust/interpreter/system_processes.rs:663-668`), not the codes of Table 110.
 
 - `EXT_BAD_ARG` replaces `BadArgument`, `EmbeddingRateLimited`, `NotAVectorDbSpace`, `MirrorDisabled` and `InvalidOption`. It also replaces `DimensionMismatch` for a query vector.
 - `EXT_FAILED` replaces `EmbeddingUnavailable`, `NonFiniteEmbedding` and `MirrorUnavailable`. It also replaces `DimensionMismatch` for the embedding of a text query.
-- `EXT_FAILED` is also the reply to a success that is not plain data (`native_played_reply`, `rholang/src/rust/interpreter/system_processes.rs:736-758`).
+- `EXT_FAILED` is also the reply to a success that is not plain data (`native_played_reply`, `rholang/src/rust/interpreter/system_processes.rs:721-743`).
 - `EXT_OUTPUT_TOO_LARGE` is new. A success that does not fit the record room of the deploy becomes this failure.
 
 The quota of `embed` is local to the node, because the CPU time of the model has no price.
@@ -3969,11 +3969,11 @@ They are not consensus state: a play output is recorded, and replay never asks a
 | with the `chromadb` feature (`node_services`) | `SbertEmbedder`: the SBERT model `all-MiniLM-L6-v2` of 384 dimensions, loaded on its first call and run on a blocking thread | `ChromaMirror`: the ChromaDB server of `CHROMA_ENDPOINT`, `CHROMA_TENANT` and `CHROMA_DATABASE`, one database for each node |
 
 Changed by [decision 113](decision-register.md#decision-113): a build without the feature `chromadb` registers no `embed` and no `ann`.
-Its publications drop their batches, because the unavailable services have no writer (`VectorDbServices::unavailable`, `rholang/src/rust/interpreter/reified/vectordb_services.rs:618-625`).
+Its publications drop their batches, because the unavailable services have no writer (`VectorDbServices::unavailable`, `rholang/src/rust/interpreter/reified/vectordb_services.rs:353-360`).
 
-Changed by [decision 109](decision-register.md#decision-109): a validator installs `node_services()`, and an observer installs the unavailable services (`node/src/rust/runtime/setup.rs:1058-1061`).
+Changed by [decision 109](decision-register.md#decision-109): a validator installs `node_services()`, and an observer installs the unavailable services (`node/src/rust/runtime/setup.rs:1017-1020`).
 So on an observer of a `chromadb` build, a call of `embed` or `ann` that passes its checks replies `EXT_FAILED` ([decision 105](decision-register.md#decision-105)).
-A node whose environment names no valid endpoint gets the unavailable mirror and no writer (`rholang/src/rust/interpreter/reified/vectordb_services.rs:759-780`).
+A node whose environment names no valid endpoint gets the unavailable mirror and no writer (`rholang/src/rust/interpreter/reified/vectordb_services.rs:440-461`).
 
 The names of the mirror are pure functions of consensus values:
 
@@ -3987,7 +3987,7 @@ The names of the mirror are pure functions of consensus values:
 A collection that the server does not hold yet answers no neighbours and the watermark 0.
 A neighbour whose id is not 32 bytes long cannot name a record, so the reply drops it.
 
-Retired by [decision 114](decision-register.md#decision-114): nothing repairs the mirror, so a collection has no metadata key `watermark` (`rholang/src/rust/interpreter/reified/vectordb_services.rs:737-739`).
+Retired by [decision 114](decision-register.md#decision-114): nothing repairs the mirror, so a collection has no metadata key `watermark` (`rholang/src/rust/interpreter/reified/vectordb_services.rs`).
 A collection that the server does not hold yet answers no neighbours, and the reply has no watermark.
 
 The `config` reply of a space with a mirror holds one more entry, `"mirror"`.
@@ -3996,19 +3996,19 @@ The stored config record does not change.
 
 ### 18.3 Recording and replay
 
-The dispatcher records the whole reply of a call on its produce event, and replay hands the process the recorded output (`interpreter/dispatch.rs:114-160`).
+The dispatcher records the whole reply of a call on its produce event, and replay hands the process the recorded output (`interpreter/dispatch.rs:108-154`).
 Every failure is a reply, so it is recorded too.
-An error of a recorded process would mark its produce failed, and replay could not reproduce it (`interpreter/reduce.rs:1153-1169`).
+An error of a recorded process would mark its produce failed, and replay could not reproduce it (`interpreter/reduce.rs:1142-1158`).
 
-Changed by [decision 89](decision-register.md#decision-89) and [decision 90](decision-register.md#decision-90): native execution records the processes of its own set, which holds `embed` and `ann` by name (`is_native_recorded_op`, `rholang/src/rust/interpreter/system_processes.rs:622-646`).
-In native execution, an error of a recorded process ends the evaluation, and no produce is marked failed (`rholang/src/rust/interpreter/dispatch.rs:132-146`).
-A reply whose produce fails keeps its record, so replay meets the same denial (gap G-A of DR-114, `rholang/src/rust/interpreter/reduce.rs:1135-1151`).
+Changed by [decision 89](decision-register.md#decision-89) and [decision 90](decision-register.md#decision-90): native execution records the processes of its own set, which holds `embed` and `ann` by name (`is_native_recorded_op`, `rholang/src/rust/interpreter/system_processes.rs:622-642`).
+In native execution, an error of a recorded process ends the evaluation, and no produce is marked failed (`rholang/src/rust/interpreter/dispatch.rs:126-140`).
+A reply whose produce fails keeps its record, so replay meets the same denial (gap G-A of DR-114, `rholang/src/rust/interpreter/reduce.rs:1124-1140`).
 
 `embed` reads no consensus state.
 In play it checks the shape of its argument and the quota, and then asks the embedder.
 In replay it produces the recorded reply at once.
 
-Changed by [decision 116](decision-register.md#decision-116): replay delivers the record through the base helper `native_replayed_reply` (`rholang/src/rust/interpreter/system_processes.rs:763-781`).
+Changed by [decision 116](decision-register.md#decision-116): replay delivers the record through the base helper `native_replayed_reply` (`rholang/src/rust/interpreter/system_processes.rs:748-766`).
 The helper rejects an empty record, and a record that is not plain data, with `BugFoundError`.
 
 `ann` reads consensus state before it asks a service (plan decision 67).
@@ -4025,7 +4025,7 @@ So play and replay must both make the checks.
 Replay then produces the recorded reply and never asks a service.
 Only play asks the services: it embeds a text query, and it asks the mirror for the neighbours and the watermark.
 
-Changed by [decision 104](decision-register.md#decision-104): only play makes the checks of `ann` (`rholang/src/rust/interpreter/reified/system_processes.rs:619-676`).
+Changed by [decision 104](decision-register.md#decision-104): only play makes the checks of `ann` (`rholang/src/rust/interpreter/reified/system_processes.rs:536-571`).
 The reason for the checks in replay lapsed with [decision 89](decision-register.md#decision-89): nothing reserves host work, and the config read writes no journal row.
 Replay makes no check, asks no service and delivers the record, so the certification stays complete (`prop_vectordb_services_replay_reproduces_the_recorded_outputs`).
 A failed check replies `EXT_BAD_ARG` ([decision 105](decision-register.md#decision-105)), and the mirror answers no watermark ([decision 114](decision-register.md#decision-114)).
@@ -4048,13 +4048,13 @@ When a deploy runs out of phlo, the produce of the reply fails.
 The deploy then fails with `ProduceFailureWithOutput`, and the event log marks the produce of the call failed, as for the other recorded processes.
 
 Native replay cannot yet certify such a play.
-It refuses to dispatch a call whose recorded produce is marked failed (`interpreter/reduce.rs:1292-1294`), so the journaled reply attempt of play stays unconsumed.
+It refuses to dispatch a call whose recorded produce is marked failed (`interpreter/reduce.rs:1281-1283`), so the journaled reply attempt of play stays unconsumed.
 The record-and-replay mechanism of external service calls, which the cost-accounting owner implements, covers this case (plan decision 68, task 10904).
 When it merges, `embed` and `ann` move to it, and the out-of-phlo test certifies the rejection by native replay.
 
 Changed by [decision 89](decision-register.md#decision-89): the mechanism merged as DR-114, and `embed` and `ann` use it.
 When a deploy runs out of phlo, the deploy fails with `OutOfPhlogistonsError`, and no produce is marked failed.
-The produce event of the call keeps its record, so native replay meets the same denial (gap G-A, `rholang/src/rust/interpreter/reduce.rs:1135-1151`).
+The produce event of the call keeps its record, so native replay meets the same denial (gap G-A, `rholang/src/rust/interpreter/reduce.rs:1124-1140`).
 `vectordb_embed_out_of_phlo_rejects_output` certifies the denial by native replay with another embedder.
 A failure of the config read other than a dangling handle still fails the deploy, and no host-work rejection exists now.
 
@@ -4151,7 +4151,7 @@ Merge 2 makes these changes to the harness:
 - Retired by [decision 104](decision-register.md#decision-104): `ann-checks-only-in-play` states the rule now, so it is a comment. Its replacement `ann-replay-checks` makes replay check the call again, so a replay without a host fails.
 - Changed by [decision 104](decision-register.md#decision-104) and [decision 116](decision-register.md#decision-116): `embed-replay-recomputes` and `ann-replay-recomputes` make replay ask the service, although the record is present.
 - Changed by [decision 90](decision-register.md#decision-90): `embed-not-recorded` and `ann-not-recorded` take the process out of `is_recorded_process`, the set that native execution reads.
-- Changed by [decision 127](decision-register.md#decision-127): `is_recorded_process` puts each comparison on its own line, and a comment keeps the text from before decision 127. The old texts of `embed-not-recorded` and `ann-not-recorded` matched only that comment, so both mutants survived in the final gates. Their texts now start at the signature of the function ([section 35.8.1](#3581-a-mutant-that-edits-a-comment)).
+- Changed by [decision 127](decision-register.md#decision-127): `is_recorded_process` puts each comparison on its own line, and the commit history holds the text from before decision 127. The old texts of `embed-not-recorded` and `ann-not-recorded` matched only a comment that kept that text, so both mutants survived in the final gates. Their texts now start at the signature of the function ([section 35.8.1](#3581-a-mutant-that-edits-a-comment)).
 - Changed by [decision 113](decision-register.md#decision-113): the harness runs with `--features chromadb`, and it stops when `LIBTORCH` is not set.
 
 Table 136a of section 24.5 gives the run of the 12 services mutants after the changes of decisions 90, 104, 113 and 116.
@@ -4246,7 +4246,7 @@ Retired by [decision 98](decision-register.md#decision-98): the runtime holds no
 The journal, the two settle lines of Table 115 and the journal clear of `begin_evaluation_scope` are comments now.
 Native replay publishes nothing, so a node never publishes a batch twice.
 
-Changed by [decision 98](decision-register.md#decision-98): `ReifiedRuntime::run_op` publishes the batch of a commit in play, before it releases the stripes (`rholang/src/rust/interpreter/reified/runtime.rs:355-425`).
+Changed by [decision 98](decision-register.md#decision-98): `ReifiedRuntime::run_op` publishes the batch of a commit in play, before it releases the stripes (`rholang/src/rust/interpreter/reified/runtime.rs:285-311`).
 So two commits on one record id publish in commit order.
 A failed deploy, an exploratory deploy and the play of a block that consensus does not keep publish their commits too.
 Replay, reporting and native replay publish nothing, and a mirror write gives no reply, so nothing is recorded (DR-114 T7).
@@ -4266,7 +4266,7 @@ The unavailable services of a node have no writer, so their publication drops th
 
 Changed by [decision 114](decision-register.md#decision-114): a publication drops a batch that finds the queue full.
 The writer drops a batch that still fails after its attempts.
-The writer keeps no dirty marks, and nothing repairs a dropped batch (`MirrorWriter`, `rholang/src/rust/interpreter/reified/vectordb_services.rs:487-605`).
+The writer keeps no dirty marks, and nothing repairs a dropped batch (`MirrorWriter`, `rholang/src/rust/interpreter/reified/vectordb_services.rs:266-340`).
 A batch that fails in an attempt can leave a part of its writes in the mirror.
 
 The ChromaDB backend makes a collection only when the server does not hold it.
@@ -4275,7 +4275,7 @@ A record carries the metadata keys `channel` and `persistent`.
 A delete in a collection that the server does not hold succeeds, because that collection holds no record.
 The sandbox compiles these calls with `cargo check -p rholang --features chromadb`, and the live leg of step 7c runs them against a ChromaDB server.
 
-Changed by [decision 114](decision-register.md#decision-114): the metadata of a collection holds no watermark, and no batch registers channels (`rholang/src/rust/interpreter/reified/vectordb_services.rs:1065-1066`).
+Changed by [decision 114](decision-register.md#decision-114): the metadata of a collection holds no watermark, and no batch registers channels (`rholang/src/rust/interpreter/reified/vectordb_services.rs:683-684`).
 The live test `chroma_live_mirror_calls` runs the calls of the backend.
 
 *Table 116. The distance of a mirror collection (`MirrorMetric`, the `hnsw:space` of ChromaDB).*
@@ -4484,9 +4484,10 @@ The second closure gives a runtime at a root through `RuntimeManager::spawn_runt
 `spawn` installs `node_services()`, and it starts the reconciler only when the services have a mirror writer.
 A node without the `chromadb` feature, or without a ChromaDB endpoint, starts no task.
 
-Retired by [decision 114](decision-register.md#decision-114): `setup.rs` keeps the spawn call as a comment, so no node starts a reconciler.
+Retired by [decision 114](decision-register.md#decision-114): `setup.rs` has no spawn call, so no node starts a reconciler.
+The commit history holds the call.
 
-Changed by [decision 109](decision-register.md#decision-109): a validator installs `node_services()`, and an observer installs the unavailable services (`node/src/rust/runtime/setup.rs:1058-1061`).
+Changed by [decision 109](decision-register.md#decision-109): a validator installs `node_services()`, and an observer installs the unavailable services (`node/src/rust/runtime/setup.rs:1017-1020`).
 So only a validator of a `chromadb` build with a ChromaDB endpoint has a mirror writer.
 
 `docker/shard.yml` pins the server image by digest (server version 1.0.0).
@@ -5539,20 +5540,20 @@ The registry holds the ephemeral spaces that the current root evaluation created
 `SpaceEnv::begin` records each lock key with an ephemeral KIND before the transaction opens (VR-2).
 The factory job records a new `temp` space after its commit and before its reply, so each holder of the handle comes after the record.
 
-`ReducerCore::begin_root_evaluation` starts a root evaluation only when no dispatch scope of an evaluation runs (VR-3, `rholang/src/rust/interpreter/reified/reducer_hooks.rs:255-261`).
+`ReducerCore::begin_root_evaluation` starts a root evaluation only when no dispatch scope of an evaluation runs (VR-3, `rholang/src/rust/interpreter/reified/reducer_hooks.rs:200-206`).
 A root call clears the registry and the parent tracker.
 A nested call clears nothing and sweeps nothing.
 `inj_with_observation` calls `end_root_evaluation_observed` after the drain of the evaluation, on the `Ok` and the `Err` path (VR-4, VR-8).
-`inj` runs through `inj_with_observation`, so both root entries sweep (`rholang/src/rust/interpreter/reduce.rs:912-914, 924-1011`).
+`inj` runs through `inj_with_observation`, so both root entries sweep (`rholang/src/rust/interpreter/reduce.rs:909-911, 921-1000`).
 
 Changed by [decision 90](decision-register.md#decision-90): `begin_root_evaluation` reads the dispatch scope of the base, which `inj_with_observation` opens after the call.
 Before, it read the reduction context of the deterministic scheduler, and the three root entries called `end_root_evaluation`.
 The commit `75de2dc39` of the base removed the third root entry, `inj_with_host_work`, with the host-work meter ([decision 89](decision-register.md#decision-89)).
-Changed by [decision 98](decision-register.md#decision-98): the runtime holds no mirror journal, so a root call clears none (`begin_evaluation_scope`, `rholang/src/rust/interpreter/reified/runtime.rs:119-136`).
+Changed by [decision 98](decision-register.md#decision-98): the runtime holds no mirror journal, so a root call clears none (`begin_evaluation_scope`, `rholang/src/rust/interpreter/reified/runtime.rs:96-109`).
 
 `ReifiedRuntime::sweep_volatile` returns at once when the registry holds no channel, so ordinary execution does not change (VR-5).
 Otherwise it calls `SpaceTxnHost::sweep_volatile` on the locked channels (VR-6).
-The code is at `rholang/src/rust/interpreter/reified/runtime.rs:201-217`.
+The code is at `rholang/src/rust/interpreter/reified/runtime.rs:165-179`.
 
 Changed by [decision 90](decision-register.md#decision-90): the sweep takes no boundary guard, because the scheduler and its reduction coordinator are gone (DR-132).
 The drain of `inj_with_observation` gives the same exclusion.
@@ -5562,7 +5563,7 @@ A swept key becomes a delete of an absent key, which leaves the root unchanged (
 
 Reporting replay evaluates each deploy through `inj_with_observation` (`rholang/src/rust/interpreter/interpreter.rs:231`).
 Casper builds a report only for legacy deploys (`casper/src/rust/reporting_casper.rs:85-89`).
-The test `reified_sweep_runs_at_each_entry_point_native` (`rholang/tests/reified_temp_seq.rs:533`) checks that native play, native replay and the exploratory dry run sweep a `temp` space.
+The test `reified_sweep_runs_at_each_entry_point_native` (`rholang/tests/reified_temp_seq.rs:495`) checks that native play, native replay and the exploratory dry run sweep a `temp` space.
 
 ### 27.3 Dangling ids
 
@@ -5703,19 +5704,19 @@ Legacy execution refuses the qualifier `seq`, because the rules need the job ord
 
 ### 28.1 The qualifier gate
 
-`FactoryConstructor::validate_in` runs the gates of a factory call in an execution model (`rholang/src/rust/interpreter/spaces/factory/constructor.rs:115-213`).
+`FactoryConstructor::validate_in` runs the gates of a factory call in an execution model (`rholang/src/rust/interpreter/spaces/factory/constructor.rs:74-123`).
 Gate 3 accepts every qualifier in native execution and refuses `seq` in legacy execution with `QualifierUnavailable` (QT-5).
 The factory process takes the model from the budget of its runtime (`ReifiedRuntime::execution`).
 `FactoryConstructor::validate` is the native form, which every new deploy uses ([decision 69](decision-register.md#decision-69)).
 
 Changed by [decision 90](decision-register.md#decision-90) (C6, step D): spaces run only in native execution, so gate 3 reads no execution model.
-`FactoryConstructor::validate` runs the gates (`rholang/src/rust/interpreter/spaces/factory/constructor.rs:115-213`), and `validate_in`, `Execution`, `ReifiedRuntime::execution` and `QualifierUnavailable` stay commented out.
-The factory process calls `ReifiedRuntime::ensure_available` before the gates, so a call outside native execution fails with `RuntimeUnavailable` (`rholang/src/rust/interpreter/reified/factory.rs:76-129`).
+`FactoryConstructor::validate` runs the gates (`rholang/src/rust/interpreter/spaces/factory/constructor.rs:74-123`), and `validate_in`, `Execution`, `ReifiedRuntime::execution` and `QualifierUnavailable` stay commented out.
+The factory process calls `ReifiedRuntime::ensure_available` before the gates, so a call outside native execution fails with `RuntimeUnavailable` (`rholang/src/rust/interpreter/reified/factory.rs:76-117`).
 
 ### 28.2 The send rule
 
-`check_send` scans the data of a send for seq names (`rholang/src/rust/interpreter/reified/seq.rs:107-126`).
-`route_send` calls it after the checks of A21 and DG-1, before any mutation, and only while the evaluation holds a seq space (`rholang/src/rust/interpreter/reified/reducer_hooks.rs:778-783`).
+`check_send` scans the data of a send for seq names (`rholang/src/rust/interpreter/reified/seq.rs:94-113`).
+`route_send` calls it after the checks of A21 and DG-1, before any mutation, and only while the evaluation holds a seq space (`rholang/src/rust/interpreter/reified/reducer_hooks.rs:570-575`).
 The scan walks a work list and destructures every field of every type of the `Par` tree, the cost signatures included.
 So a new field of the protobuf schema is a compile error until the scan handles it.
 
@@ -5726,7 +5727,7 @@ A name of another seq space in that argument is still sent, and so is the messag
 
 ### 28.3 The claims
 
-`SeqClaims` holds the claims of one program job on one seq space (`rholang/src/rust/interpreter/spaces/ephemeral.rs:235-393`).
+`SeqClaims` holds the claims of one program job on one seq space (`rholang/src/rust/interpreter/spaces/ephemeral.rs:211-359`).
 The book of the root evaluation stores one claim for each used channel: the participant path of its last use.
 A job claims a channel when the channel has no claim or its claim is a prefix of the participant path of the job.
 Otherwise the deploy aborts with `SeqConcurrent`, and the error names the space id.
@@ -5874,16 +5875,16 @@ So it keeps the rules HM-1 to HM-4, and it adds two checks before any staging.
 `check_payload` accepts exactly the empty payload (HS-2), and `check_patterns` accepts exactly the empty pattern list with no binder and no remainder (HS-3).
 *Changed by [decision 89](decision-register.md#decision-89): each check reserved one operation on the meter of the job before it read. The meter is gone.*
 
-The checks are two hooks of `OuterStore` with defaults that accept everything (`rholang/src/rust/interpreter/spaces/generic.rs:783-801`).
-The driver calls them after the key check and before the params (`rholang/src/rust/interpreter/spaces/generic.rs:5524-5529`).
-The join engine calls them for a send, for a receive and for each bind of a join (`rholang/src/rust/interpreter/spaces/join.rs:401-454`).
+The checks are two hooks of `OuterStore` with defaults that accept everything (`rholang/src/rust/interpreter/spaces/generic.rs:747-765`).
+The driver calls them after the key check and before the params (`rholang/src/rust/interpreter/spaces/generic.rs:5028-5033`).
+The join engine calls them for a send, for a receive and for each bind of a join (`rholang/src/rust/interpreter/spaces/join.rs:373-423`).
 The PathMap engine calls the same hooks, which accept everything in a PathMap store, so its checks stay the checks of the keyed engine.
 
 ### 29.2 The families
 
-The six HashSet families come last in `Family::WIRED`, so the dispatch of every earlier family keeps its reserved comparisons (`rholang/src/rust/interpreter/spaces/families.rs:486-519`).
+The six HashSet families come last in `Family::WIRED`, so the dispatch of every earlier family keeps its reserved comparisons (`rholang/src/rust/interpreter/spaces/families.rs:379-412`).
 Each family has the constructor schema of its discipline, a factory row and a system channel $`[\mathtt{0xE0}, 26 + i]`$ with the body reference $`226 + i`$.
-The runtime installs the six factories after the processes of P6, so every earlier definition keeps its place (`rholang/src/rust/interpreter/reified/system_processes.rs:129-220`).
+The runtime installs the six factories after the processes of P6, so every earlier definition keeps its place (`rholang/src/rust/interpreter/reified/system_processes.rs:113-204`).
 
 Gate 3 refuses `default` and `temp` on a HashSet factory with `BadConstructorArgument`, and legacy execution refuses `seq` with `QualifierUnavailable`.
 So the suites that run in legacy execution create no HashSet space.
@@ -6007,11 +6008,11 @@ The [theory seam](theory-seam.md) explains the design, and [F1r3lang integration
 
 The module `spaces/theory` holds the verdicts, the trait `SpaceTheory`, the resolution and the admission of a send (`rholang/src/rust/interpreter/spaces/theory/mod.rs:101-163`).
 The builtins decide by shape, for one work unit of the limit profile of the theory (`rholang/src/rust/interpreter/spaces/theory/builtin.rs:159-219`).
-Gate 4 of the factory accepts a builtin name without arguments (`rholang/src/rust/interpreter/spaces/factory/constructor.rs:240-251`).
+Gate 4 of the factory accepts a builtin name without arguments (`rholang/src/rust/interpreter/spaces/factory/constructor.rs:150-161`).
 
-`Admission::of` resolves the theory of the config and admits the values of a send, after the gates of the send and before any staging (`rholang/src/rust/interpreter/spaces/generic.rs:4977-5070`).
+`Admission::of` resolves the theory of the config and admits the values of a send, after the gates of the send and before any staging (`rholang/src/rust/interpreter/spaces/generic.rs:4569-4662`).
 The driver and the join engine call it, and both check the leases before the commit with `check_leases`.
-After the guard, `Cx::theory_admits` checks each stored datum of a match (`rholang/src/rust/interpreter/spaces/generic.rs:2274-2293`).
+After the guard, `Cx::theory_admits` checks each stored datum of a match (`rholang/src/rust/interpreter/spaces/generic.rs:2137-2139`).
 Every user-match site names its stored data: the head driver, the scan, the stack, the priority queue, VectorDB, and the join engine through `JoinSource::stored_payload`.
 A check takes no lease. The fire of a match takes one lease for each stored datum that the check proved (`Cx::lease_stored`).
 
@@ -6078,7 +6079,8 @@ Changed by [decision 93](decision-register.md#decision-93) and [decision 111](de
 Before, `free Nat()` and `free Any()` delivered exactly what the space without a theory delivered.
 
 The P4 suites that pinned the old gate now expect the rules of P7.
-`reified_factory.rs` restates the gate rows and keeps the old rows as comments, and `reified_p4_props.rs` tests the config codec with a theory slot.
+`reified_factory.rs` restates the gate rows, and `reified_p4_props.rs` tests the config codec with a theory slot.
+The commit history holds the old rows.
 
 ### 30.5 Negative controls
 
@@ -6178,12 +6180,12 @@ It holds the phlo usage of native play and its budget recording: the usage, the 
 A warm play and a cold play compare the phlo usage, the budget usage and the attempts.
 The two plays compare the attempts in any order, because racing evaluation orders them by arrival ([decision 93](decision-register.md#decision-93)).
 Two plays log the same events in any order when they log the same distinct events.
-Each COMM also occurs the same number of times in both logs (`unordered_log`, `rholang/tests/support/native.rs:1016-1027`).
+Each COMM also occurs the same number of times in both logs (`unordered_log`, `rholang/tests/support/native.rs:761-772`).
 
 Changed by [decision 93](decision-register.md#decision-93) and [decision 89](decision-register.md#decision-89): a cost vector also held the journal rows, the authority events and the byte observations.
 It also held the host work of the play in each of the 16 dimensions.
 Racing evaluation orders these three parts by arrival, so a warm play and a cold play do not compare them.
-The certification of each play still checks them against its replay (`rholang/tests/support/native.rs:1282-1326`).
+The certification of each play still checks them against its replay (`rholang/tests/support/native.rs:953-997`).
 DR-131 of the base removed the host work ([decision 89](decision-register.md#decision-89)).
 
 ### 31.2 The harness
@@ -6211,7 +6213,7 @@ The test `reified_factory_ephemeral_staging` showed the gap: the channel `H(sid)
 
 The check now reads every map of a hot-store snapshot (`hot_store_residue`).
 The snapshot is the soft checkpoint of a play, or the shared store of a chain.
-The old readers stay as comments with the reason.
+The commit history holds the old readers.
 After the change, the default row sees `H(sid)`, and every P7 suite with the check passes again (Table 168).
 So the sweep also leaves no waiter and no join entry, which the old check could not show.
 
@@ -6254,8 +6256,8 @@ So the tests compare two plays only when both log the same events in any order.
 Before, each warm and cold pair gave equal outcomes and cost vectors, and so did the two runtimes of `reducer_space_costs`.
 The parent compared the records of the children with its own warm run.
 
-`space_lazy_attach`, `space_checkpoint_reset` and `space_attach_warm_cold_cost_equal` assert that at least one family compares on each racing runtime (`rholang/tests/reified_rehydrate.rs:394-402`, `447-455`, `653-661`).
-`prop_attach_warm_cold_cost_equal` asserts that at least one case compares (`rholang/tests/reified_rehydrate.rs:810-847`).
+`space_lazy_attach`, `space_checkpoint_reset` and `space_attach_warm_cold_cost_equal` assert that at least one family compares on each racing runtime (`rholang/tests/reified_rehydrate.rs:325-333`, `370-378`, `556-564`).
+`prop_attach_warm_cold_cost_equal` asserts that at least one case compares (`rholang/tests/reified_rehydrate.rs:710-742`).
 `reducer_space_costs` and the restart harness check each run on its own.
 
 Changed by [decision 89](decision-register.md#decision-89): `space_attach_cost` pins the phlo usage alone, because DR-131 of the base removed host work.
@@ -6931,11 +6933,11 @@ A `gensym` call before or after such a `new` passes.
 The mechanism has three parts:
 
 1. `eval_send` stamps an empty process authority with the cost region of the deploy signature (`rholang/src/rust/interpreter/reduce.rs:1274-1283`).
-2. A root term and the body of a fired continuation evaluate with an empty authority (`reduce.rs:637`). So the authority of a process at its `new` is usually empty.
+2. A root term and the body of a fired continuation evaluate with an empty authority (`reduce.rs:634`). So the authority of a process at its `new` is usually empty.
 3. The job of a `new` took that authority as it was. So its consume and its new allocator record had no cost authority. A second job then made a COMM with an empty merged authority, which is not billable (`accounting/observation_construction.rs:113-118`).
 
 The handle method `gensym` was correct, because it takes the authority of its call, which `eval_send` stamped.
-The fix is in Reified code only: `ReducerCore::call_authority` derives the authority of a job as `eval_send` derives the authority of a send (`reified/reducer_hooks.rs:1417-1431`).
+The fix is in Reified code only: `ReducerCore::call_authority` derives the authority of a job as `eval_send` derives the authority of a send (`reified/reducer_hooks.rs:1099-1113`).
 Rule AL-8 of the specification states the rule.
 The regression test `space_native_allocations_keep_an_authority` runs on an Array and a Vector space.
 It plays two deploys with one `new` each, and one deploy with two nested `new`s.
@@ -7072,13 +7074,13 @@ The event logs, the evidence bytes, the phlo and the roots were equal.
 
 The mechanism has three parts:
 
-1. The SQ-2 check of a send read the seq spaces of the book (`rholang/src/rust/interpreter/reified/runtime.rs:299-304`). It charged host work only when the set was not empty (`reified/seq.rs:77-101`).
+1. The SQ-2 check of a send read the seq spaces of the book (`rholang/src/rust/interpreter/reified/runtime.rs:229-234`). It charged host work only when the set was not empty (`reified/seq.rs:77-101`).
 2. Before the fix, the factory recorded a new seq space in its reduction participant, after the creation job.
 3. Other participants of the same scheduling window read the book at the same time ([design N6](design.md#n6-scheduling)). So a send of that window was checked or not by timing.
 
 The `SeqSent` verdict never varied, because a holder of a seq name follows the reply of the factory, and the reply follows the record.
 P7 design v3 (VR-2) already put the record in the creation job, and the fix restores that place.
-The finish closure of `GenericSpace::prepare_create` records an ephemeral space as the last step of the job (`spaces/generic.rs:6083-6084, 6212-6215`).
+The finish closure of `GenericSpace::prepare_create` records an ephemeral space as the last step of the job (`spaces/generic.rs:5480-5481, 5577-5580`).
 The scheduler ran no participant during a job, and each read of the book happened in a registered participant before its first dispatch.
 So all reads of one scheduling window saw one book, in native play and in native replay, which ran under the same scheduler.
 The factory keeps its reply after the job, so VR-2 still holds.
@@ -7379,9 +7381,9 @@ The routing, ord and dispatch models also let the operations on one space run at
 | Test | Protocol | Properties |
 |---|---|---|
 | `loom_space_routing` | Two jobs of one space, a job of a second space and a host produce take the stripes of their channels. A job takes its stripes in phase A and then in phase B, each set sorted and deduplicated (`striped_locks.rs:41-82`). A host produce takes the stripe of its channel in phase A and the stripes of its joins in phase B (`rspace/locks.rs:33-66`). | No deadlock. No two jobs update one space at the same time. Each space holds the updates of its own jobs only. |
-| `loom_seq_guard` | The jobs of a `seq` space check their claim on a channel under the stripe of the space (`ephemeral.rs:436-490`). The model keeps the check and the store together with the footprint of the space. *Changed by [decision 90](decision-register.md#decision-90): before, the commit released the stripe, and then the job stored its claim. The store now runs in the finish of the job, under the stripes of the commit (`generic.rs:5204-5210`).* | Each stored claim descends from the claim that it replaces. One of two sibling lineages uses the channel. A job of another space always commits. |
-| `loom_ord_assignment` | Two enqueues and a dequeue of one queue each read the counter, write the next value and commit in one transaction under the stripes of the collection (`counter.rs:168-278`). | Each operation gets a different `ord`. The records stay in commit order, and the dequeue takes the first committed record. |
-| `loom_handle_dispatch` | Calls are sends on the handle channel `H(sid)`, which a persistent receive serves. A fire on a stored call removes the call in its COMM, and then the body and the re-issued receive run at the same time (`ops_consume.rs:254-291`, `reduce.rs:1469-1538`). | Each call has one reply, on its own return channel. The receive waits at the end, and no call stays stored. |
+| `loom_seq_guard` | The jobs of a `seq` space check their claim on a channel under the stripe of the space (`ephemeral.rs:392-409`). The model keeps the check and the store together with the footprint of the space. *Changed by [decision 90](decision-register.md#decision-90): before, the commit released the stripe, and then the job stored its claim. The store now runs in the finish of the job, under the stripes of the commit (`generic.rs:4771-4774`).* | Each stored claim descends from the claim that it replaces. One of two sibling lineages uses the channel. A job of another space always commits. |
+| `loom_ord_assignment` | Two enqueues and a dequeue of one queue each read the counter, write the next value and commit in one transaction under the stripes of the collection (`counter.rs:150-211`). | Each operation gets a different `ord`. The records stay in commit order, and the dequeue takes the first committed record. |
+| `loom_handle_dispatch` | Calls are sends on the handle channel `H(sid)`, which a persistent receive serves. A fire on a stored call removes the call in its COMM, and then the body and the re-issued receive run at the same time (`ops_consume.rs:150-181`, `reduce.rs:1458-1527`). | Each call has one reply, on its own return channel. The receive waits at the end, and no call stays stored. |
 
 Each property has a negative control: the same model with one protocol step changed.
 Loom finds an interleaving that fails with the named message, and the control expects that message (`#[should_panic]`).
@@ -7397,7 +7399,7 @@ Loom finds an interleaving that fails with the named message, and the control ex
 | `loom_handle_dispatch_removal_outside_the_comm_dispatches_twice` | The body removes the stored call, not the COMM. | "a call is dispatched twice" |
 
 The seq model shows why the jobs of a `seq` space need their footprint.
-A job checks its claims under the stripes of its space, and its commit releases the stripes (`space_store_handle.rs:1378-1379`).
+A job checks its claims under the stripes of its space, and its commit releases the stripes (`space_store_handle.rs:1354-1355`).
 The job stores its claims only after the commit, in the finish closure.
 So the stripes alone do not keep the check and the store together.
 The footprint `[2]‖sid` keeps them together, because a conflict component runs each job to completion before the next one starts.
@@ -8826,8 +8828,8 @@ The second job ran the other five rows of Table 256 in the order of the table, a
 In the first job, 10 of the 12 mutants of `vectordb-services-mutants.py` failed tests, in 1,397 s.
 `embed-not-recorded` and `ann-not-recorded` survived, although 7 and 6 tests failed on them in the run of Table 136a.
 The hypothesis was that the old text of each mutant occurs only in a comment, so the mutant changes no code.
-[Decision 127](decision-register.md#decision-127) changed `is_recorded_process` of `reified/system_channels.rs`, and a comment keeps the text from before the change.
-The old text of both mutants occurs once in the file, inside that comment, so the hypothesis holds.
+[Decision 127](decision-register.md#decision-127) changed `is_recorded_process` of `reified/system_channels.rs`, and a comment kept the text from before the change at that time.
+The old text of both mutants occurred once in the file, inside that comment, so the hypothesis holds.
 
 A mutant of this kind always survives, because its harness applies the edit and the code does not change.
 So it can give a false survivor, but never a false kill.
@@ -9091,26 +9093,26 @@ A later round of the ledger also replaces the lazy channel of `rank("all")` with
 
 | Defect | Legacy behavior | Resolution | Gate |
 |---|---|---|---|
-| D1 | A random UUID as the id of a new space, so a replay derived another id | [I-19](decision-register.md#i-19): the factory derives the space id from the random state of the call, under the namespace tag of [decision 7](decision-register.md#decision-7) (rules SM-1 and DT-2). `derive_space_id` (`rholang/src/rust/interpreter/spaces/types/id.rs:13`) computes it. | `space_id_is_the_space_id_purpose_draw_of_the_call` (`rholang/src/rust/interpreter/spaces/types/id.rs:33`)<br>`n1_parked_wake_across_deploys_replay_equal` (`rholang/tests/reified_n1_replay.rs:186`)<br>The token `Uuid`<br>`UuidUnsafe.cfg` refutes exactly `ReplayPrefixEqual` (`CheckpointReplay.tla:1011`) |
-| D2 | A UUID name and an empty random state for each lazy result channel | Deleted: no lazy result channel exists. A list query binds one value, the list of its records (rule VD-6). `list_data` (`rholang/src/rust/interpreter/spaces/disciplines/vectordb.rs:953`) keeps the random state of one member and merges the random states of more members in delivery order. | `rspace_list_random_state_zero_one_and_two_members` (`rholang/tests/reified_vectordb.rs:3837`)<br>`n1_k_comm_replay_equal` (`rholang/tests/reified_n1_replay.rs:286`)<br>`space_native_vectordb_replay_equal` (`rholang/tests/reified_native_spaces.rs:1644`)<br>The token `Uuid` |
-| D3 | `Produce::default()` events on three produce-match paths, and space state outside the block hash | The spaces keep their records in the host RSpace ([I-1](decision-register.md#i-1), [decision 19](decision-register.md#decision-19)), so the block hash covers the space state. A space transaction makes the observer calls and the events of the equivalent host program ([M-3](decision-register.md#m-3), rule DT-6). Every produce identity comes from `Produce::create`. | `commit_trace_eq_host` (`EventCorrelation.v:5518`)<br>`coverage_commit` (`EventCorrelation.v:8088`)<br>`two_block_replay_preserves_roots` (`EventCorrelation.v:8227`)<br>`space_event_coverage_debug_assert` (`rholang/tests/reified_cross_block_merge.rs:1106`)<br>`space_determinism_merge_trace_roots_are_pinned` (`rholang/tests/reified_cross_block_merge.rs:1073`)<br>The token `Produce::default()` |
-| D4 | A VectorDB clone that stored its records again in HashMap order and did not reset `next_id` | Deleted: the VectorDB records live in the host RSpace, with their metadata in the envelope of [M-2](decision-register.md#m-2). A record id is the hash of its source produce (`rholang/src/rust/interpreter/spaces/disciplines/vectordb.rs:38`), and no `next_id` exists. A soft revert gives back the hot store of the soft checkpoint. | `soft_revert_after_prefix_failure` (`Checkpoint.v:1297`)<br>`prop_soft_revert_restores_the_parent` (`rspace++/tests/reified_checkpoint_props.rs:406`)<br>`space_vector_discipline_restart_keeps_values_ties_and_order` (`rholang/tests/reified_vectordb.rs:3457`) |
-| D5 | Unordered iteration in the PathMap candidates, the checkpoint hash, the visits of `find_and_remove` and the NaN ties of `max_by` | Rule DT-1 names the order of every choice. A head-only collection orders its entries by their order and their bytes, and a PathMap receive visits the paths in key order (rule PS-5). A bag, a set and a VectorDB pick at random in play, and replay follows the recorded pick ([decision 102](decision-register.md#decision-102), [decision 124](decision-register.md#decision-124)). The trait member `Discipline::RANDOM_PICKS` (`rholang/src/rust/interpreter/spaces/generic.rs:1009`) marks these kinds. The checkpoint root does not depend on the order of the records, and a VectorDB space refuses a NaN with `NonFiniteValue`. | `checkpoint_root_order_independent` (`Checkpoint.v:1116`)<br>`prop_permuted_parents_share_roots` (`rspace++/tests/reified_checkpoint_props.rs:398`)<br>`candidate_order_total` (`PathMapPrefix.v:1016`)<br>`prop_candidates_cover_the_prefix_in_key_order` (`rholang/src/rust/interpreter/spaces/pathmap/delivery.rs:1039`)<br>`space_pick_helpers_put_the_named_candidates_first_in_replay` (`rholang/src/rust/interpreter/spaces/generic.rs:11641`)<br>`selection_total_order` (`Similarity.v:1169`)<br>`space_vectordb_errors_have_their_codes` (`rholang/tests/reified_vectordb.rs:940`) |
-| D6 | `WildcardMatch` in every factory space, so a receive took any datum | P4 design B.5: a space matches with the injected matcher of its host, which host play and replay also use. `SpaceMatcher::new` (`rholang/src/rust/interpreter/spaces/matching.rs:35`) takes it from the store. | `pattern_enforcement_hashmap_bag` (`rholang/tests/reified_pattern_enforcement.rs:407`)<br>`prop_pattern_enforcement_any_wired_family` (`rholang/tests/reified_pattern_enforcement.rs:1098`)<br>`space_matching_binds_with_the_injected_matcher` (`rholang/src/rust/interpreter/spaces/matching.rs:171`)<br>The token `WildcardMatch`<br>`WildcardUnsafe.cfg` refutes exactly `PatternEnforcement` (`GenericRSpace.tla:583`) |
+| D1 | A random UUID as the id of a new space, so a replay derived another id | [I-19](decision-register.md#i-19): the factory derives the space id from the random state of the call, under the namespace tag of [decision 7](decision-register.md#decision-7) (rules SM-1 and DT-2). `derive_space_id` (`rholang/src/rust/interpreter/spaces/types/id.rs:13`) computes it. | `space_id_is_the_space_id_purpose_draw_of_the_call` (`rholang/src/rust/interpreter/spaces/types/id.rs:33`)<br>`n1_parked_wake_across_deploys_replay_equal` (`rholang/tests/reified_n1_replay.rs:164`)<br>The token `Uuid`<br>`UuidUnsafe.cfg` refutes exactly `ReplayPrefixEqual` (`CheckpointReplay.tla:1011`) |
+| D2 | A UUID name and an empty random state for each lazy result channel | Deleted: no lazy result channel exists. A list query binds one value, the list of its records (rule VD-6). `list_data` (`rholang/src/rust/interpreter/spaces/disciplines/vectordb.rs:874`) keeps the random state of one member and merges the random states of more members in delivery order. | `rspace_list_random_state_zero_one_and_two_members` (`rholang/tests/reified_vectordb.rs:3514`)<br>`n1_k_comm_replay_equal` (`rholang/tests/reified_n1_replay.rs:264`)<br>`space_native_vectordb_replay_equal` (`rholang/tests/reified_native_spaces.rs:1311`)<br>The token `Uuid` |
+| D3 | `Produce::default()` events on three produce-match paths, and space state outside the block hash | The spaces keep their records in the host RSpace ([I-1](decision-register.md#i-1), [decision 19](decision-register.md#decision-19)), so the block hash covers the space state. A space transaction makes the observer calls and the events of the equivalent host program ([M-3](decision-register.md#m-3), rule DT-6). Every produce identity comes from `Produce::create`. | `commit_trace_eq_host` (`EventCorrelation.v:5518`)<br>`coverage_commit` (`EventCorrelation.v:8088`)<br>`two_block_replay_preserves_roots` (`EventCorrelation.v:8227`)<br>`space_event_coverage_debug_assert` (`rholang/tests/reified_cross_block_merge.rs:1081`)<br>`space_determinism_merge_trace_roots_are_pinned` (`rholang/tests/reified_cross_block_merge.rs:1048`)<br>The token `Produce::default()` |
+| D4 | A VectorDB clone that stored its records again in HashMap order and did not reset `next_id` | Deleted: the VectorDB records live in the host RSpace, with their metadata in the envelope of [M-2](decision-register.md#m-2). A record id is the hash of its source produce (`rholang/src/rust/interpreter/spaces/disciplines/vectordb.rs:38`), and no `next_id` exists. A soft revert gives back the hot store of the soft checkpoint. | `soft_revert_after_prefix_failure` (`Checkpoint.v:1297`)<br>`prop_soft_revert_restores_the_parent` (`rspace++/tests/reified_checkpoint_props.rs:406`)<br>`space_vector_discipline_restart_keeps_values_ties_and_order` (`rholang/tests/reified_vectordb.rs:3229`) |
+| D5 | Unordered iteration in the PathMap candidates, the checkpoint hash, the visits of `find_and_remove` and the NaN ties of `max_by` | Rule DT-1 names the order of every choice. A head-only collection orders its entries by their order and their bytes, and a PathMap receive visits the paths in key order (rule PS-5). A bag, a set and a VectorDB pick at random in play, and replay follows the recorded pick ([decision 102](decision-register.md#decision-102), [decision 124](decision-register.md#decision-124)). The trait member `Discipline::RANDOM_PICKS` (`rholang/src/rust/interpreter/spaces/generic.rs:941`) marks these kinds. The checkpoint root does not depend on the order of the records, and a VectorDB space refuses a NaN with `NonFiniteValue`. | `checkpoint_root_order_independent` (`Checkpoint.v:1116`)<br>`prop_permuted_parents_share_roots` (`rspace++/tests/reified_checkpoint_props.rs:398`)<br>`candidate_order_total` (`PathMapPrefix.v:1016`)<br>`prop_candidates_cover_the_prefix_in_key_order` (`rholang/src/rust/interpreter/spaces/pathmap/delivery.rs:1036`)<br>`space_pick_helpers_put_the_named_candidates_first_in_replay` (`rholang/src/rust/interpreter/spaces/generic.rs:10627`)<br>`selection_total_order` (`Similarity.v:1169`)<br>`space_vectordb_errors_have_their_codes` (`rholang/tests/reified_vectordb.rs:910`) |
+| D6 | `WildcardMatch` in every factory space, so a receive took any datum | P4 design B.5: a space matches with the injected matcher of its host, which host play and replay also use. `SpaceMatcher::new` (`rholang/src/rust/interpreter/spaces/matching.rs:30`) takes it from the store. | `pattern_enforcement_hashmap_bag` (`rholang/tests/reified_pattern_enforcement.rs:395`)<br>`prop_pattern_enforcement_any_wired_family` (`rholang/tests/reified_pattern_enforcement.rs:912`)<br>`space_matching_binds_with_the_injected_matcher` (`rholang/src/rust/interpreter/spaces/matching.rs:166`)<br>The token `WildcardMatch`<br>`WildcardUnsafe.cfg` refutes exactly `PatternEnforcement` (`GenericRSpace.tla:583`) |
 | D7 | `use_blocks`, hyperparams and pattern modifiers that the sorters cloned but did not score or sort | [Decision 112](decision-register.md#decision-112) carries the syntax in protobuf fields instead of the marker tuples of [decision 18](decision-register.md#decision-18). The sorter scores and sorts each field with `USE_BLOCK`, `SEND_PARAMS`, `QUERY_SPEC` and `SPACE_ANNOTATION` (`models/src/rust/rholang/sorter/score_tree.rs:352-358`). The named params have one canonical order. | `sorter_canonical_forms_match_the_golden_fixture` (`models/tests/sorter_canonical_golden.rs:825`), with the rows `send/params`, `bind/query-spec`, `new/space-types` and `par/use-blocks`<br>`canon_map_permutation_invariant` (`SyntaxFields.v:826`)<br>`named_params_canonical` (`SyntaxFields.v:1089`) |
-| D8 | A seq guard that checked a claim and then inserted it, and a racy `fetch_add` and `store` at the wrap of a cyclic array | Seq: each channel of a seq space has one claim ([decision 73](decision-register.md#decision-73)). An operation may use the channel only when the last use is in its causal history (rule QF-15, [decision 91](decision-register.md#decision-91)). It stores its claims only after its commit (rule QF-17). `SeqClaims` (`rholang/src/rust/interpreter/spaces/ephemeral.rs:337`) holds the claims. Array: the allocator record holds the next index, and one allocation is one job over its lock keys (rules AL-1 and AL-2). Two branches that allocate from one space consume one produce of the record, so a merge never gives one index to both (rule AL-5). The trait member `OuterStore::allocate` (`rholang/src/rust/interpreter/spaces/generic.rs:836`) stages each allocation. | `SeqGuardToctouUnsafe.cfg` refutes exactly `SeqCausalChain` (`SpaceCoordination.tla:450`)<br>`prop_seq_claim_causal_chain` (`rholang/tests/reified_seq.rs:705`)<br>`loom_seq_guard` (`rholang/tests/loom_reified.rs:598`)<br>`LazyAllocatorUnsafe.cfg` refutes exactly `NoDuplicateIndex` (`CounterConflict.tla:343`)<br>`space_array_cyclic_allocator_identities_unique` (`rholang/tests/reified_array_vector.rs:592`)<br>`space_allocator_cyclic_array_wraps_modulo_its_size` (`rholang/src/rust/interpreter/spaces/allocator.rs:327`) |
+| D8 | A seq guard that checked a claim and then inserted it, and a racy `fetch_add` and `store` at the wrap of a cyclic array | Seq: each channel of a seq space has one claim ([decision 73](decision-register.md#decision-73)). An operation may use the channel only when the last use is in its causal history (rule QF-15, [decision 91](decision-register.md#decision-91)). It stores its claims only after its commit (rule QF-17). `SeqClaims` (`rholang/src/rust/interpreter/spaces/ephemeral.rs:313`) holds the claims. Array: the allocator record holds the next index, and one allocation is one job over its lock keys (rules AL-1 and AL-2). Two branches that allocate from one space consume one produce of the record, so a merge never gives one index to both (rule AL-5). The trait member `OuterStore::allocate` (`rholang/src/rust/interpreter/spaces/generic.rs:794`) stages each allocation. | `SeqGuardToctouUnsafe.cfg` refutes exactly `SeqCausalChain` (`SpaceCoordination.tla:450`)<br>`prop_seq_claim_causal_chain` (`rholang/tests/reified_seq.rs:541`)<br>`loom_seq_guard` (`rholang/tests/loom_reified.rs:598`)<br>`LazyAllocatorUnsafe.cfg` refutes exactly `NoDuplicateIndex` (`CounterConflict.tla:343`)<br>`space_array_cyclic_allocator_identities_unique` (`rholang/tests/reified_array_vector.rs:569`)<br>`space_allocator_cyclic_array_wraps_modulo_its_size` (`rholang/src/rust/interpreter/spaces/allocator.rs:327`) |
 | D9 | `try_lock().unwrap()` on the space mutexes, which panicked under contention | A space transaction waits for its locks in two phases, and it takes each phase in one sorted call ([decision 94](decision-register.md#decision-94)). It never tries a lock, so contention makes it wait. No `try_lock` remains in `reduce.rs`, the Reified sources or the substrate. | `NoDeadlock` (`JoinScopeLock.tla:486`), which `PhaseBSplitUnsafe.cfg` and `PhaseAAfterPhaseBUnsafe.cfg` refute<br>`loom_space_routing` (`rholang/tests/loom_reified.rs:343`)<br>The token `.unwrap()`, with the key `allowed_expect`, which allows only a lock `expect` |
-| D10 | A matrix path that fired the first continuation and not the matched one, removed a waiter by pattern equality, and scored by cosine only | [I-9](decision-register.md#i-9): no matrix path exists, and the kernels are sequential. The driver and the join engine call the same trait methods `Discipline::eligible` and `Discipline::list_selection`, which `VectorDbDiscipline` implements (`rholang/src/rust/interpreter/spaces/disciplines/vectordb.rs:390`, `416`). An offer fires the first waiter in pick order whose own query admits the datum and whose pattern binds it (`first_offer_target`, `rholang/src/rust/interpreter/spaces/disciplines/vectordb.rs:1924`). A fire removes the byte-equal waiter (`remove_continuation`, `rspace++/src/rspace/space_store_handle.rs:2094`). | `waiter_removal_by_record_identity` (`ContinuationCollection.v:273`)<br>`pattern_equality_removal_can_remove_another_waiter` (`ContinuationCollection.v:289`), the counterexample of the legacy removal<br>`vdb_no_pending_match` (`VectorDbDiscipline.v:662`)<br>`prop_bag_waiter_removal_by_record_identity` (`rholang/tests/reified_bag.rs:3758`)<br>`prop_vectordb_no_pending_match` (`rholang/tests/reified_vectordb.rs:2507`), on the driver and on the join engine<br>`space_similarity_topk_reference_cases_through_the_space` (`rholang/tests/reified_vectordb.rs:3310`) |
+| D10 | A matrix path that fired the first continuation and not the matched one, removed a waiter by pattern equality, and scored by cosine only | [I-9](decision-register.md#i-9): no matrix path exists, and the kernels are sequential. The driver and the join engine call the same trait methods `Discipline::eligible` and `Discipline::list_selection`, which `VectorDbDiscipline` implements (`rholang/src/rust/interpreter/spaces/disciplines/vectordb.rs:357`, `383`). An offer fires the first waiter in pick order whose own query admits the datum and whose pattern binds it (`first_offer_target`, `rholang/src/rust/interpreter/spaces/disciplines/vectordb.rs:1603`). A fire removes the byte-equal waiter (`remove_continuation`, `rspace++/src/rspace/space_store_handle.rs:1917`). | `waiter_removal_by_record_identity` (`ContinuationCollection.v:273`)<br>`pattern_equality_removal_can_remove_another_waiter` (`ContinuationCollection.v:289`), the counterexample of the legacy removal<br>`vdb_no_pending_match` (`VectorDbDiscipline.v:662`)<br>`prop_bag_waiter_removal_by_record_identity` (`rholang/tests/reified_bag.rs:2965`)<br>`prop_vectordb_no_pending_match` (`rholang/tests/reified_vectordb.rs:2327`), on the driver and on the join engine<br>`space_similarity_topk_reference_cases_through_the_space` (`rholang/tests/reified_vectordb.rs:3082`) |
 | D11 | A checkpoint that dropped the persist flags (`(a, false)`), the installs and the log | The spaces keep their records in the host RSpace, and the host checkpoints do not change ([I-1](decision-register.md#i-1), [I-4](decision-register.md#i-4)). A reset gives back every record of the checkpoint with its persist flag. The rig accepts exactly the log of play and reproduces play. | `checkpoint_restore_preserves_persist` (`Checkpoint.v:998`), whose headline note says that D11 cannot occur<br>`checkpoint_reset_restores_store` (`Checkpoint.v:926`)<br>`rig_and_reset_replays_the_log` (`Checkpoint.v:1187`)<br>`prop_checkpoint_keeps_persistent_data` (`rspace++/tests/reified_checkpoint_props.rs:391`) |
-| D12 | A dead parallel `SpaceRegistry` that read `SystemTime::now`, a charging agent and a phlogiston meter beside the interpreter costs, and an always-on VectorDB feature flag | Registry: not ported. The test-port ledger retargets or drops every row of the registry, the charging agent and the phlogiston meter. Gas: the phlo of a space operation comes only from the observer calls of its staged produces, consumes and COMMs ([M-3](decision-register.md#m-3), rule DT-4). [Decision 89](decision-register.md#decision-89) removed the host-work metering of the spaces, and [decision 90](decision-register.md#decision-90) deleted the legacy charges of Option P. Flag: the VectorDB space type exists in every build, and only `embed` and `ann` need the feature `chromadb` ([decision 113](decision-register.md#decision-113)). | `prop_bag_observer_calls_equal_host` (`rholang/tests/reified_bag.rs:3606`)<br>`queue_parity_fifo_and_peek_restore` (`rholang/tests/reified_queue_parity.rs:785`)<br>`p6_processes_have_the_table_values` (`rholang/src/rust/interpreter/reified/system_channels.rs:801`)<br>`check-test-port-ledger.py` |
+| D12 | A dead parallel `SpaceRegistry` that read `SystemTime::now`, a charging agent and a phlogiston meter beside the interpreter costs, and an always-on VectorDB feature flag | Registry: not ported. The test-port ledger retargets or drops every row of the registry, the charging agent and the phlogiston meter. Gas: the phlo of a space operation comes only from the observer calls of its staged produces, consumes and COMMs ([M-3](decision-register.md#m-3), rule DT-4). [Decision 89](decision-register.md#decision-89) removed the host-work metering of the spaces, and [decision 90](decision-register.md#decision-90) deleted the legacy charges of Option P. Flag: the VectorDB space type exists in every build, and only `embed` and `ann` need the feature `chromadb` ([decision 113](decision-register.md#decision-113)). | `prop_bag_observer_calls_equal_host` (`rholang/tests/reified_bag.rs:2831`)<br>`queue_parity_fifo_and_peek_restore` (`rholang/tests/reified_queue_parity.rs:567`)<br>`p6_processes_have_the_table_values` (`rholang/src/rust/interpreter/reified/system_channels.rs:783`)<br>`check-test-port-ledger.py` |
 | D13a | Stale comments and documents | The tokens `TODO`, `FIXME`, `todo!` and `unimplemented!` fail in a phase source. The rules `link`, `rocq-cite` and `rust-cite` of `doc_lint.py` fail on a stale link or citation in the campaign documents. The leaf `rrs-final-claims-audit` audited the claims once (decision 131). | The four tokens<br>`link` (`scripts/verify-reified/doc_lint.py:171`), `rocq-cite` (`scripts/verify-reified/doc_lint.py:186`) and `rust-cite` (`scripts/verify-reified/doc_lint.py:187`)<br>No rule checks a claim in prose |
-| D13b | A `ttl` send param that the documents advertised and the code did not implement | No `ttl` exists in the code. The trait member `Discipline::SEND_PARAMS` (`rholang/src/rust/interpreter/spaces/generic.rs:979`) closes the send keys of each discipline. `check_params` (`rholang/src/rust/interpreter/spaces/generic.rs:5411`) refuses an unknown key with `UnknownParam` before any staging. The follow-up `rrs-fu-send-ttl` tracks the feature. | `space_engine_checks_params_and_queries_before_the_bump` (`rholang/src/rust/interpreter/spaces/generic.rs:9235`)<br>`space_factory_kwargs_unknown_param_with_suggestion` (`rholang/tests/reified_families.rs:933`)<br>`space_factory_schemas_cover_the_wired_families` (`rholang/src/rust/interpreter/spaces/factory/defaults.rs:374`) |
-| D13c | `rank("all")` in the documents only | The query param `results = "all"` implements the request with no lazy channel. A list receive binds one value, the list of all eligible records in selection order (rule VD-6). | `prop_vectordb_list_is_ordered_and_complete` (`rholang/tests/reified_vectordb.rs:2599`)<br>`space_vectordb_bounds_select_the_eligible_records` (`rholang/tests/reified_vectordb.rs:601`) |
-| D13d | `sim("boost")` in the documents only | No `boost` query form exists in the code, and no document outside the ledger names it. The trait member `Discipline::QUERY_PARAMS` (`rholang/src/rust/interpreter/spaces/generic.rs:983`) closes the query keys of each discipline. `check_params` (`rholang/src/rust/interpreter/spaces/generic.rs:5411`) refuses an unknown query key with `UnknownParam` before any staging. | `space_engine_checks_params_and_queries_before_the_bump` (`rholang/src/rust/interpreter/spaces/generic.rs:9235`) |
-| D13e | A `priorityqueue(N)` URN param that the code ignored, with three levels and growth on demand | [I-10](decision-register.md#i-10): the constructor param `priorities` is an optional upper bound, and no storage exists for each level. The URN has no param slot, because `SpaceInner::parse` (`models/src/rust/space_factory_urn.rs:209`) matches an inner name exactly. | `pq_no_level_storage` (`PriorityQueue.v:3908`)<br>`prop_pq_no_level_storage` (`rholang/tests/reified_priority_queue.rs:3605`)<br>`space_disciplines_pq_priorities_bound_rejects` (`rholang/tests/reified_priority_queue.rs:799`)<br>`space_urn_factory_rejects_invalid_forms_and_pairs` (`models/tests/space_factory_urn.rs:185`)<br>The token `ensure_capacity` |
-| D13f | A 4-byte little-endian framing of the modifiers | [Decision 112](decision-register.md#decision-112): the protobuf messages `SendParams` and `QuerySpec` carry the params and the query in the fields `Send.params` and `ReceiveBind.query_spec` (`models/src/main/protobuf/RhoTypes.proto:191`, `207`). Each decoder inverts its encoder and refuses a field that is not canonical. | `field_encode_injective` (`SyntaxFields.v:973`)<br>`field_decode_encode` (`SyntaxFields.v:1017`)<br>`reified_encoding_roundtrip` (`models/tests/reified_encoding.rs:232`)<br>`decoders_reject_each_noncanonical_field` (`models/tests/reified_encoding.rs:1376`) |
-| D13g | A `TypeId` pointer cast for theory validation | The config of a space holds the content identity of its theory, never a handle (rules TH-2 and TH-2a, [decision 74](decision-register.md#decision-74)). Each config read resolves the identity to a checker by a function of the identity alone (rule TH-3). The trait `SpaceTheory` (`rholang/src/rust/interpreter/spaces/theory/mod.rs:101`) and `resolve` (`rholang/src/rust/interpreter/spaces/theory/mod.rs:123`) replace the cast, and no `TypeId` remains in `rholang/src`. | `resolve_identity_deterministic` (`TheoryAdmission.v:587`)<br>`identity_bytes_roundtrip` (`TheoryAdmission.v:822`)<br>`prop_resolve_identity_deterministic` (`rholang/tests/reified_theory.rs:1040`)<br>`theory_identity_persisted_no_handle` (`rholang/tests/reified_theory.rs:676`)<br>`theory_builtins_resolve_only_the_structural_identities` (`rholang/src/rust/interpreter/spaces/theory/builtin.rs:344`) |
-| D13h | HNSW and SQ8 configs that the code parsed and search never used | [Decision 52](decision-register.md#decision-52): the exact engine decides every match, and ChromaDB is the optional search backend of the space, so no index config exists. The test-port ledger drops the legacy HNSW and SQ8 tests for this reason. The only HNSW text in the code is the ChromaDB metadata key `hnsw:space` (`rholang/src/rust/interpreter/reified/vectordb_services.rs:757`). The follow-up `rrs-fu-hnsw-ann` tracks HNSW and SQ8 indexing. | `space_factory_schemas_cover_the_wired_families` (`rholang/src/rust/interpreter/spaces/factory/defaults.rs:374`), which pins the VectorDB keys `capacity`, `dimensions`, `metric` and `mirror`<br>`check-test-port-ledger.py`, which finds the successor `vectordb_ann_ids_feed_the_exact_query` (`rholang/tests/reified_vectordb_chroma.rs:1157`) |
+| D13b | A `ttl` send param that the documents advertised and the code did not implement | No `ttl` exists in the code. The trait member `Discipline::SEND_PARAMS` (`rholang/src/rust/interpreter/spaces/generic.rs:911`) closes the send keys of each discipline. `check_params` (`rholang/src/rust/interpreter/spaces/generic.rs:4920`) refuses an unknown key with `UnknownParam` before any staging. The follow-up `rrs-fu-send-ttl` tracks the feature. | `space_engine_checks_params_and_queries_before_the_bump` (`rholang/src/rust/interpreter/spaces/generic.rs:8321`)<br>`space_factory_kwargs_unknown_param_with_suggestion` (`rholang/tests/reified_families.rs:902`)<br>`space_factory_schemas_cover_the_wired_families` (`rholang/src/rust/interpreter/spaces/factory/defaults.rs:289`) |
+| D13c | `rank("all")` in the documents only | The query param `results = "all"` implements the request with no lazy channel. A list receive binds one value, the list of all eligible records in selection order (rule VD-6). | `prop_vectordb_list_is_ordered_and_complete` (`rholang/tests/reified_vectordb.rs:2419`)<br>`space_vectordb_bounds_select_the_eligible_records` (`rholang/tests/reified_vectordb.rs:583`) |
+| D13d | `sim("boost")` in the documents only | No `boost` query form exists in the code, and no document outside the ledger names it. The trait member `Discipline::QUERY_PARAMS` (`rholang/src/rust/interpreter/spaces/generic.rs:915`) closes the query keys of each discipline. `check_params` (`rholang/src/rust/interpreter/spaces/generic.rs:4920`) refuses an unknown query key with `UnknownParam` before any staging. | `space_engine_checks_params_and_queries_before_the_bump` (`rholang/src/rust/interpreter/spaces/generic.rs:8321`) |
+| D13e | A `priorityqueue(N)` URN param that the code ignored, with three levels and growth on demand | [I-10](decision-register.md#i-10): the constructor param `priorities` is an optional upper bound, and no storage exists for each level. The URN has no param slot, because `SpaceInner::parse` (`models/src/rust/space_factory_urn.rs:138`) matches an inner name exactly. | `pq_no_level_storage` (`PriorityQueue.v:3908`)<br>`prop_pq_no_level_storage` (`rholang/tests/reified_priority_queue.rs:3219`)<br>`space_disciplines_pq_priorities_bound_rejects` (`rholang/tests/reified_priority_queue.rs:769`)<br>`space_urn_factory_rejects_invalid_forms_and_pairs` (`models/tests/space_factory_urn.rs:169`)<br>The token `ensure_capacity` |
+| D13f | A 4-byte little-endian framing of the modifiers | [Decision 112](decision-register.md#decision-112): the protobuf messages `SendParams` and `QuerySpec` carry the params and the query in the fields `Send.params` and `ReceiveBind.query_spec` (`models/src/main/protobuf/RhoTypes.proto:191`, `207`). Each decoder inverts its encoder and refuses a field that is not canonical. | `field_encode_injective` (`SyntaxFields.v:973`)<br>`field_decode_encode` (`SyntaxFields.v:1017`)<br>`reified_encoding_roundtrip` (`models/tests/reified_encoding.rs:138`)<br>`decoders_reject_each_noncanonical_field` (`models/tests/reified_encoding.rs:634`) |
+| D13g | A `TypeId` pointer cast for theory validation | The config of a space holds the content identity of its theory, never a handle (rules TH-2 and TH-2a, [decision 74](decision-register.md#decision-74)). Each config read resolves the identity to a checker by a function of the identity alone (rule TH-3). The trait `SpaceTheory` (`rholang/src/rust/interpreter/spaces/theory/mod.rs:101`) and `resolve` (`rholang/src/rust/interpreter/spaces/theory/mod.rs:123`) replace the cast, and no `TypeId` remains in `rholang/src`. | `resolve_identity_deterministic` (`TheoryAdmission.v:587`)<br>`identity_bytes_roundtrip` (`TheoryAdmission.v:822`)<br>`prop_resolve_identity_deterministic` (`rholang/tests/reified_theory.rs:998`)<br>`theory_identity_persisted_no_handle` (`rholang/tests/reified_theory.rs:634`)<br>`theory_builtins_resolve_only_the_structural_identities` (`rholang/src/rust/interpreter/spaces/theory/builtin.rs:344`) |
+| D13h | HNSW and SQ8 configs that the code parsed and search never used | [Decision 52](decision-register.md#decision-52): the exact engine decides every match, and ChromaDB is the optional search backend of the space, so no index config exists. The test-port ledger drops the legacy HNSW and SQ8 tests for this reason. The only HNSW text in the code is the ChromaDB metadata key `hnsw:space` (`rholang/src/rust/interpreter/reified/vectordb_services.rs:438`). The follow-up `rrs-fu-hnsw-ann` tracks HNSW and SQ8 indexing. | `space_factory_schemas_cover_the_wired_families` (`rholang/src/rust/interpreter/spaces/factory/defaults.rs:289`), which pins the VectorDB keys `capacity`, `dimensions`, `metric` and `mirror`<br>`check-test-port-ledger.py`, which finds the successor `vectordb_ann_ids_feed_the_exact_query` (`rholang/tests/reified_vectordb_chroma.rs:980`) |
 
 Only D13a has document rules as its gate, and no test or proof.
 The `doc_lint.py` rules `link`, `rocq-cite` and `rust-cite` fail on a stale link or citation, and four tokens fail on a marker in code.

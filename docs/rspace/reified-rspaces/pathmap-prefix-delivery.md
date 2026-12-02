@@ -125,7 +125,7 @@ Figure 1 shows the plans of a send, a receive, and the second send of a peek.
 
 ## 3. The store
 
-`PathMapOuter` is the outer store of a PathMap space (`spaces/outer/pathmap.rs:109-190`).
+`PathMapOuter` is the outer store of a PathMap space (`spaces/outer/pathmap.rs:109-183`).
 It names the channels of the space and checks the path rules.
 It holds no state of its own, and the planner and the join engine stage every record.
 Its hooks `classify` and `run_join` send every PathMap operation to the join engine through the prefix source ([section 5.10](#510-the-prefix-source-on-the-join-engine)).
@@ -146,13 +146,13 @@ All three are [storage channels](glossary.md#storage-channel) of the namespace t
 
 ### 3.2 Keys and the path rules
 
-The key of a channel is the path key of its path (`spaces/outer/pathmap.rs:144-147`).
+The key of a channel is the path key of its path (`spaces/outer/pathmap.rs:137-140`).
 So `@c` and `@[c]` name one data channel, as rule PP-1 states.
 Routing keys an operation by the canonical bytes of its channel, because routing runs before it knows the family of the space.
 A PathMap operation does not use that routed key, because it derives every key from its channel.
 The prefix source replaces the key of each channel by the scope key $`[\mathtt{0x49}] \mathbin{\Vert} \mathrm{prefix\_key}(\mathrm{path}(c))`$ before the engine runs.
 
-`check_key` accepts a channel only when its path has at most 64 elements (`spaces/outer/pathmap.rs:153-161`).
+`check_key` accepts a channel only when its path has at most 64 elements (`spaces/outer/pathmap.rs:146-154`).
 No element of an accepted path holds an `EPathMap` or an `EZipper` at any depth.
 A deeper path fails with `PathTooDeep` before the element scan (F9 of [decision 39](decision-register.md#decision-39)).
 An element with a PathMap or a zipper fails with `UnsupportedPathElement`.
@@ -161,11 +161,11 @@ Every prefix of an accepted path is accepted too, so every index channel of a st
 
 ### 3.3 Creation, names and the counter
 
-The generic creation stages the space counter $`S(\mathit{sid})`$ with the value 0, and the store adds no other record (`spaces/outer/pathmap.rs:176-183`).
-The counter channel of every path is the token (`spaces/outer/pathmap.rs:169-171`), so a PathMap space has no collection counter.
+The generic creation stages the space counter $`S(\mathit{sid})`$ with the value 0, and the store adds no other record (`spaces/outer/pathmap.rs:169-176`).
+The counter channel of every path is the token (`spaces/outer/pathmap.rs:162-164`), so a PathMap space has no collection counter.
 A PathMap space has no allocator.
 
-The store makes fresh names as the HashMap store does (`spaces/outer/pathmap.rs:187-189`).
+The store makes fresh names as the HashMap store does (`spaces/outer/pathmap.rs:180-182`).
 A fresh name `n` is an unforgeable channel, and its path is `[n]`.
 So the paths under `[n]` form a private subtree that only the holders of `n` can name.
 
@@ -261,7 +261,7 @@ It is the canonical order of DR-75 for a bag or a set, and the head for a head-o
   return the paths in key order, each with its records in that order
 ```
 
-The order is the order `cand_lt` of the model (`spaces/pathmap/delivery.rs:598-603`):
+The order is the order `cand_lt` of the model (`spaces/pathmap/delivery.rs:595-600`):
 
 ```math
 (p_1, r_1) <_{\mathrm{cand}} (p_2, r_2) \iff \mathrm{path\_key}(p_1) <_{\mathrm{lex}} \mathrm{path\_key}(p_2) \;\lor\; \bigl( p_1 = p_2 \land r_1 <_D r_2 \bigr)
@@ -272,7 +272,7 @@ The terminator 0x00 is below every tag, so the exact path is the first candidate
 
 ### 5.2 PRODUCE-WAITERS
 
-A send on $`p`$ meets the waiters of the prefixes of $`p`$, the most specific prefix first (`spaces/pathmap/delivery.rs:350-397`).
+A send on $`p`$ meets the waiters of the prefixes of $`p`$, the most specific prefix first (`spaces/pathmap/delivery.rs:350-394`).
 
 ```text
 ⟨PRODUCE-WAITERS(p)⟩ ≡
@@ -285,7 +285,7 @@ A prefix without waiters gives nothing.
 
 ### 5.3 REROOT
 
-The engine re-roots each argument of a candidate before it matches the argument (`spaces/pathmap/delivery.rs:435-452`).
+The engine re-roots each argument of a candidate before it matches the argument (`spaces/pathmap/delivery.rs:432-449`).
 
 ```text
 ⟨REROOT(s, d)⟩ ≡
@@ -317,8 +317,8 @@ A peek waiter keeps the datum in flight, and the next waiter sees it ([decision 
 
 ### 5.5 STORE-MARKERS
 
-A send that no waiter spends stores its datum and then its markers (`spaces/pathmap/delivery.rs:458-475`).
-The prefix source builds the markers with `datum_markers`, which takes the random state and the authority from the record of the datum (`spaces/pathmap/delivery.rs:482-489`).
+A send that no waiter spends stores its datum and then its markers (`spaces/pathmap/delivery.rs:455-472`).
+The prefix source builds the markers with `datum_markers`, which takes the random state and the authority from the record of the datum (`spaces/pathmap/delivery.rs:479-486`).
 
 ```text
 ⟨STORE-MARKERS(x, p)⟩ ≡
@@ -378,7 +378,7 @@ This is the PathMap form of RESTORE-SCAN and RETIRE-CLASS of the [scan driver](g
 
 ### 5.8 RETIRE-PLAN
 
-A removal of a datum after a delivery retires its record and its other markers (`spaces/pathmap/delivery.rs:521-530`).
+A removal of a datum after a delivery retires its record and its other markers (`spaces/pathmap/delivery.rs:518-527`).
 
 ```text
 ⟨RETIRE-PLAN(d at p, delivered = k)⟩ ≡
@@ -408,15 +408,15 @@ A refusal moves to the head of the next prefix.
 ### 5.10 The prefix source on the join engine
 
 Phase 2 runs every PathMap operation on the join engine of `spaces/join.rs`, a single-bind operation included ([decision 29](decision-register.md#decision-29), joins plan section 9).
-`PathMapOuter` overrides the hooks `classify` and `run_join` of `OuterStore` (`spaces/outer/pathmap.rs:121-127`, `131-139`). *Changed by [decision 94](decision-register.md#decision-94): before, the store set `ALWAYS_ESCALATES`. Phase B of the transaction now covers the lock keys of the prefix scope, so no operation runs in a new transaction.*
-The prefix source `PrefixSource` implements the store seam `JoinSource` of the engine for a PathMap space (`spaces/pathmap/join.rs:673-685`).
+`PathMapOuter` overrides the hooks `classify` and `run_join` of `OuterStore` (`spaces/outer/pathmap.rs:114-120`, `124-132`). *Changed by [decision 94](decision-register.md#decision-94): before, the store set `ALWAYS_ESCALATES`. Phase B of the transaction now covers the lock keys of the prefix scope, so no operation runs in a new transaction.*
+The prefix source `PrefixSource` implements the store seam `JoinSource` of the engine for a PathMap space (`spaces/pathmap/join.rs:638-650`).
 Figure 2 shows one operation from its classification to its commit.
 
 ![Activity diagram of one PathMap operation on the join engine. CLASSIFY runs under phase A of the transaction: it checks the path of each channel, the params, the query and the rules of a join, and a failed check stages nothing. PREFIX-SCOPE takes the own prefixes, a send adds every prefix of its path, closes them under the join groups of each index channel, and adds every prefix of every stored datum once a prefix holds a marker, with one read of the root index channel. Phase B of the same transaction locks C(sid), S(sid), the data channel of each data path and the index channel of each prefix in one sorted call. RUN-JOIN gives each channel the scope key of its path and orders the binds of a join by the hash of their index channels. TOUCH bumps the token once in the transaction for an ordered discipline. WINDOW takes, for each path under a prefix in path-key order, the window of the discipline without the datums in flight. OFFER meets the waiters of each prefix of the path, the most specific first, one head waiter for each prefix, and RECEIVE searches the windows greedily and checks the guard once. A fire is one COMM on the index channel of the waiter. A peek fire owes the marker of each bound datum that is not persistent, as a second send with a restore depth. Otherwise retire_spent runs RETIRE-PLAN and RETIRE-CLASS at every fire site. Without a fire, land stores a fresh element with its markers or restores an owed marker, and a waiter parks on the index channels of its prefixes. FINISH stores each owed marker again, and a bag or a set bumps the token once when the transaction changed the state. A stop with owed work commits and re-issues one settle job with the offers of the second sends, the dirty prefixes and the resume of the operation.](diagrams/27-pathmap-prefix-source.svg)
 
 *Figure 2. Source: [diagrams/27-pathmap-prefix-source.puml](diagrams/27-pathmap-prefix-source.puml), rendered by [diagrams/render.sh](diagrams/render.sh).*
 
-The classification computes the prefix scope in the first transaction (`classify` and `prefix_scope`, `spaces/pathmap/join.rs:177-186`, `798-807`).
+The classification computes the prefix scope in the first transaction (`classify` and `prefix_scope`, `spaces/pathmap/join.rs:142-151`, `751-760`).
 The scope holds every prefix that the operation can read or stage on, so the engine never stages outside its lock keys.
 
 ```text
@@ -431,7 +431,7 @@ The scope holds every prefix that the operation can read or stage on, so the eng
   escalate once: drop the first transaction, begin over the lock keys
 ```
 
-The engine finds the collections of an operation by their keys, so `run_join` gives each channel the scope key of its path (`spaces/pathmap/join.rs:171-181`).
+The engine finds the collections of an operation by their keys, so `run_join` gives each channel the scope key of its path (`spaces/pathmap/join.rs:136-146`).
 A join takes its binds in the order of $`(\mathrm{hash}(I(q_i)), i)`$, which is the canonical group order of the keyed engine (FR-1').
 The test `pathmap_staging_stays_in_the_lock_keys` checks one escalation and the lock keys of every staged channel for each discipline.
 
@@ -459,13 +459,13 @@ So two markers of one datum on nested prefixes claim one entry, and one datum bi
 An element is in flight when a COMM removed its marker on one prefix while its record and its other markers stay.
 The second send of a peek and a lifted element of a cascade are in flight.
 Each one carries the depth of that prefix as its restore depth.
-Every window, member list and count leaves out the datums in flight (`in_flight`, `spaces/pathmap/join.rs:1129-1149`).
+Every window, member list and count leaves out the datums in flight (`in_flight`, `spaces/pathmap/join.rs:1052-1072`).
 These are the second sends that the transaction owes, the element of the offer, and every pending work item with a restore depth.
 So the marker invariant holds for every datum that a search reads (item 5 of the arbitration of the seams of the join engine).
 
 A store of an element with a restore depth stores no new record.
-It stores the owed marker again with the bytes of the stored one (`restore_marker`, `spaces/pathmap/join.rs:1778-1803`).
-A spend of such an element runs RETIRE-PLAN without the owed depth (`spent_element`, `spaces/pathmap/join.rs:2725-2747`).
+It stores the owed marker again with the bytes of the stored one (`restore_marker`, `spaces/pathmap/join.rs:1670-1681`).
+A spend of such an element runs RETIRE-PLAN without the owed depth (`spent_element`, `spaces/pathmap/join.rs:2499-2520`).
 
 **Open item O-2, closed: a second send at the fire cap.**
 A transaction can stop at `FIRE_ROUND_CAP` while it owes the marker of a second send.
@@ -514,7 +514,7 @@ A re-issued persistent operation keeps the order of its first round ([decision 4
 A re-entered element therefore meets no equal order (`token_ord_reentry`, `PathMapPrefix.v:3132`).
 It enters the head of a queue only when it is older than every stored entry.
 
-An ordered discipline bumps the token once in each transaction, before its plan (`touch`, `spaces/pathmap/join.rs:2415-2431`).
+An ordered discipline bumps the token once in each transaction, before its plan (`touch`, `spaces/pathmap/join.rs:2218-2234`).
 The prefix source shares one counter (`shares_counter`), so the engine bumps the token once, although every prefix of the scope names it.
 The bump uses $`S(\mathit{sid})`$ as both counter channels of `counter::bump`, which is intended, because the token is the collection counter of every prefix.
 
@@ -567,8 +567,8 @@ The unit test `the_planner_reserves_its_work` cuts the budget at each step of th
 
 | Failure | Cause | Code |
 |---|---|---|
-| `PathTooDeep` | a channel path or a prefix with more than 64 elements (F9) | `spaces/outer/pathmap.rs:153-161` |
-| `UnsupportedPathElement` | an element that holds an `EPathMap` or an `EZipper` at any depth | `spaces/outer/pathmap.rs:153-161` |
+| `PathTooDeep` | a channel path or a prefix with more than 64 elements (F9) | `spaces/outer/pathmap.rs:146-154` |
+| `UnsupportedPathElement` | an element that holds an `EPathMap` or an `EZipper` at any depth | `spaces/outer/pathmap.rs:146-154` |
 | `Inconsistent` | a malformed marker or vehicle, or a datum without its marker | `spaces/pathmap/markers.rs:79-86` |
 | `CellOccupied` | a second record on one path, or a second waiter on one prefix, of a cell space (F15) | the capacity check of the join engine |
 | `HostWorkRejected` | Retired by [decision 89](decision-register.md#decision-89): DR-131 of the base removed host work, so no reservation can cut a PathMap operation. | None |

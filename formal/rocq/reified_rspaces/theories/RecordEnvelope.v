@@ -39,61 +39,61 @@
    Traceability: Rocq definition → Rust code
    ─────────────────────────────────────────────────────────────────────────
    record_kind, kind_byte, tag_bytes, tag
-                            spaces/record.rs:107, 110, 115-120, 132-134, 137
+                            spaces/record.rs:100, 103, 108-113, 125-127, 130
                             (RECORD_TAG_MARK, RECORD_VERSION, RecordKind,
                             tag_bytes, tag)
-   sole shapes of rpar      spaces/record.rs:159-196, 199-206 (sole_expr,
+   sole shapes of rpar      spaces/record.rs:152-189, 192-199 (sole_expr,
                             expr_par)
-   list_par                 spaces/record.rs:210-233 (the bit sets of the
+   list_par                 spaces/record.rs:203-226 (the bit sets of the
                             normalizer)
-   list_elements            spaces/record.rs:238-257 (strict flags)
+   list_elements            spaces/record.rs:231-250 (strict flags)
    is_tag, is_nil, natural_of
-                            spaces/record.rs:259-264, 266, 268-273
+                            spaces/record.rs:252-257, 259, 261-266
    datum_envelope, wrap_datum, datum_ord, unwrap_datum
-                            spaces/record.rs:278-285, 289-299, 302-312,
-                            325-340
+                            spaces/record.rs:271-278, 282-292, 295-305,
+                            318-333
    continuation_envelope, wrap_continuation, continuation_parts,
-   unwrap_continuation      spaces/record.rs:343-350, 355-375, 378-395,
-                            423-438
+   unwrap_continuation      spaces/record.rs:336-343, 348-368, 371-388,
+                            416-431
    counter_record, counter_value
-                            spaces/record.rs:447-458, 461-470
+                            spaces/record.rs:440-451, 454-463
    config_record, config_map
-                            spaces/record.rs:477-484, 487-500
-   key_priority             spaces/record.rs:687 (PRIORITY_KEY)
-   priority_slot,           spaces/record.rs:691-696, 700-705
+                            spaces/record.rs:470-477, 480-493
+   key_priority             spaces/record.rs:611 (PRIORITY_KEY)
+   priority_slot,           spaces/record.rs:615-620, 624-629
    level_of_slot            (priority_slot, level_of_slot)
-   pq_datum_envelope,       spaces/record.rs:710-717, 722-736, 741-754,
+   pq_datum_envelope,       spaces/record.rs:634-641, 646-660, 665-678,
    wrap_pq_datum,           770-786 (pq_datum_envelope, wrap_pq_datum,
    pq_datum_slots,          pq_datum_slots, unwrap_pq_datum)
    unwrap_pq_datum
-   pq_policy,               spaces/record.rs:792-805, 811-838 (pq_policy,
+   pq_policy,               spaces/record.rs:716-729, 735-762 (pq_policy,
    level_of_policy          level_of_policy)
    pq_continuation_envelope,
-   wrap_pq_continuation,    spaces/record.rs:842-849, 854-875,
+   wrap_pq_continuation,    spaces/record.rs:766-773, 778-799,
    pq_continuation_parts,   880-897, 921-937
    unwrap_pq_continuation   (pq_continuation_envelope, wrap_pq_continuation,
                             pq_continuation_parts, unwrap_pq_continuation)
-   into_continuation        spaces/record.rs:640-681 (into_continuation, the
+   into_continuation        spaces/record.rs:572-605 (into_continuation, the
                             outcome decoder of every family)
    join_continuation_version, join_tag_bytes, join_tag, is_join_tag
-                            spaces/record.rs:1314, 1317-1322, 1350,
-                            1352-1357 (JOIN_CONTINUATION_VERSION,
+                            spaces/record.rs:1213, 1216-1221, 1249,
+                            1251-1256 (JOIN_CONTINUATION_VERSION,
                             JOIN_CONTINUATION_TAG, join_tag, is_join_tag)
-   join_slot                spaces/record.rs:1329-1338 (JoinSlot)
-   level_ok, slots_fresh,   spaces/record.rs:1362-1376 (join_slots_valid:
+   join_slot                spaces/record.rs:1228-1237 (JoinSlot)
+   level_ok, slots_fresh,   spaces/record.rs:1261-1275 (join_slots_valid:
    join_slots_valid         two or more slots, natural ords and levels,
                             and a fresh bind index below the count)
-   slot_par                 spaces/record.rs:1380-1387 (join_slot_par)
+   slot_par                 spaces/record.rs:1279-1286 (join_slot_par)
    join_continuation_envelope, wrap_join_continuation
-                            spaces/record.rs:1390-1406, 1411-1431
+                            spaces/record.rs:1289-1305, 1310-1330
                             (join_envelope_of, join_continuation_envelope,
                             wrap_join_continuation)
    join_slot_of, join_slots_of, join_continuation_parts,
-   unwrap_join_continuation spaces/record.rs:1434-1444, 1447-1470,
-                            1480-1495
+   unwrap_join_continuation spaces/record.rs:1333-1343, 1346-1369,
+                            1379-1394
    space_config, to_par, from_par
-                            spaces/types/config.rs:35-53, 57-70, 92-126,
-                            132-179, 201-249 (the keys, SpaceConfig,
+                            spaces/types/config.rs:35-53, 57-70, 92-118,
+                            124-159, 179-227 (the keys, SpaceConfig,
                             to_par, from_par, and string_par, map_par,
                             string_of, bytes_of, map_entries)
    map_par flags            models/src/rust/par_map.rs:32-39, 51-54

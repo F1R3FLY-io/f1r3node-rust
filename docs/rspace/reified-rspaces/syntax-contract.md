@@ -557,7 +557,7 @@ A row with the phase "None" still fails closed.
 
 A query routes the channel of its bind (`route_receive` in `reified/reducer_hooks.rs`).
 The channel takes the read rule of a receive source, with the same error text.
-A query on the default space fails with `QuerySpecUnsupported` (`reified/reducer_hooks.rs:1721-1766`).
+A query on the default space fails with `QuerySpecUnsupported` (`reified/reducer_hooks.rs:1270-1310`).
 On a native space, the agent checks the query against the query params of the discipline. Hook H4 fails only on a malformed query field (`reject_query_source`, `check_query_spec`).
 A reference that names no space aborts with `EmptySpaceRef`, `HandleNotWritable`, or `NotASpaceRef` in every phase.
 

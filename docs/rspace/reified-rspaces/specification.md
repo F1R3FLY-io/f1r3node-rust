@@ -172,24 +172,24 @@ A program that uses no Reified syntax and holds no space name must route every c
 A family pairs one outer store with one inner collection, for example `hashmap:queue`.
 Its factory creates the spaces of the family, and its agent runs their operations.
 
-**Rule FA-1: registration.** A family is registered exactly when it has a factory row and the family dispatch has its arm (`rholang/src/rust/interpreter/spaces/factory/urn.rs:207`, `rholang/src/rust/interpreter/spaces/factory/urn.rs:246-253`).
+**Rule FA-1: registration.** A family is registered exactly when it has a factory row and the family dispatch has its arm (`rholang/src/rust/interpreter/spaces/factory/urn.rs:202`, `rholang/src/rust/interpreter/spaces/factory/urn.rs:241-248`).
 A registered family with the index $`i`$ binds its URN to `bundle+{[0xE0, i]}`, and it installs its factory with the body reference $`200 + i`$.
 An unregistered family has no URN binding, so a program that names it fails before any space work.
 
-**Rule FA-2: dispatch.** The family agent reads the config of the space once and runs the agent of the family that the config names (`rholang/src/rust/interpreter/spaces/families.rs:998-1007`).
-The dispatch tries the arms in a fixed order: `hashmap:queue`, ascending family index, the PathMap families, the VectorDB families, then the HashSet families (`rholang/src/rust/interpreter/spaces/families.rs:486-519`).
-Each arm that it tries compares the names of the config with its family once (`rholang/src/rust/interpreter/spaces/families.rs:622-624`).
+**Rule FA-2: dispatch.** The family agent reads the config of the space once and runs the agent of the family that the config names (`rholang/src/rust/interpreter/spaces/families.rs:652-661`).
+The dispatch tries the arms in a fixed order: `hashmap:queue`, ascending family index, the PathMap families, the VectorDB families, then the HashSet families (`rholang/src/rust/interpreter/spaces/families.rs:379-412`).
+Each arm that it tries compares the names of the config with its family once (`rholang/src/rust/interpreter/spaces/families.rs:448-450`).
 New arms come after the old ones, so a later phase changes the dispatch of no earlier family.
 A config that names no wired family fails with `FamilyUnavailable`.
 
 *Changed by [decision 89](decision-register.md#decision-89): each comparison reserved host work before the merge of `4c58a925f`. A comparison now charges nothing.*
 
-**Rule FA-3: aliases.** The FIPS alias `rho:space:HashMapBagSpace` names the channel of `hashmap:bag` (`rholang/src/rust/interpreter/reified/system_channels.rs:351-355`).
-The FIPS alias `rho:space:PathMapSpace` names the channel of `pathmap:bag` (`rholang/src/rust/interpreter/reified/system_channels.rs:359-363`).
+**Rule FA-3: aliases.** The FIPS alias `rho:space:HashMapBagSpace` names the channel of `hashmap:bag` (`rholang/src/rust/interpreter/reified/system_channels.rs:341-345`).
+The FIPS alias `rho:space:PathMapSpace` names the channel of `pathmap:bag` (`rholang/src/rust/interpreter/reified/system_channels.rs:349-353`).
 An alias is registered exactly when its family is registered, and both URNs bind the same capability.
 `getSpaceAgent` replies that capability for every space of the family ([decision 33](decision-register.md#decision-33)).
 
-**Rule FA-4: constructor schemas.** Table 1a lists the named params that the factory of each family accepts and requires (`rholang/src/rust/interpreter/spaces/factory/defaults.rs:133-189`).
+**Rule FA-4: constructor schemas.** Table 1a lists the named params that the factory of each family accepts and requires (`rholang/src/rust/interpreter/spaces/factory/defaults.rs:117-119`).
 
 *Table 1a. The constructor schemas of the families of P5 and P7.*
 
@@ -205,9 +205,9 @@ The HashSet families take the params of their discipline only (rule HS-7).
 
 **Rule FA-5: param values.** `size` is a `GInt` in $`[1, 2^{63}-1]`$, and `cyclic` is a `GBool` (F7).
 `priorities` is a `GInt` of at least 1 ([decision I-10](decision-register.md#i-10)).
-The bit sets of a value do not count, and a value with the connective flag fails (`rholang/src/rust/interpreter/spaces/factory/defaults.rs:206-221`).
+The bit sets of a value do not count, and a value with the connective flag fails (`rholang/src/rust/interpreter/spaces/factory/defaults.rs:136-151`).
 
-**Rule FA-6: gate order.** The gates of a constructor run in this order, and every gate runs before the space exists (`rholang/src/rust/interpreter/spaces/factory/constructor.rs:115-213`):
+**Rule FA-6: gate order.** The gates of a constructor run in this order, and every gate runs before the space exists (`rholang/src/rust/interpreter/spaces/factory/constructor.rs:74-123`):
 
 1. the schema (`FamilyUnavailable`)
 2. the parse (`BadConstructorArgument`)
@@ -220,7 +220,7 @@ The bit sets of a value do not count, and a value with the connective flag fails
 
 *Changed by [decision 90](decision-register.md#decision-90) (C6, step D): gate 3 also refused `seq` with `QualifierUnavailable` in legacy execution. Spaces now run only in native execution, and a factory call outside it fails with `RuntimeUnavailable` before gate 1.*
 
-**Rule FA-7: stored params.** The config holds each named param in the canonical form of its rule, and an absent optional param stays absent (`rholang/src/rust/interpreter/spaces/factory/constructor.rs:305-335`).
+**Rule FA-7: stored params.** The config holds each named param in the canonical form of its rule, and an absent optional param stays absent (`rholang/src/rust/interpreter/spaces/factory/constructor.rs:212-234`).
 The readers apply the defaults: an Array space without `cyclic` is fixed, and a priority queue without `priorities` has no bound on its levels.
 
 ## 2. Outer stores
@@ -259,11 +259,11 @@ Its config holds the param `size` and the optional param `cyclic`, as rules FA-5
 **Rule AR-1: index names.** A name of an Array space is the index name $`N(\mathit{sid} \Vert \mathrm{u64\_be}(i))`$ of 42 bytes, with the index $`i`$ as its tail.
 Only the allocator makes index names (rule AL-1), so a program never forges one.
 
-**Rule AR-2: collection key.** An Array space keys, names and counts its collections as the HashMap store does, so rules HM-1 to HM-3 hold (`rholang/src/rust/interpreter/spaces/outer/array.rs:116-180`).
+**Rule AR-2: collection key.** An Array space keys, names and counts its collections as the HashMap store does, so rules HM-1 to HM-3 hold (`rholang/src/rust/interpreter/spaces/outer/array.rs:108-172`).
 The data channel of the index name $`c`$ is $`D(\mathit{sid}, \mathrm{key}(c))`$.
 
 **Rule AR-3: accepted channels.** A collection operation on an Array space accepts the channel $`c`$ only when $`c`$ is an index name of the space with $`i < \mathit{size}`$.
-Every other channel fails with `NotAnIndexName` before the operation stages anything (F8, `rholang/src/rust/interpreter/spaces/outer/array.rs:127-136`).
+Every other channel fails with `NotAnIndexName` before the operation stages anything (F8, `rholang/src/rust/interpreter/spaces/outer/array.rs:119-128`).
 This includes a forged channel, a name with a random tail and a name of another space.
 
 **Rule AR-4: fixed and cyclic allocation.** A fixed Array space allocates the indices $`0, 1, \ldots, \mathit{size}-1`$ once each, in order.
@@ -305,7 +305,7 @@ So the identities of each job are new, also when a cyclic allocator takes a valu
 
 **Rule AL-5: races.** Two branches that allocate from one space consume one produce of $`A(\mathit{sid})`$.
 So merge check #1 sees their race, and a merge never hands one index to both branches (`NoDuplicateIndex`).
-Two `new` blocks inside `use` of one Array or Vector space race in the same way (`rholang/tests/reified_merge_p5.rs:916-977`).
+Two `new` blocks inside `use` of one Array or Vector space race in the same way (`rholang/tests/reified_merge_p5.rs:770-831`).
 
 **Rule AL-6: other stores.** A HashMap or PathMap space has no allocator.
 Its allocation job answers `Baseline`: it reads the config, commits nothing, and charges no phlo.
@@ -318,7 +318,7 @@ In native execution, an allocation job runs as every space job does ([section 8]
 *The reservation covered the names of its lock keys, the config and the shape of an Array space.*
 *It also covered the copy and the decode of $`A(\mathit{sid})`$, each comparison, and the buffer of the indices.*
 
-**Rule AL-8: authority.** An allocation job takes the cost authority that a call of the process that asks for the names carries (`rholang/src/rust/interpreter/reified/reducer_hooks.rs:1417-1464`).
+**Rule AL-8: authority.** An allocation job takes the cost authority that a call of the process that asks for the names carries (`rholang/src/rust/interpreter/reified/reducer_hooks.rs:1099-1143`).
 For the handle method `gensym`, that is the authority of the call.
 For a `new`, that is the authority that the call `s!gensym()` of the process would carry.
 It is the authority of the process, or the cost region of the deploy signature when the process has none, as `eval_send` stamps a send.
@@ -388,11 +388,11 @@ Phase 2 runs the plans on the join engine and registers the PathMap families ([d
 
 **Rule PS-1: channels.** The data channel $`D(\mathit{sid}, \mathrm{path\_key}(p))`$ holds the records of the path $`p`$.
 The index channel $`I(\mathit{sid}, \mathrm{prefix\_key}(q))`$ holds the markers and the waiters of the prefix $`q`$.
-The [token](glossary.md#token) $`S(\mathit{sid})`$ is the counter of every path, and the store has no allocator (`rholang/src/rust/interpreter/spaces/outer/pathmap.rs:80-91`, `169-171`).
+The [token](glossary.md#token) $`S(\mathit{sid})`$ is the counter of every path, and the store has no allocator (`rholang/src/rust/interpreter/spaces/outer/pathmap.rs:80-91`, `162-164`).
 
 **Rule PS-2: keys and names.** The store keeps the rules HM-2 to HM-4.
 Its collection key is the path key of rule PP-2 instead of the key of rule HM-1.
-Its key check applies the rules PP-3 and PP-4 before any staging (`rholang/src/rust/interpreter/spaces/outer/pathmap.rs:153-161`).
+Its key check applies the rules PP-3 and PP-4 before any staging (`rholang/src/rust/interpreter/spaces/outer/pathmap.rs:146-154`).
 A name that the space makes is a fresh name, so it roots a private subtree (rule PP-1).
 
 **Rule PS-3: markers.** A stored datum $`d`$ on $`p`$ has exactly one marker on $`I(q)`$ for each prefix $`q \preceq p`$, and no other marker exists.
@@ -410,10 +410,10 @@ A refusal parks the receive on $`I(q)`$. The delivery COMM is on $`I(q)`$, over 
 
 **Rule PS-6: send.** A send on $`p`$ offers its vehicle to the waiters of $`I(p)`$, and then to the waiters of each shorter prefix, up to $`I(\varepsilon)`$.
 The first waiter whose pattern binds the re-rooted payload and whose guard admits it fires, and a refusal moves on.
-Without a fire, the send stores its record on $`D(p)`$ and then its markers in depth order (`rholang/src/rust/interpreter/spaces/pathmap/delivery.rs:350-397`, `458-475`).
+Without a fire, the send stores its record on $`D(p)`$ and then its markers in depth order (`rholang/src/rust/interpreter/spaces/pathmap/delivery.rs:350-394`, `455-472`).
 
 **Rule PS-7: retire.** A removal of a datum stages a single-channel `K_retire` on $`D(p)`$.
-It then stages one on each marker of the datum, except the marker of the delivery COMM (`rholang/src/rust/interpreter/spaces/pathmap/delivery.rs:521-530`).
+It then stages one on each marker of the datum, except the marker of the delivery COMM (`rholang/src/rust/interpreter/spaces/pathmap/delivery.rs:518-527`).
 
 **Rule PS-8: peeks.** A peek COMM removes only the marker of the datum on the prefix of the receive ([decision 45](decision-register.md#decision-45), Rule E).
 The second send then offers the datum to the waiters of its path and its prefixes, the most specific first.
@@ -466,7 +466,7 @@ So a process never observes that a unit is absent (SQ-6 (d) of the P7 design).
 Their factories take the params of their discipline only (Table 1a), after the qualifier `"seq"`.
 
 The checks of HS-2 and HS-3 are hooks of the outer store.
-They run after the key check and before the params, in the driver and in the join engine (`rholang/src/rust/interpreter/spaces/generic.rs:5524-5529`, `rholang/src/rust/interpreter/spaces/join.rs:401-454`).
+They run after the key check and before the params, in the driver and in the join engine (`rholang/src/rust/interpreter/spaces/generic.rs:5028-5033`, `rholang/src/rust/interpreter/spaces/join.rs:373-423`).
 Each check charges nothing ([decision 89](decision-register.md#decision-89)).
 Headline `hashset_unit_rules` of `HashMapStore.v` proves the unit rules.
 
@@ -698,7 +698,7 @@ Figure 1 shows the states of one queue collection and the transitions between th
 ### 3.2 Bag
 
 A bag collection is a multiset on both sides.
-The scan driver plans its operations (`rholang/src/rust/interpreter/spaces/disciplines/scan.rs:244-301`, `rholang/src/rust/interpreter/spaces/disciplines/scan.rs:312-495`), and `BagDiscipline` uses it (`rholang/src/rust/interpreter/spaces/disciplines/bag.rs:43-105`).
+The scan driver plans its operations (`rholang/src/rust/interpreter/spaces/disciplines/scan.rs:209-252`, `rholang/src/rust/interpreter/spaces/disciplines/scan.rs:263-388`), and `BagDiscipline` uses it (`rholang/src/rust/interpreter/spaces/disciplines/bag.rs:34-93`).
 
 **Rule BG-1: pick order.** The driver visits the records and the waiters of a collection in the pick order of the operation ([decision 102](decision-register.md#decision-102)).
 Play shuffles the canonical order of DR-75 once for each search, and replay puts first the candidates that the recorded row names.
@@ -722,12 +722,12 @@ $`\mathrm{taken}(o, R, j)`$ is 1 for a fire that binds a non-persistent record $
 
 **Rule BG-5: peeks.** A peek fire removes a non-persistent record, as the host COMM does ([decision 45](decision-register.md#decision-45), Rule E).
 The same operation sends the record again: the record is offered to the waiters first, and it is stored when no waiter takes it.
-The second send has the identity of the record and registers the cost authority of the record (`rholang/src/rust/interpreter/spaces/disciplines/scan.rs:1340-1381`).
+The second send has the identity of the record and registers the cost authority of the record (`rholang/src/rust/interpreter/spaces/disciplines/scan.rs:1092-1126`).
 
 **Rule BG-6: peek waiters.** A send that fires a peek waiter keeps its datum in flight and offers it to the next waiter ([decision 30](decision-register.md#decision-30)).
 
 **Rule BG-7: no counter.** A bag has no counter. Every record and every waiter has the order 0, so a re-issued element keeps its record and its identity ([decision 43](decision-register.md#decision-43)).
-So two branches that write one bag merge, as on a host channel (`rholang/tests/reified_merge_p5.rs:686-741`).
+So two branches that write one bag merge, as on a host channel (`rholang/tests/reified_merge_p5.rs:540-595`).
 
 **Rule BG-8: bounds.** One transaction makes at most `FIRE_ROUND_CAP` fires, the fires of a peek re-store included ([decision I-21](decision-register.md#i-21)).
 A divergent pair or the cap re-issues the element in flight.
@@ -739,7 +739,7 @@ A divergent pair or the cap re-issues the element in flight.
 A cell collection holds at most one record and at most one waiting continuation (F15).
 The family `hashmap:cell` runs `CellDiscipline` (`rholang/src/rust/interpreter/spaces/disciplines/cell.rs:52-77`) on the head driver of the engine.
 
-**Rule CL-1: capacity.** A store or a park on a full side fails with `CellOccupied` before the plan stages it (`rholang/src/rust/interpreter/spaces/generic.rs:2424-2439`).
+**Rule CL-1: capacity.** A store or a park on a full side fails with `CellOccupied` before the plan stages it (`rholang/src/rust/interpreter/spaces/generic.rs:2260-2269`).
 The job drops the transaction, so the failed operation logs no event, bumps no counter, and makes no legacy charge.
 
 **Rule CL-2: both sides meet.** A fresh send always meets the waiting continuation of the cell, and a fresh receive always meets the record of the cell.
@@ -747,7 +747,7 @@ Only an element that does not fire is stored or parked, so a receive can fire th
 
 **Rule CL-3: counter.** Every operation that commits bumps the counter of the collection once ([decision 31](decision-register.md#decision-31)).
 Two branches that operate on one cell race under merge check #1, so a merge never puts two records into one cell.
-A cell operation that fails with `CellOccupied` fails its deploy, and the merge leaves a failed deploy out (`rholang/tests/reified_merge_p5.rs:745-793`).
+A cell operation that fails with `CellOccupied` fails its deploy, and the merge leaves a failed deploy out (`rholang/tests/reified_merge_p5.rs:599-647`).
 
 **Rule CL-4: peeks.** A consume-side peek removes a non-persistent record, and the same transaction stores the record again with its identity (Rule E).
 The fire left the record slot empty, so the re-store is never `CellOccupied`.
@@ -759,7 +759,7 @@ It re-enters as a fresh element, so an older entry on its side does not hold it 
 ### 3.4 Stack
 
 A stack collection is head-only on both sides, and its head is the entry with the greatest order.
-The family `hashmap:stack` runs `StackDiscipline` (`rholang/src/rust/interpreter/spaces/disciplines/stack.rs:72-144`) on the head driver and the settle loop.
+The family `hashmap:stack` runs `StackDiscipline` (`rholang/src/rust/interpreter/spaces/disciplines/stack.rs:69-141`) on the head driver and the settle loop.
 
 **Rule SK-1: head.** The head of each side is the entry with the greatest pair (ord, bincode bytes).
 Only the head record and the head waiter interact, and a head that does not match blocks the side ([decision 11](decision-register.md#decision-11)).
@@ -769,13 +769,13 @@ A re-issued persistent element keeps its first-round order, and it precedes the 
 So it re-enters at its LIFO place.
 
 **Rule SK-3: settle.** A fire can expose an older pair of a record and a waiter below the tops.
-So the stack settles before and after each plan, and in a settle job (`rholang/src/rust/interpreter/spaces/settle.rs:453-577`).
+So the stack settles before and after each plan, and in a settle job (`rholang/src/rust/interpreter/spaces/settle.rs:431-546`).
 The settle fires the top pair. It lifts a stored record that is not persistent with a consume of `K_lift`, and it offers the record again with its own identity.
 
 **Rule SK-4: peeks in a settle.** A record that a peek waiter did not spend stays in flight, and it lands at its order when the settle ends (Rule E).
 
 **Rule SK-5: fire count.** One transaction makes at most `FIRE_ROUND_CAP` fires, its settles included ([decision I-21](decision-register.md#i-21)).
-The settle before the plan, the plan and the settle after it count on one count of the transaction (`rholang/src/rust/interpreter/spaces/generic.rs:3796-3809`).
+The settle before the plan, the plan and the settle after it count on one count of the transaction (`rholang/src/rust/interpreter/spaces/generic.rs:3481-3494`).
 A plan whose transaction is full after the settle before it stages nothing, and its operation re-issues.
 
 **Rule SK-6: re-issues.** At the cap or at a divergent pair, the settle before the plan re-issues the operation, which it has not inserted yet.
@@ -794,7 +794,7 @@ The family `hashmap:set` runs `SetDiscipline` on the scan driver of the bag (`rh
 \mathrm{key}(p_1 \dots p_n) = \mathrm{u64}(n) \,\Vert\, \mathrm{u64}(\ell_1) \,\Vert\, b_1 \,\Vert\, \cdots \,\Vert\, \mathrm{u64}(\ell_n) \,\Vert\, b_n
 ```
 
-Here $`b_i`$ is the bincode of the sorted $`p_i`$, and $`\ell_i`$ is the length of $`b_i`$ (`rholang/src/rust/interpreter/spaces/disciplines/set.rs:204-257`).
+Here $`b_i`$ is the bincode of the sorted $`p_i`$, and $`\ell_i`$ is the length of $`b_i`$ (`rholang/src/rust/interpreter/spaces/disciplines/set.rs:204-255`).
 $`\mathrm{u64}`$ gives the 8 big-endian bytes of a length.
 The key never includes the random state, the authority or the cost stack of a record.
 
@@ -813,16 +813,16 @@ RETIRE-CLASS retires each other non-persistent member in DR-75 order by a `K_ret
 
 **Rule ST-6: send and retire.** A send fires the first waiter in pick order whose pattern binds the datum and whose guard admits it.
 After each fire of a waiter that does not peek, the send retires the non-persistent stored members of the class of its datum.
-Each retire is a single-channel COMM of a `K_retire` continuation, in canonical order (`rholang/src/rust/interpreter/spaces/disciplines/scan.rs:1411-1507`).
+Each retire is a single-channel COMM of a `K_retire` continuation, in canonical order (`rholang/src/rust/interpreter/spaces/disciplines/scan.rs:1131-1215`).
 A retire is never dispatched, and it is not a fire round of the transaction.
 
 **Rule ST-7: peeks.** A peek binds the record of its pick alone, on $`[D]`$, and its fire removes that record when it is not persistent ([decision 102](decision-register.md#decision-102)).
 The same operation sends the record again (Rule E, [decision 45](decision-register.md#decision-45)), and a peek retires nothing.
 A fire that does not peek binds the first member of the class in DR-75 order ([decision 119](decision-register.md#decision-119)).
-When the second send fires a waiter that does not peek, that fire retires the class (`rholang/src/rust/interpreter/spaces/disciplines/scan.rs:648-715`).
+When the second send fires a waiter that does not peek, that fire retires the class (`rholang/src/rust/interpreter/spaces/disciplines/scan.rs:523-585`).
 
 **Rule ST-8: membership.** The driver compares the hashes of two keys first, and it compares the full keys only when the hashes are equal (DR-90).
-So a hash collision never joins two classes (`rholang/src/rust/interpreter/spaces/disciplines/scan.rs:1511-1521`).
+So a hash collision never joins two classes (`rholang/src/rust/interpreter/spaces/disciplines/scan.rs:1219-1229`).
 
 **Rule ST-9: no counter.** A set has no counter, no params, no query and no capacity.
 Two waiters are equal only when their bytes are equal (F14). Every order is 0, so a re-issued element keeps its identity ([decision 43](decision-register.md#decision-43)).
@@ -851,7 +851,7 @@ $`\#_s(R)`$ is the number of records with the source $`s`$ in $`R`$.
 ### 3.6 Priority queue
 
 A priority-queue collection keeps its records in levels and its waiting continuations in lanes ([decision 38](decision-register.md#decision-38)).
-The family `hashmap:priorityqueue` runs `PriorityQueueDiscipline` on the head driver and the settle loop (`rholang/src/rust/interpreter/spaces/disciplines/priority_queue.rs:254-386`).
+The family `hashmap:priorityqueue` runs `PriorityQueueDiscipline` on the head driver and the settle loop (`rholang/src/rust/interpreter/spaces/disciplines/priority_queue.rs:161-293`).
 
 **Rule PQ-1: levels.** A send with `priority = p` puts its datum in the level $`p`$.
 A send without a priority puts its datum in the unprioritized level, which comes after every priority level (F6, `rholang/src/rust/interpreter/spaces/disciplines/lanes.rs:7-44`).
@@ -859,26 +859,26 @@ A send without a priority puts its datum in the unprioritized level, which comes
 **Rule PQ-2: lanes.** A receive with `priority = p` waits in the lane of the level $`p`$.
 A receive without a priority waits in the unrestricted lane (`rholang/src/rust/interpreter/spaces/disciplines/lanes.rs:46-82`).
 
-**Rule PQ-3: no storage for each level.** A record holds its level in the priority slot of its envelope, and a continuation holds its lane in its policy slot (`rholang/src/rust/interpreter/spaces/record.rs:879-1260`).
+**Rule PQ-3: no storage for each level.** A record holds its level in the priority slot of its envelope, and a continuation holds its lane in its policy slot (`rholang/src/rust/interpreter/spaces/record.rs:803-1159`).
 So the priority queue keeps no storage for each level (I-10).
 
-**Rule PQ-4: heads.** Each level and each lane is a FIFO queue whose head has the least pair (ord, bincode bytes) (`rholang/src/rust/interpreter/spaces/disciplines/priority_queue.rs:393-431`).
+**Rule PQ-4: heads.** Each level and each lane is a FIFO queue whose head has the least pair (ord, bincode bytes) (`rholang/src/rust/interpreter/spaces/disciplines/priority_queue.rs:300-338`).
 The lane of the level $`p`$ sees the head of the level $`p`$ (`rholang/src/rust/interpreter/spaces/disciplines/lanes.rs:75-81`).
-The unrestricted lane sees the heads of all levels in ascending level order (`rholang/src/rust/interpreter/spaces/disciplines/priority_queue.rs:584-612`).
+The unrestricted lane sees the heads of all levels in ascending level order (`rholang/src/rust/interpreter/spaces/disciplines/priority_queue.rs:468-493`).
 
 **Rule PQ-5: send.** A send offers its datum to the head of the lane of its level and to the head of the unrestricted lane.
-The older head that fits fires, and a refusal moves the send on to the other head (`rholang/src/rust/interpreter/spaces/disciplines/priority_queue.rs:620-683`, `896-975`).
+The older head that fits fires, and a refusal moves the send on to the other head (`rholang/src/rust/interpreter/spaces/disciplines/priority_queue.rs:501-564`, `768-836`).
 
 **Rule PQ-6: receive.** A receive binds the first matching level head that its lane sees, and it checks its guard once, on that head.
-A refusal parks the receive (`rholang/src/rust/interpreter/spaces/disciplines/priority_queue.rs:981-1118`).
+A refusal parks the receive (`rholang/src/rust/interpreter/spaces/disciplines/priority_queue.rs:842-970`).
 
-**Rule PQ-7: peeks.** A peek of a record that is not persistent stores the record again at once, at its order and in its level (Rule E, `rholang/src/rust/interpreter/spaces/disciplines/priority_queue.rs:1123-1132`).
+**Rule PQ-7: peeks.** A peek of a record that is not persistent stores the record again at once, at its order and in its level (Rule E, `rholang/src/rust/interpreter/spaces/disciplines/priority_queue.rs:975-984`).
 
-**Rule PQ-8: settle.** A fire can expose a pair, so the priority queue settles before and after each plan and in a settle job (`rholang/src/rust/interpreter/spaces/disciplines/priority_queue.rs:335-361`).
-Strict confluence fails for a priority queue (readiness review S4), so the settle fires the oldest fireable lane head first (`rholang/src/rust/interpreter/spaces/disciplines/priority_queue.rs:1169-1280`).
-When that fire binds a stored record while a record is in flight, the record in flight lands first (`rholang/src/rust/interpreter/spaces/settle.rs:473-478`).
+**Rule PQ-8: settle.** A fire can expose a pair, so the priority queue settles before and after each plan and in a settle job (`rholang/src/rust/interpreter/spaces/disciplines/priority_queue.rs:242-268`).
+Strict confluence fails for a priority queue (readiness review S4), so the settle fires the oldest fireable lane head first (`rholang/src/rust/interpreter/spaces/disciplines/priority_queue.rs:1018-1119`).
+When that fire binds a stored record while a record is in flight, the record in flight lands first (`rholang/src/rust/interpreter/spaces/settle.rs:449-454`).
 
-**Rule PQ-9: params.** The send param and the query param `priority` take a `GInt` of at least 0 (`rholang/src/rust/interpreter/spaces/disciplines/priority_queue.rs:830-837`).
+**Rule PQ-9: params.** The send param and the query param `priority` take a `GInt` of at least 0 (`rholang/src/rust/interpreter/spaces/disciplines/priority_queue.rs:702-709`).
 When the space sets the bound `priorities`, the value must be below it, and otherwise the operation fails with `InvalidParam`.
 A positional query part fails with `PositionalParamsUnsupported`.
 
@@ -891,7 +891,7 @@ A re-issued element takes its FIFO place in its level, and a re-entered waiter k
 The query is the field `ReceiveBind.query_spec`, and it never changes the channel.
 The channel takes the read rule of a receive source.
 
-**Rule RQ-2: route.** The route of the channel decides (`rholang/src/rust/interpreter/reified/reducer_hooks.rs:1453-1498`).
+**Rule RQ-2: route.** The route of the channel decides (`rholang/src/rust/interpreter/reified/reducer_hooks.rs:1132-1177`).
 A native space gets the payload and the named params in its consume, and its discipline checks them before the bump.
 The default space fails with `QuerySpecUnsupported`, and a user agent fails with `QuerySpecUnsupportedOnAgentSpace` ([decision 77](decision-register.md#decision-77), item TR-2).
 
@@ -1025,7 +1025,7 @@ The waiter W is the join `for (@x <- s & @1 <- s)` on one set collection `s`, an
 
 A VectorDB collection holds records that can carry a vector, and a receive selects records by a similarity query.
 The FIPS puts the data into a vector DB, and a `for` consumes one vector within a distance bound of the query (`Reifying RSpaces.md:255-257`).
-The families `hashmap:vectordb` and `vector:vectordb` run `VectorDbDiscipline` (`rholang/src/rust/interpreter/spaces/disciplines/vectordb.rs:245-474`).
+The families `hashmap:vectordb` and `vector:vectordb` run `VectorDbDiscipline` (`rholang/src/rust/interpreter/spaces/disciplines/vectordb.rs:212-441`).
 A collection that a join reaches runs on the join engine instead ([section 3.8](#38-joins)).
 Section [N15 of the design](design.md#n15-phase-p6-the-vectordb-family) explains the code, and decisions 54, 56, 60 and 66 to 71 of the [register](decision-register.md) fix the behavior.
 
@@ -1041,17 +1041,17 @@ Section [N15 of the design](design.md#n15-phase-p6-the-vectordb-family) explains
 | The rules QD-1 to QD-9 | QD-4 and QD-5 hold. Rules VD-4 to VD-7 replace QD-1 to QD-3 and QD-7, rules VD-2, VD-3 and VD-11 replace QD-8, rule VD-10 replaces QD-6, and QD-9 holds trivially with the order 0. |
 
 **Rule VD-1: factory params.** The factory takes `capacity` (required, an `Int` in $`[1, 1\,000\,000]`$) and `dimensions` (required, an `Int` in $`[1, 4\,096]`$).
-It also takes `metric` (default `cosine`), one of `cosine`, `dot`, `euclidean`, `manhattan`, `hamming` and `jaccard`, and `mirror`, which must be `"chroma"` (`rholang/src/rust/interpreter/spaces/factory/defaults.rs:68-122`).
-A space with `mirror` must have the default qualifier and a metric that ChromaDB indexes: `cosine`, `dot` or `euclidean`. Otherwise the factory fails with `InvalidParam` on `mirror` (gate 9, `rholang/src/rust/interpreter/spaces/factory/constructor.rs:264-295`).
+It also takes `metric` (default `cosine`), one of `cosine`, `dot`, `euclidean`, `manhattan`, `hamming` and `jaccard`, and `mirror`, which must be `"chroma"` (`rholang/src/rust/interpreter/spaces/factory/defaults.rs:65-112`).
+A space with `mirror` must have the default qualifier and a metric that ChromaDB indexes: `cosine`, `dot` or `euclidean`. Otherwise the factory fails with `InvalidParam` on `mirror` (gate 9, `rholang/src/rust/interpreter/spaces/factory/constructor.rs:174-205`).
 
-**Rule VD-2: records.** A send stores its payload with an optional vector (`rholang/src/rust/interpreter/spaces/disciplines/vectordb.rs:796-817`).
+**Rule VD-2: records.** A send stores its payload with an optional vector (`rholang/src/rust/interpreter/spaces/disciplines/vectordb.rs:717-738`).
 The vector is the param `embedding`, or else the payload itself when the payload is exactly one non-empty list of numbers ([decision 66](decision-register.md#decision-66)).
 A vector must have the dimensions of the space (`DimensionMismatch`), and its elements must be finite (`NonFiniteValue`).
 Any other payload has no vector, so no query with a vector selects it.
 The record keeps the vector in its envelope, and Rule E keeps the vector of a record that a peek stores again.
 
 **Rule VD-3: queries.** A receive bind with the query `~ (v; named)` reads the collection of its channel ([section 3.7](#37-receive-queries)).
-The checks run before any staging, in this order, so a query with several faults reports one code (`rholang/src/rust/interpreter/spaces/disciplines/vectordb.rs:590-690`):
+The checks run before any staging, in this order, so a query with several faults reports one code (`rholang/src/rust/interpreter/spaces/disciplines/vectordb.rs:511-611`):
 
 1. Without a query vector, the keys `ids`, `metric`, `radius`, `scores` and `threshold` fail with `QueryNeedsVector`. The keys `k` and `results` stay valid.
 2. `metric` must name one of the six metrics (`InvalidParam`). Without it, the metric of the space applies.
@@ -1065,7 +1065,7 @@ Only a linear bind with a simple source takes a query in source text ([syntax co
 So only the agent API can give a query to a peek or a persistent receive.
 A source program reads the pick order of the operation with them.
 
-**Rule VD-4: the eligible records and their order.** For a query $`Q`$, the eligible set $`E`$ holds each record that passes three filters (`rholang/src/rust/interpreter/spaces/disciplines/vectordb.rs:1028-1129`):
+**Rule VD-4: the eligible records and their order.** For a query $`Q`$, the eligible set $`E`$ holds each record that passes three filters (`rholang/src/rust/interpreter/spaces/disciplines/vectordb.rs:914-948`):
 
 - With `ids`, the hash of the source produce of the record is one of the ids.
 - With a query vector, the score of the record is defined. So the record has a vector, a `cosine` record has a norm above 0, and a `hamming` or `jaccard` record is binary.
@@ -1078,12 +1078,12 @@ A higher similarity and a lower distance are better.
 Without a query vector, a single read takes the pick order of the operation, and a list read keeps the canonical order of DR-75.
 Figure N15.2 of the design shows the selection.
 
-**Rule VD-5: single mode.** A receive without `k` and `results` takes the first record of $`E`$ whose payload its pattern binds (`rholang/src/rust/interpreter/spaces/disciplines/vectordb.rs:2238-2329`).
+**Rule VD-5: single mode.** A receive without `k` and `results` takes the first record of $`E`$ whose payload its pattern binds (`rholang/src/rust/interpreter/spaces/disciplines/vectordb.rs:1829-1897`).
 It checks its `where` guard once, on that record, and a refusal parks the receive ([decision 37](decision-register.md#decision-37)).
 The fire is one COMM over $`[D]`$. With `scores = true`, the receive binds `[score, value]`.
 Without a record, the receive parks, with its query in the policy slot of its envelope.
 
-**Rule VD-6: list mode.** A receive with `k` or `results = "all"` binds one value: the list of the first $`\min(k, |E|)`$ records of $`E`$, or of all of $`E`$ (`rholang/src/rust/interpreter/spaces/disciplines/vectordb.rs:1369-1429`).
+**Rule VD-6: list mode.** A receive with `k` or `results = "all"` binds one value: the list of the first $`\min(k, |E|)`$ records of $`E`$, or of all of $`E`$ (`rholang/src/rust/interpreter/spaces/disciplines/vectordb.rs:1169-1186`).
 Each element of the list is the payload value of a record, or `[score, value]` with `scores = true`.
 The payload value of a send with one datum is that datum.
 The payload value of a send with $`n`$ data is the list of the $`n`$ data.
@@ -1092,9 +1092,9 @@ The receive fires when the list is not empty, its pattern binds the list, and it
 The fire is one COMM over $`[D]`$ with the first member of the list, and `K_retire` retires the other non-persistent members ([decision 101](decision-register.md#decision-101)). Otherwise the receive parks on $`[D]`$ with its query (LM-b, [decision 66](decision-register.md#decision-66)).
 
 A list of one member keeps the random state of that member.
-A longer list merges the random states of its members in delivery order (`rholang/src/rust/interpreter/spaces/disciplines/vectordb.rs:949-984`).
+A longer list merges the random states of its members in delivery order (`rholang/src/rust/interpreter/spaces/disciplines/vectordb.rs:870-905`).
 
-**Rule VD-7: sends.** A send offers its datum $`x`$ to the parked waiters in the pick order of the offer (`rholang/src/rust/interpreter/spaces/disciplines/vectordb.rs:1276-1322`):
+**Rule VD-7: sends.** A send offers its datum $`x`$ to the parked waiters in the pick order of the offer (`rholang/src/rust/interpreter/spaces/disciplines/vectordb.rs:1095-1141`):
 
 - A single-mode waiter takes $`x`$ when $`x`$ is eligible for its query, its pattern binds $`x`$, and its guard admits.
 - A list waiter $`W`$ takes $`x`$ when $`x`$ is in the list $`L(W, R + x)`$, its pattern binds that list, and its guard admits.
@@ -1102,7 +1102,7 @@ A longer list merges the random states of its members in delivery order (`rholan
 - A guard refusal moves the send to the next waiter ([decision 37](decision-register.md#decision-37)).
 
 The fire is one COMM over $`[D]`$ that binds $`x`$.
-When a list waiter does not peek, each other non-persistent member of its list leaves through a `K_retire` COMM in the same transaction (`rholang/src/rust/interpreter/spaces/disciplines/vectordb.rs:1477-1525`).
+When a list waiter does not peek, each other non-persistent member of its list leaves through a `K_retire` COMM in the same transaction (`rholang/src/rust/interpreter/spaces/disciplines/vectordb.rs:1225-1263`).
 A send that no waiter takes is stored, below the capacity (rule VD-12).
 
 **Rule VD-8: fires and rounds.** Table 6 of rule QD-4 decides the survivors of each fire, and rule QD-5 decides the next step.
@@ -1111,10 +1111,10 @@ A divergent pair re-issues the operation at the end of the transaction, after th
 A re-issued element keeps its record and its identity ([decision 43](decision-register.md#decision-43)).
 
 **Rule VD-9: peeks.** A peek fire removes each non-persistent record that it binds, as the host COMM does ([decision 45](decision-register.md#decision-45), Rule E).
-The same transaction sends each removed record again with its vector, the last owed record first (`rholang/src/rust/interpreter/spaces/disciplines/vectordb.rs:3485-3533`).
+The same transaction sends each removed record again with its vector, the last owed record first (`rholang/src/rust/interpreter/spaces/disciplines/vectordb.rs:2990-3031`).
 A send that fires a peek waiter keeps its datum in flight and offers it to the next waiter ([decision 30](decision-register.md#decision-30)).
 
-**Rule VD-10: LIST-CASCADE.** After each removal, the tail checks the parked list waiters in the canonical order (`rholang/src/rust/interpreter/spaces/disciplines/vectordb.rs:3760-3937`).
+**Rule VD-10: LIST-CASCADE.** After each removal, the tail checks the parked list waiters in the canonical order (`rholang/src/rust/interpreter/spaces/disciplines/vectordb.rs:3246-3396`).
 It fires the first waiter whose list $`L(W, R)`$ is not empty, binds its pattern and passes its guard.
 The fire lifts the first member of the list with `K_lift`, when the member is not persistent, and offers it to the waiter.
 The tail repeats until no parked list waiter can fire, or until the fire count reaches `FIRE_ROUND_CAP`.
@@ -1125,11 +1125,11 @@ A waiter that its guard refused on a better record can still fire later on a wor
 **Rule VD-11: joins.** A join of the space can name a VectorDB collection in single mode ([section 3.8](#38-joins)).
 Each bind sees its own eligible records in its own order, and the engine fires the join over one record of each bind (`JoinWindow::Similarity`).
 A removal never makes a single-mode join waiter without a guard fireable, so single-mode joins need no cascade.
-A bind in list mode fails the join with `ListModeInJoin`, because a list is one value of one bind (`rholang/src/rust/interpreter/spaces/join.rs:401-454`).
+A bind in list mode fails the join with `ListModeInJoin`, because a list is one value of one bind (`rholang/src/rust/interpreter/spaces/join.rs:373-423`).
 Without a query, a VectorDB bind of a join reads the order of `Scan`.
 
 **Rule VD-12: capacity and merges.** A VectorDB collection has no counter, so every record and every waiter has the order 0.
-A store fails with `CapacityExceeded` when the collection holds `capacity` records, before anything is staged (`rholang/src/rust/interpreter/spaces/generic.rs:2424-2439`).
+A store fails with `CapacityExceeded` when the collection holds `capacity` records, before anything is staged (`rholang/src/rust/interpreter/spaces/generic.rs:2260-2269`).
 A store of Rule E never exceeds the capacity, because its COMM removed the record in the same transaction.
 
 Two concurrent branches that write one collection merge with no conflict, as on a host channel.
@@ -1653,18 +1653,18 @@ So `dot` rounds its exact sum once, and never a partial sum ([decision 54](decis
 The reply of `norm` and `distance` is correctly rounded (`root_midpoint_nearest`, S28 of `VectorOps.v`).
 
 The failure codes are `UnknownMethod`, `BadArgument`, `NotAVector`, `NotANumber`, `NonFiniteValue`, `MalformedNumber`, `DimensionMismatch` and `ValueOutOfRange`.
-The process makes no host-work reservation (`rholang/src/rust/interpreter/reified/system_processes.rs:448-468`).
+The process makes no host-work reservation (`rholang/src/rust/interpreter/reified/system_processes.rs:397-417`).
 *Changed by [decision 89](decision-register.md#decision-89): before the merge of `4c58a925f`, the process reserved its work on the host-work budget of the deploy. A rejection failed the deploy. Its work now charges nothing.*
 
-**Rule SP-3: `embed`.** The argument is one text, or a non-empty list of texts (`rholang/src/rust/interpreter/reified/system_processes.rs:515-535`).
+**Rule SP-3: `embed`.** The argument is one text, or a non-empty list of texts (`rholang/src/rust/interpreter/reified/system_processes.rs:452-472`).
 A call holds at most 64 texts and at most 64 KiB of text.
 
-Play asks the embedder of the node, and it replies `[true, vector, model]` for one text or `[true, [vector…], model]` for a list (`rholang/src/rust/interpreter/reified/system_processes.rs:544-581`).
+Play asks the embedder of the node, and it replies `[true, vector, model]` for one text or `[true, [vector…], model]` for a list (`rholang/src/rust/interpreter/reified/system_processes.rs:480-512`).
 Each vector is a list of `GFloat32` values.
 A bad argument or a call over the quota gives `EXT_BAD_ARG` with the message `vectordb_embed: invalid argument`.
 A failure of the embedder, a wrong number of vectors or a value that is not finite gives `EXT_FAILED` with the message `vectordb_embed: external service failed`.
 
-**Rule SP-4: `ann`.** Play makes the checks of the call against consensus state, in this order (`rholang/src/rust/interpreter/reified/system_processes.rs:718-769`, [decision 104](decision-register.md#decision-104)):
+**Rule SP-4: `ann`.** Play makes the checks of the call against consensus state, in this order (`rholang/src/rust/interpreter/reified/system_processes.rs:604-642`, [decision 104](decision-register.md#decision-104)):
 
 1. `space` is a native VectorDB space with a mirror.
 2. `query` is a text, or a numeric vector of the dimensions of the space whose elements are finite as `f32` values.
@@ -1674,7 +1674,7 @@ A failed check gives `EXT_BAD_ARG` with the message `vectordb_ann: invalid argum
 A dangling space handle fails check 1, and any other failure of the config read fails the deploy, as for `getSpaceAgent`.
 Replay makes none of these checks (rule SP-5).
 
-After the checks, the embedder of the node embeds a text query, and the mirror of the node answers the nearest records of `channel` (`rholang/src/rust/interpreter/reified/system_processes.rs:826-880`).
+After the checks, the embedder of the node embeds a text query, and the mirror of the node answers the nearest records of `channel` (`rholang/src/rust/interpreter/reified/system_processes.rs:689-726`).
 The reply is `[true, ids, distances]`, with no watermark ([decision 114](decision-register.md#decision-114)).
 It holds at most $`k`$ record ids as 32-byte byte arrays and their distances as `GFloat32` values.
 A failure of the embedder or of the mirror gives `EXT_FAILED` with the message `vectordb_ann: external service failed`.
@@ -1683,17 +1683,17 @@ The ids are hints.
 Only the query param `ids=` of a receive turns them into a decision, and the exact order of rule VD-4 decides ([decision 58](decision-register.md#decision-58)).
 
 **Rule SP-5: recorded replies.** `embed` and `ann` are recorded processes ([decision 104](decision-register.md#decision-104), [decision 116](decision-register.md#decision-116)).
-Their body references are in `non_deterministic_ops()`, and `is_native_recorded_op` holds them by name (`rholang/src/rust/interpreter/system_processes.rs:622-646`).
+Their body references are in `non_deterministic_ops()`, and `is_native_recorded_op` holds them by name (`rholang/src/rust/interpreter/system_processes.rs:622-642`).
 Play records each reply on the produce event of the reply, a failure reply included.
-A success that is not plain data becomes `EXT_FAILED` (`native_played_reply`, `rholang/src/rust/interpreter/system_processes.rs:736-758`).
+A success that is not plain data becomes `EXT_FAILED` (`native_played_reply`, `rholang/src/rust/interpreter/system_processes.rs:721-743`).
 A success that does not fit the record room of the deploy becomes `EXT_OUTPUT_TOO_LARGE`.
 
 Replay makes no check of the call, and it asks no embedder and no mirror.
-It rejects an empty record or a record that is not plain data with `BugFoundError`, and otherwise it delivers the record (`native_replayed_reply`, `rholang/src/rust/interpreter/system_processes.rs:763-781`).
+It rejects an empty record or a record that is not plain data with `BugFoundError`, and otherwise it delivers the record (`native_replayed_reply`, `rholang/src/rust/interpreter/system_processes.rs:748-766`).
 So two nodes with other services compute the same state.
 *Changed by decision 104: before, replay made the checks of rule SP-4 too ([decision 67](decision-register.md#decision-67)).*
 
-**Rule SP-6: the `config` reply of a mirrored space.** The reply of `space!?("config")` holds one more entry for a space with a mirror (`rholang/src/rust/interpreter/reified/handle.rs:762-802`).
+**Rule SP-6: the `config` reply of a mirrored space.** The reply of `space!?("config")` holds one more entry for a space with a mirror (`rholang/src/rust/interpreter/reified/handle.rs:680-711`).
 The entry `"mirror"` is the map `{"backend": "chroma", "collection": c}`.
 Here `c` is `rrs-` and the lowercase hex of the first 16 bytes of the space id.
 The stored config record does not change, so the name of the collection is never consensus state.
@@ -1706,7 +1706,7 @@ It is a hint index for `ann`: it never decides a COMM, and nothing in consensus 
 The mirror follows the oracle mode of File I/O: only a play writes it, and nothing repairs it ([decision 114](decision-register.md#decision-114)).
 Section [N16 of the design](design.md#n16-phase-p6-the-chromadb-search-backend) explains the code, and [`docs/rholang/chromadb.md`](../../rholang/chromadb.md) explains how to run a node with a mirror.
 
-**Rule MR-1: net writes.** After each commit of a transaction of a mirrored space, the node computes the net writes of the transaction (`rholang/src/rust/interpreter/spaces/mirror.rs:265-348`).
+**Rule MR-1: net writes.** After each commit of a transaction of a mirrored space, the node computes the net writes of the transaction (`rholang/src/rust/interpreter/spaces/mirror.rs:253-331`).
 The first and the last event of each record id decide:
 
 - A record that the transaction stores and keeps is an upsert, when the record has a vector whose elements are finite as `f32` values.
@@ -1716,10 +1716,10 @@ The first and the last event of each record id decide:
 A delete names every removed record, also a record without a vector. The mirror never holds such a record, so the delete has no effect.
 The computation has no meter, no error path and no wait, so it never changes the outcome, the events or the charges of a transaction.
 
-**Rule MR-2: the batch of a commit.** The net writes of one commit make one batch, with the upserts and the deletes in record-id order (`rholang/src/rust/interpreter/spaces/mirror.rs:154-172`).
+**Rule MR-2: the batch of a commit.** The net writes of one commit make one batch, with the upserts and the deletes in record-id order (`rholang/src/rust/interpreter/spaces/mirror.rs:143-161`).
 *Changed by [decision 98](decision-register.md#decision-98): before, the journal of an evaluation kept the last net write of each record id. The start of each root evaluation dropped a journal that no result settled.*
 
-**Rule MR-3: publication.** In play, a commit publishes its batch before it releases its stripes, whatever the final result of the deploy (`rholang/src/rust/interpreter/reified/runtime.rs:355-425`, [decision 98](decision-register.md#decision-98)).
+**Rule MR-3: publication.** In play, a commit publishes its batch before it releases its stripes, whatever the final result of the deploy (`rholang/src/rust/interpreter/reified/runtime.rs:285-311`, [decision 98](decision-register.md#decision-98)).
 So two commits on one record id publish in commit order.
 A failed deploy, an exploratory deploy and the play of a block that consensus does not keep publish their commits too.
 Replay, reporting and native replay publish nothing, as no replay of the base calls a service.
@@ -1727,8 +1727,8 @@ A mirror write gives no reply to the program, so nothing is recorded.
 
 *Changed by decision 98: before, a final evaluation result with no errors published the journal, and every other result dropped it ([decision 66](decision-register.md#decision-66)). Native replay also published to the mirror of the node that replayed.*
 
-**Rule MR-4: the writer.** One task of the node applies the batches in publication order, from a bounded queue of 1,024 batches (`rholang/src/rust/interpreter/reified/vectordb_services.rs:487-605`).
-For each batch, it makes the collection, upserts the records and deletes the ids (`rholang/src/rust/interpreter/reified/vectordb_services.rs:413-430`).
+**Rule MR-4: the writer.** One task of the node applies the batches in publication order, from a bounded queue of 1,024 batches (`rholang/src/rust/interpreter/reified/vectordb_services.rs:266-340`).
+For each batch, it makes the collection, upserts the records and deletes the ids (`rholang/src/rust/interpreter/reified/vectordb_services.rs:238-249`).
 A batch that fails is applied again from its start, with at most 3 attempts. The pauses between the attempts are 100 and 200 milliseconds.
 A publication never waits: a batch that finds the queue full, or that fails after its attempts, is dropped ([decision 114](decision-register.md#decision-114)).
 
@@ -1752,9 +1752,9 @@ After an LFS bootstrap, the mirror holds no record of the imported state, becaus
 *Changed by decision 114: before, the mirror reflected the finalized view of the registered channels, and `ann` reported the watermark of that view.*
 
 **Rule MR-7: nodes without a mirror.** A build without the feature `chromadb` registers no `embed` and no `ann`, and its publications drop their batches ([decision 113](decision-register.md#decision-113)).
-In a `chromadb` build, a node without a ChromaDB endpoint has no writer, so its publications drop their batches (`rholang/src/rust/interpreter/reified/vectordb_services.rs:759-780`).
+In a `chromadb` build, a node without a ChromaDB endpoint has no writer, so its publications drop their batches (`rholang/src/rust/interpreter/reified/vectordb_services.rs:440-461`).
 Then `ann` replies `EXT_FAILED` in play for a call that passes its checks.
-An observer installs the unavailable services, so it has no embedder, no mirror and no writer ([decision 109](decision-register.md#decision-109), `node/src/rust/runtime/setup.rs:1058-1061`).
+An observer installs the unavailable services, so it has no embedder, no mirror and no writer ([decision 109](decision-register.md#decision-109), `node/src/rust/runtime/setup.rs:1017-1020`).
 Each node with a validator key has its own database (`CHROMA_DATABASE`), so a node never writes the mirror of another node ([decision 61](decision-register.md#decision-61)).
 
 *Changed by decision 114: before, a node with a writer also started the reconciler.*

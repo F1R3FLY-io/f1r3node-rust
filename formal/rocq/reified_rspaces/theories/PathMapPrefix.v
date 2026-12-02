@@ -30,7 +30,7 @@
    ─────────────────────────────────────────────────────────────────────────
    Traceability: Rocq definition → Rust code (spaces/pathmap/…)
    ─────────────────────────────────────────────────────────────────────────
-   uv                 path_codec.rs:1146-1170 (uv_len, write_uv)
+   uv                 path_codec.rs:1068-1092 (uv_len, write_uv)
    read_uv, read_bytes, parse_ser, parse_seg
                       none: the readers exist for the proof. EPM1 has them
                       (read_uv and the trie decoder).
@@ -41,12 +41,12 @@
                       path_codec.rs:153-196).
    structural         scan_element (path_codec.rs:514-544) with
                       structural_arm and expression_arm
-   ser                Arm::write and write_structural (path_codec.rs:921-961,
-                      1095-1109). The arm of TOther stands for the canonical
+   ser                Arm::write and write_structural (path_codec.rs:856-896,
+                      1035-1048). The arm of TOther stands for the canonical
                       bytes and never starts a Rust segment.
    seg                segment, plan_segment, write_segment and SegmentPlan
                       (path_codec.rs:369-371, 390-408, 460-493). The escape
-                      payload is escape_payload (path_codec.rs:1151-1164).
+                      payload is escape_payload (path_codec.rs:1148-1161).
    prefix_key, path_key
                       prefix_key, path_key, entry_key, encode_elements
                       (path_codec.rs:350-366, 413-456)
@@ -1070,7 +1070,7 @@ Qed.
    ─────────────────────────────────────────────────────────────────────────
    Traceability: Rocq definition → Rust code (wave W3)
    ─────────────────────────────────────────────────────────────────────────
-   cand_lt            candidate_cmp (delivery.rs:630-636) and the order of
+   cand_lt            candidate_cmp (delivery.rs:598-600) and the order of
                       consume_candidates (delivery.rs:175-182, 190-249)
    rpar, marker_tag, record_tag, envelope, marker_pars
                       MARKER_TAG, marker_tag, marker_envelope, envelope_of
@@ -1095,10 +1095,10 @@ Qed.
                       the records of D(p), the waiters and the markers of
                       I(q), and the token S(sid) of the staged view
    marker_at, markers_of
-                      store_markers (delivery.rs:460-487) with
+                      store_markers (delivery.rs:455-472) with
                       marker_record_metered (markers.rs:170-192)
    MI                 the marker invariant of the module docs of delivery.rs
-   retired_depths     retire_plan (delivery.rs:542-551)
+   retired_depths     retire_plan (delivery.rs:518-527)
    store_datum, deliver_remove, take_marker, put_marker, spend_after_peek
                       the stagings of the prefix source of the join engine
                       (Phase 2, see the addendum before section 18)
@@ -1106,7 +1106,7 @@ Qed.
                       ::index, ::token, pathmap.rs:85-96) and the events of
                       the substrate
    send_prefixes, offer_list
-                      produce_waiters (delivery.rs:433-475)
+                      produce_waiters (delivery.rs:430-472)
    candidates         consume_candidates (delivery.rs:175-182, 190-249)
    offer_loop, receive_loop
                       OFFER and RECEIVE of the scan shapes on prefixes
@@ -3305,14 +3305,14 @@ Qed.
                       (delivery.rs:494-508)
    deliver_remove, take_marker
                       before_fire and retire_spent (pathmap/join.rs:
-                      3287-3351, 3356-3394) with retire_datum
-                      (RETIRE-PLAN, pathmap/join.rs:2239-2264)
+                      3011-3051, 3056-3074) with retire_datum
+                      (RETIRE-PLAN, pathmap/join.rs:2058-2083)
    put_marker         restore_marker (pathmap/join.rs:1843-1862) with
                       datum_marker (delivery.rs:515-534)
    spend_after_peek   spent_element (pathmap/join.rs:2043-2064)
    send_prefixes, offer_list
                       offer_order of the prefix source (pathmap/join.rs:
-                      3070-3107), the most specific prefix first
+                      2817-2847), the most specific prefix first
    window, fireable   window and path_window of the prefix source
                       (pathmap/join.rs:2240-2300, 1279-1399): for each path
                       p under q in path-key order, the window of the

@@ -90,16 +90,16 @@
 (***************************************************************************)
 \* Code (rholang/src/rust/interpreter/spaces; the line numbers are those of
 \* the commit of step 8c):
-\*   Eligible, Order       disciplines/vectordb.rs:1028-1129 (eligible)
-\*   Sel, FiresOn          disciplines/vectordb.rs:1651-1703, 1064-1113 (receive_selection, list_selection)
-\*   OFires                disciplines/vectordb.rs:1480-1536, 1119-1138 (first_offer_target, list_offer)
-\*   AfterFire             reified/costs.rs:71-82 (FireRounds::after_fire)
-\*   Offer                 disciplines/vectordb.rs:1418-1467 (offer_vdb), 1151-1194 (retire_members)
-\*   Recv                  disciplines/vectordb.rs:1550-1640 (receive_plan)
-\*   Lift                  disciplines/vectordb.rs:1929-1974 (lift_and_reoffer)
-\*   RunTail               disciplines/vectordb.rs:1787-1822, 1874-1922 (run_tail, first_cascade_target)
-\*   RunOp                 disciplines/vectordb.rs:1768-1782 (finish_tail)
-\*   NewJobs               disciplines/vectordb.rs:1828-1854 (conclude), join.rs:4757-4819 (Engine::commit)
+\*   Eligible, Order       disciplines/vectordb.rs:914-948 (eligible)
+\*   Sel, FiresOn          disciplines/vectordb.rs:1829-1897, 1169-1186 (receive_selection, list_selection)
+\*   OFires                disciplines/vectordb.rs:1603-1672, 1195-1211 (first_offer_target, list_offer)
+\*   AfterFire             reified/costs.rs:67-78 (FireRounds::after_fire)
+\*   Offer                 disciplines/vectordb.rs:1523-1586 (offer_vdb), 1225-1263 (retire_members)
+\*   Recv                  disciplines/vectordb.rs:1285-1372 (receive_plan)
+\*   Lift                  disciplines/vectordb.rs:3323-3396 (lift_and_reoffer)
+\*   RunTail               disciplines/vectordb.rs:1510-1528, 1563-1601 (run_tail, first_cascade_target)
+\*   RunOp                 disciplines/vectordb.rs:1491-1505 (finish_tail)
+\*   NewJobs               disciplines/vectordb.rs:3205-3232 (conclude), join.rs:4504-4551 (Engine::commit)
 \*   RunSettle             join.rs:371-404 (classify), 2645-2732 (Engine::run), 4362-4394 (drain_and_cascade)
 
 EXTENDS Naturals, Sequences, FiniteSets

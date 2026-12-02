@@ -46,7 +46,7 @@
                             in order, the first verdict that is not Proven
                             aborts with its index, the leases of the Proven
                             verdicts in order)
-   commit_allowed           generic.rs:2205-2210 (check_leases: two or more
+   commit_allowed           generic.rs:2096-2101 (check_leases: two or more
                             leases abort with NestedCommitGuard)
    cached_check, consistent the cache-free runtime (design v3 RH-1, F18):
                             no cache exists, and a cache that a later build
@@ -63,9 +63,9 @@
    from_bytes               theory/identity.rs:169-202 (from_bytes: the
                             parse, no trailing byte, and the re-encoded
                             bytes equal to the input)
-   play_send, replay_send   types/config.rs:193-206 (from_par_metered: each
+   play_send, replay_send   types/config.rs:170-176 (from_par_metered: each
                             config read decodes the slot and resolves the
-                            identity) and generic.rs:2182-2200
+                            identity) and generic.rs:2073-2091
                             (Admission::of: the admission of the values of
                             a send)
 
