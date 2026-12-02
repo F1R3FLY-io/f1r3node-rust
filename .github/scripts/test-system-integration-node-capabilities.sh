@@ -48,11 +48,12 @@ done
 "$READER" "$ROOT/.github/system-integration-node-capabilities.txt" >/dev/null
 
 expected_ref=$(grep '^SYSTEM_INTEGRATION_REF=' "$ROOT/.github/oci-validation.env" | cut -d= -f2-)
-for workflow in \
-	"$ROOT/.github/workflows/_integration-pipeline.yml" \
-	"$ROOT/.github/workflows/merge-recovery-soak.yml"; do
-	actual_ref=$(grep -E '^[[:space:]]*SYSTEM_INTEGRATION_REF:' "$workflow" | head -1 | sed -E 's/^[^:]*:[[:space:]]*//; s/[[:space:]]*(#.*)?$//; s/"//g')
-	test "$actual_ref" = "$expected_ref"
-done
+actual_ref=$(grep -E '^[[:space:]]*SYSTEM_INTEGRATION_REF:' "$ROOT/.github/workflows/_integration-pipeline.yml" | head -1 | sed -E 's/^[^:]*:[[:space:]]*//; s/[[:space:]]*(#.*)?$//; s/"//g')
+test "$actual_ref" = "$expected_ref"
+if grep -Eq '^[[:space:]]*SYSTEM_INTEGRATION_REF:' "$ROOT/.github/workflows/merge-recovery-soak.yml"; then
+	printf 'merge-recovery-soak.yml must read the launcher pin from .github/oci-validation.env, not declare it\n' >&2
+	exit 1
+fi
+grep -Fq 'ci-control/.github/scripts/read-system-integration-pin.sh ci-control/.github/oci-validation.env' "$ROOT/.github/workflows/merge-recovery-soak.yml"
 
 printf 'system-integration node capability contract checks passed\n'

@@ -264,6 +264,47 @@ async fn replay_charges_searches_over_what_earlier_terms_left_waiting() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn issue_1049_reproduction_plays_and_replays_identically() {
+    // Replay-parity for the DFS backtracking fix (#1049). Play's
+    // consume-path DFS now retries past c!(1) when `where x < 0` rejects
+    // it, commits (c = -5), and sends on `out`. Replay must reproduce
+    // the same COMM, consume the same datum, and charge the same cost.
+    //
+    // The three-stage s1/s2/s3 chain forces the receive on `c` to run
+    // AFTER both c!(1) and c!(-5) are in the tuple space, so the DFS is
+    // exercised on the consume side (not the produce side); without
+    // the chain, the second produce could deliver -5 first and hide
+    // the defect.
+    let term = r#"new c, s1, s2, s3, out in {
+      c!(1) | c!(-5) | s1!(0) |
+      for (_ <- s1) { s2!(0) } | for (_ <- s2) { s3!(0) } |
+      for (_ <- s3) { for (@x <- c where x < 0) { out!("FIRED") } }
+    }"#;
+    for seed in 0..PLAYS {
+        let (played, replayed, charged_search) = play_and_replay(term, 10_000_000, seed).await;
+        assert!(
+            played.errors.is_empty(),
+            "seed {seed}: play failed: {:?}",
+            played.errors
+        );
+        assert!(
+            replayed.errors.is_empty(),
+            "seed {seed}: replay failed: {:?}",
+            replayed.errors
+        );
+        assert_eq!(
+            replayed.cost.value, played.cost.value,
+            "seed {seed}: replay charged {}, play {}",
+            replayed.cost.value, played.cost.value
+        );
+        assert!(
+            charged_search,
+            "seed {seed}: no search examined a candidate — the receive on c should have"
+        );
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_play_the_searches_run_out_of_phlo_replays_out_of_phlo() {
     for (name, term) in shapes() {
         let (full, _, _) = play_and_replay(&term, 10_000_000, 0).await;
