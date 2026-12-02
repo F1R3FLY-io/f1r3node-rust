@@ -1,128 +1,132 @@
 # Cost-Accounting Direction and Reference Plan
 
-**Status.** Provisional analysis and documentation plan. No new protocol or accounting decision is ratified here.
+**Status.** Source reconciliation and documentation plan. This plan ratifies no protocol or accounting decision.
 
-**Recorded.** 2026-10-14.
+**Recorded.** 2026-10-14. **Source record refreshed.** 2026-12-02.
 
 **Tracking.** [EPIC-028](../ToDos.md#epic-028-cost-accounting-direction-and-reference-authority) and [US-017](../UserStories.md#us-017-traceable-cost-accounting-direction).
 
-## Provisional conclusion
+## Source record
 
-The historical PR #216 comparison supports an accounting-authority shift. It describes authenticated supply, potentially shared funding, atomic communication costs, reservations, and settlement.
+Each source has one authority state. A later state does not silently replace an earlier ratified decision.
 
-A switch from completed evaluations to funded or multisigned execution fragments remains unverified. Funding authorization does not itself establish execution validity, replay equivalence, or finality.
-
-The existing model does not guarantee successful completion of every deploy. Execution errors and resource exhaustion remain possible.
-
-This conclusion is provisional, not a rejection or approval of the intended direction. The PR #216 head and relevant approved proposals remain to be examined. The plan pinned `ccbee9287` on 2026-10-16. On 2026-10-19 the head is `039c787fa`, 15 commits later, with DR-131 and DR-132 (see the note after the question table).
-
-The user reports that a Zoom discussion prompted this interpretation. On 2026-10-16 the user identified the [stall-loop design](https://github.com/F1R3FLY-io/publications/blob/0b3255fc83be09c6210e9902dbfc495366b72115/cost-accounting/stall-loop-design.pdf) as the outcome of that discussion. Revision 2 of 2026-10-17 is the current revision.
-
-The design is a draft for discussion, dated 2026-10-16. It records three decisions, but it names no approvers. This plan treats those decisions as provisional evidence, not as ratified protocol decisions.
-
-That discussion is not presumed to be the ratification meeting of 2026-09-16. The [Casper decision ledger](../casper/design/decision-ledger/README.md) remains the only record of ratified Casper decisions.
-
-## Questions to resolve
-
-1. Does accounting authorize resources while the runtime still finishes currently enabled reductions?
-2. Does the intended design instead permit an execution attempt to stop and resume across blocks?
-3. Does funding attach to a deploy, an atomic communication, an execution fragment, or a complete block?
-4. Which signatures authorize input, expenditure, execution, validation, or consensus support?
-5. Can one party hold several roles without merging their authorization scopes?
-6. Who funds a stored continuation when a later deploy enables it?
-7. How do economic bounds relate to physical work bounds and replay costs?
-
-A block can record settlement without becoming the payment unit. A funding signature does not necessarily authorize a block or attest its correct execution.
-
-The proposed funding-or-signatures alternative needs an explicit rule. The future analysis must determine whether funding and signatures are alternatives, combined conditions, or separate obligations.
-
-## Provisional answers from the stall-loop design
-
-The stall-loop design reads the PR #216 head branch, `feature/cost-accounted-rho`. It proposes cost-accounted order-then-execute for shards whose genesis policy activates offered execution (v6 shards). Legacy shards keep the current pipeline.
-
-Its answers apply only to that v6 proposal. They are inputs to TASK-028-2 to TASK-028-4, not dispositions. A comparison of revision 1 and revision 2 found no change to these answers.
-
-| Question | Provisional answer in the design | Status |
+| Authority state | Source | Scope |
 |---|---|---|
-| 1. Resource authorization while reductions finish | Yes, within one block. One runner injects every accepted envelope of a block into one RSpace session. The envelopes reduce until each one quiesces or exhausts its limit. | Proposed |
-| 2. Stop and resume across blocks | No. Holds live within one block's execution. No reservation table survives across blocks, and the rule against escrow stays. | Proposed |
-| 3. Unit of funding | A gate checks each envelope before execution, with linear-estimate holds (DR-64) and shared-purse groups (DR-65). The run charges every COMM to the signature of each participant. | Proposed |
-| 4. Signature authority | The deploy signature funds the work and marks its conflicts. The block signature keeps its consensus role. One runner records the execution, and other nodes replay and attest the record. | Proposed |
-| 5. Several roles for one party | The design does not address this question. | Open |
-| 6. Payer of a stored continuation | A race for a datum or a continuation draws on the signature that owns the contested process. Metering of settlement log-channel continuations is an activation condition. | Partly answered |
-| 7. Economic and physical bounds | Each charge becomes a function of its recorded event, within the protocol-6 host-work caps. Two known determinism gaps must close before activation. | Proposed. The host-work premise is stale since DR-131. |
+| Ratified | [D-01](../casper/design/decision-ledger/01-protocol-version-authority.md), 2026-09-16 | Protocol 7 is the cost-accounted Casper protocol. Accounting authority version 8 is a separate number. Protocol 7 activates only through a fresh genesis after FIP approval. |
+| Ratified | [D-12](../casper/design/decision-ledger/12-deploy-cost-limits.md#decision-2026-09-16), 2026-09-16 | The signed `phloLimit` and `phloPrice` fields and their protections stay. |
+| Ratified | [D-09](../casper/design/decision-ledger/09-slashing-authorization.md), 2026-09-16, with the decision of 2026-11-30 and its amendments 1 and 2, ratified 2026-12-01 | Slashing authorization and evidence identity. The 2026-11-30 decision is a protocol 1 conformance rule. |
+| FIP under review | Casper Protocol 7 FIP (record [R1](#cross-repository-records)), merged into `under-review` by FIPS PR #23 on 2026-11-25 | Production activation of protocol 7 still requires FIP approval and a fresh genesis under D-01. |
+| Current design reference | f1r3lang Cost Accounting, version 1.0 (record [R2](#cross-repository-records)), dated 2026-11-06, publications `003fd75d885e152915735110a5787dfd643f920c` | Normative design of the cost calculus, settlement, stored code, blocks, and finality. Its numbered decisions are design decisions. A Casper rule from it still needs a ledger disposition. |
+| Implemented on `dev` | Protocol 1 play, replay, and charges | See [Release-train state](#release-train-state). |
+| Implemented on `ca-canary` | PR #1032, merged 2026-11-14 at `4c0274917791ebbbe81f185ec849f5e472c8c609`, and later syncs | The cost-accounted executor, sealed cost accounting, and design decisions 119 to 136. |
+| Open pull request | PR #1118 into `ca-canary` | The protocol 7 and accounting authority version 8 identifiers, and protocol 7 as the new-genesis default for development and test shards. |
+| Draft evidence | PR #216, branch `feature/cost-accounted-rho` at `1b5a92f13ca7e23605150aa66fd795a36a7ae8f1` (2026-10-27) | Decision records DR-1 to DR-135 of the draft branch. DR-133 to DR-135 postdate the earlier pin. |
+| Historical evidence | Stall-loop design, revision 2, and its finalizer response (records [R3 and R4](#cross-repository-records)) | The outcome of the Zoom discussion of 2026-10-16. f1r3lang version 1.0 supersedes the stall-loop note as the design reference. |
 
-**Note of 2026-10-19 (PR #216 head `039c787fa`).** Two decision records on the PR #216 branch postdate the design's review of `ccbee928`:
+Design decision numbers in this plan, such as D52, refer to the "Decisions in force" appendix of f1r3lang version 1.0. Ledger decisions use the form D-01.
 
-- **DR-131** (2026-10-14) removes host-work metering. COMMs are the only metered operation, and bytes are metered for storage. The host-work caps of the answer to question 7 no longer exist on the branch. The answer to question 7 therefore needs a new basis.
-- **DR-132** (2026-10-14, plan approved 2026-10-16) returns the deterministic scheduler to the racing evaluation of `dev`. Native replay finds each recorded operation by its RSpace source.
+### Draft-branch evidence since the earlier pin
 
-This plan does not yet examine the two records. The next comparison record must use the current head.
+The plan pinned PR #216 at `039c787fa` on 2026-10-19. The head is now `1b5a92f13`. Three records postdate that pin:
 
-Branch `feature/cost-accounted-ote` at `e7469fd47c7ec87bd1c957d202e1d28ac5218d0d` implements tranche 1 of the v6 proposal. Its plan is `docs/plans/v6-order-then-execute-tranche-1.md` on that branch. The branch is based on `dev`, not on PR #216. The table gives its state for each question.
+- **DR-133** (2026-10-16) returns differences from `dev` that cost accounting does not need.
+- **DR-134** (2026-10-17) accepts only offered deploys, gives every evaluation a native scope, and deletes the legacy meter.
+- **DR-135** (G3) makes owners fund their stored processes at their own signed price. It permits several owners, multi-signature authority, and ownership transfer.
 
-| Question | Tranche 1 state |
+These records are evidence from a draft branch. They are not ledger decisions.
+
+## Answers to the seven questions
+
+The first table gives the sourced design answer to each question. The second table gives the state on each release train and the disposition that remains.
+
+| Question | Design answer (f1r3lang 1.0) |
 |---|---|
-| 1 | Implemented, with one RSpace session for each block. |
-| 2 | Consistent, because no run state survives to the next block. |
-| 3 | Different: one shared budget for each block, a stub gate and settlement, and no fees or refunds before step B1. |
-| 4 | Partly implemented: a wrong attestation is logged, not slashed. |
-| 5 | Not addressed. |
-| 6 | Not implemented. |
-| 7 | Different: the run uses the charges of `dev` until step B2. |
+| Q1: Does accounting authorize resources while the runtime finishes enabled reductions? | Yes. Admitted deployments run concurrently from the block pre-state, and any nested error fails the entire enclosing run (D132). |
+| Q2: Can an execution attempt stop and resume across blocks? | No. A stored continuation can fire in a later run, inside another deployment (see [Stored code](#stored-code)). |
+| Q3: What does funding attach to? | Each COMM costs one phlo for each surface seal, paid to the proposer (D14, D76). Other work follows the cost schedule and goes to the compute wallet (D15, D16). The gate commits the smaller of `phloLimit` and a static estimate for each wallet (D122). |
+| Q4: Which signatures authorize which actions? | A seal names the paying authority, and the run-time owner check refuses a foreign seal (D47, D112). Cosigners sign the whole envelope (D41, D53, D63). |
+| Q5: Can one party hold several roles? | Each component of a compound seal pays in full (D24). A joint wallet keyed by the compound signature pays once (D25). |
+| Q6: Who funds a stored continuation that a later deploy enables? | Its seal owner, at the owner's price, within a per-firing bound (D49, D120, D127). An unfunded stored receive is not a match candidate (D79). DR-135 on PR #216 agrees. |
+| Q7: How do economic bounds relate to physical work bounds? | Each of the two charges has a named counterparty. The close is recorded, not charged (D119). File I/O and matching are uncharged (D18). |
 
-The design also changes two execution boundaries for v6 shards. The proposer does not execute deploys, and execution follows finality. Finality then precedes the known post-state of a block. The canonical order of the finalized blocks assumes A-LIN. Revision 2 measured that A-LIN does not hold on current multi-parent shards. Its finalizer response asks for a proof on v6 shards or a documented halt.
+| Question | Release-train state | Remaining disposition |
+|---|---|---|
+| Q1 | `dev` runs protocol 1 deploys in sequence. `ca-canary` runs admitted envelopes concurrently (PR #1032). | Ledger mapping of D132 and of concurrent runs in one block. |
+| Q2 | No run state survives to the next block on either train. | None for active runs. Q6 covers stored code. |
+| Q3 | `dev` has one phlo budget for each deploy. `ca-canary` has per-wallet commitments and settlement, with a loose estimate (D128). | Mapping of the funding unit to D-12. The multi-wallet mapping stays open. |
+| Q4 | `ca-canary` has seals and the owner check (PR #1032). `dev` has the deployer signature only. | Ledger mapping of signature roles, including the proposer and validator. |
+| Q5 | `ca-canary` has two-signer payer attribution (PR #1032). | Role separation when one key is deployer, payer, owner, and validator. |
+| Q6 | `ca-canary` has seal limits and owner charges. On `dev`, the deploy that fires the continuation pays. | Owner funding and the free-share rule (D125). |
+| Q7 | `dev` adds the bounds in the [cost model](../rholang/13-cost-model.md#execution-bounds-and-size-dependent-charges). `ca-canary` exempts envelopes and the close from search charges (FX-20 D5 and D6). | Search charges for protocol 7 (step B6). Physical bounds stay separate from funding. |
 
-The platform reference and the Casper binding describe current shards. They identify these v6 differences as proposals, not current behavior.
+### Stored code
+
+An active run does not resume in a later block. Stored code is different: a receive or contract left in RSpace can fire later, inside another deployment's run.
+
+- The owner of the stored code's seal pays for each firing, within the declared bound (D120, D127, D133).
+- Sealed code can run in an envelope that its sealer did not sign. The reducer alone records its origin (D52).
+- A firing's bound is held against its seal owner and the owners its body names until the run ends (D126, D129).
+
+A stored receive that waits for a later message is not paused active execution.
+
+### Bonds, delegation, and rewards
+
+Delegation is a bond and rewards role. It has its own authority and implementation evidence.
+
+| Item | Source | State |
+|---|---|---|
+| Bonds | Bonds live on a native bond channel for each validator. Slashing moves a bond to the compute wallet (D40). Release and slashing need a name that only the proof-of-stake contract holds (D54). | Design. |
+| Rewards | Rewards and staking shares replace a no-op REV hook. The proof-of-stake multi-signature authority named at genesis controls the hook (D2, D7, D31). | Design. |
+| Delegation on `ca-canary` | PR #1041, merged 2026-11-18. | Implemented. The pull request has no description, so its authority and evidence need a record. |
+| Delegation on `dev` | PR #54, draft. | Not merged. |
+
+The delegation disposition must name who may delegate, who receives rewards, who can slash delegated stake, and which hook authority applies.
+
+### D-12 and the signed cost fields
+
+f1r3lang version 1.0 keeps `phloLimit` and `phloPrice`. One price covers both charges (D14). This agrees with the D-12 Decision section.
+
+D-12 requires a separate normative mapping for multi-wallet funding. Compound seals, joint wallets, and owner funding are such a mapping. It stays open for an explicit disposition.
+
+## Release-train state
+
+| Train | Execution and accounting | Finality | Slashing |
+|---|---|---|---|
+| `dev` and `master` | Protocol 1. The proposer plays deploys in sequence, and validators replay them. Phlo charges and limits of the [cost model](../rholang/13-cost-model.md). | Casper finalization of the last finalized block. | D-09, with the equivocation changes of PR #936, PR #963, and PR #1028. |
+| `ca-canary` | The cost-accounted executor of PR #1032 orders, gates, runs, merges, and settles envelopes for each block. | An order floor, and a state floor that needs an attested post-state. The A-LIN check halts the finalizer on a violation. | Void records for blocks found invalid at execution. |
+| PR #1118, open | The same executor, with protocol 7 and accounting authority version 8 as numbers, and protocol 7 as the new-genesis default for development and test shards. | No change. | No change. |
+
+The [Casper binding](../casper/execution-and-resource-authorization.md) describes the protocol 1 and protocol 7 paths.
 
 ## Evidence from current-shard issues
 
-Issues with the label `testnet-path` give current-shard evidence for questions 2 and 7 and for the v6 comparison. This evidence describes `dev`, not the v6 proposal.
+The issues below are dated evidence about protocol 1 shards. All are closed. They remain inputs to questions 2 and 7.
 
-| Issue | Evidence | Input to |
+| Issue | Evidence at the time | Later state |
 |---|---|---|
-| #541 | A deploy can play longer than one proposal, because the play budget is checked only between deploys. Option A of the issue records an effective limit for each deploy, and replay uses the lower of the user limit and that limit. | Question 2 and TASK-028-4. Option A is a candidate truncation boundary, not a stop and resume. It changes the recorded result, so it needs a ledger entry. |
-| #541 | The leaky-bucket soft cap prices long plays, but it does not bound them. A bridge-lock deploy played for 25 to 75 s. | Question 7. The ratio of phlogiston to elapsed time depends on the contract. |
-| #746 | Six concurrent PoS calls fire the guard for an order-dependent survivor pair (Finding A of D-08) on every node. No divergence occurred. | The v6 comparison. Additive composition at protocol 7 is the planned removal of this class (D-08). |
-| #534 | A BitmaskOr merge channel silently discards cleared bits. PR #662 fails such a deploy at execution. | The v6 comparison. PR #662 changes a replay result, so all nodes need the same version. |
-
-## Evidence states and comparison scope
-
-| Target | Evidence available at planning time | Required follow-up |
-|---|---|---|
-| Original proposal | D-12 records a historical comparison of PR #216 at `3980ed402`. That comparison is not necessarily the first proposal. | Locate the original paper and proposal revision. Record full immutable identities. |
-| Recorded requirements | D-12's Decision section preserves the signed cost fields and existing protections. | Identify any later accepted amendment and its exact scope. |
-| Current PR #216 | Revision 2 of the stall-loop design names the reviewed head of `feature/cost-accounted-rho` as `ccbee928`. That matches the head `ccbee9287` of 2026-10-16. On 2026-10-19 the head is `039c787fa`, with DR-131 and DR-132. | Pin the head `039c787fa` or later, documentation, code, and tests in one comparison record. |
-| Approved FIPs | The user supplied the approved-directory location. No individual proposal was reviewed for this plan. | Identify relevant proposals, approval records, revisions, and activation conditions. |
-| Zoom discussion | The user identified the stall-loop design as its outcome. The design names no approvers. | Record any maintainer approval of the three design decisions under the ledger process. |
-
-FIP means F1R3FLY Improvement Proposal. Directory placement alone does not identify which rule governs this question.
-
-Each conclusion must identify its source and revision. Missing evidence stays unresolved, rather than becoming an assumed implementation or approval.
+| #541 (closed 2026-11-22) | A deploy could play longer than one proposal, because the play budget was checked only between deploys. A bridge-lock deploy played for 25 to 75 s. | PR #1081 caps the declared phlo limit with the genesis parameter `max-phlo-limit`. PR #1091, PR #1092, PR #1094, and PR #1173 charge or bound work that phlo did not price. |
+| #746 (closed 2026-10-27) | Six concurrent PoS calls fired the guard for an order-dependent survivor pair (Finding A of D-08) on every node. No divergence occurred. | The cost-accounted executor merges in block order and rolls back a conflicting run, which keeps its charge. |
+| #534 (closed 2026-10-21) | A BitmaskOr merge channel silently discarded cleared bits. PR #662 fails such a deploy at execution. | PR #662 changes a replay result, so all nodes need the same version. |
 
 ## Reference locations and ownership
 
 | Reference | Location | Role and status |
 |---|---|---|
-| Platform execution reference | [docs/execution-and-resource-authorization.md](../execution-and-resource-authorization.md) | Canonical shared terminology and execution boundaries. It does not ratify accounting policy. |
-| Casper binding | [docs/casper/execution-and-resource-authorization.md](../casper/execution-and-resource-authorization.md) | Casper-specific block, replay, and finalization context. |
-| Existing cost model | [docs/rholang/13-cost-model.md](../rholang/13-cost-model.md) | Reference for the existing phlogiston contract. |
-| D-12 | [docs/casper/design/decision-ledger/12-deploy-cost-limits.md](../casper/design/decision-ledger/12-deploy-cost-limits.md) | Recorded cost-field decision and proposed follow-up questions. |
-| Decision authority | [Casper decision ledger](../casper/design/decision-ledger/README.md) | Approval rules and linked decision records. |
-| Historical comparison | [Cost-accounting reconciliation](../casper/design/cost-accounting-cbc-fv-reconciliation.md) | Review evidence at named revisions, not current-head authority. |
-| Candidate implementation | [PR #216](https://github.com/F1R3FLY-io/f1r3node-rust/pull/216) | Mutable candidate. Future comparisons must pin its head and branch-only document paths. |
-| Candidate v6 core | Branch `feature/cost-accounted-ote`, revision `e7469fd47c7ec87bd1c957d202e1d28ac5218d0d`, plan `docs/plans/v6-order-then-execute-tranche-1.md` | Mutable candidate behind the flag `casper.v6-order-then-execute`, default off. It implements the consensus core of the v6 proposal without the PR #216 accounting. |
-| Approved proposals | [FIPS approved directory](https://github.com/F1R3FLY-io/FIPS/tree/main/approved) | External proposal location. Exact applicable documents and approval scope remain unidentified. |
-| Original accounting paper | No verified location recorded yet. | TASK-028-1 must establish title, authorship, version, location, and authority scope. |
-| Zoom record | The [stall-loop design](https://github.com/F1R3FLY-io/publications/blob/0b3255fc83be09c6210e9902dbfc495366b72115/cost-accounting/stall-loop-design.pdf) is the outcome record. Revision 1 is the draft of 2026-10-16. Revision 2 of 2026-10-17 is at publications `0b3255fc83be09c6210e9902dbfc495366b72115`. | Review evidence and proposals, not a normative source. TASK-028-1 must record its authority scope. |
-| Finalizer response | The [response to stall-loop section 5.10.1](https://github.com/F1R3FLY-io/publications/blob/0b3255fc83be09c6210e9902dbfc495366b72115/cost-accounting/stall-loop-design-5-10-1-response.pdf), 2026-10-16. Revision 2 adopts it. | Review evidence for the finalization boundary only. It does not address funding or signatures. |
-| Work tracking | [docs/ToDos.md](../ToDos.md#epic-028-cost-accounting-direction-and-reference-authority) | Epic, dependencies, acceptance criteria, and completion evidence. |
+| Platform execution reference | [docs/execution-and-resource-authorization.md](../execution-and-resource-authorization.md) | Mechanism-neutral terms and execution boundaries. It ratifies no accounting policy. |
+| Casper binding | [docs/casper/execution-and-resource-authorization.md](../casper/execution-and-resource-authorization.md) | Protocol 1 and protocol 7 block, replay, and finalization context. |
+| Existing cost model | [docs/rholang/13-cost-model.md](../rholang/13-cost-model.md) | The protocol 1 phlogiston contract on `dev`. |
+| Ledger decisions | [Casper decision ledger](../casper/design/decision-ledger/README.md) | The only record of ratified Casper decisions. |
+| Boundary terms | [Platform glossary](../Glossary.md#commit) | PR #1114 merged the terms commit, execution port, finality event, and shard parameter. |
+| Governance options | [Shard parameter governance design](../designs/shard-parameter-governance.md) | Proposed. PR #1114 merged the design. The maintainers still select its options. |
+| Design reference | f1r3lang Cost Accounting, version 1.0 (see [Source record](#source-record)) | External design. Its decisions need ledger mappings before they govern Casper rules. |
+| Executor decision logs | `docs/rev-stacks/decisions/` on `ca-canary` at `1b72244ea1f3fcd92b2a4e7aa23eb23c445e3cea` | Implementation decisions of PR #1032 and later work, for example FX-20. |
+| Protocol 7 comparison | PR #1201 (design, ratified 2026-12-01) and issue #1213 (results) | Replay-pressure soak of the protocol 7 candidate against the regular train. |
+| Draft branch | PR #216 at `1b5a92f13ca7e23605150aa66fd795a36a7ae8f1` | Evidence only. Future comparisons must pin its head. |
+| Historical comparison | [Cost-accounting reconciliation](../casper/design/cost-accounting-cbc-fv-reconciliation.md) | Review evidence at named revisions, not current authority. |
+| Approved proposals | [FIPS](https://github.com/F1R3FLY-io/FIPS) | The protocol 7 FIP is under review. |
+| Work tracking | [EPIC-028](../ToDos.md#epic-028-cost-accounting-direction-and-reference-authority) | Tasks, acceptance criteria, and open approvals. |
 
-Shared accounting definitions belong in the platform reference and [platform glossary](../Glossary.md). Casper-specific validity and activation conditions belong in the Casper binding and decision ledger.
-
-Detailed future accounting specifications need maintainer-approved locations. TASK-028-1 will assign those locations and owners without copying external sources into competing normative documents.
-
-Branch-only references must name the repository, full revision, and path. External proposal references must name the proposal identifier, revision, approval record, and applicability.
+Branch-only references name the repository, full revision, and path. An external proposal reference names its identifier, revision, approval record, and applicability.
 
 ## Task sequence
 
@@ -136,28 +140,72 @@ flowchart LR
     E --> F[TASK-028-6 Canonical documentation]
 ```
 
-The task acceptance criteria live in EPIC-028. All six tasks remain pending. Creating this plan does not complete their source reviews or decisions.
+The task acceptance criteria live in EPIC-028. The source record above is input to TASK-028-1 and TASK-028-2. It does not complete them.
 
 ## Proposed D-12 extension
 
-[D-12 section 10](../casper/design/decision-ledger/12-deploy-cost-limits.md#10-provisional-direction-follow-up) records the provisional conclusion and follow-up scope.
+[D-12 section 10](../casper/design/decision-ledger/12-deploy-cost-limits.md#10-provisional-direction-follow-up) records the follow-up scope.
 
-The rejected cost-field removal remains the recorded decision. This plan does not restore that removal, approve shared funding, or authorize partial execution.
+The rejected cost-field removal remains the recorded decision. This plan does not approve shared funding, compound-seal payment, or owner funding as Casper rules.
 
-A future extension or separate decision needs the ledger's required approvals. An approved FIP must have an explicit mapping to any affected Casper rule.
+A future extension or separate decision needs the ledger's required approvals. The approved protocol 7 FIP, when it exists, needs an explicit mapping to each affected Casper rule.
 
-The disposition must distinguish economic authorization, execution completion, signature authority, replay correctness, and physical work bounds. Unresolved items must retain named owners and blockers.
-
-A documentation-task completion is not implementation acceptance or protocol activation.
+The disposition must keep economic authorization, execution completion, signature authority, replay correctness, and physical work bounds separate. Unresolved items keep named owners and blockers.
 
 ## Completion gates
 
-- The reference registry identifies exact sources, owners, authority scope, and revision status.
-- The comparison covers the original proposal, recorded requirements, and a pinned current candidate.
-- The funding and signature contract states the signed object, authorized action, payer, settlement, and replay obligations.
-- The execution contract distinguishes stored continuations from paused active reductions and identifies any proposed resume boundary.
-- The evidence plan covers failures, exhaustion, shared funding, later continuation activation, and repeated settlement or replay.
+- The source record identifies exact sources, owners, authority scope, and revision status.
+- The comparison covers the design reference, the ledger decisions, the implemented release-train state, and the pinned draft branch.
+- The funding and signature contract states the signed object, authorized action, payer, settlement, and replay obligations, including multi-wallet funding.
+- The execution contract separates stored continuations from active runs, and the order floor from state finality.
+- The evidence plan covers failures, exhaustion, shared funding, later continuation firing, voided blocks, and repeated settlement or replay.
 - Maintainers record an approval, rejection, or deferral for each proposed change under the applicable decision process.
 - Canonical references and glossary links match those dispositions without silently replacing historical decisions.
 
-No runtime change, cloud run, protocol activation, commit, or push follows from this plan. Each action requires separate authorization.
+Documentation completion is not implementation acceptance or protocol activation.
+
+## Cross-repository records
+
+R1, the Casper Protocol 7 FIP under review:
+
+```yaml cross-reference
+reference:
+  purpose: evidence
+  repository: https://github.com/F1R3FLY-io/FIPS
+  revision: 87e93b3b41a960bdb98c882dde7dd2e4235eb5b8
+  path: under-review/2026-11-25-Casper-Protocol-7/2026-11-25-Casper-Protocol-7.md
+  url: https://github.com/F1R3FLY-io/FIPS/blob/87e93b3b41a960bdb98c882dde7dd2e4235eb5b8/under-review/2026-11-25-Casper-Protocol-7/2026-11-25-Casper-Protocol-7.md
+```
+
+R2, f1r3lang Cost Accounting, version 1.0:
+
+```yaml cross-reference
+reference:
+  purpose: evidence
+  repository: https://github.com/F1R3FLY-io/publications
+  revision: 003fd75d885e152915735110a5787dfd643f920c
+  path: cost-accounting/f1r3lang-cost-accounting.pdf
+  url: https://github.com/F1R3FLY-io/publications/blob/003fd75d885e152915735110a5787dfd643f920c/cost-accounting/f1r3lang-cost-accounting.pdf
+```
+
+R3, the stall-loop design, revision 2:
+
+```yaml cross-reference
+reference:
+  purpose: evidence
+  repository: https://github.com/F1R3FLY-io/publications
+  revision: 0b3255fc83be09c6210e9902dbfc495366b72115
+  path: cost-accounting/stall-loop-design.pdf
+  url: https://github.com/F1R3FLY-io/publications/blob/0b3255fc83be09c6210e9902dbfc495366b72115/cost-accounting/stall-loop-design.pdf
+```
+
+R4, the finalizer response to stall-loop section 5.10.1:
+
+```yaml cross-reference
+reference:
+  purpose: evidence
+  repository: https://github.com/F1R3FLY-io/publications
+  revision: 0b3255fc83be09c6210e9902dbfc495366b72115
+  path: cost-accounting/stall-loop-design-5-10-1-response.pdf
+  url: https://github.com/F1R3FLY-io/publications/blob/0b3255fc83be09c6210e9902dbfc495366b72115/cost-accounting/stall-loop-design-5-10-1-response.pdf
+```

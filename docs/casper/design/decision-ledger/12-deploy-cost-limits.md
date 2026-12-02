@@ -141,12 +141,13 @@ The [direction plan](../../../plans/cost-accounting-direction.md) records refere
 
 ### 10.1 Provisional conclusion
 
-The historical comparison supports a shift toward authenticated, potentially shared accounting authority. A switch to funded or multisigned execution fragments remains unverified.
+The [direction plan](../../../plans/cost-accounting-direction.md#source-record) pins f1r3lang Cost Accounting 1.0 as the current design reference. The stall-loop design, revision 2, is historical evidence.
 
-Accounting can authorize expenditure without changing evaluation completion. Payment or additional signatures do not establish correct execution, replay equivalence, termination, or finality.
+That design keeps `phloLimit` and `phloPrice`, with one price for both of its charges. It agrees with the Decision section above. Its answers to the questions in section 10.2 are design answers, not ledger decisions. The plan records the answer, the release-train state, and the open disposition for each question.
 
-The user reports a Zoom discussion as the source of the question. No transcript or exact approval record accompanies this follow-up.
-The current PR #216 head and applicable approved FIPs remain to be examined under EPIC-028.
+An active run ends within its block. Stored code can fire in a later run, and the design charges its seal owner for that firing. Payment or additional signatures do not establish correct execution, replay equivalence, termination, or finality.
+
+The protocol 7 FIP is under review (FIPS PR #23), not approved. Multi-wallet funding, including compound seals and owner funding, still needs the separate normative mapping that the Decision section requires.
 
 ### 10.2 Questions for a future decision
 
