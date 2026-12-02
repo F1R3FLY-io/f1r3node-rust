@@ -38,7 +38,7 @@ The maintainer decided on 2026-11-29 that "better" means asymptotic performance.
 The A-LIN path of the candidate must scale as O(n).
 The merge of the regular train scales as O(n²).
 The value n is the number of deploys in the merge scope of each block.
-For the candidate, n is the number of deploys in the linearization scope of each block.
+For the candidate, n is the number of user deploys in the blocks that one linearization step emits.
 The quadratic steps of the regular train are `branches` and `conflicts_map` (see the original analysis in [issue #24](https://github.com/F1R3FLY-io/f1r3node-rust/issues/24)).
 
 Issue #24 closes when this comparison shows that the candidate is better.
@@ -49,6 +49,8 @@ See [soak gates](../ci.md#soak-gates).
 ## Status
 
 The maintainer ratified this design on 2026-12-01 ([review comment](https://github.com/F1R3FLY-io/f1r3node-rust/pull/1201#pullrequestreview-6133298759)).
+Amendment 1 changed the scaling rules on 2026-12-02 ([review comment](https://github.com/F1R3FLY-io/f1r3node-rust/pull/1201#pullrequestreview-6142831051)).
+Amendment 2 added the fit-quality checks on 2026-12-02 ([review comment](https://github.com/F1R3FLY-io/f1r3node-rust/pull/1201#pullrequestreview-6142892225)).
 The branch `ca/feature-protocol-7-replay-pressure-soak` targets `ca-canary`.
 It merges after [PR #1118](https://github.com/F1R3FLY-io/f1r3node-rust/pull/1118).
 Before the merge, the maintainer back-merges and runs `ca-sync`.
@@ -122,7 +124,7 @@ It passes only when these conditions are all true:
 - The required telemetry series have samples on every required node.
 
 The ramp and the paired runs start only after the smoke passes.
-A failed smoke stays in the evidence as a non-passing candidate result.
+A failed smoke stays in the evidence, and its outcome is `blocked`.
 
 ### Ramp and fixed rate
 
@@ -167,17 +169,26 @@ The verdicts do not compare the two providers, so a difference between the hosts
 ### Scaling ramp over n
 
 The rate ramp chooses one rate, so it cannot show how the time grows with n.
-A separate scaling ramp runs both roles at a sequence of n values.
+A separate scaling ramp runs both roles at a sequence of rates.
+The run controls the deploy rate, not n.
+The value of n for each sample is a measurement.
+
 The ramp follows these rules:
 
-- The ramp has at least 4 values of n.
-- The largest value is at least 8 times the smallest value.
+- The steps use the rates of the capacity harness, from 1 deploy per second up to the shared rate.
 - Each step runs for 15 minutes and collects samples on every required node.
-- Both roles use the same n values, workload mix, seed, and topology within one provider pair.
+- Both roles use the same rates, workload mix, seed, and topology within one provider pair.
 
-The run controls the deploy rate, not n.
-The value of n for each block is a measurement.
-The fit uses the n that the run records for each block, not the rate of the step.
+A candidate sample is one emitting linearization step.
+A baseline sample is one merge computation.
+The fit uses the measured n of each sample, not the rate of the step.
+
+The fit for a role needs a spread of measured n.
+The positive n values must have at least 4 distinct values.
+The largest positive n must be at least 8 times the smallest positive n.
+If a role does not meet both conditions, its scaling verdict is `incomplete`.
+Samples with n = 0 stay out of the fit.
+On the baseline, they are the control for the fixed cost of each merge.
 
 ## Workload
 
@@ -205,11 +216,36 @@ The run keeps the effective policy and limits with the evidence.
 | Liveness | LFB height for each node over time, stalls and their durations, drain and convergence results |
 | Replay and execution work | The stage metrics that `scripts/bench/extend-issue24-metrics.sh` adds |
 | A-LIN | `v6.linearizer.alin-holds` and `finalizer.commit.alin-violations` on the candidate |
-| Scaling time | For each block: n, and the time of `linearizer.advance` on the candidate. For each merge: n, and the sum of `dag.merge.branches.time`, `dag.merge.conflicts-map.time`, and `dag.merge.rejection-options.time` on the baseline. |
+| Scaling time | For each linearization step that emits blocks: n, and the time of the step (`v6.linearizer.advance.time`) on the candidate. For each merge computation: n, and the times of the `branches`, `conflicts_map`, and `rejection_options` stages on the baseline. |
 
-The node has no timer for `linearizer.advance` now.
-The candidate needs one before the scaling ramp can give a result.
+The timer `v6.linearizer.advance.time` measures one linearization step.
+It starts immediately before `Linearizer::advance` and stops after the last block of the step is emitted.
+It does not include replay or execution.
+
+`Linearizer::advance` alone reads only DAG metadata, so its time does not grow with the number of deploys.
+One step can emit more than one block, so the sample unit is the emitting step, not the block.
+Each emitting step also writes one `linearized blocks` log line with n, the elapsed time, and the hashes of the emitted blocks.
+The profile pairs n with the time from that line.
 The timer goes in the same `ca/` pull request as the A-LIN counter registration.
+
+The baseline has no paired sample now.
+On `master`, the three stage times are histograms, and the merge debug lines count deploy chains, not deploys.
+A separate pull request into `dev` ([PR #1236](https://github.com/F1R3FLY-io/f1r3node-rust/pull/1236)) adds one log line for each resolver pass of a merge computation.
+The line has the target `f1r3fly.merge.sample`.
+It gives n, the time of each of the three stages, the scope anchor hash, and the number of merged blocks.
+
+Here n is the number of user deploys in the merge set that the resolver times.
+That set is the merge scope without the chains that depend on late chains.
+System deploys are not counted.
+
+The change reaches `master` through promotion before the paired runs.
+Until then, the baseline scaling verdict is `incomplete`.
+
+Each resolver pass is one sample, also when the node computes the same scope again or retries the resolver in one merge.
+The node does that work each time, so a repeated computation is not removed.
+Different merges can have the same scope anchor and block count.
+The collector therefore identifies a sample by its node and its position in the log.
+A resubmitted deploy counts once in each merge scope that includes it.
 
 A missing sample is unknown.
 It never becomes zero latency, zero work, or a passing value.
@@ -242,7 +278,7 @@ It uses these outcomes:
 | `blocked` | A wrong or unavailable startup identity, a failed genesis ceremony, or a failed setup smoke |
 | `incomplete` | A launched run without a required observation |
 | `non-passing` | An observed product failure, an A-LIN event, or a candidate liveness failure |
-| `comparison` | Both roles have valid evidence. A baseline failure under the common workload is a comparison result. |
+| `comparison` | Both roles have valid evidence. A baseline product failure under the common workload is comparison evidence. It does not block the run. |
 | `qualified` | The candidate passes the setup smoke, the identity checks, and the A-LIN target with full coverage |
 
 A Protocol 6 diagnostic cannot give a Protocol 7 verdict.
@@ -252,7 +288,9 @@ A local subprocess run gives evidence for the subprocess provider only.
 
 The scaling verdict decides whether the candidate is better.
 For each role and each provider, the run fits the slope of log(time) against log(n) over the scaling ramp.
-The fit uses the measured n of each block, as the scaling ramp section describes.
+The fit uses the samples and the spread rule of the scaling ramp section.
+The baseline time of a sample is the sum of its three stage times.
+The run also reports the slope of each stage.
 The candidate is better when all these conditions are true:
 
 - The candidate slope is at most 1.2.
@@ -260,10 +298,32 @@ The candidate is better when all these conditions are true:
 - The candidate is also `qualified`: no A-LIN event and no liveness failure.
 
 A fixed cost for each block can make a quadratic curve look flatter at small n.
-At the smallest n of the ramp, the median baseline merge time must be at least 5 times its median for blocks with no deploys.
-If it is not, the ramp starts at a larger n.
+At the smallest positive n of the ramp, the median baseline merge time must be at least 5 times its median for merges with n = 0.
+If it is not, the fit starts at a larger n, and the spread rule applies again.
+If the baseline has no samples with n = 0, the scaling verdict is `incomplete`.
 
 A step without samples makes the scaling verdict `incomplete`.
+
+### Fit quality
+
+The fit range is the range after the fixed-cost rule, so it can start at a larger n than the ramp.
+For each log-log fit, the run reports R², the sample count, and the range of measured n in the fit range.
+If log(time) is constant, the run reports R² as undefined.
+The run keeps each residual with its sample identifier, measured n, and rate step.
+A reviewer uses these values to look for outliers and patterns in the residuals.
+
+The primary fit keeps all eligible samples, outliers included, and supplies the verdict slope.
+For each verdict slope, the run also does two sensitivity checks in the same fit range:
+
+- It computes the slope again with each sample left out, one at a time.
+- It computes the slope again with each rate step left out, one at a time.
+
+For each check, the run reports the smallest and largest slopes and the samples or steps that give them.
+The run flags each omission that changes whether the slope meets its limit or breaks the spread rule.
+
+A flagged verdict stays in the report with its flags.
+A flagged verdict that the candidate is better cannot close issue #24 alone.
+A member of `@F1R3FLY-io/ci-maintainers` must review the flags and accept the verdict first.
 
 ## Implementation
 
@@ -278,7 +338,7 @@ It adds these files:
 A separate `ca/` pull request from `ca-canary` changes the node:
 
 - It registers `v6.linearizer.alin-holds` and `finalizer.commit.alin-violations` with the value 0 at node start.
-- It adds the `linearizer.advance` timer.
+- It adds the `v6.linearizer.advance.time` timer, with one sample for each emitting linearization step.
 
 The new claim is under the existing harness contract.
 The [harness claim](../claims/casper-soak-harness.md) supplies the identity, evidence completeness, and verdict rules.
@@ -325,3 +385,24 @@ The maintainer selected these answers to the open decisions on 2026-12-01:
 7. **Scaling verdict.** At least 4 values of n and a span of at least 8 times. A candidate slope of at most 1.2 and a baseline slope of at least 1.8. The fit uses the measured n of each block. The smallest n must give a baseline merge time of at least 5 times its value for blocks with no deploys.
 
 Ratified 2026-12-01 by jeffrey-l-turner. Proof: [approving review comment](https://github.com/F1R3FLY-io/f1r3node-rust/pull/1201#pullrequestreview-6133298759).
+
+### Amendment 1 (2026-12-02)
+
+This amendment changes decision 7 and the rules that apply it.
+
+1. **Sample unit.** A candidate sample is one emitting linearization step, not one block. One step can emit more than one block. A baseline sample is one merge computation.
+2. **Baseline sample source.** A pull request into `dev` adds one log line for each merge computation, with n and the time of each stage. It reaches `master` through promotion before the paired runs.
+3. **Spread rule.** The fit for a role needs at least 4 distinct positive measured n values, and the largest is at least 8 times the smallest. Otherwise the scaling verdict is `incomplete`. Samples with n = 0 stay out of the fit and are the baseline control.
+4. **Setup smoke.** A failed setup smoke has the outcome `blocked`.
+
+Ratified 2026-12-02 by jeffrey-l-turner. Proof: [ratifying review comment](https://github.com/F1R3FLY-io/f1r3node-rust/pull/1201#pullrequestreview-6142831051).
+
+### Amendment 2 (2026-12-02)
+
+This amendment adds fit-quality checks to decision 7.
+
+1. **Fit report.** Each log-log fit reports R², the sample count, the range of measured n, and each residual. The fit range is the range after the fixed-cost rule.
+2. **Sensitivity checks.** The run computes each verdict slope again with each sample left out, and again with each rate step left out. It flags each omission that changes whether the slope meets its limit or breaks the spread rule.
+3. **Flagged verdicts.** A flagged verdict stays in the report with its flags. A flagged verdict that the candidate is better closes issue #24 only after a member of `@F1R3FLY-io/ci-maintainers` reviews the flags and accepts the verdict.
+
+Ratified 2026-12-02 by jeffrey-l-turner. Proof: [ratifying review comment](https://github.com/F1R3FLY-io/f1r3node-rust/pull/1201#pullrequestreview-6142892225).

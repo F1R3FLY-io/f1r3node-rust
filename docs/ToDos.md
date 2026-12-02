@@ -5080,7 +5080,7 @@ tasks:
     pr_base_branch: ca-canary
     acceptance:
       - "A clean node exports v6.linearizer.alin-holds and finalizer.commit.alin-violations with the value 0 from node start."
-      - "The candidate records the time of linearizer.advance for each block, with the n of that block."
+      - "The candidate records the time of each linearization step that emits blocks (v6.linearizer.advance.time), with the n of that step: the user deploys of the emitted blocks."
       - "Tests show the zero series on a clean node and an increase after an A-LIN event."
   - id: TASK-032-2
     title: "Implement the replay_pressure campaign profile and its run adapter"
@@ -5089,6 +5089,7 @@ tasks:
       - "scripts/casper-soak/src/profiles/replay_pressure.rs implements identity, prepare, generate, collect, and classify."
       - "The run adapter supplies the candidate protocol-version = 7 overlay and the binary paths to the pinned suite."
       - "Tests cover the identity, coverage, rate-ramp, and verdict rules, including the scaling verdict."
+      - "The report includes R², residuals, and the leave-one-sample-out and leave-one-step-out slopes in the fit range after the fixed-cost rule. Tests cover constant log(time), an omission that changes whether the slope meets its limit, and a flagged better verdict that waits for ci-maintainer review."
       - "A missing sample is unknown and never a zero or a passing value."
   - id: TASK-032-3
     title: "Add the profile claim and its CbC evidence"
@@ -5096,6 +5097,15 @@ tasks:
     acceptance:
       - "A new claim under docs/claims/ uses the existing harness contract."
       - "The profile source is cbc=mandatory and has current verification records."
+  - id: TASK-032-5
+    title: "Log one baseline sample for each merge computation"
+    status: pending
+    branch: "A new branch from dev"
+    pr_base_branch: dev
+    acceptance:
+      - "Each resolver pass of a merge computation writes one f1r3fly.merge.sample line with n (user deploys in the resolver merge set, without the dependents of late chains), the branches, conflicts_map, and rejection_options times, the scope anchor hash, and the number of merged blocks."
+      - "Tests show one line for each resolver pass, also for a retried merge, and n equal to the user deploys of the merge set."
+      - "The change reaches master through promotion before TASK-032-4 runs."
   - id: TASK-032-4
     title: "Run the issue #1213 comparison and post the scaling verdict"
     status: pending
