@@ -13,6 +13,9 @@ pub enum InterpreterError {
     SyntaxError(String),
     LexerError(String),
     ParserError(String),
+    MixedJoinBindKinds {
+        source_span: rholang_parser::SourceSpan,
+    },
     EncodeError(String),
     DecodeError(String),
     UnexpectedBundleContent(String),
@@ -148,6 +151,10 @@ impl fmt::Display for InterpreterError {
             InterpreterError::LexerError(msg) => write!(f, "Lexer error: {}", msg),
 
             InterpreterError::ParserError(msg) => write!(f, "Parser error: {}", msg),
+
+            InterpreterError::MixedJoinBindKinds { .. } => {
+                write!(f, "A join must use one bind operator")
+            }
 
             InterpreterError::EncodeError(msg) => write!(f, "Encode error: {}", msg),
 
