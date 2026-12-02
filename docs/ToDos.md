@@ -5089,6 +5089,7 @@ tasks:
       - "scripts/casper-soak/src/profiles/replay_pressure.rs implements identity, prepare, generate, collect, and classify."
       - "The run adapter supplies the candidate protocol-version = 7 overlay and the binary paths to the pinned suite."
       - "Tests cover the identity, coverage, rate-ramp, and verdict rules, including the scaling verdict."
+      - "The report includes R², residuals, and the leave-one-sample-out and leave-one-step-out slopes in the fit range after the fixed-cost rule. Tests cover constant log(time), an omission that changes whether the slope meets its limit, and a flagged better verdict that waits for ci-maintainer review."
       - "A missing sample is unknown and never a zero or a passing value."
   - id: TASK-032-3
     title: "Add the profile claim and its CbC evidence"
@@ -5096,6 +5097,15 @@ tasks:
     acceptance:
       - "A new claim under docs/claims/ uses the existing harness contract."
       - "The profile source is cbc=mandatory and has current verification records."
+  - id: TASK-032-5
+    title: "Log one baseline sample for each merge computation"
+    status: pending
+    branch: "A new branch from dev"
+    pr_base_branch: dev
+    acceptance:
+      - "Each merge computation writes one log line with n (deploys in the merge scope, summed over its deploy chains), the branches, conflicts_map, and rejection_options times, and the merged parent hashes."
+      - "Tests show one line for each computation, also for a repeated scope, and n equal to the deploys of the scope."
+      - "The change reaches master through promotion before TASK-032-4 runs."
   - id: TASK-032-4
     title: "Run the issue #1213 comparison and post the scaling verdict"
     status: pending
