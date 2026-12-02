@@ -736,7 +736,7 @@ match "047b43d6548b72813b89ac1b9f9ca67624a8b372feedd71d4e2da036384a3e1236812227e
                 @PoS!("getEpochLength", *epochCh) |
                 for (@activeValidators <- activeValidatorsCh &
                      @epochLength      <- epochCh) {
-                  match activeValidators.toList().nth(2) {
+                  match activeValidators.toList().nth(activeValidators.size() - 1) {
                     slashedValidator => {
                       computeHash!(slashedValidator, *hashCh) |
                       for (@hash <- hashCh) {
@@ -754,6 +754,7 @@ match "047b43d6548b72813b89ac1b9f9ca67624a8b372feedd71d4e2da036384a3e1236812227e
                                      @finalBonds            <- finalBondsCh) {
                                   rhoSpec!("assertMany",
                                     [
+                                      (activeValidators.size() >= 2, "The test needs a slashed validator that is not the block sender"),
                                       ((0n, "==", finalBonds.get(slashedValidator)), "Slashed validator's bond stays 0 after the epoch change"),
                                       ((false, "==", finalActiveValidators.contains(slashedValidator)), "Slashed validator is not active after the epoch change")
                                     ],
