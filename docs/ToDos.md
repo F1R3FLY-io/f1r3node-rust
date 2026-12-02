@@ -252,6 +252,18 @@ tasks:
       - "A manual workflow selects the node revision and 1 to 20 repetitions on one 64 GB runner."
       - "The benchmark has a 45-minute test limit and retains revision identities, timing measurements, and failure logs."
       - "Runner cleanup covers successful, failed, and cancelled manual runs."
+  - id: TASK-030-4
+    title: "Run the cleanup gate on Bash 3.2"
+    status: pending
+    finding: "scripts/ci/check-soak-cleanup.sh builds the batch status arguments with mapfile, which Bash 3.2 does not have. Stock macOS Bash 3.2 exits 4. CI uses Bash 5. Review of PR #1232 at 7fea01ecc."
+    deferred: "The gate is a member of the signed cleanup set. Make this change with the next change that needs a new cleanup recording, so that one set approval covers both."
+    files:
+      - scripts/ci/check-soak-cleanup.sh
+      - scripts/ci/test-soak-cleanup.sh
+    acceptance:
+      - "The gate builds the batch arguments with a read loop that Bash 3.2 supports."
+      - "A test runs the gate with Bash 3.2 when it is available."
+      - "A new cleanup recording and one set approval cover the change."
 ```
 
 ---
