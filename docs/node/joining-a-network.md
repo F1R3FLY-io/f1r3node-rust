@@ -84,6 +84,16 @@ Start it in its final role rather than converting it later: a node started with
 logs that it is not bonded, skips proposing, and picks up its bond when it
 takes effect, with no restart.
 
+A validator that restores its last finalized state from peers (LFS) must confirm
+its signing history before it proposes. This includes a joiner whose first
+startup uses LFS after the genesis ceremony. The node logs
+`Proposals held pending operator confirmation of signing history` with a
+recovery ID and a file path. For a key that has never signed on this genesis,
+write `<genesis-hash> <public-key> first-use` to the named file. See
+[Proposal eligibility after validator recovery](../claims/restore-proposal-gate.md).
+The bond is still picked up at the epoch boundary; the confirmation only
+releases the proposal gate.
+
 Bond with the PoS contract — `rholang/examples/bond/bond.rho`, or a client that
 wraps it. Three things decide whether it works:
 
@@ -116,7 +126,9 @@ does not propose is counted in consensus while contributing nothing to it.
   addresses.
 - **It fetches past its own `min_height` and keeps going.** Something is
   dragging the import window below its intended floor. Keep the logs.
-- **It reaches Running but a bonded validator never proposes.** Being bonded is
-  not enough: the validator enters the active set only at an epoch boundary.
-  `/api/status` reports `isValidator: true` when the node has a configured
-  validator key. This field does not report current bond status.
+- **It reaches Running but a bonded validator never proposes.** Check the node
+  log for `Proposals held pending operator confirmation of signing history`. A
+  peer-restored validator waits for the confirmation described above. Otherwise,
+  being bonded is not enough: the validator enters the active set only at an
+  epoch boundary. `/api/status` reports `isValidator: true` when the node has a
+  configured validator key. This field does not report current bond status.
