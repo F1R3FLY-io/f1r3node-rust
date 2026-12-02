@@ -26,12 +26,12 @@ use models::rust::block_hash::BlockHash;
 use models::rust::casper::pretty_printer::PrettyPrinter;
 use models::rust::casper::protocol::casper_message::{
     ApprovedBlock, BlockMessage, BlockPrunedResponse, CasperMessage, FloorCacheResponse,
-    StoreItemsMessage, StoreItemsMessageRequest,
+    StoreItemsMessage, StoreItemsMessageRequest, StoreItemsPrunedResponse,
 };
 use rspace_plus_plus::rspace::state::rspace_state_manager::RSpaceStateManager;
 use shared::rust::shared::f1r3fly_event::F1r3flyEvent;
 use shared::rust::shared::f1r3fly_events::F1r3flyEvents;
-use tokio::sync::mpsc;
+use tokio::sync::{broadcast, mpsc};
 use tokio::time::sleep;
 
 use crate::rust::blocks::ingest::block_ingest::IngestHandle;
@@ -121,6 +121,7 @@ pub struct Initializing<T: TransportLayer + Send + Sync + Clone + 'static> {
     pub tuple_space_tx: Arc<Mutex<Option<mpsc::Sender<StoreItemsMessage>>>>,
     block_message_queue_pending: Arc<AtomicUsize>,
     tuple_space_queue_pending: Arc<AtomicUsize>,
+    pruned_replies: broadcast::Sender<StoreItemsPrunedResponse>,
     trim_state: bool,
     disable_state_exporter: bool,
 
@@ -400,6 +401,10 @@ impl<T: TransportLayer + Send + Sync + Clone> Initializing<T> {
             tuple_space_tx: Arc::new(Mutex::new(Some(tuple_space_tx))),
             block_message_queue_pending: Arc::new(AtomicUsize::new(0)),
             tuple_space_queue_pending: Arc::new(AtomicUsize::new(0)),
+            pruned_replies: broadcast::channel(
+                crate::rust::engine::lfs_horizon_requester::MAX_IN_FLIGHT_REQUESTS,
+            )
+            .0,
             trim_state,
             disable_state_exporter,
             start_requester: Arc::new(Mutex::new(true)),
@@ -512,6 +517,12 @@ impl<T: TransportLayer + Send + Sync + Clone + 'static> Engine for Initializing<
                     .request_approved_block(&self.rp_conf_ask, Some(self.trim_state))
                     .await
                     .map_err(CasperError::CommError)
+            }
+            CasperMessage::StoreItemsPrunedResponse(reply) => {
+                if self.rp_conf_ask.bootstrap.as_ref() == Some(&peer) {
+                    let _ = self.pruned_replies.send(reply);
+                }
+                Ok(())
             }
             CasperMessage::StoreItemsMessage(store_items_message) => {
                 // Tuple-space restore is bootstrap-only: every StoreItemsMessageRequest goes
@@ -676,11 +687,6 @@ impl<T: TransportLayer + Send + Sync + Clone> Initializing<T> {
                 "Valid approved block {} received. Restoring approved state.",
                 PrettyPrinter::build_string(CasperMessage::BlockMessage(block.clone()), true)
             );
-
-            initializing.block_dag_storage.insert(
-                block,
-                block_storage::rust::dag::block_dag_key_value_storage::InsertMode::Approved,
-            )?;
 
             initializing.request_approved_state(approved_block).await?;
 
@@ -1059,8 +1065,11 @@ impl<T: TransportLayer + Send + Sync + Clone> Initializing<T> {
         let tuple_space_rx = self.tuple_space_rx.lock().unwrap().take().ok_or_else(|| {
             CasperError::RuntimeError("Tuple space receiver not available".to_string())
         })?;
-        let tuple_space_requester =
-            TupleSpaceRequester::new(&self.transport_layer, &self.rp_conf_ask);
+        let tuple_space_requester = TupleSpaceRequester::new(
+            &self.transport_layer,
+            &self.rp_conf_ask,
+            &self.pruned_replies,
+        );
 
         const LFS_REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
         const LFS_SYNC_DEADLINE: Duration = Duration::from_secs(600);
@@ -1101,7 +1110,9 @@ impl<T: TransportLayer + Send + Sync + Clone> Initializing<T> {
             while let Some(st) = stream.next().await {
                 last_st = Some(st);
             }
-            Ok::<Option<lfs_block_requester::ST<BlockHash>>, CasperError>(last_st)
+            last_st.filter(|state| state.is_finished()).ok_or_else(|| {
+                CasperError::StreamError("LFS block download did not finish".to_string())
+            })
         };
 
         // **Scala equivalent**: `tupleSpaceLogStream = tupleSpaceStream ++ fs2.Stream.eval(Log[F].info(...)).drain`
@@ -1109,52 +1120,56 @@ impl<T: TransportLayer + Send + Sync + Clone> Initializing<T> {
         let tuple_space_future = async move {
             // Stream items are processed by the stream itself, we just consume them to completion
             let mut stream = Box::pin(tuple_space_stream);
-            while let Some(_) = stream.next().await {}
+            let mut finished = false;
+            while let Some(progress) = stream.next().await {
+                finished = progress.is_finished();
+            }
             if let Some(e) = tuple_space_err.lock().unwrap().take() {
                 return Err(e);
+            }
+            if !finished {
+                return Err(CasperError::StreamError(
+                    "LFS tuple-space finished without importing all state".to_string(),
+                ));
             }
             tracing::info!("Rholang state received and saved to store.");
             Ok::<(), CasperError>(())
         };
 
-        // **Scala equivalent**: `fs2.Stream(blockRequestAddDagStream, tupleSpaceLogStream).parJoinUnbounded.compile.drain`
-        // Run both futures to completion; avoid canceling one branch if the other errors first.
-        let (final_state_result, tuple_space_result) =
-            tokio::join!(block_request_future, tuple_space_future);
-        let final_state_result = final_state_result?;
-        tuple_space_result?;
+        let (st, ()) = tokio::try_join!(block_request_future, tuple_space_future)?;
+        let stored_anchor = self.block_store.get(&block.block_hash)?.ok_or_else(|| {
+            CasperError::StreamError(
+                "LFS block download did not store the approved anchor".to_string(),
+            )
+        })?;
+        self.block_dag_storage.insert(
+            &stored_anchor,
+            block_storage::rust::dag::block_dag_key_value_storage::InsertMode::Approved,
+        )?;
 
-        // Now populate DAG with the final state (equivalent to evalMap in Scala)
-        if let Some(st) = final_state_result {
-            let anchor_height = proto_util::block_number(&approved_block.candidate.block);
-            let restored_min = st
-                .height_map
-                .keys()
-                .next()
-                .copied()
-                .unwrap_or(anchor_height);
-            let restored_max = st
-                .height_map
-                .keys()
-                .next_back()
-                .copied()
-                .unwrap_or(anchor_height);
-            let genesis_skipped = st.skipped.values().any(|height| *height == 0);
-            self.populate_dag(st.coverage_bound(), st.height_map)
-                .await?;
-            // After the blocks are in, never before: the caches are keyed by
-            // hash, and a floor entry pointing at a block the DAG does not hold
-            // reads back as a missing block rather than as a floor.
-            self.seed_floor_caches(approved_block)?;
-            self.request_floor_cache(approved_block, restored_min, restored_max)
-                .await?;
-            establish_chain_identity(&self.block_dag_storage, &self.rp_conf_ask.chain_id)?;
-            require_cited_genesis_block(&self.block_dag_storage, genesis_skipped)?;
-        } else {
-            tracing::warn!(
-                "request_approved_state: block_request_stream returned no final state (None)"
-            );
-        }
+        let restored_min = st
+            .height_map
+            .keys()
+            .next()
+            .copied()
+            .unwrap_or(start_block_number);
+        let restored_max = st
+            .height_map
+            .keys()
+            .next_back()
+            .copied()
+            .unwrap_or(start_block_number);
+        let genesis_skipped = st.skipped.values().any(|height| *height == 0);
+        self.populate_dag(st.coverage_bound(), st.height_map)
+            .await?;
+        // After the blocks are in, never before: the caches are keyed by
+        // hash, and a floor entry pointing at a block the DAG does not hold
+        // reads back as a missing block rather than as a floor.
+        self.seed_floor_caches(approved_block)?;
+        self.request_floor_cache(approved_block, restored_min, restored_max)
+            .await?;
+        establish_chain_identity(&self.block_dag_storage, &self.rp_conf_ask.chain_id)?;
+        require_cited_genesis_block(&self.block_dag_storage, genesis_skipped)?;
 
         // Forward-horizon rspace history sync — ship rspace state for every
         // block from `min_state_block_number` up. That floor is the parent
@@ -1201,8 +1216,11 @@ impl<T: TransportLayer + Send + Sync + Clone> Initializing<T> {
                 // drive to completion, then check the final ST.is_finished()
                 // to detect incomplete sync.
                 use futures::StreamExt;
-                let horizon_requester =
-                    HorizonRequester::new(&self.transport_layer, &self.rp_conf_ask);
+                let horizon_requester = HorizonRequester::new(
+                    &self.transport_layer,
+                    &self.rp_conf_ask,
+                    &self.pruned_replies,
+                );
                 let rm_for_has_root = self.runtime_manager.clone();
                 let has_root: crate::rust::engine::lfs_horizon_requester::HasRootFn =
                     Arc::new(move |root| rm_for_has_root.has_root(root));
@@ -2065,13 +2083,19 @@ impl<'a, T: TransportLayer> BlockRequesterWrapper<'a, T> {
 pub struct TupleSpaceRequester<'a, T: TransportLayer> {
     transport_layer: &'a T,
     rp_conf_ask: &'a RPConf,
+    pruned_replies: &'a broadcast::Sender<StoreItemsPrunedResponse>,
 }
 
 impl<'a, T: TransportLayer> TupleSpaceRequester<'a, T> {
-    pub fn new(transport_layer: &'a T, rp_conf_ask: &'a RPConf) -> Self {
+    pub fn new(
+        transport_layer: &'a T,
+        rp_conf_ask: &'a RPConf,
+        pruned_replies: &'a broadcast::Sender<StoreItemsPrunedResponse>,
+    ) -> Self {
         Self {
             transport_layer,
             rp_conf_ask,
+            pruned_replies,
         }
     }
 }
@@ -2079,6 +2103,10 @@ impl<'a, T: TransportLayer> TupleSpaceRequester<'a, T> {
 // Implement TupleSpaceRequesterOps trait for the wrapper struct
 #[async_trait]
 impl<T: TransportLayer + Send + Sync> TupleSpaceRequesterOps for TupleSpaceRequester<'_, T> {
+    fn subscribe_pruned_replies(&self) -> Option<broadcast::Receiver<StoreItemsPrunedResponse>> {
+        Some(self.pruned_replies.subscribe())
+    }
+
     async fn request_for_store_item(
         &self,
         path: &StatePartPath,
@@ -2107,13 +2135,19 @@ impl<T: TransportLayer + Send + Sync> TupleSpaceRequesterOps for TupleSpaceReque
 pub struct HorizonRequester<'a, T: TransportLayer> {
     transport_layer: &'a T,
     rp_conf_ask: &'a RPConf,
+    pruned_replies: &'a broadcast::Sender<StoreItemsPrunedResponse>,
 }
 
 impl<'a, T: TransportLayer> HorizonRequester<'a, T> {
-    pub fn new(transport_layer: &'a T, rp_conf_ask: &'a RPConf) -> Self {
+    pub fn new(
+        transport_layer: &'a T,
+        rp_conf_ask: &'a RPConf,
+        pruned_replies: &'a broadcast::Sender<StoreItemsPrunedResponse>,
+    ) -> Self {
         Self {
             transport_layer,
             rp_conf_ask,
+            pruned_replies,
         }
     }
 }
@@ -2122,6 +2156,10 @@ impl<'a, T: TransportLayer> HorizonRequester<'a, T> {
 impl<T: TransportLayer + Send + Sync>
     crate::rust::engine::lfs_horizon_requester::HorizonRequesterOps for HorizonRequester<'_, T>
 {
+    fn subscribe_pruned_replies(&self) -> Option<broadcast::Receiver<StoreItemsPrunedResponse>> {
+        Some(self.pruned_replies.subscribe())
+    }
+
     async fn request_for_horizon_chunk(
         &self,
         path: &StatePartPath,

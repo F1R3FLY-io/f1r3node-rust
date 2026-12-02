@@ -50,6 +50,7 @@ use crate::rust::metrics_constants::{
     RUNNING_METRICS_SOURCE,
 };
 use crate::rust::safety::clique_oracle::FtThreshold;
+use crate::rust::util::rspace_history_horizon::compute_forward_horizon_roots;
 
 /// Largest `skip` and `take` a `StoreItemsMessageRequest` may carry. Honest
 /// requesters page with `skip = 0` and at most this many items, so anything
@@ -358,8 +359,8 @@ impl<T: TransportLayer + Send + Sync + Clone + 'static> Engine for Running<T> {
                 self.handle_fork_choice_tip_request(peer).await
             }
             CasperMessage::ApprovedBlockRequest(abr) => {
-                let last_finalized_block_hash =
-                    self.casper.block_dag().await?.last_finalized_block();
+                let dag = self.casper.block_dag().await?;
+                let last_finalized_block_hash = dag.last_finalized_block();
 
                 // Create approved block from last finalized block
                 let last_finalized_block = self
@@ -397,6 +398,50 @@ impl<T: TransportLayer + Send + Sync + Clone + 'static> Engine for Running<T> {
                     // so it will not necessary be genesis.
                     self.approved_block.clone()
                 };
+
+                let conf = self.casper.casper_shard_conf();
+                if abr.trim_state && conf.enable_history_pruning && !self.disable_state_exporter {
+                    let retained = if let Some(_permit) = self.state_export_limiter.try_acquire() {
+                        let conf = conf.clone();
+                        let runtime = self.casper.runtime_manager();
+                        let block_store = self.casper.block_store().clone();
+                        let anchor = approved_block.candidate.block.clone();
+                        let peer_id = peer.id.clone();
+                        tokio::task::spawn_blocking(move || {
+                            let floor = conf.state_retention_floor(anchor.body.state.block_number);
+                            let roots = compute_forward_horizon_roots(
+                                &dag,
+                                &block_store,
+                                &anchor,
+                                &conf,
+                                floor,
+                            )?;
+                            let root = Blake2b256Hash::from_bytes_prost(
+                                &anchor.body.state.post_state_hash,
+                            );
+                            runtime.state_export_leases.reserve(
+                                peer_id,
+                                root,
+                                roots.into_iter().collect(),
+                                floor,
+                                runtime.history_repo.history_store().as_ref(),
+                            )
+                        })
+                        .await
+                        .map_err(|error| CasperError::RuntimeError(error.to_string()))??
+                    } else {
+                        false
+                    };
+                    if !retained {
+                        return engine::send_no_approved_block_available(
+                            &self.conf,
+                            self.transport.as_ref(),
+                            &abr.identifier,
+                            peer,
+                        )
+                        .await;
+                    }
+                }
 
                 self.handle_approved_block_request(peer, approved_block)
                     .await
@@ -1117,6 +1162,13 @@ impl<T: TransportLayer + Send + Sync> Running<T> {
         self.transport
             .stream_message_to_peer(&self.conf, &peer, Arc::new(resp_proto))
             .await?;
+
+        if self.casper.casper_shard_conf().enable_history_pruning {
+            self.casper
+                .runtime_manager()
+                .state_export_leases
+                .renew(&peer.id);
+        }
 
         tracing::info!("Store items sent to {}", peer);
         Ok(())

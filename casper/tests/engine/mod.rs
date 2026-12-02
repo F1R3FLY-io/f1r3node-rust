@@ -16,4 +16,6 @@ pub mod running_spec;
 pub mod runtime_state_requester_spec;
 pub mod setup;
 pub mod snapshot_sync_spec;
+mod state_sync_pruned_root_spec;
+mod state_sync_retention_spec;
 pub mod wal_payload_sync_spec;

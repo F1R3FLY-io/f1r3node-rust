@@ -50,12 +50,19 @@
 //!   node a pass incorrectly swept — only the full-DAG retention walk
 //!   and the writer-side pin above prevent that.
 
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
+use std::time::Duration;
 
 use block_storage::rust::dag::block_dag_key_value_storage::KeyValueDagRepresentation;
 use block_storage::rust::key_value_block_store::KeyValueBlockStore;
+use comm::rust::peer_node::NodeIdentifier;
+use parking_lot::{Mutex, MutexGuard};
+use rspace_plus_plus::rspace::hashing::blake2b256_hash::Blake2b256Hash;
 use rspace_plus_plus::rspace::history::cold_gc::AuditReport;
 use rspace_plus_plus::rspace::history::instances::radix_history::RadixHistory;
+use shared::rust::store::key_value_store::KeyValueStore;
+use tokio::time::Instant;
 
 use crate::rust::casper::CasperShardConf;
 use crate::rust::errors::CasperError;
@@ -63,6 +70,125 @@ use crate::rust::util::rholang::runtime_manager::RuntimeManager;
 use crate::rust::util::rspace_history_horizon::{
     compute_gc_retention_roots, lfs_min_state_block_number,
 };
+
+const EXPORT_IDLE_TIMEOUT: Duration = Duration::from_secs(10 * 60);
+const EXPORT_MAX_LIFETIME: Duration = Duration::from_secs(2 * 60 * 60);
+const MAX_EXPORTED_CHECKPOINTS: usize = 8;
+const MAX_EXPORT_ROOTS: usize = 4096;
+const MAX_EXPORT_PEERS_PER_CHECKPOINT: usize = 128;
+
+struct StateExportLease {
+    roots: HashSet<Blake2b256Hash>,
+    peers: HashSet<NodeIdentifier>,
+    started: Instant,
+    last_progress: Instant,
+}
+
+impl StateExportLease {
+    fn is_active(&self, now: Instant) -> bool {
+        now - self.started < EXPORT_MAX_LIFETIME && now - self.last_progress < EXPORT_IDLE_TIMEOUT
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct StateExportLeases {
+    prune_floor: Mutex<i64>,
+    leases: Mutex<HashMap<Blake2b256Hash, StateExportLease>>,
+}
+
+impl StateExportLeases {
+    pub(crate) fn reserve(
+        &self,
+        peer: NodeIdentifier,
+        anchor: Blake2b256Hash,
+        mut roots: HashSet<Blake2b256Hash>,
+        state_floor: i64,
+        history: &dyn KeyValueStore,
+    ) -> Result<bool, CasperError> {
+        let Some(prune_floor) = self.prune_floor.try_lock() else {
+            return Ok(false);
+        };
+        if state_floor < *prune_floor {
+            return Ok(false);
+        }
+
+        let mut leases = self.leases.lock();
+        let now = Instant::now();
+        leases.retain(|_, lease| lease.is_active(now));
+        if let Some(lease) = leases.get(&anchor) {
+            if lease.peers.len() >= MAX_EXPORT_PEERS_PER_CHECKPOINT && !lease.peers.contains(&peer)
+            {
+                return Ok(false);
+            }
+            roots.extend(lease.roots.iter().cloned());
+        } else if leases.len() >= MAX_EXPORTED_CHECKPOINTS {
+            return Ok(false);
+        }
+        roots.insert(anchor.clone());
+        let existing_roots: usize = leases
+            .iter()
+            .filter(|(root, _)| *root != &anchor)
+            .map(|(_, lease)| lease.roots.len())
+            .sum();
+        if existing_roots + roots.len() > MAX_EXPORT_ROOTS {
+            return Ok(false);
+        }
+        let empty = RadixHistory::empty_root_node_hash();
+        for root in &roots {
+            if (root == &anchor || root != &empty) && history.get_one(&root.bytes())?.is_none() {
+                return Ok(false);
+            }
+        }
+
+        for (root, lease) in &mut *leases {
+            if root != &anchor {
+                lease.peers.remove(&peer);
+            }
+        }
+        let lease = leases
+            .entry(anchor)
+            .and_modify(|lease| {
+                lease.roots.clone_from(&roots);
+            })
+            .or_insert(StateExportLease {
+                roots,
+                peers: HashSet::new(),
+                started: now,
+                last_progress: now,
+            });
+        lease.peers.insert(peer);
+        Ok(true)
+    }
+
+    pub(crate) fn renew(&self, peer: &NodeIdentifier) {
+        let mut leases = self.leases.lock();
+        let now = Instant::now();
+        for lease in leases.values_mut() {
+            if lease.is_active(now) && lease.peers.contains(peer) {
+                lease.last_progress = now;
+                break;
+            }
+        }
+    }
+
+    fn begin_prune(&self, state_floor: i64) -> MutexGuard<'_, i64> {
+        let mut floor = self.prune_floor.lock();
+        *floor = (*floor).max(state_floor);
+        floor
+    }
+
+    fn retain_roots(&self, roots: &mut Vec<Blake2b256Hash>) {
+        let mut leases = self.leases.lock();
+        let now = Instant::now();
+        leases.retain(|_, lease| lease.is_active(now));
+        let mut seen: HashSet<_> = roots.iter().cloned().collect();
+        for root in leases.values().flat_map(|lease| &lease.roots) {
+            if seen.insert(root.clone()) {
+                roots.push(root.clone());
+            }
+        }
+    }
+}
 
 /// Outcome of a single pass. Mirrors `HistoryPruneResult` on the rspace++
 /// side; kept separate so callers that only depend on the casper crate do
@@ -158,6 +284,9 @@ pub fn prune_history_once(
         return Ok(HistoryGcResult::default());
     }
 
+    let export_gc = runtime.state_export_leases.begin_prune(state_floor);
+    runtime.state_export_leases.retain_roots(&mut roots);
+
     // Phase 1.5: cold-store GC retention advance (issue #1181).
     //
     // The repository's `ColdGc` diffs the new retention set against
@@ -230,6 +359,7 @@ pub fn prune_history_once(
     } else {
         (0, 0, false)
     };
+    drop(export_gc);
 
     metrics::histogram!("rspace_history_gc.marked").record(pruned.marked as f64);
     metrics::counter!("rspace_history_gc_deleted").increment(pruned.swept as u64);

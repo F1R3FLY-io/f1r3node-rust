@@ -267,6 +267,7 @@ pub struct RuntimeManager {
     pub space: RSpace<Par, BindPattern, ListParWithRandom, TaggedContinuation>,
     pub replay_space: ReplayRSpace<Par, BindPattern, ListParWithRandom, TaggedContinuation>,
     pub history_repo: RhoHistoryRepository,
+    pub(crate) state_export_leases: Arc<crate::rust::util::rspace_history_gc::StateExportLeases>,
     pub mergeable_store: MergeableStore,
     pub(crate) mergeable_tags: std::sync::Arc<
         std::collections::HashMap<Par, rspace_plus_plus::rspace::merger::merging_logic::MergeType>,
@@ -1681,6 +1682,7 @@ impl RuntimeManager {
             space: rspace,
             replay_space: replay_rspace,
             history_repo,
+            state_export_leases: Arc::default(),
             mergeable_store,
             mergeable_tags,
             block_index_cache: Arc::new(BoundedCache::new(Self::MAX_BLOCK_INDEX_CACHE_ENTRIES)),

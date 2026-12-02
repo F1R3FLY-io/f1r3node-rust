@@ -81,6 +81,10 @@ impl StateExportLimiter {
         })
     }
 
+    pub(crate) fn try_acquire(&self) -> Option<SemaphorePermit<'_>> {
+        self.exports.try_acquire().ok()
+    }
+
     pub async fn acquire(&self, queued_bytes: impl Fn() -> usize) -> Option<SemaphorePermit<'_>> {
         let permit = self.exports.acquire().await.ok()?;
         let deadline = Instant::now() + self.queued_bytes_wait;
