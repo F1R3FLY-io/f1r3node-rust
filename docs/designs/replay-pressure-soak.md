@@ -43,6 +43,8 @@ The quadratic steps of the regular train are `branches` and `conflicts_map` (see
 
 Issue #24 closes when this comparison shows that the candidate is better.
 [Issue #1213](https://github.com/F1R3FLY-io/f1r3node-rust/issues/1213) tracks the comparison runs and their results.
+
+The adaptive-execution soak in [PR #714](https://github.com/F1R3FLY-io/f1r3node-rust/pull/714) qualifies the controller across hardware tiers.
 The 60-hour soak that gates a `ca-release` tag keeps its current criteria.
 See [soak gates](../ci.md#soak-gates).
 
@@ -59,8 +61,8 @@ Before the merge, the maintainer back-merges and runs `ca-sync`.
 
 | Role | Revision | Configuration |
 | --- | --- | --- |
-| Accounting candidate | The `ca-canary` commit that contains PR #1118, pinned at the run | Fresh genesis, `protocol-version = 7` through a candidate-only overlay |
-| Regular-train baseline | The `master` head, pinned at the run | The stock suite configuration |
+| Accounting candidate | A `ca-canary` commit with the Protocol 7 runtime from [PR #1118](https://github.com/F1R3FLY-io/f1r3node-rust/pull/1118) and candidate telemetry from [PR #1234](https://github.com/F1R3FLY-io/f1r3node-rust/pull/1234) | Fresh genesis, `protocol-version = 7` through a candidate-only overlay |
+| Regular-train baseline | The stock `master` head after promotion brings in the merge samples from [PR #1236](https://github.com/F1R3FLY-io/f1r3node-rust/pull/1236) | The stock suite configuration |
 | Integration suite | system-integration `54f89b68` | The same revision for both roles |
 
 The run records these values for each role:
@@ -105,6 +107,8 @@ The baseline uses the stock configuration.
 
 The run uses fresh data directories and a separate test shard.
 The ceremony master and the genesis validators use the same configuration, bonds, and funded wallets.
+
+The run captures `INFO` events for `f1r3fly.v6` on the candidate and `f1r3fly.merge.sample` on the baseline.
 
 ### Identity capture
 
@@ -226,11 +230,10 @@ It does not include replay or execution.
 One step can emit more than one block, so the sample unit is the emitting step, not the block.
 Each emitting step also writes one `linearized blocks` log line with n, the elapsed time, and the hashes of the emitted blocks.
 The profile pairs n with the time from that line.
-The timer goes in the same `ca/` pull request as the A-LIN counter registration.
+PR #1234 adds the timer and registers the A-LIN counters.
 
-The baseline has no paired sample now.
-On `master`, the three stage times are histograms, and the merge debug lines count deploy chains, not deploys.
-A separate pull request into `dev` ([PR #1236](https://github.com/F1R3FLY-io/f1r3node-rust/pull/1236)) adds one log line for each resolver pass of a merge computation.
+Before PR #1236, `master` reports the three stage times in histograms and counts deploy chains in the merge debug lines.
+PR #1236 adds one log line for each resolver pass of a merge computation.
 The line has the target `f1r3fly.merge.sample`.
 It gives n, the time of each of the three stages, the scope anchor hash, and the number of merged blocks.
 
@@ -258,14 +261,10 @@ The run keeps the samples and deltas for each counter on each required node.
 Each sample records the node identity, the sample count, and the timestamp.
 Restarts and counter resets stay visible.
 
-The counters increase only when their event occurs.
-A clean node can therefore omit both series.
+PR #1234 registers both counters with the value 0 when the node starts.
+Each counter increases only when its event occurs.
 The preflight must show actual samples for each required series.
-
-A separate node change on `ca-canary` registers both counters with the value 0 when the node starts.
-That change goes in its own `ca/` pull request from `ca-canary`.
 The profile does not infer a zero from a missing series.
-Until that change merges, a clean candidate cannot qualify.
 On the baseline, the A-LIN verdict is not applicable.
 
 ## Verdicts
@@ -335,10 +334,12 @@ It adds these files:
 - Tests for the identity, coverage, and verdict rules.
 - A new profile claim under `docs/claims/`.
 
-A separate `ca/` pull request from `ca-canary` changes the node:
+PR #1234 targets this design branch and adds the candidate telemetry.
 
 - It registers `v6.linearizer.alin-holds` and `finalizer.commit.alin-violations` with the value 0 at node start.
 - It adds the `v6.linearizer.advance.time` timer, with one sample for each emitting linearization step.
+
+The paired run waits for both telemetry changes to reach the release branches specified in [Roles and pins](#roles-and-pins).
 
 The new claim is under the existing harness contract.
 The [harness claim](../claims/casper-soak-harness.md) supplies the identity, evidence completeness, and verdict rules.

@@ -5076,8 +5076,9 @@ tasks:
   - id: TASK-032-1
     title: "Register the A-LIN counters at zero and add the linearizer.advance timer"
     status: pending
-    branch: "A new ca/ branch from ca-canary"
-    pr_base_branch: ca-canary
+    branch: ca/feature-alin-zero-counters-linearizer-timer
+    pr_base_branch: ca/feature-protocol-7-replay-pressure-soak
+    pull_request: 1234
     acceptance:
       - "A clean node exports v6.linearizer.alin-holds and finalizer.commit.alin-violations with the value 0 from node start."
       - "The candidate records the time of each linearization step that emits blocks (v6.linearizer.advance.time), with the n of that step: the user deploys of the emitted blocks."
@@ -5100,8 +5101,9 @@ tasks:
   - id: TASK-032-5
     title: "Log one baseline sample for each merge computation"
     status: pending
-    branch: "A new branch from dev"
+    branch: feat/merge-sample-line
     pr_base_branch: dev
+    pull_request: 1236
     acceptance:
       - "Each resolver pass of a merge computation writes one f1r3fly.merge.sample line with n (user deploys in the resolver merge set, without the dependents of late chains), the branches, conflicts_map, and rejection_options times, the scope anchor hash, and the number of merged blocks."
       - "Tests show one line for each resolver pass, also for a retried merge, and n equal to the user deploys of the merge set."
@@ -5109,7 +5111,9 @@ tasks:
   - id: TASK-032-4
     title: "Run the issue #1213 comparison and post the scaling verdict"
     status: pending
+    blocked_by: [TASK-032-1, TASK-032-2, TASK-032-5]
     acceptance:
+      - "The candidate pin contains PRs #1118 and #1234 on ca-canary. The stock master baseline pin contains PR #1236 after promotion."
       - "The run plan pins the candidate, the master baseline, the shared rate, and the durations before the paired runs."
       - "Docker and subprocess verdicts are reported separately."
       - "The slope verdict for each provider is posted on issue #1213."
@@ -5129,7 +5133,7 @@ EPIC-017 handoff + PR #216 merged into dev ─> EPIC-018 post-merge formal harne
 EPIC-020 (node log and accept-path limits, complete 2026-10-06) ─> merged to dev before PR #447
 EPIC-017 harness + PR #441 stage metrics ─> EPIC-021 (issue #24 root cause, fix/issue-24 -> dev)
 EPIC-021 evidence + EPIC-025 boundary (PR #651) ─> EPIC-027 (issue #24 close-out, perf/issue-24-adaptive-execution -> dev)
-PR #1118 + PR #1201 ratification + TASK-032-1 ─> EPIC-032 (issue #24 comparison, ca/feature-protocol-7-replay-pressure-soak -> ca-canary)
+PR #1118 + PR #1201 ratification ─> EPIC-032 (issue #24 comparison, ca/feature-protocol-7-replay-pressure-soak -> ca-canary)
 EPIC-019 (node observation, PR #447 -> dev) ─> EPIC-017 TASK-017-12 node prerequisite (soak branch)
 EPIC-011 (TLA exhaustive baseline, complete) ─> EPIC-012 / TASK-012-22
 EPIC-012 (open-issue PR queue)              (all other lanes start independently)
