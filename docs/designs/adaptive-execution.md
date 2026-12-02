@@ -1,10 +1,10 @@
 # Adaptive Execution Design
 
 - **Status:** initial draft for maintainer review (TASK-027-1, EPIC-027). Created on 2026-10-13.
-- **Current version:** this copy is the draft of 2026-10-13, which PR #719 brought to `dev`. The current draft is on draft PR #714 (branch `perf/issue-24-adaptive-execution`). It adds the stall-loop revision 2 mapping (section 10.4.1), the node role floor and the issue #691 evidence, the `testnet-path` evidence, and open question Q10. Read PR #714 for the decisions that wait for ratification. The test net path decision is in issue #764.
+- **Current version:** [Draft PR #714](https://github.com/F1R3FLY-io/f1r3node-rust/pull/714) has the current design and its review. PR #719 brought the initial draft of 2026-10-13 to `dev`.
 - **Story:** [US-012](../UserStories.md) Shards that adapt to the hardware of each node
 - **Branch:** `perf/issue-24-adaptive-execution`
-- **Closes:** issue #24, "perf: block replay pipeline bottleneck limits sustained deploy throughput". Open question Q8 asks whether the close-out waits for this design.
+- **Related issue:** [Issue #24](https://github.com/F1R3FLY-io/f1r3node-rust/issues/24) provides the performance history. See [Issue #24 closure](#22-issue-24-closure) for the current criteria.
 - **Depends on:** the replication boundary of EPIC-025 (design PR #627, decision D7) and the lifecycle runtime of PR #651
 - **Mechanisms:** F1r3fly CbC Casper (`cbc-casper`) first. The RGB peer clique (`peer-clique`), Casanova (`casanova`), and Cordial Miners (`cordial-miners`) have provisions in section 11.
 - **Evidence source:** EPIC-021 and the issue #24 comments from 2026-08-27 to 2026-10-16
@@ -27,7 +27,7 @@ The design is consensus-neutral. The controller is a node service on the lifecyc
 
 In the name F1r3fly CbC Casper, CbC qualifies the protocol. Used alone in this document, CbC names the verification process, for example a CbC claim.
 
-The implementation on this branch closes issue #24 for the F1r3fly CbC Casper mechanism (`cbc-casper`).
+EPIC-027 delivers US-012. Its `cbc-casper` soak qualifies the adaptive controller across hardware tiers.
 
 ---
 
@@ -39,8 +39,8 @@ The implementation on this branch closes issue #24 for the F1r3fly CbC Casper me
 | A2 | The controller changes node-local behavior only. No control changes the validity of a block, a commit, or any value that other validators check. The hardware tier never enters replicated state. | 2026-10-13 |
 | A3 | A startup probe selects the initial tier profile. A runtime controller then steps each control down or up with hysteresis, from live telemetry. | 2026-10-13 |
 | A4 | Telemetry stays local. The node exports Prometheus metrics and structured records tagged with the tier and the protocol identifier. Soak and test net runs collect these records. Central opt-in aggregation is Backlog item BACKLOG-FI-004. | 2026-10-13 |
-| A5 | The close-out gate depends on the replication mechanism. Each mechanism supplies a soak profile. The `cbc-casper` profile closes issue #24. | 2026-10-13 |
-| A6 | EPIC-027 owns the close-out of issue #24. EPIC-021 keeps its measurement and fix history. Its open tasks are inputs to EPIC-027. | 2026-10-13 |
+| A5 | Each mechanism supplies the soak profiles that its workloads need. Section 14.1 gives the profiles for controller qualification. See section 2.2 for the original issue #24 proposal and its superseding decision. | 2026-10-13 |
+| A6 | EPIC-021 keeps its measurement and fix history. Its open tasks are inputs to EPIC-027. See section 2.2 for the change in issue #24 closure. | 2026-10-13 |
 | A7 | The design is written now against decision D7. The implementation starts after PR #651 merges into `dev`. | 2026-10-13 |
 | A8 | The design adopts two node-local practices from Ethereum. They are published hardware targets for each tier (section 14.3) and a probe warning when the host is below a target (section 6). Neither practice enforces a minimum or enters replicated state. Section 16 gives the comparison. | 2026-10-13 |
 
@@ -55,6 +55,17 @@ The architects ratify these parts of the design before TASK-027-2 starts:
 
 The open questions of section 19 do not block ratification. Each question names the task that it blocks and gives a recommended answer. The architects can accept a recommendation, or they can leave the question open until that task starts.
 
+### 2.2 Issue #24 closure
+
+On 2026-10-13, A5 and A6 assigned issue #24 closure to EPIC-027 and its `cbc-casper` soak.
+The [ratified replay-pressure design](https://github.com/F1R3FLY-io/f1r3node-rust/blob/84dc87120e604a2c809ead9f33b9238f5734576e/docs/designs/replay-pressure-soak.md)
+(local Git: `84dc87120e604a2c809ead9f33b9238f5734576e:docs/designs/replay-pressure-soak.md`)
+supersedes that part of A5 and A6.
+
+Issue #24 closes when the Protocol 7 candidate meets the ratified criteria in the comparison with stock `master`.
+[Issue #1213](https://github.com/F1R3FLY-io/f1r3node-rust/issues/1213) tracks the comparison runs and their results.
+EPIC-027 uses the `cbc-casper` soak in section 14.1 to qualify the adaptive controller and support the published tier targets.
+
 ---
 
 ## 3. Evidence from issue #24
@@ -66,11 +77,11 @@ The issue #24 history gives seven facts that this design must use.
 | In the high phase, non-leader validators used a fixed fallback cap of 8 deploys per block. The cap rose to 16 or 32 only after a wait of 120 s or 300 s, but the test fails at 45 s. PR #695 made the cap follow the local backlog, and the high-phase inclusion p95 fell below 10 s (soak 38300649650). | Issue #24 comments 6094239136 and 6148770562 | A fixed escalation table cannot follow the real arrival rate. The cap must follow measured backlog and capacity. |
 | All three high-phase failures in soak 37996403003 ran on Docker. Docker shards had about twice the left-out deploys and twice the selection age of subprocess shards. After PR #695, Docker had 0 failures in 43 iterations. | Comments 6094531369 and 6148770562 | The same code behaved differently on different hosts. PR #695 removed the selection cause for the high phase, but not every high-phase failure (next row). |
 | **Final evidence (soak 39089710676, stopped at 18.2 hours):** two high phases failed, Docker at 17:29Z (13 deploys not finalized) and subprocess at 20:28Z (14). In both, inclusion was near normal (p95 under 12 s), but finality slowed to 7.9 blocks per minute. More than half of the high phases are slow or failing (27 of 49 on Docker, 31 of 50 on subprocess). Slow phases built more empty heartbeat blocks while deploys waited (4.5 of 7.2 blocks in the failing phases). | [Issue #24 comment 6266747397](https://github.com/F1R3FLY-io/f1r3node-rust/issues/24#issuecomment-6266747397) | After PR #695, a second high-phase failure mode remains on both host classes, and TASK-021-13 (Q1) covers it with PR #768 as the candidate fix. |
-| The sustained-phase failures have a different cause. The deploys enter blocks in 2 to 2.6 s and then wait for finalization. | Comment 6094531369 | An admission controller alone does not close issue #24. The delay from inclusion to finality needs its own signal and its own control (section 10.3). |
+| The sustained-phase failures have a different cause. The deploys enter blocks in 2 to 2.6 s and then wait for finalization. | Comment 6094531369 | The delay from inclusion to finality needs its own signal and its own control (section 10.3). |
 | `F1R3FLY-io/f1r3node` PR #473, in the earlier repository, removed an "adaptive deploy cap". | Issue #24 description | That cap was a fixed table. This design uses a closed loop with bounds, hysteresis, and telemetry for each step (section 7). |
 | On Docker, the checkpoint fsync is about 1 percent of the cost, and the replay runtime spawn takes 3.8 ms. On the subprocess provider, the replay checkpoint takes 483 ms against 64 ms on Docker, with jemalloc on both. | Comments 6016872961, 6043103631, and 6171089126 | The controller must not assume that disk or spawn cost is the bottleneck. Storage cost depends on the host class, so the probe measures disk latency (section 6). The controller acts only on measured signals. |
 | Without jemalloc, the subprocess provider failed 28 of 42 iterations (67%) in soak 38300649650. Its storage stages were 3 to 23 times slower than on Docker. | Comment 6148770562 | The allocator is part of the host class (section 14.3). A configuration defect can look like a slow hardware tier. |
-| With jemalloc on the subprocess provider (`fd3d97a84`), soak 38501465484 failed 1 of 52 iterations (1.9%): 0 of 26 on Docker and 1 of 26 on subprocess. The failure is in the sustained phase, and the soak ran 8 hours only. | Comment 6171089126 | Without a controller, the measured rate is inside the gate of section 14.1, but 26 sessions on each provider cannot prove the gate. Open question Q8 follows from this fact. |
+| With jemalloc on the subprocess provider (`fd3d97a84`), soak 38501465484 failed 1 of 52 iterations (1.9%): 0 of 26 on Docker and 1 of 26 on subprocess. The failure is in the sustained phase, and the soak ran 8 hours only. | Comment 6171089126 | The measured failure rate was within the section 14.1 limit before the controller. That gate requires 100 sessions on each provider. |
 
 PR #695 already makes the non-leader fresh-admission cap follow the local backlog. This design keeps that change and puts its bounds under the controller (section 10.1).
 
@@ -400,7 +411,7 @@ The [plan update of 2026-10-17](https://github.com/F1R3FLY-io/f1r3node-rust/issu
 | Step | Change |
 |---|---|
 | 0 (TASK-021-16) | Two prerequisites: PR #759 on `master`, and an I/O sampler that traces a node of the iteration's own shard. The gate is unchanged. |
-| 3 (TASK-021-13) | The scope depends on the step 0 soak. If that soak meets the gate, the task records that no cause remains (Q8). |
+| 3 (TASK-021-13) | The scope depends on the step 0 soak. If that soak meets the gate, the task records that no cause remains. |
 | 4 and 5 (TASK-021-19) | A1 moves from step 4 to step 5. Finalizer runs averaged 20 to 25 ms in the sustained phase, with 0 timeouts in 91 sessions. |
 
 #### 10.4.1 Revision 2 and the Track A branches
@@ -514,9 +525,10 @@ adaptive {
 
 ### 14.1 Soak profile for each mechanism
 
-Each mechanism supplies a soak profile with its workload, its deadlines, and its pass gate. This follows the modular soak decision of EPIC-014 (2026-10-11).
+Each mechanism supplies a [soak profile](../Glossary.md#soak-profile) for controller qualification. This follows the modular soak decision of EPIC-014 (2026-10-11).
+See the [CI guide](../ci.md#when-to-extend-or-add-a-soak-profile) for when to extend a profile or add another.
 
-The `cbc-casper` profile closes issue #24 with these gates:
+The `cbc-casper` profile qualifies the controller with these gates:
 
 1. At most 5 `test_load` failures in 100 sessions. This is the existing EPIC-021 gate.
 2. The gate holds separately for the Docker host class and the subprocess host class.
@@ -573,8 +585,8 @@ The allocator is part of the host class. Soak 38300649650 showed that the same b
 | 5 | TASK-027-5 | F1r3fly CbC Casper (`cbc-casper`) binding of the admission controls | Step 4 |
 | 6 | TASK-027-6 | Sustained-phase fix from the TASK-021-13 attribution | TASK-021-13 result |
 | 7 | TASK-027-7 | Constrained tier CI, the `cbc-casper` soak profile, and the first published tier targets | Step 5 |
-| 8 | TASK-027-8 | Close-out soak and the issue #24 report | Steps 6 and 7 |
-| 9 | TASK-027-9 | Adaptation descriptors, tier profiles, and soak profiles for the RGB peer clique, Casanova, and Cordial Miners | The adapter of each mechanism. This step does not block the close-out of issue #24. |
+| 8 | TASK-027-8 | Controller qualification soak and report | Steps 6 and 7 |
+| 9 | TASK-027-9 | Adaptation descriptors, tier profiles, and soak profiles for the RGB peer clique, Casanova, and Cordial Miners | The adapter of each mechanism |
 
 Step 2 changes no behavior. Its records give the baseline that sets the thresholds of step 4.
 
@@ -655,7 +667,7 @@ The Ethereum values were checked on 2026-10-13 against the `master` branch of th
 | The controller oscillates. | Hysteresis, cooldown, one step for each action, and M larger than N |
 | A wrong probe result selects a tier that is too high. | The closed loop steps down from measured signals. The operator can name the tier. |
 | A control changes block validity by accident. | Invariants I1 to I3, the CbC claim, and a mixed-tier test |
-| The sustained-phase cause is outside node control. | Open question Q1. The close-out depends on TASK-021-13. |
+| The sustained-phase cause is outside node control. | Open question Q1. The controller qualification soak depends on TASK-021-13. |
 | The controller hides a code defect. A level that limits intake also reduces the storage commits of each block, so it shortens the DAG insert stall of issue #1151 without a fix. | The principle "Fix defects, do not adapt to them" (section 4). The DAG lock signal of section 10.2 reports the defect, and the controller does not step down on it. |
 | The names of PR #651 change before merge. | Decision A7. The implementation starts after the merge. |
 
@@ -667,16 +679,20 @@ No question blocks ratification (section 2.1). The Blocks column names the first
 
 | ID | Question | Blocks | Recommended answer |
 |---|---|---|---|
-| Q1 | Which stage causes the sustained-phase wait from inclusion to finality? TASK-021-13 must answer this before TASK-027-6. | TASK-027-6 and the close-out | Keep it open. The TASK-021-13 attribution answers it with soak evidence. |
+| Q1 | Which stage causes the sustained-phase wait from inclusion to finality? TASK-021-13 must answer this before TASK-027-6. | TASK-027-6 and TASK-027-8 | Keep it open. The TASK-021-13 attribution answers it with soak evidence. |
 | Q2 | Which values of N, M, the interval, and the cooldown fit each tier? Step 2 telemetry sets the first values. | The first tier profile values in TASK-027-3 | Keep the values open until the step 2 telemetry exists. Ratify only the rule that M is larger than N. |
 | Q3 | Does the heartbeat wait belong to the controller, or does a separate fix remove the empty-block cost (issue #24 item 4)? | The heartbeat control in TASK-027-5 | Keep the heartbeat wait as a bounded control (section 10.1). Track the empty-block cost as a separate fix under issue #24 item 4. |
 | Q4 | Who owns the deploy pool, which the replication boundary design leaves open (its question Q8)? The owner decides whether API intake and admission are one control or two. | TASK-027-5 | Use two controls. They work for both owners, and the binding moves them together when the node owns the pool. |
 | Q5 | Is a mixed-tier shard test in CI possible on the current runners, or does it need the test net of EPIC-014? | The mixed-tier test of TASK-027-4 | Run the CI test in one process with the multi-node harness of `casper/tests/multi_node`. Give each node different control values. Run a full mixed-tier shard on the EPIC-014 test net. |
 | Q6 | Who owns the adaptation descriptors and soak profiles of the RGB peer clique, Casanova, and Cordial Miners? EPIC-014 gives each mechanism its own test net and design record. | TASK-027-9 | The owner of each adapter owns its descriptor and its soak profile. EPIC-027 owns the controller and the `cbc-casper` binding. |
 | Q7 | Should F1r3fly CbC Casper reward timely participation? `PoS.rhox` pays epoch rewards in proportion to bond only, but Ethereum makes timely work profitable through rewards (section 16). A timeliness reward changes replicated state, so it needs its own design and a CbC claim (decision A2). | No EPIC-027 task | Leave it open, and start a separate design if the shard needs a timeliness incentive. |
-| Q8 | Does the close-out of issue #24 wait for this design? Decisions A5 and A6 give it to EPIC-027, but soak 38501465484 measured 1.9% without a controller (section 3). | TASK-027-8 | Keep A5 and A6 for ratification, and decide Q8 after the TASK-021-16 soak and, if Track A lands, the TASK-021-24 soak (section 10.4.1). If that soak meets gates 1 and 2 of section 14.1 and TASK-021-13 resolves Q1, close issue #24 under EPIC-021 and keep EPIC-027 for US-012 (section 10.4 gives the step 3 rule for a soak with no sustained-phase failures). |
 | Q9 | Does a v6 shard get its own adaptation descriptor? Under cost-accounted order-then-execute, the per-block demand cap is a validity rule, and replay leaves the consensus path (section 10.4). | A v6 binding, outside EPIC-027 | Decide with the cost-accounting scope in `dev`, which revision 2 proposes (section 10.4.1). A v6 descriptor keeps each admission ceiling at or below the protocol demand cap. |
 | Q10 | Is block intake from senders without authorization (issue #678) or from an earlier chain with the same network identifier (issue #13) an overload input of the controller? | TASK-027-4 | No. The validity and handshake fixes of PR #731 and PR #709 remove that intake first, and the controller reads the remaining load. PR #731 must still set the limits for each peer with an unknown authorization. |
+
+### Resolved question Q8
+
+Q8 asked whether issue #24 closure should wait for the controller or use the EPIC-021 soak results.
+The Protocol 7 replay-pressure comparison now supplies the closure criteria. See [Issue #24 closure](#22-issue-24-closure).
 
 ---
 
@@ -689,5 +705,5 @@ No question blocks ratification (section 2.1). The Blocks column names the first
 | Adaptive controller | The node service that moves controls from measured signals |
 | Degradation level | One of the levels L0 to L3 in section 8 |
 | Adaptation descriptor | The list of controls and signals that a mechanism declares |
-| Soak profile | The workload, the deadlines, and the pass gate that a mechanism supplies for its soak |
+| [Soak profile](../Glossary.md#soak-profile) | The workload inputs, requested faults, required observations, expected outcomes, and evidence rules for a soak candidate |
 | Required duty | Work that a mechanism needs for safety or liveness. No degradation level removes it or delays it past its deadline. |

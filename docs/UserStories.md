@@ -168,7 +168,7 @@ I want an expiry outcome for an accepted deploy that no block includes.
 - [ ] Under overload, the node sheds optional work and limits intake with a typed retryable error. It does not run out of memory or stop on a watchdog.
 - [ ] The controller is consensus-neutral. Each replication mechanism declares its controls and signals. F1r3fly CbC Casper is the first binding, and the RGB peer clique, Casanova, and Cordial Miners have provisions.
 - [ ] Prometheus metrics and soak records carry the tier, the host class, and the protocol, and contain no personal or key data.
-- [ ] The `cbc-casper` soak profile passes on the Docker host class, the subprocess host class, and a constrained tier, and this closes issue #24.
+- [ ] The `cbc-casper` controller qualification soak passes on the Docker host class, the subprocess host class, and a constrained tier.
 
 ---
 

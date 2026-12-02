@@ -1009,12 +1009,12 @@ tasks:
 
 ---
 
-### EPIC-027: Adaptive Execution Across Hardware Tiers (Issue #24 Close-Out)
+### EPIC-027: Adaptive Execution Across Hardware Tiers
 
 ```yaml
 ---
 epic_id: EPIC-027
-title: "Adaptive Execution Across Hardware Tiers (Issue #24 Close-Out)"
+title: "Adaptive Execution Across Hardware Tiers"
 status: in_progress
 priority: p0
 user_story: US-012
@@ -1027,20 +1027,20 @@ claimed_by: claude-session-dfac55a4
 claimed_at: 2026-10-13T15:00:00Z
 branch: perf/issue-24-adaptive-execution
 pr_base_branch: dev
-closes: "issue #24 (the PR body uses 'Closes #24')"
+issue_24_closeout: "PR #1201 defines the closure criteria. Issue #1213 tracks the Protocol 7 replay-pressure comparison and its results. This epic qualifies the adaptive controller for US-012."
 related_epics:
   EPIC-021: "Issue #24 root-cause epic. It keeps its measurement and fix history. Its open tasks, TASK-021-13 first, are inputs to this epic."
   EPIC-025: "Pluggable State Machine Replication Boundary (design PR #627, decision D7). This epic adds a node service on its lifecycle layer."
   EPIC-014: "Test net. Its modular soak decision of 2026-10-11 lets each mechanism define its own soak profile."
-related_issues: ["#624 (lifecycle runtime)", "#625 (Cordial Miners adapter)"]
-related_prs: ["#651 (lifecycle runtime and F1r3fly CbC Casper adapter)", "#627 (replication boundary design)", "#695 (backlog-following non-leader admission cap)"]
+related_issues: ["#624 (lifecycle runtime)", "#625 (Cordial Miners adapter)", "#1213 (replay-pressure comparison)"]
+related_prs: ["#651 (lifecycle runtime and F1r3fly CbC Casper adapter)", "#627 (replication boundary design)", "#695 (backlog-following non-leader admission cap)", "#1201 (replay-pressure soak design)"]
 origin: "On 2026-10-13 the user chose to close issue #24 with a design that relies on adaptive execution, continuous telemetry, and tiered degradation, so that shards run on hardware with different performance. Soak 37996403003 showed that all three high-phase failures ran on Docker, with about twice the left-out deploys and twice the selection age of subprocess shards."
 decisions_2026_10_13:
   consensus_neutral: "The controller is a node service on ConsensusRuntime. Each mechanism declares its controls and signals in an adaptation descriptor. F1r3fly CbC Casper (cbc-casper) is the first binding. The RGB peer clique (peer-clique), Casanova (casanova), and Cordial Miners (cordial-miners) have provisions in design section 11 (design decision A1)."
   node_local_only: "No control changes block validity or replicated state (design decision A2)."
   tier_selection: "A startup hardware probe selects the tier profile, and a closed-loop controller with hysteresis adjusts inside it (design decision A3)."
   telemetry: "Local Prometheus metrics and structured records, tagged with tier, host class, and protocol, collected by soak and test net runs. Central opt-in aggregation goes to the Backlog (design decision A4)."
-  close_gate: "The close-out gate depends on the mechanism. Each mechanism supplies a soak profile. The cbc-casper profile closes issue #24 (design decision A5)."
+  soak_profiles: "Each mechanism supplies profiles for its workloads. The cbc-casper profile qualifies the controller across hardware tiers (design section 14.1). PR #1201 supersedes the issue #24 closure part of A5 and A6 (design section 2.2)."
   sequencing: "Design now against D7. Implementation tasks wait for PR #651 to merge into dev (design decision A7)."
   ethereum_practices: "The node adopts two node-local practices from Ethereum: published hardware targets for each tier, and a probe warning when the host is below a target. Neither practice enforces a minimum (design decision A8, design section 16). Timeliness rewards stay open as design question Q7."
 execution_contract:
@@ -1124,20 +1124,20 @@ tasks:
       - "The operator documentation publishes the cbc-casper target for each tier, with the fields of design section 14.3. Each value names the release and the soak run that set it."
       - "The targets are recommendations. No node refuses to start below a target."
   - id: TASK-027-8
-    title: "Run the close-out soak and report on issue #24"
+    title: "Run the controller qualification soak and report the results"
     status: pending
     blocked_by: [TASK-027-6, TASK-027-7]
     acceptance:
       - "The cbc-casper soak profile passes: at most 5 test_load failures in 100 sessions on the Docker host class, on the subprocess host class, and on the constrained tier."
       - "No run shows an out-of-memory stop, a watchdog stop, or a guardian stop."
-      - "The controller records show at least one step down and one step up in a high phase."
-      - "An issue #24 comment reports the result, and the PR that merges this branch closes issue #24."
+      - "The controller records show at least one step down and one step up in a high phase of the constrained tier run."
+      - "The report links to the soak evidence and gives the qualification result for each host class and the constrained tier."
   - id: TASK-027-9
     title: "Add the adaptation provisions for the RGB peer clique, Casanova, and Cordial Miners"
     status: pending
     blocked_by: [TASK-027-4, "the adapter of each mechanism (Cordial Miners: issue #625)"]
     notes:
-      - "This task does not block the close-out of issue #24. Each mechanism completes its part when its adapter lands."
+      - "Each mechanism completes its part when its adapter lands."
     acceptance:
       - "Each adapter declares its controls, signals, required duties, and protocol deadlines in an AdaptationDescriptor, following design section 11.2."
       - "Each adapter supplies default tier profiles and a soak profile with the gate shape of design section 14.1."
@@ -1158,7 +1158,8 @@ status: in_progress
 priority: p0
 user_story: null
 issues: [24]
-closed_out_by: "EPIC-027 (2026-10-13). This epic keeps its measurement and fix history. Its open tasks, TASK-021-13 first, are inputs to EPIC-027. Since 2026-10-16 it also holds the stall-loop Track A plan (TASK-021-16 to TASK-021-25, adaptive-execution.md section 10.4)."
+issue_24_closeout: "PR #1201 defines the closure criteria. Issue #1213 tracks the comparison and its results."
+adaptive_execution_handoff: "This epic keeps its measurement and fix history. Its open tasks, TASK-021-13 first, are inputs to EPIC-027. It also holds the stall-loop Track A plan (TASK-021-16 to TASK-021-25, adaptive-execution.md section 10.4)."
 blocked_by: []
 created_at: 2026-10-03
 updated_at: 2026-10-06
@@ -5144,7 +5145,8 @@ EPIC-010 / EPIC-012 / EPIC-015 / EPIC-016 ─> EPIC-017 shared evidence and fixt
 EPIC-017 handoff + PR #216 merged into dev ─> EPIC-018 post-merge formal harness PR
 EPIC-020 (node log and accept-path limits, complete 2026-10-06) ─> merged to dev before PR #447
 EPIC-017 harness + PR #441 stage metrics ─> EPIC-021 (issue #24 root cause, fix/issue-24 -> dev)
-EPIC-021 evidence + EPIC-025 boundary (PR #651) ─> EPIC-027 (issue #24 close-out, perf/issue-24-adaptive-execution -> dev)
+EPIC-021 evidence + EPIC-025 boundary (PR #651) ─> EPIC-027 (controller qualification for US-012, PR #714 -> dev)
+PR #1201 replay-pressure criteria + issue #1213 comparison results ─> issue #24 closure
 EPIC-019 (node observation, PR #447 -> dev) ─> EPIC-017 TASK-017-12 node prerequisite (soak branch)
 EPIC-011 (TLA exhaustive baseline, complete) ─> EPIC-012 / TASK-012-22
 EPIC-012 (open-issue PR queue)              (all other lanes start independently)
