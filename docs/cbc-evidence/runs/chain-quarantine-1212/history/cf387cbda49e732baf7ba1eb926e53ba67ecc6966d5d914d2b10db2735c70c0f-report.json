@@ -1,0 +1,151 @@
+{
+  "claim_id": "CLAIM-CHAIN-QUARANTINE-LENGTH-001",
+  "status": "pending",
+  "implementation_parent": "2b603d680e963e0bb7694dc3ad55264178482af9",
+  "original_pre_fix_commit": "3cc796622b5e21086d7b30d33818425fa1293458",
+  "source_identity": "Working-copy inputs are identified by sources_sha256 and sources.sha256, including the decoder follow-up.",
+  "rust_toolchain": "nightly-2026-02-09",
+  "rust_tests": [
+    {
+      "command": "cargo test --locked --offline -p casper --lib quarantine_length",
+      "passed": 4,
+      "failed": 0
+    },
+    {
+      "command": "cargo test --locked --offline -p casper --test mod consensus_parameters_",
+      "passed": 5,
+      "failed": 0
+    },
+    {
+      "command": "cargo test --locked --offline -p casper --test mod strict_exploratory_query_propagates_execution_failure",
+      "passed": 1,
+      "failed": 0
+    }
+  ],
+  "rust_binding": {
+    "http": {
+      "red_exit": 101,
+      "red_failed": 3,
+      "green_exit": 0,
+      "green_passed": 3,
+      "mutation": "Replace only node/src/rust/api/web_api.rs with its original_pre_fix_commit version; restore after testing."
+    },
+    "decoder": {
+      "red_exit": 101,
+      "red_failed": 1,
+      "green_exit": 0,
+      "mutation": "Run the new parallel-term regression against the implementation_parent decoder before adding the empty-process-field checks."
+    },
+    "acceptance": "pending",
+    "observed_on": "2026-11-29",
+    "provenance": "Pre-fix experiments were completed during the original review. Their temporary raw logs are no longer retained; current fixed-code runs are recorded separately."
+  },
+  "refutation": {
+    "tlc_release": "v1.7.4",
+    "jar_sha256": "936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88",
+    "workers": 1,
+    "seed": 1,
+    "clean_exit": 0,
+    "initial_states": 90,
+    "distinct_states": 210,
+    "generated_states": 270,
+    "negative_controls": [
+      {
+        "configuration": "MC_ChainQuarantine_local_pre_fix",
+        "exit": 12,
+        "invariant": "Inv_ChainResponse"
+      },
+      {
+        "configuration": "MC_ChainQuarantine_adoption_pre_fix",
+        "exit": 12,
+        "invariant": "Inv_Adoption"
+      },
+      {
+        "configuration": "MC_ChainQuarantine_invalid_pre_fix",
+        "exit": 12,
+        "invariant": "Inv_FailClosed"
+      },
+      {
+        "configuration": "MC_ChainQuarantine_state_pre_fix",
+        "exit": 12,
+        "invariant": "Inv_StatePreserved"
+      },
+      {
+        "configuration": "MC_ChainQuarantine_hash_pre_fix",
+        "exit": 12,
+        "invariant": "Inv_ApprovedHash"
+      }
+    ]
+  },
+  "construction": {
+    "toolchain": "Rocq 9.1.1",
+    "namespace": "ChainQuarantine",
+    "module": "ChainQuarantine.MainTheorem",
+    "compile_exit": 0,
+    "kernel_check_exit": 0,
+    "theorems_with_closed_assumption_sets": 14,
+    "construction_assumptions": 0
+  },
+  "other_checks": {
+    "clippy": "Local rerun against merged dependencies pending at publication; the prior review passed.",
+    "formal_gate": "Positive round trips, workflow wiring and 53 exact-exit refusal controls passed, including Rocq source drift.",
+    "tla_gate": "107 negative controls classify exactly; PR/push bounded tier, schedule/dispatch full tier and unregistered-control checks passed."
+  },
+  "claude_review": {
+    "mode": "Auto with follow-up",
+    "verdict": "No residual blocking issues after recovery, dev integration and the added conditional-term rejection.",
+    "resolved_findings": [
+      "Rocq provenance inventory omission",
+      "Decoder accepted parallel Rholang terms",
+      "Missing wrong-hash negative control",
+      "Overstated binding and snapshot evidence",
+      "Construction theorem identity and assumption count",
+      "Decoder omitted the conditionals term field"
+    ],
+    "scope": "Read-only source review. Claude did not execute the tests or provide maintainer acceptance."
+  },
+  "limitations": [
+    "No full workspace run or live multi-node integration run on this working-copy follow-up.",
+    "Rocq proves the abstract model; Rust correspondence and regressions are proposed binding evidence.",
+    "Interpreter, registry, compiler and storage internals are outside the construction proof.",
+    "Independent maintainer acceptance remains pending.",
+    "CLAIM-CASPER-BUFFER-001 is preserved and is not discharged by this package."
+  ],
+  "merged_dev_commit": "d7b4feb0f0d6b5c19df616db8b4a664f67df715d",
+  "recovery_note": "The original uncommitted package was recovered from the review session. Model checks and focused Rust checks are rerun on the merged working tree.",
+  "pending_at_publication": [
+    "Local epoch HTTP tests against merged dependencies",
+    "Local Casper library Clippy against merged dependencies",
+    "Hosted CI for the new head"
+  ],
+  "verified_at": "2026-11-30T14:31:01Z",
+  "sources_sha256": {
+    "casper/src/rust/casper.rs": "bb8333a4243be07cd3aa720f04369fd2deae9209da71573113a45f02b6840048",
+    "casper/src/rust/rholang/runtime.rs": "02e6321d7805930ca78a16d332e4ba189fe200f228f033b6113d127cc25a0ef7",
+    "casper/tests/util/rholang/runtime_manager_test.rs": "07624baf3e86137f5497ebcc08753744b6b4208ef55aa51ca3910552b47e4fc6",
+    "casper/tests/helper/test_node.rs": "f9d8c62052f5e93d51d8ec234c03cfc599d05b2ad5ad452124d7ca0541ea1c8d",
+    "node/src/rust/api/web_api.rs": "3b1162e2f62e57d72c0013f7c62763d3da8489ec4864c95074087395152d0fed",
+    "node/tests/epoch_spec.rs": "fad9b457e8b10a7cbda973b8b4bc7a068cdea9a934d25d079d7d7ccb63998038",
+    "formal/rocq/chain_quarantine/theories/MainTheorem.v": "f1e8c2cc6b97df6a78eec7e1fb917479d9bb7002a7113bc1fdccb64c4d8d804e",
+    "formal/rocq/chain_quarantine/_CoqProject": "11143f381054f2ca311b4ee6dc4c25a291011ed2faf0119e1fcc9a1b1eadf998",
+    "formal/tlaplus/chain_quarantine/ChainQuarantine.tla": "bce292ba3729538e339b68bd68fed5785999140ec6d898a92a2162e282d79ac0",
+    "formal/tlaplus/chain_quarantine/MC_ChainQuarantine.cfg": "8261dd3ea118d8d004dddc24d270b7369bb1fc5d4771cc5ee3838d2f3c2c61af",
+    "formal/tlaplus/chain_quarantine/MC_ChainQuarantine_adoption_pre_fix.cfg": "d7a0331b16526fc874e363e56ce3848324f390c1ff0954b351abcc4603033c0d",
+    "formal/tlaplus/chain_quarantine/MC_ChainQuarantine_hash_pre_fix.cfg": "f0478c045f583b1398ee31085b37c6108651e2b4dc5904a8216035c19734a1e4",
+    "formal/tlaplus/chain_quarantine/MC_ChainQuarantine_invalid_pre_fix.cfg": "f24f34edb18309b328613b1d1190ec0b015ac55dc1ba574c68b9e8d6e6440e3b",
+    "formal/tlaplus/chain_quarantine/MC_ChainQuarantine_local_pre_fix.cfg": "568b6c6497341a0171f9e92201f8f40cca43a501d8515a8076c5bff8f437fc0e",
+    "formal/tlaplus/chain_quarantine/MC_ChainQuarantine_state_pre_fix.cfg": "eab750dece75a6b1d63a12ffdd751141c8c546348528d47ff9f05cea5442a318",
+    "scripts/ci/check-formal-gate.sh": "9a9785f09319bea36018aadae326e05c70d669b088897e58328fb3c9468610e1",
+    "scripts/ci/check-formal-invariants.sh": "8cdee0c0c6af95991625070f093da5486d22bec4e1227eeeb940fee96f427f8d",
+    "scripts/ci/check-tla-invariants.sh": "fcbc79fb5831cc60b693a5efac320b6398c10d7b97bfd7b73632bb92426a97f0",
+    "scripts/ci/test-check-formal-gate.sh": "41eb19c094ebe5908f7518e3d4eb559967c7eef1df0b4c50438587a18924f63d",
+    "docs/claims/chain-quarantine-length.md": "bcba8721087e0655800aae664ed62ad98f5ac2e58f65e72f4963c7655119906a",
+    "Cargo.lock": "11f060f656996686d737e441e1c9d6b5f6a47b8327a4818b216bd38b92372c88",
+    "fuzz/Cargo.lock": "af4acf17f84baa16902a885175535a238dbc4511fb2ab3e76b83895becc8928b"
+  },
+  "raw_logs": "logs/",
+  "raw_log_digests": "logs.sha256",
+  "formatting": "cargo fmt --all -- --check passed",
+  "whitespace": "git diff --check passed",
+  "references": "Relative references in changed proof documents resolve"
+}

@@ -4252,6 +4252,21 @@ tasks:
       - "Scope checks stop at the first matching deploy through any."
       - "Snapshot, admission, quarantine, retry, and metric regression tests pass."
       - "The pull request targets dev and records the test results and claim evidence."
+  - id: TASK-012-34
+    title: "Report the chain quarantine length in the epoch API"
+    status: in_progress
+    issues: [1111]
+    pr_base_branch: dev
+    branch: fix/1111-chain-quarantine-length
+    claimed_by: human-Nama21yo@users.noreply.github.com
+    claimed_at: 2026-12-01
+    notes: "AI-assisted implementation and review. The follow-up adds TLA+ refutation, Rocq construction, source digests, and a decoder regression for parallel Rholang terms. The consensus getter now returns all six parameters in one query; genesis must be regenerated. Results are in docs/cbc-evidence/runs/chain-quarantine-1212-single-query/report.json. CLAIM-CHAIN-QUARANTINE-LENGTH-001 remains pending independent acceptance; the older Casper buffer claim is not discharged."
+    acceptance:
+      - "Startup reads the quarantine length from the approved chain state and adopts it over local configuration."
+      - "The epoch API reports the adopted quarantine length for finalized and explicitly selected blocks."
+      - "The consensus getter returns quarantine length as its sixth field in one query; genesis must be regenerated."
+      - "Regression tests cover divergent local settings, zero, malformed results, and integer bounds."
+      - "Focused tests, formatting, compilation, and Clippy pass."
 ---
 ```
 
