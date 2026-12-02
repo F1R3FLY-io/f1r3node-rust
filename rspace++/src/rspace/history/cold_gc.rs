@@ -46,9 +46,8 @@ use crate::rspace::history::radix_tree::{Item, decode};
 /// [`PruneGuard`]: crate::rspace::history::prune_guard::PruneGuard
 pub trait ColdGc: Send + Sync {
     /// Called after a new root's trie nodes have been durably written.
-    /// `new_root` is retained; `prev_root` is the root this checkpoint
-    /// derived from. `history_store` exposes the trie-node store so the
-    /// implementation can walk `new_root`'s tree to collect
+    /// `new_root` is retained. `history_store` exposes the trie-node store so
+    /// the implementation can walk `new_root`'s tree to collect
     /// [`leaves(new_root)`][leaves_from_roots] if it maintains refcounts.
     ///
     /// Must not panic on a missing node (the joiner / LFS-bootstrap case
@@ -59,7 +58,6 @@ pub trait ColdGc: Send + Sync {
     fn on_checkpoint(
         &self,
         new_root: &Blake2b256Hash,
-        prev_root: &Blake2b256Hash,
         history_store: &dyn KeyValueStore,
     ) -> Result<(), HistoryError>;
 
@@ -90,6 +88,19 @@ pub trait ColdGc: Send + Sync {
     /// root that is retiring. Persists `new_retention_set` as the new
     /// record.
     ///
+    /// `pinned_roots` is the host [`PruneGuard`]'s current pin snapshot
+    /// — roots that `do_checkpoint` has committed but the DAG retention
+    /// walk may not yet have reached. Issue #1225: these MUST NOT be
+    /// classified as retiring or entering. If we retired one, its
+    /// leaves could be decremented to zero and the subsequent cold-GC
+    /// sweep would delete live state the trie still references.
+    /// If we treated one as entering, we would +1 leaves that
+    /// `on_checkpoint` has already +1'd, breaking the refcount
+    /// invariant. Pin age-out happens via `PruneGuard::begin_pass`;
+    /// once a pin is evicted, the next `advance_retention` sees the
+    /// root in the retention-set store but not in pinned_roots and
+    /// retires it normally.
+    ///
     /// Returns the retiring root hashes for operator-visible metrics.
     /// Implementations that track no state return an empty Vec and
     /// perform no side effects.
@@ -97,9 +108,12 @@ pub trait ColdGc: Send + Sync {
     /// Runs BEFORE the history pruner's sweep (not during), so each
     /// retiring root's trie nodes are still readable when `on_expire`
     /// walks them. The caller is responsible for ordering.
+    ///
+    /// [`PruneGuard`]: crate::rspace::history::prune_guard::PruneGuard
     fn advance_retention(
         &self,
         new_retention_set: &[Blake2b256Hash],
+        pinned_roots: &[Blake2b256Hash],
         history_store: &dyn KeyValueStore,
     ) -> Result<Vec<Blake2b256Hash>, HistoryError>;
 
@@ -251,7 +265,6 @@ impl ColdGc for NoopColdGc {
     fn on_checkpoint(
         &self,
         _new_root: &Blake2b256Hash,
-        _prev_root: &Blake2b256Hash,
         _history_store: &dyn KeyValueStore,
     ) -> Result<(), HistoryError> {
         Ok(())
@@ -270,6 +283,7 @@ impl ColdGc for NoopColdGc {
     fn advance_retention(
         &self,
         _new_retention_set: &[Blake2b256Hash],
+        _pinned_roots: &[Blake2b256Hash],
         _history_store: &dyn KeyValueStore,
     ) -> Result<Vec<Blake2b256Hash>, HistoryError> {
         Ok(Vec::new())
@@ -443,12 +457,11 @@ mod tests {
         let store: Arc<dyn KeyValueStore> = Arc::new(InMemoryKeyValueStore::new());
         let gc = NoopColdGc;
         let r = Blake2b256Hash::from_bytes(vec![0; 32]);
-        let r2 = Blake2b256Hash::from_bytes(vec![1; 32]);
-        gc.on_checkpoint(&r, &r2, store.as_ref()).unwrap();
+        gc.on_checkpoint(&r, store.as_ref()).unwrap();
         gc.on_expire(&r, store.as_ref()).unwrap();
         assert_eq!(gc.refcount(&r).unwrap(), 0);
         assert!(
-            gc.advance_retention(&[r.clone()], store.as_ref())
+            gc.advance_retention(&[r.clone()], &[], store.as_ref())
                 .unwrap()
                 .is_empty()
         );
