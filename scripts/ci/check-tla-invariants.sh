@@ -85,6 +85,7 @@ fi
 # Post-fix configs: each must TLC-clean. Entries are
 # <subdir under formal/tlaplus>/<config basename>.
 POST_FIX_CONFIGS=(
+    chain_quarantine/MC_ChainQuarantine
     slashing/MC_EquivocationDetector_liveness
     slashing/MC_EquivocationDetector_liveness_2v
     slashing/MC_EquivocationDetectorEager
@@ -126,6 +127,7 @@ POST_FIX_CONFIGS=(
 TLC_WORKERS=auto
 if [[ "$SOAK_PR" == true ]]; then
     POST_FIX_CONFIGS=(
+        chain_quarantine/MC_ChainQuarantine
         replay_liveness/MC_ReplayHotLoop
         carrier_index/MC_CarrierIndex
         deploy_storage/MC_DeployStorageBound
@@ -186,6 +188,11 @@ fi
 # <subdir>/<config>:<invariant>. Each must exit 12 with exactly that invariant;
 # scripts/ci/test-check-tla-invariants.sh reads this list rather than copying it.
 NEGATIVE_CONTROLS=(
+    chain_quarantine/MC_ChainQuarantine_local_pre_fix:Inv_ChainResponse
+    chain_quarantine/MC_ChainQuarantine_adoption_pre_fix:Inv_Adoption
+    chain_quarantine/MC_ChainQuarantine_invalid_pre_fix:Inv_FailClosed
+    chain_quarantine/MC_ChainQuarantine_state_pre_fix:Inv_StatePreserved
+    chain_quarantine/MC_ChainQuarantine_hash_pre_fix:Inv_ApprovedHash
     node_observation/MC_ObserverSession_freshness_pre_fix:FreshChallenges
     node_observation/MC_ObserverSession_challenge_unsafe:FreshChallenge
     node_observation/MC_ObserverSession_identity_unsafe:BoundIdentity
@@ -295,7 +302,7 @@ NEGATIVE_CONTROLS=(
 # directories that is absent from NEGATIVE_CONTROLS is a broken registration,
 # not a manual control. Other areas keep manual controls until they opt in
 # (docs/formal-verification.md).
-REGISTERED_CONTROL_AREAS=(carrier_index deploy_storage soak_disk casper_soak node_observation scope_trapped_gc)
+REGISTERED_CONTROL_AREAS=(carrier_index deploy_storage soak_disk casper_soak node_observation scope_trapped_gc chain_quarantine)
 for entry in "${POST_FIX_CONFIGS[@]}"; do
     area="${entry%%/*}"
     printf '%s\n' "${REGISTERED_CONTROL_AREAS[@]}" | grep -Fx "$area" >/dev/null || continue
@@ -371,6 +378,9 @@ for check in "${POST_FIX_CONFIGS[@]}" "${NEGATIVE_CONTROLS[@]}"; do
         check_timeout_cmd="${TIMEOUT_CMD%"$TLC_PER_CONFIG_TIMEOUT"}2m"
         java_options+=" -Xmx512m"
         tlc_args=(-seed 1)
+    elif [[ "${entry%%/*}" == chain_quarantine ]]; then
+        model=ChainQuarantine
+        workers=1
     elif [[ "${entry%%/*}" == heartbeat_wake ]]; then
         model=HeartbeatWake
         workers=1
