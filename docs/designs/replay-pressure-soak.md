@@ -50,6 +50,7 @@ See [soak gates](../ci.md#soak-gates).
 
 The maintainer ratified this design on 2026-12-01 ([review comment](https://github.com/F1R3FLY-io/f1r3node-rust/pull/1201#pullrequestreview-6133298759)).
 Amendment 1 changed the scaling rules on 2026-12-02 ([review comment](https://github.com/F1R3FLY-io/f1r3node-rust/pull/1201#pullrequestreview-6142831051)).
+Amendment 2 added the fit-quality checks on 2026-12-02 ([review comment](https://github.com/F1R3FLY-io/f1r3node-rust/pull/1201#pullrequestreview-6142892225)).
 The branch `ca/feature-protocol-7-replay-pressure-soak` targets `ca-canary`.
 It merges after [PR #1118](https://github.com/F1R3FLY-io/f1r3node-rust/pull/1118).
 Before the merge, the maintainer back-merges and runs `ca-sync`.
@@ -390,7 +391,7 @@ This amendment changes decision 7 and the rules that apply it.
 
 Ratified 2026-12-02 by jeffrey-l-turner. Proof: [ratifying review comment](https://github.com/F1R3FLY-io/f1r3node-rust/pull/1201#pullrequestreview-6142831051).
 
-### Amendment 2 (proposed 2026-12-02, pending ratification)
+### Amendment 2 (2026-12-02)
 
 This amendment adds fit-quality checks to decision 7.
 
@@ -398,4 +399,4 @@ This amendment adds fit-quality checks to decision 7.
 2. **Sensitivity checks.** The run computes each verdict slope again with each sample left out, and again with each rate step left out. It flags each omission that changes whether the slope meets its limit or breaks the spread rule.
 3. **Flagged verdicts.** A flagged verdict stays in the report with its flags. A flagged verdict that the candidate is better closes issue #24 only after a member of `@F1R3FLY-io/ci-maintainers` reviews the flags and accepts the verdict.
 
-Status: pending. The maintainer ratifies this amendment with a review comment that names it.
+Ratified 2026-12-02 by jeffrey-l-turner. Proof: [ratifying review comment](https://github.com/F1R3FLY-io/f1r3node-rust/pull/1201#pullrequestreview-6142892225).
